@@ -104,7 +104,6 @@ def _feedback(db: Database) -> list[_Feedback]:
         SELECT f.paper_id, f.interest, s.topic_id, s.gate_topic_id
         FROM feedback f
         JOIN screenings s ON s.paper_id = f.paper_id
-        WHERE f.interest IS NOT NULL OR f.quality IS NOT NULL OR f.note IS NOT NULL OR f.read = 1
         ORDER BY f.paper_id
         """
     )

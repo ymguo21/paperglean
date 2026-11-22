@@ -15,7 +15,7 @@ from paperflow import web
 from paperflow.cards import local_date, read_cards
 from paperflow.cli import main
 from paperflow.config import load_settings
-from paperflow.feedback import CardNotFound, write_feedback
+from paperflow.feedback import CardNotFound, _card_paper_id, write_feedback
 from paperflow.gate import _feedback as gate_feedback
 from paperflow.models import Bucket, SourceRecord
 from paperflow.paths import RESOURCES, user_paths
@@ -310,14 +310,13 @@ def test_marking_read_or_deep_keeps_the_rating_time(cards_db, monkeypatch):
         assert updated_at() == next_mark
 
 
-def test_deep_only_feedback_does_not_affect_gate_training(cards_db):
+def test_deep_mark_gives_the_gate_no_interest_label(cards_db):
     paths, _, _ = cards_db
     with Database(paths.db) as db:
-        baseline = gate_feedback(db)
         write_feedback(db, REF, deep=True)
-        assert gate_feedback(db) == baseline
-        write_feedback(db, REF, deep=False)
-        assert gate_feedback(db) == baseline
+        paper_id = _card_paper_id(db.conn, REF)
+        [entry] = [entry for entry in gate_feedback(db) if entry.paper_id == paper_id]
+        assert entry.interest is None
 
 
 def test_deep_feedback_api_sets_and_clears_mark_and_done(post_feedback, server, monkeypatch, capsys):
