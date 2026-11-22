@@ -6,7 +6,7 @@ from pathlib import Path
 
 from paperflow.config import Settings
 from paperflow.embed import create_embedding_client
-from paperflow.gate import prepare_seeds
+from paperflow.gate import prepare_seeds, seed_shortfalls
 from paperflow.profile import load_profile
 from paperflow.schedule import schedule_action
 from paperflow.screen.llm import create_llm_client
@@ -88,25 +88,33 @@ def run_check(db: Database, settings: Settings, profile_path: Path, root: Path) 
         report("Profile", False, str(exc))
     else:
         report("Profile", True, f"{len(profile.active_topics)} active topics")
+        report("Paths", True, ", ".join(
+            f"{path} {'on' if enabled else 'off'}" for path, enabled in profile.paths.items()
+        ))
 
-    def seeds() -> str:
+    if profile is None or (profile.active_topics and not embedding_ok):
+        report("Seeds", False, "requires a valid profile and embedding endpoint")
+    elif not profile.active_topics:
+        report("Seeds", True, "No active topics")
+    else:
         resolver = partial(
             resolve_seed, request_interval_seconds=settings.arxiv["request_interval_seconds"],
             s2_api_key=settings.env.get("S2_API_KEY"),
         )
-        resolved = prepare_seeds(db, settings, profile, create_embedding_client(settings), resolver)
-        parts = []
-        for topic, references in resolved.items():
-            count = len({paper.id for paper in references.values() if paper})
-            missing = [ref for ref, paper in references.items() if paper is None]
-            suffix = f" (unresolved {', '.join(missing)})" if missing else ""
-            parts.append(f"{topic} {count}/{len(references)}{suffix}")
-        return ", ".join(parts) or "No active topics"
-
-    if profile is not None and embedding_ok:
-        run("Seeds", seeds)
-    else:
-        report("Seeds", False, "requires a valid profile and embedding endpoint")
+        try:
+            resolved = prepare_seeds(db, settings, profile, create_embedding_client(settings), resolver)
+        except Exception as exc:
+            report("Seeds", False, str(exc))
+        else:
+            shortfalls = seed_shortfalls(resolved)
+            for topic, references in resolved.items():
+                if topic in shortfalls:
+                    report("Seeds", False, shortfalls[topic], warning=True)
+                    continue
+                count = len({paper.id for paper in references.values() if paper})
+                missing = [ref for ref, paper in references.items() if paper is None]
+                suffix = f" (unavailable {', '.join(missing)})" if missing else ""
+                report("Seeds", True, f"{topic} {count}/{len(references)}{suffix}")
     run("OpenReview token", _openreview)
     try:
         schedule = schedule_action("status", root, profile.schedule if profile else None)

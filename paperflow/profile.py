@@ -21,8 +21,10 @@ from paperflow.config import (
     _strings,
     _text,
 )
+from paperflow.models import Path as ReadingPath
 
 _ARXIV_ID = re.compile(r"(?:[0-9]{4}\.[0-9]{4,5}|[A-Za-z.-]+/[0-9]{7})(?:v[0-9]+)?")
+MIN_TOPIC_SEEDS = 5
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -56,6 +58,7 @@ class Profile:
     output_language: str
     schedule: Schedule
     arxiv_categories: tuple[str, ...]
+    paths: dict[str, bool]
     quotas: dict[str, dict[str, int]]
     tau_q: int
     topics: tuple[Topic, ...]
@@ -77,7 +80,7 @@ def _language(value: object) -> str:
     return value
 
 
-def _seeds(raw: object, name: str, *, active: bool) -> tuple[str, ...]:
+def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
     if not isinstance(raw, list):
         raise ConfigError(f"{name} must be a list of arxiv: or title: references")
     seeds = []
@@ -98,15 +101,26 @@ def _seeds(raw: object, name: str, *, active: bool) -> tuple[str, ...]:
             raise ConfigError(f"Duplicate seed in {name}: {reference}")
         unique_refs.add(key)
         seeds.append(f"arxiv:{reference}" if kind == "arxiv" else f"title: {reference}")
-    if active and len(seeds) < 5:
-        raise ConfigError(f"{name} requires at least 5 seeds for an active topic (found {len(seeds)})")
+    if required and len(seeds) < MIN_TOPIC_SEEDS:
+        raise ConfigError(
+            f"{name} requires at least {MIN_TOPIC_SEEDS} seeds for an active topic (found {len(seeds)})"
+        )
     return tuple(seeds)
 
 
 def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     """Validate the profile and hash the original bytes for screenings."""
     content, raw = _read_yaml(Path(path))
-    topic_data = raw.get("topics")
+    path_data = _mapping(raw.get("paths", {}), "paths")
+    if path_data.keys() - set(ReadingPath):
+        raise ConfigError("paths may only define interest and explore")
+    paths = {
+        path.value: _boolean(path_data.get(path, True), f"paths.{path}") for path in ReadingPath
+    }
+    if not any(paths.values()):
+        raise ConfigError("paths must enable at least one path")
+
+    topic_data = raw.get("topics", [])
     if not isinstance(topic_data, list):
         raise ConfigError("topics must be a list")
     topics = []
@@ -125,12 +139,17 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
                 id=topic_id,
                 name=_text(entry.get("name"), f"{topic_id}.name"),
                 description=_text(entry.get("description"), f"{topic_id}.description").strip(),
-                seeds=_seeds(entry.get("seeds", []), f"{topic_id}.seeds", active=active),
+                seeds=_seeds(
+                    entry.get("seeds", []), f"{topic_id}.seeds",
+                    required=active and paths["interest"],
+                ),
                 weight=_number(entry.get("weight", 1.0), f"{topic_id}.weight", allow_zero=True),
                 active=active,
                 gate=_gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults),
             )
         )
+    if paths["interest"] and not any(topic.active for topic in topics):
+        raise ConfigError("The interest path requires at least one active topic")
 
     prefs = _mapping(raw.get("quality_preferences"), "quality_preferences")
     updated_at = raw.get("updated_at")
@@ -155,9 +174,12 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         "interest": {"arxiv": 5, "journal": 5, "conference": 10},
         "explore": {"journal": 5, "conference": 5},
     }
-    quotas = _mapping(raw.get("quotas", defaults), "quotas")
-    if quotas.keys() != defaults.keys():
+    quota_data = _mapping(raw.get("quotas", defaults), "quotas")
+    if quota_data.keys() != defaults.keys():
         raise ConfigError("quotas must define interest and explore")
+    quotas = {path: _quotas(quota_data[path], f"quotas.{path}", tuple(defaults[path])) for path in defaults}
+    if not any(quota for path, buckets in quotas.items() if paths[path] for quota in buckets.values()):
+        raise ConfigError("The enabled paths must have at least one positive quota")
     return Profile(
         version=_integer(raw.get("version", 1), "version", 1),
         updated_at=_date(updated_at, "updated_at") if updated_at is not None else None,
@@ -165,7 +187,8 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         output_language=_language(raw.get("output_language")),
         schedule=Schedule(daily_at=daily_at, timezone=timezone),
         arxiv_categories=categories,
-        quotas={path: _quotas(quotas[path], f"quotas.{path}", tuple(defaults[path])) for path in defaults},
+        paths=paths,
+        quotas=quotas,
         tau_q=_integer(raw.get("tau_q", 3), "tau_q", 1, 5),
         topics=tuple(topics),
         negative_constraints=_strings(raw.get("negative_constraints"), "negative_constraints"),

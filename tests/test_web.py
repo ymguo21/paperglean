@@ -152,7 +152,7 @@ def test_summary(server, cards_db, monkeypatch):
     now = datetime(2026, 11, 22, 12, tzinfo=UTC)
     monkeypatch.setattr(web, "read_summary", lambda db, profile, gate_dir: read_summary(db, profile, gate_dir, now=now))
     profile_text = paths.profile.read_text()
-    paths.profile.write_text(profile_text.replace(
+    paths.profile.write_text("paths: {interest: false}\n" + profile_text.replace(
         "  - id: t_inactive",
         """  - id: t_empty
     name: Zero-card topic
@@ -181,6 +181,7 @@ def test_summary(server, cards_db, monkeypatch):
     status, _, body = request(server, "GET", "/api/summary")
     assert status == 200
     assert json.loads(body) == {
+        "paths": {"interest": False, "explore": True},
         "reading": {"cards": 3, "rated": 3, "read": 0, "unread": 3, "rated_last_7_days": 2},
         "topics": [
             {"id": "t_icl", "name": "In-Context Learning", "cards": 1, "rated": 1, "read": 0,

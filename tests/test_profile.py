@@ -28,6 +28,7 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
     assert topic.gate.w_pos == {5: 3.0, 4: 1.0}
     assert topic.gate.w_neg == gate_defaults.w_neg
     assert topic.gate.n_background == gate_defaults.n_background
+    assert profile.paths == {"interest": True, "explore": True}
     assert profile.version == 1
     assert profile.hash == sha256(FIXTURE.read_bytes()).hexdigest()
 
@@ -40,6 +41,7 @@ def test_example_template_includes_seeds_and_new_settings(gate_defaults):
     assert profile.schedule.daily_at == "09:00"
     assert profile.schedule.timezone == "America/Los_Angeles"
     assert profile.arxiv_categories == ("cs.LG", "cs.AI", "stat.ML")
+    assert profile.paths == {"interest": True, "explore": True}
     assert sum(profile.quotas["interest"].values()) == 20
     assert sum(profile.quotas["explore"].values()) == 10
     assert profile.tau_q == 3
@@ -52,6 +54,44 @@ def test_reject_four_seeds(tmp_path, gate_defaults):
     profile_file.write_text(yaml.safe_dump(raw))
     with pytest.raises(ConfigError, match="found 4"):
         load_profile(profile_file, gate_defaults)
+    raw["paths"] = {"interest": False}
+    profile_file.write_text(yaml.safe_dump(raw))
+    assert len(load_profile(profile_file, gate_defaults).active_topics[0].seeds) == 4
+
+
+@pytest.mark.parametrize("topics", [None, []])
+def test_explore_only_can_omit_topics(tmp_path, gate_defaults, topics):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw.pop("topics")
+    if topics is not None:
+        raw["topics"] = topics
+    profile_file = tmp_path / "profile.yaml"
+    profile_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="requires at least one active topic"):
+        load_profile(profile_file, gate_defaults)
+
+    raw["paths"] = {"interest": False}
+    profile_file.write_text(yaml.safe_dump(raw))
+    profile = load_profile(profile_file, gate_defaults)
+    assert profile.paths == {"interest": False, "explore": True}
+    assert profile.active_topics == ()
+
+
+def test_only_enabled_quotas_count_toward_validation(tmp_path, gate_defaults):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw["paths"] = {"interest": False}
+    raw["quotas"] = {
+        "interest": {"arxiv": 5, "journal": 5, "conference": 10},
+        "explore": {"journal": 0, "conference": 0},
+    }
+    profile_file = tmp_path / "profile.yaml"
+    profile_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="enabled paths.*positive quota"):
+        load_profile(profile_file, gate_defaults)
+
+    raw["quotas"]["explore"]["conference"] = 1
+    profile_file.write_text(yaml.safe_dump(raw))
+    assert load_profile(profile_file, gate_defaults).quotas == raw["quotas"]
 
 
 @pytest.mark.parametrize(
@@ -84,6 +124,9 @@ def test_profile_hash_changes_with_raw_bytes(tmp_path, gate_defaults):
     ("schedule", {"daily_at": "24:00"}),
     ("schedule", {"timezone": "Missing/Zone"}),
     ("arxiv_categories", ["cs.LG", "cs.LG"]),
+    ("paths", {"interest": False, "explore": False}),
+    ("paths", {"interest": 1}),
+    ("paths", {"unrelated": True}),
     ("quotas", {"explore": {"arxiv": 1}}),
     ("tau_q", True),
 ])

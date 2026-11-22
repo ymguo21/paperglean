@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS screenings (
         'explore.journal', 'explore.conference'
     )),
     queue_pos INTEGER NOT NULL DEFAULT 1,
-    gate_score REAL NOT NULL CHECK (gate_score BETWEEN 0 AND 1),
+    gate_score REAL CHECK (gate_score BETWEEN 0 AND 1),
     gate_topic_id TEXT,
     llm_model TEXT NOT NULL,
     profile_hash TEXT NOT NULL,

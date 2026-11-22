@@ -151,6 +151,7 @@ def status_report(
             daily_queues.setdefault(day, {
                 queue: {"cards": item["cards"], "quota": item["quota"], "filled": item["cards"] >= item["quota"]}
                 for queue, item in data.get("queues", {}).items()
+                if item["enabled"] and (profile is None or profile.paths[queue.split(".", 1)[0]])
             })
         for key in tokens:
             tokens[key] += data.get("llm", {}).get(key, 0)
@@ -171,6 +172,7 @@ def status_report(
         if row["id"] not in seeds
     )
     return {
+        "paths": profile.paths if profile is not None else None,
         "recent_runs": recent,
         "pool": dict(pool),
         "ingested_sources": ingest_list(db),

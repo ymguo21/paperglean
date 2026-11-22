@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from paperflow.config import load_settings
-from paperflow.gate import GateTrainingError, gate_status, score_pool, train_gate
+from paperflow.gate import GateTrainingError, explore_auc, gate_status, score_pool, train_gate
 from paperflow.models import Bucket, PoolScore, Queue, SourceRecord, Status
 from paperflow.profile import load_profile
 from paperflow.review import status_report
@@ -225,3 +225,23 @@ def test_resolved_journal_seeds_are_positive_examples_and_never_candidates(tmp_p
         assert status_report(db, TODAY, tmp_path, profile=profile)["pool"] == {"journal": 1}
         assert db.upsert_paper(seed) == seed_id
         assert ingest_list(db)[0]["papers"] == 2
+
+
+def test_explore_auc_ignores_unscored_feedback():
+    with Database(":memory:") as db:
+        for title, score, interest in (
+            ("Scored positive", 0.8, 5),
+            ("Scored negative", 0.2, 1),
+            ("Unscored positive", None, 4),
+            ("Unscored negative", None, 2),
+        ):
+            paper_id = db.upsert_paper(_record(title))
+            db.conn.execute("""
+                INSERT INTO screenings (paper_id, run_date, path, queue, gate_score,
+                                        llm_model, profile_hash, output_json, quality, passed)
+                VALUES (?, ?, 'explore', 'explore.journal', ?, 'model', 'hash', '{}', 4, 1)
+            """, (paper_id, TODAY.isoformat(), score))
+            db.conn.execute("INSERT INTO feedback (paper_id, interest, updated_at) VALUES (?, ?, ?)",
+                            (paper_id, interest, utc_now()))
+
+        assert explore_auc(db) == {"auc": 1.0, "positive": 1, "negative": 1}

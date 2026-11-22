@@ -59,6 +59,7 @@ def read_summary(
     rated = sum(row["rated"] for row in rows)
     read = sum(row["read"] for row in rows)
     return {
+        "paths": profile.paths,
         "reading": {
             "cards": cards, "rated": rated, "read": read, "unread": cards - read,
             "rated_last_7_days": sum(row["rated_last_7_days"] for row in rows),

@@ -81,6 +81,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
     for row in db.conn.execute(query + " ORDER BY s.run_date DESC, s.card_no", params):
         output = json.loads(row["output_json"])
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
+        gate_score = row["gate_score"]
         payload["cards"].append({
             "ref": f"{row['run_date']}/{row['card_no']}",
             "paper_id": row["paper_id"],
@@ -95,7 +96,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "topic_id": topic_id,
             "topic": topics.get(topic_id, "Other"),
             **output["summary"],
-            "interest": round(1 + 4 * row["gate_score"], 1),
+            "interest": round(1 + 4 * gate_score, 1) if gate_score is not None else None,
             "quality": row["quality"],
             "reason": output["quality"]["reason"],
             "feedback": feedback_fields({
@@ -109,7 +110,8 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
 def print_cards(cards: list[dict]) -> None:
     for card in cards:
         label = "Explore · " if card["path"] == "explore" else ""
-        print(f"{card['ref']}  {label}{card['title']}  [{card['interest']:.1f} interest, {card['quality']} quality]")
+        interest = "—" if card["interest"] is None else f"{card['interest']:.1f}"
+        print(f"{card['ref']}  {label}{card['title']}  [{interest} interest, {card['quality']} quality]")
         print(f"  {card['gist']}")
         print(f"  {card['venue']} · {card['date']} · {card['classification']} · {card['topic']}")
         print(f"  {card['url']}\n  {card['problem']}\n  {card['idea']}\n  {card['contribution']}")
