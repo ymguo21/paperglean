@@ -18,7 +18,7 @@ from paperflow.store.db import Database
 def _llm(settings: Settings) -> str:
     with create_llm_client(settings) as client:
         result = client.responses.create(
-            model=settings.llm["model"],
+            model=settings.require_llm_model(),
             input=[{"role": "user", "content": "Reply with OK."}],
             reasoning={"effort": settings.llm["reasoning"]["effort"]},
             max_output_tokens=32, store=False,
@@ -66,13 +66,16 @@ def run_check(db: Database, settings: Settings, profile_path: Path, root: Path) 
         return True
 
     llm_key = settings.llm["api_key_env"]
+    llm_model = settings.llm["model_env"]
     embed_key = settings.embedding["api_key_env"]
-    for key in (llm_key, embed_key):
-        report(key, key in settings.env, "present" if key in settings.env else "missing")
-    if llm_key in settings.env:
-        run("LLM endpoint", lambda: _llm(settings), provider=True)
+    llm_requirements = ((llm_key, llm_key in settings.env), (llm_model, "model" in settings.llm))
+    for name, present in (*llm_requirements, (embed_key, embed_key in settings.env)):
+        report(name, present, "present" if present else "missing")
+    missing_llm = [name for name, present in llm_requirements if not present]
+    if missing_llm:
+        report("LLM endpoint", False, f"requires {', '.join(missing_llm)}")
     else:
-        report("LLM endpoint", False, f"requires {llm_key}")
+        run("LLM endpoint", lambda: _llm(settings), provider=True)
     embedding_ok = False
     if embed_key in settings.env:
         embedding_ok = run("Embedding endpoint", lambda: _embedding(settings), provider=True)

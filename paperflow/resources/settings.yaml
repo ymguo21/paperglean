@@ -30,10 +30,9 @@ embedding:
   base_url_env: EMBED_BASE_URL     # unset → https://generativelanguage.googleapis.com/v1beta
 
 llm:
-  model: gpt-6.2-sol
-  reasoning: { effort: medium }
+  reasoning: { effort: high }
   api_key_env: LLM_API_KEY
-  model_env: LLM_MODEL            # .env value overrides model
+  model_env: LLM_MODEL            # required for screening
   base_url_env: LLM_BASE_URL       # OpenAI Responses API compatible; unset → https://api.openai.com/v1
   store: false
   invalid_output_retries: 1
@@ -44,5 +43,5 @@ pdf:
   max_bytes: 52428800
 
 web:
-  port: 8573
+  port: 58371
 

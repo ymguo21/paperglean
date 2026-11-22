@@ -40,11 +40,14 @@ uv sync
 cp user/.env.example user/.env
 ```
 
-Fill in `user/.env`. The template already sets the model and endpoint defaults.
+Fill in `user/.env`. The template provides an example LLM model ID, endpoint defaults,
+and an embedding model.
 
 | Variable | Value |
 |---|---|
-| `LLM_API_KEY` | Key for your LLM provider. Change `LLM_MODEL` and `LLM_BASE_URL` if you don't use OpenAI. |
+| `LLM_API_KEY` | Key for your LLM provider |
+| `LLM_MODEL` | Required. Model ID from your LLM provider |
+| `LLM_BASE_URL` | Responses API base URL for your LLM provider. Defaults to the OpenAI API |
 | `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account, needed to ingest OpenReview conferences |
 | `S2_API_KEY` | Optional. A [Semantic Scholar](https://www.semanticscholar.org/product/api) key for seed research and the last fallback in seed title resolution |
@@ -64,7 +67,7 @@ Talk to the agent:
 - "Calibrate the quality scores."
 
 You can also open the page with `uv run paperflow web`. For a remote machine,
-forward its port with `ssh -L 8573:127.0.0.1:8573 user@host` and open the printed URL locally.
+forward its port with `ssh -L 58371:127.0.0.1:58371 user@host` and open the printed URL locally.
 
 The [agent guide](AGENTS.md) lists the playbooks and CLI commands. Your profile,
 credentials, and data live in `user/`, which git ignores. Set `PAPERFLOW_USER_DIR`

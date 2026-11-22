@@ -89,6 +89,7 @@ def _run(
     ).fetchall()
     if not force and any(row["status"] == "succeeded" for row in prior_runs):
         return None
+    settings.require_llm_model()
     previous = json.loads(prior_runs[-1]["stats_json"]) if prior_runs else {}
     stats = {
         "run_date": day,

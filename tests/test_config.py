@@ -36,10 +36,24 @@ def test_load_bundled_settings_without_user_file():
     assert not user_paths().user_settings.exists()
     settings = load_settings()
     assert settings.gate.C == 100
-    assert settings.llm["reasoning"] == {"effort": "medium"}
+    assert settings.llm["reasoning"] == {"effort": "high"}
     assert settings.journals["natmi"]["article_types"] == ["Article"]
     assert settings.pdf.timeout_seconds == 30
     assert settings.pdf.max_bytes == 52_428_800
+
+
+def test_llm_model_requires_environment_even_with_legacy_settings(isolated_user_dir, monkeypatch):
+    user_paths().user_settings.write_text("llm:\n  model: legacy-model\n")
+    dotenv = isolated_user_dir / ".env"
+    dotenv.write_text("LLM_MODEL=\n")
+    with pytest.raises(ConfigError, match="LLM_MODEL"):
+        load_settings().require_llm_model()
+
+    dotenv.write_text("LLM_MODEL=file-model\n")
+    assert load_settings().require_llm_model() == "file-model"
+    monkeypatch.setenv("LLM_MODEL", "process-model")
+    assert load_settings().require_llm_model() == "process-model"
+    assert "model" not in load_settings(credentials=False).llm
 
 
 def test_deep_merge_user_settings():

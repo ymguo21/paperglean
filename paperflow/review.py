@@ -53,6 +53,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     pairs, disagreements, new_topics, broad_topics = [], [], [], []
     classifications, paths, reviews = defaultdict(list), defaultdict(list), defaultdict(list)
     cutoff = settings.llm.get("training_cutoff")
+    model = settings.llm.get("model")
     active_topics = {topic.id for topic in profile.active_topics}
     for row in rows:
         output = json.loads(row["output_json"])
@@ -78,7 +79,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
         if row["interest"] in (1, 2) and row["topic_id"] in active_topics:
             broad_topics.append({**record, "interest": row["interest"], "topic_id": row["topic_id"]})
         if (cutoff and row["bucket"] == "conference" and row["rating_mean"] is not None
-                and row["llm_model"] == settings.llm["model"] and row["paper_date"] > cutoff.isoformat()):
+                and row["llm_model"] == model and row["paper_date"] > cutoff.isoformat()):
             reviews[f"{row['venue']} {row['venue_year']}"].append((pair[0], row["rating_mean"]))
 
     positives = [llm for llm, user in pairs if user >= 4]

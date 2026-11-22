@@ -125,7 +125,7 @@ def screen_paper(
     except (OSError, KeyError) as exc:
         raise ScreeningError(f"Cannot load screening instructions: {exc}") from exc
 
-    model = settings.llm["model"]
+    model = settings.require_llm_model()
     effort = settings.llm["reasoning"]["effort"]
     attempts = 1 + settings.llm["invalid_output_retries"]
     if max_calls is not None:
