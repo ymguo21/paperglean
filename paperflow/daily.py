@@ -78,7 +78,8 @@ def _refresh_screening_counts(db: Database, stats: dict) -> None:
 
 def _run(
     db: Database, settings: Settings, profile: Profile, client: EmbeddingClient,
-    run_date: date, *, force: bool, gate_dir: Path, seed_resolver: Callable[[str], SourceRecord | None],
+    run_date: date, *, force: bool, extra: bool, gate_dir: Path,
+    seed_resolver: Callable[[str], SourceRecord | None],
 ) -> dict | None:
     day = run_date.isoformat()
     prior_runs = db.conn.execute(
@@ -87,7 +88,8 @@ def _run(
         AND json_extract(stats_json, '$.run_date') = ? ORDER BY id
         """, (day,),
     ).fetchall()
-    if not force and any(row["status"] == "succeeded" for row in prior_runs):
+    has_daily_success = any(row["status"] == "succeeded" for row in prior_runs)
+    if not force and not extra and has_daily_success:
         return None
     previous = json.loads(prior_runs[-1]["stats_json"]) if prior_runs else {}
     stats = {
@@ -111,10 +113,12 @@ def _run(
     def checkpoint() -> None:
         db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?", (json.dumps(stats), run_id))
 
-    for row in prior_runs:
-        if row["status"] == "running":
-            db.finish_run(row["id"], stats=json.loads(row["stats_json"]), error="Interrupted daily run")
-    run_id = db.start_run("daily")
+    if not extra:
+        for row in prior_runs:
+            if row["status"] == "running":
+                db.finish_run(row["id"], stats=json.loads(row["stats_json"]), error="Interrupted daily run")
+    job = "extra" if extra and has_daily_success else "daily"
+    run_id = db.start_run(job)
     try:
         checkpoint()
         collect_arxiv(db, settings, profile, run_date, stats["arxiv"])
@@ -128,11 +132,17 @@ def _run(
             row[0] for row in db.conn.execute("SELECT paper_id FROM screenings")
         }
         remaining = {}
+        targets = {}
         for queue, entry in stats["queues"].items():
-            used = entry["screened"] + entry["screen_failed"] + entry["extract_failed"]
-            remaining[queue] = max(0, entry["quota"] * settings.try_factor - used)
-            if entry["cards"] >= entry["quota"]:
-                remaining[queue] = 0
+            if extra:
+                targets[queue] = entry["cards"] + entry["quota"]
+                remaining[queue] = entry["quota"] * settings.try_factor
+            else:
+                targets[queue] = entry["quota"]
+                used = entry["screened"] + entry["screen_failed"] + entry["extract_failed"]
+                remaining[queue] = max(0, entry["quota"] * settings.try_factor - used)
+                if entry["cards"] >= entry["quota"]:
+                    remaining[queue] = 0
         candidates = select_candidates(
             db, settings, profile, [score for score in scores if score.paper_id not in screened_ids],
             run_date, remaining=remaining,
@@ -154,7 +164,7 @@ def _run(
 
         for candidate in candidates:
             entry = stats["queues"][candidate.queue]
-            if entry["cards"] >= entry["quota"] or candidate.paper_id not in extracted:
+            if entry["cards"] >= targets[candidate.queue] or candidate.paper_id not in extracted:
                 continue
             paper = db.get_paper(candidate.paper_id)
             try:
@@ -182,7 +192,7 @@ def _run(
 
 def run_daily(
     db: Database, settings: Settings, profile: Profile, client: EmbeddingClient,
-    run_date: date, *, force: bool = False, gate_dir: Path | None = None,
+    run_date: date, *, force: bool = False, extra: bool = False, gate_dir: Path | None = None,
     seed_resolver: Callable[[str], SourceRecord | None] | None = None,
 ) -> dict | None:
     if seed_resolver is None:
@@ -197,5 +207,5 @@ def run_daily(
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError("A daily run is already active") from None
-        return _run(db, settings, profile, client, run_date, force=force,
+        return _run(db, settings, profile, client, run_date, force=force, extra=extra,
                     gate_dir=gate_dir, seed_resolver=seed_resolver)

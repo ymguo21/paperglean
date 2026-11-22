@@ -12,15 +12,21 @@ class CardNotFound(ValueError):
 
 
 UNRATED_FILTER = "f.interest IS NULL AND f.quality IS NULL AND f.note IS NULL"
+UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
 
 
 def feedback_fields(row: sqlite3.Row | dict) -> dict:
-    return {"interest": row["interest"], "quality": row["quality"], "note": row["note"]}
+    return {
+        "interest": row["interest"],
+        "quality": row["quality"],
+        "note": row["note"],
+        "read": bool(row["read"]),
+    }
 
 
 def write_feedback(
     db: Database, ref: str, *, interest: int | None = None, quality: int | None = None,
-    note: str | None = None,
+    note: str | None = None, read: bool | None = None,
 ) -> dict:
     updates = {}
     for key, score in (("interest", interest), ("quality", quality)):
@@ -34,6 +40,10 @@ def write_feedback(
             raise ValueError("note must be a string")
         note.encode("utf-8")
         updates["note"] = note or None
+    if read is not None:
+        if type(read) is not bool:
+            raise ValueError("read must be a boolean")
+        updates["read"] = int(read)
     if not updates:
         raise ValueError("Provide at least one feedback field")
     if re.fullmatch(r"[0-9]+", ref):
@@ -58,7 +68,7 @@ def write_feedback(
             f"""
             INSERT INTO feedback (paper_id, {fields}) VALUES (?, {placeholders})
             ON CONFLICT (paper_id) DO UPDATE SET {replacements}
-            RETURNING interest, quality, note
+            RETURNING interest, quality, note, read
             """,
             (row["paper_id"], *updates.values()),
         ).fetchone()

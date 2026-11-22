@@ -23,7 +23,9 @@ def read_summary(
         rows = conn.execute(
             f"""
             SELECT {topic_expression} AS topic, COUNT(*) AS cards,
-                   SUM(NOT ({UNRATED_FILTER})) AS rated, AVG(f.interest) AS mean_interest,
+                   SUM(NOT ({UNRATED_FILTER})) AS rated,
+                   SUM(COALESCE(f.read, 0)) AS read,
+                   AVG(f.interest) AS mean_interest,
                    SUM(CASE WHEN NOT ({UNRATED_FILTER})
                             AND julianday(f.updated_at) BETWEEN julianday(?) AND julianday(?)
                        THEN 1 ELSE 0 END) AS rated_last_7_days
@@ -49,14 +51,16 @@ def read_summary(
         ).fetchone()
 
     counts = {
-        row["topic"]: {key: row[key] for key in ("cards", "rated", "mean_interest")} for row in rows
+        row["topic"]: {key: row[key] for key in ("cards", "rated", "read", "mean_interest")} for row in rows
     }
-    empty = {"cards": 0, "rated": 0, "mean_interest": None}
+    empty = {"cards": 0, "rated": 0, "read": 0, "mean_interest": None}
     cards = sum(row["cards"] for row in rows)
     rated = sum(row["rated"] for row in rows)
+    read = sum(row["read"] for row in rows)
     return {
         "reading": {
             "cards": cards, "rated": rated, "unrated": cards - rated,
+            "read": read, "unread": cards - read,
             "rated_last_7_days": sum(row["rated_last_7_days"] for row in rows),
         },
         "topics": [

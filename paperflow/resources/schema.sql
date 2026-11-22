@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     interest INTEGER CHECK (interest BETWEEN 1 AND 5),
     quality INTEGER CHECK (quality BETWEEN 1 AND 5),
     note TEXT,
+    read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
     updated_at TEXT NOT NULL
 );
 

@@ -112,17 +112,18 @@ class CardHandler(BaseHTTPRequestHandler):
     def _cards(self, query: str) -> dict:
         params = parse_qs(query, keep_blank_values=True)
         unrated = params == {"unrated": ["1"]}
+        unread = params == {"unread": ["1"]}
         day = None
-        if params and not unrated:
+        if params and not unrated and not unread:
             if params.keys() != {"date"} or len(params["date"]) != 1:
-                raise ValueError("Use date=YYYY-MM-DD or unrated=1")
+                raise ValueError("Use date=YYYY-MM-DD, unread=1, or unrated=1")
             value = params["date"][0]
             day = date.fromisoformat(value)
             if day.isoformat() != value:
                 raise ValueError("Use a date in YYYY-MM-DD format")
         profile = load_profile(self.server.profile_path, self.server.gate)
         with Database(self.server.db_path) as db:
-            return read_cards(db, profile, day or local_date(profile), unrated=unrated)
+            return read_cards(db, profile, day or local_date(profile), unrated=unrated, unread=unread)
 
     def do_GET(self) -> None:
         try:
@@ -165,7 +166,7 @@ class CardHandler(BaseHTTPRequestHandler):
             raise ValueError("Send a valid JSON object") from exc
         if not isinstance(fields, dict) or not isinstance(fields.get("ref"), str):
             raise ValueError("Provide a card ref as a string")
-        fields_by_type = {"interest": int, "quality": int, "note": str}
+        fields_by_type = {"interest": int, "quality": int, "note": str, "read": bool}
         for field in fields.keys() - {"ref"}:
             if field not in fields_by_type:
                 raise ValueError(f"Unknown feedback field: {field!a}")
@@ -174,6 +175,7 @@ class CardHandler(BaseHTTPRequestHandler):
                 raise ValueError({
                     int: f"{field} must be an integer from 1 to 5 (0 clears it)",
                     str: "note must be a string",
+                    bool: "read must be a boolean",
                 }[expected])
         return fields
 

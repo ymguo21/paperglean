@@ -12,22 +12,59 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/" aria-label="PaperFlow, today's cards"><span class="brand-mark" aria-hidden="true"></span>PaperFlow</a>
+      <a class="brand" href="/" aria-label="PaperFlow, today's cards">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <rect x="4" y="3.5" width="12.5" height="15.5" rx="2.5" stroke="currentColor" stroke-width="1.9"/>
+            <path d="M8.5 8h5M8.5 11.5h5M8.5 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M16.5 7.5H18A2.5 2.5 0 0 1 20.5 10v8.5A2.5 2.5 0 0 1 18 21h-7.5A2.5 2.5 0 0 1 8 19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">PaperFlow</span>
+      </a>
+
       <nav class="day-nav" aria-label="Card dates">
         <button type="button" class="icon-button" id="previous" aria-label="Previous date" disabled>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.25 4.75 7 10l5.25 5.25"/></svg>
         </button>
         <div class="day-label">
           <span id="view-date">Cards</span>
           <span id="view-count" class="day-sub" aria-live="polite"></span>
         </div>
         <button type="button" class="icon-button" id="next" aria-label="Next date" disabled>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4.5 13 10l-5.5 5.5"/></svg>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.75 4.75 13 10l-5.25 5.25"/></svg>
         </button>
       </nav>
-      <button type="button" class="icon-button" id="refresh" aria-label="Refresh">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.7h-3.7"/></svg>
-      </button>
+
+      <div class="topbar-actions">
+        <button type="button" class="theme-button" id="theme-toggle" aria-label="Theme: Auto" title="Switch theme (t)">
+          <svg class="theme-icon icon-system" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="3" y="4" width="14" height="10" rx="2"/>
+            <path d="M7 17h6M10 14v3"/>
+          </svg>
+          <svg class="theme-icon icon-light" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <circle cx="10" cy="10" r="3.4"/>
+            <path d="M10 2.75v1.5M10 15.75v1.5M2.75 10h1.5M15.75 10h1.5M4.87 4.87l1.06 1.06M14.07 14.07l1.06 1.06M15.13 4.87l-1.06 1.06M5.93 14.07l-1.06 1.06"/>
+          </svg>
+          <svg class="theme-icon icon-warm" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <path d="M4.25 5.5c2-.9 4-.9 5.75 0v9.75c-1.75-.9-3.75-.9-5.75 0V5.5Z"/>
+            <path d="M15.75 5.5c-2-.9-4-.9-5.75 0v9.75c1.75-.9 3.75-.9 5.75 0V5.5Z"/>
+          </svg>
+          <svg class="theme-icon icon-dark" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <path d="M16.2 12.1A6.5 6.5 0 0 1 7.9 3.8a6.5 6.5 0 1 0 8.3 8.3Z"/>
+          </svg>
+          <span class="theme-label" id="theme-label">Auto</span>
+        </button>
+        <button type="button" class="icon-button" id="shortcuts-toggle" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="2.75" y="5" width="14.5" height="10" rx="2"/>
+            <path d="M6 8.5h.01M9 8.5h.01M12 8.5h.01M14 8.5h.01M7.5 11.75h5"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-button" id="refresh" aria-label="Refresh" title="Refresh cards">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.7h-3.7"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -43,9 +80,9 @@
           <span class="visually-hidden">Topic</span>
           <select id="topic"><option value="">All topics</option></select>
         </label>
-        <button type="button" class="switch" id="unrated" aria-pressed="false">
+        <button type="button" class="switch" id="unread" aria-pressed="false" title="Toggle unread only (u)">
           <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          Unrated only
+          Unread only
         </button>
       </div>
       <p class="notice" id="notice" role="status">Loading cards…</p>
@@ -55,30 +92,110 @@
     <aside class="panel" id="panel" aria-label="Profile summary" hidden>
       <details class="panel-fold" id="panel-fold" open>
         <summary>Your profile</summary>
-        <section class="panel-block">
-          <h2>Reading</h2>
-          <p class="big-number"><span id="rated-count">0</span><span class="of"> / <span id="card-total">0</span> cards rated</span></p>
-          <div class="meter" aria-hidden="true"><span id="rated-meter"></span></div>
-          <p class="panel-note"><span id="week-count">0</span> rated this week · <span id="unrated-count">0</span> waiting</p>
+        <section class="panel-block reading-block">
+          <div class="panel-head">
+            <h2 id="reading-heading">Today's reading</h2>
+            <span class="scope-tag" id="reading-badge"></span>
+          </div>
+          <p class="big-number"><span id="day-read-count">0</span><span class="of"> / <span id="day-card-total">0</span> read</span></p>
+          <div class="meter" aria-hidden="true"><span id="day-read-meter"></span></div>
+          <div class="milestone">
+            <div class="milestone-head">
+              <span class="milestone-label">Milestone · <strong id="all-read-count">0</strong> read</span>
+              <span class="milestone-goal" id="milestone-goal">0 / 10</span>
+            </div>
+            <div class="meter meter-thin" aria-hidden="true"><span id="milestone-meter"></span></div>
+          </div>
         </section>
-        <section class="panel-block">
-          <h2>Topics</h2>
-          <ul class="topic-list" id="topic-list"></ul>
+
+        <section class="panel-block fold-block">
+          <details class="side-fold" id="topics-fold">
+            <summary class="fold-summary">
+              <span class="fold-title">Topics</span>
+              <span class="fold-warn-dot" id="topics-warn-dot" hidden title="Some topic seeds were not found"></span>
+              <span class="fold-meta" id="topics-meta"></span>
+            </summary>
+            <div class="fold-body">
+              <ul class="topic-list" id="topic-list"></ul>
+            </div>
+          </details>
         </section>
+
         <section class="panel-block">
-          <h2>Quality alignment</h2>
-          <p class="panel-note" id="alignment"></p>
+          <div class="panel-head">
+            <h2>Quality alignment</h2>
+            <span class="scope-tag" id="alignment-count" hidden></span>
+          </div>
+          <div class="align-grid" id="alignment-grid" hidden>
+            <div class="align-card">
+              <span class="align-value" id="align-within">—</span>
+              <span class="align-label">Within ±1 pt</span>
+            </div>
+            <div class="align-card">
+              <span class="align-value" id="align-bias">—</span>
+              <span class="align-label" id="align-bias-label">Average bias</span>
+            </div>
+          </div>
+          <p class="panel-note" id="alignment-empty"></p>
         </section>
-        <section class="panel-block">
-          <h2>Quality preferences</h2>
-          <ul class="pref-list" id="preferences"></ul>
+
+        <section class="panel-block fold-block">
+          <details class="side-fold" id="pref-fold">
+            <summary class="fold-summary">
+              <span class="fold-title">Quality preferences</span>
+              <span class="fold-meta" id="pref-count"></span>
+            </summary>
+            <div class="fold-body">
+              <ul class="pref-list" id="preferences"></ul>
+            </div>
+          </details>
         </section>
+
+        <section class="panel-block status-block">
+          <div class="panel-head">
+            <h2>System status</h2>
+            <span class="status-badge" id="run-status"><span class="status-dot" aria-hidden="true"></span><span id="run-status-label">Idle</span></span>
+          </div>
+          <dl class="status-grid">
+            <div>
+              <dt>Pool</dt>
+              <dd id="pool-count">0 papers</dd>
+            </div>
+            <div>
+              <dt>Last run</dt>
+              <dd id="last-run">No daily run yet</dd>
+            </div>
+          </dl>
+        </section>
+
         <section class="panel-block panel-foot">
-          <p class="panel-note" id="pool"></p>
-          <p class="panel-note">A 3 is neutral. Leave anything blank.</p>
+          <p class="panel-note">A 3 is neutral. Leave any field blank.</p>
+          <p class="panel-note shortcut-hint">Press <kbd>?</kbd> for keyboard shortcuts.</p>
         </section>
       </details>
     </aside>
   </div>
+
+  <dialog class="shortcuts-dialog" id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <div class="shortcuts-head">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <button type="button" class="icon-button" id="shortcuts-close" aria-label="Close shortcuts">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5l-9 9"/></svg>
+      </button>
+    </div>
+    <dl class="shortcuts-list">
+      <div><dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next / previous card</dd></div>
+      <div><dt><kbd>d</kbd></dt><dd>Toggle read on active card</dd></div>
+      <div><dt><kbd>o</kbd></dt><dd>Open paper in new tab</dd></div>
+      <div><dt><kbd>r</kbd></dt><dd>Toggle quality rationale</dd></div>
+      <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Rate interest on active card</dd></div>
+      <div><dt><kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>5</kbd></dt><dd>Rate quality on active card</dd></div>
+      <div><dt><kbd>n</kbd></dt><dd>Focus note on active card</dd></div>
+      <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / next date</dd></div>
+      <div><dt><kbd>u</kbd></dt><dd>Toggle unread only</dd></div>
+      <div><dt><kbd>t</kbd></dt><dd>Switch Auto / Light / Warm / Dark</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>Show or hide this guide</dd></div>
+    </dl>
+  </dialog>
 </body>
 </html>

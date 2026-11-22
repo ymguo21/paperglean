@@ -26,7 +26,7 @@ FIXTURES = Path(__file__).with_name("fixtures")
 DAY = date(2026, 11, 22)
 EARLIER = DAY - timedelta(days=2)
 REF = f"{DAY}/1"
-EMPTY = {"interest": None, "quality": None, "note": None}
+EMPTY = {"interest": None, "quality": None, "note": None, "read": False}
 
 
 @pytest.fixture
@@ -108,22 +108,23 @@ def test_cards_match_reader_and_schema(server, cards_db):
     )
     today = local_date(profile)
     cases = [
-        (f"date={DAY}", DAY, False),
-        (f"date={EARLIER - timedelta(days=1)}", EARLIER - timedelta(days=1), False),
-        ("unrated=1", today, True),
-        ("", today, False),
+        (f"date={DAY}", DAY, False, False),
+        (f"date={EARLIER - timedelta(days=1)}", EARLIER - timedelta(days=1), False, False),
+        ("unrated=1", today, True, False),
+        ("unread=1", today, False, True),
+        ("", today, False, False),
     ]
     with Database(paths.db) as db:
-        for query, day, unrated in cases:
+        for query, day, unrated, unread in cases:
             status, _, body = request(server, "GET", f"/api/cards?{query}")
             assert status == 200
             payload = json.loads(body)
-            assert payload == read_cards(db, profile, day, unrated=unrated)
+            assert payload == read_cards(db, profile, day, unrated=unrated, unread=unread)
             validator.validate(payload)
         status, _, body = request(server, "GET", "/api/cards?date=2026-01-01")
         assert status == 200
         assert json.loads(body) == {"date": "2026-01-01", "status": "pending", "cards": []}
-    for query in ("date=20261122", f"date={DAY}&unrated=1", "unrated=false"):
+    for query in ("date=20261122", f"date={DAY}&unrated=1", "unrated=false", "unread=false", "unread=1&unrated=1"):
         assert request(server, "GET", f"/api/cards?{query}")[0] == 400
 
 
@@ -131,8 +132,8 @@ def test_card_dates_descending_with_counts(server):
     status, _, body = request(server, "GET", "/api/dates")
     assert status == 200
     assert json.loads(body) == [
-        {"date": str(DAY), "count": 2, "unrated": 1},
-        {"date": str(EARLIER), "count": 1, "unrated": 1},
+        {"date": str(DAY), "count": 2, "unrated": 1, "read": 0, "unread": 2},
+        {"date": str(EARLIER), "count": 1, "unrated": 1, "read": 0, "unread": 1},
     ]
 
 
@@ -194,14 +195,14 @@ def test_summary(server, cards_db, monkeypatch):
     status, _, body = request(server, "GET", "/api/summary")
     assert status == 200
     assert json.loads(body) == {
-        "reading": {"cards": 3, "rated": 3, "unrated": 0, "rated_last_7_days": 2},
+        "reading": {"cards": 3, "rated": 3, "unrated": 0, "read": 0, "unread": 3, "rated_last_7_days": 2},
         "topics": [
-            {"id": "t_icl", "name": "In-Context Learning", "cards": 1, "rated": 1,
+            {"id": "t_icl", "name": "In-Context Learning", "cards": 1, "rated": 1, "read": 0,
              "mean_interest": 5, "seeds_ok": 4, "seeds_missing": 1},
-            {"id": "t_empty", "name": "Zero-card topic", "cards": 0, "rated": 0,
+            {"id": "t_empty", "name": "Zero-card topic", "cards": 0, "rated": 0, "read": 0,
              "mean_interest": None, "seeds_ok": None, "seeds_missing": None},
         ],
-        "other": {"cards": 2, "rated": 2, "mean_interest": 3},
+        "other": {"cards": 2, "rated": 2, "read": 0, "mean_interest": 3},
         "quality_alignment": {"count": 2, "mean_difference": 0.5, "within_one": 0.5},
         "preferences": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]},
         "pool": {"papers": 1, "last_run": {
@@ -246,7 +247,7 @@ def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
         200, EMPTY | {"interest": 4, "quality": 2},
     )
     assert post_feedback({"ref": REF, "note": "A café note"}) == (
-        200, {"interest": 4, "quality": 2, "note": "A café note"},
+        200, {"interest": 4, "quality": 2, "note": "A café note", "read": False},
     )
     assert post_feedback({"ref": REF, "interest": 0}) == (
         200, EMPTY | {"quality": 2, "note": "A café note"},
@@ -258,7 +259,7 @@ def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
 
 @pytest.mark.parametrize("fields", [
     {"interest": 6}, {"quality": -1}, {"interest": True}, {"quality": 3.0},
-    {"note": None}, {"other": "field"}, {},
+    {"note": None}, {"read": 1}, {"read": "yes"}, {"other": "field"}, {},
 ])
 def test_feedback_api_rejects_invalid_fields(post_feedback, fields):
     status, payload = post_feedback({"ref": REF, **fields})
@@ -272,16 +273,26 @@ def test_feedback_api_reports_unknown_ref(post_feedback):
     assert "No card matches" in payload["error"]
 
 
-def test_feedback_api_rejects_unknown_read_field(post_feedback):
-    assert post_feedback({"ref": REF, "read": True}) == (400, {"error": "Unknown feedback field: 'read'"})
+def test_feedback_api_toggles_read_and_filters_unread(server, post_feedback):
+    def unread_refs():
+        _, _, body = request(server, "GET", "/api/cards?unread=1")
+        return [card["ref"] for card in json.loads(body)["cards"]]
+
+    assert unread_refs() == [REF, f"{DAY}/2", f"{EARLIER}/1"]
+    assert post_feedback({"ref": REF, "read": True}) == (200, EMPTY | {"read": True})
+    assert unread_refs() == [f"{DAY}/2", f"{EARLIER}/1"]
+    assert post_feedback({"ref": REF, "read": False}) == (200, EMPTY)
+    assert unread_refs() == [REF, f"{DAY}/2", f"{EARLIER}/1"]
 
 
 def test_feedback_module_preserves_omitted_values_and_validates(cards_db):
     paths, _, _ = cards_db
     with Database(paths.db) as db:
         assert write_feedback(db, REF, interest=5, note="note") == EMPTY | {"interest": 5, "note": "note"}
-        assert write_feedback(db, "1", quality=4) == {"interest": 5, "quality": 4, "note": "note"}
-        assert write_feedback(db, REF, interest=0, quality=0, note="") == EMPTY
+        assert write_feedback(db, "1", quality=4, read=True) == {
+            "interest": 5, "quality": 4, "note": "note", "read": True,
+        }
+        assert write_feedback(db, REF, interest=0, quality=0, note="", read=False) == EMPTY
         with pytest.raises(CardNotFound, match="No card"):
             write_feedback(db, f"{DAY}/100", note="note")
         with pytest.raises(ValueError, match="1 to 5"):

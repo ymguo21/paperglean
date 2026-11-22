@@ -18,5 +18,11 @@
    first and use its diagnostics.
 4. If the user gives ratings or a note in chat, direct them
    to the controls on the page. All feedback is entered by the user there.
-5. Read `paperflow cards --json` with the relevant view options when answering
+5. If the user asks for more papers today (an extra round), run
+   `paperflow daily --extra` (repeated once per requested round). This screens
+   a fresh batch from unscreened papers in the pool and appends new numbered
+   cards to today's date without disrupting the normal daily schedule or
+   overwriting existing feedback. Then open/refresh the card page and summarize
+   the newly added cards.
+6. Read `paperflow cards --json` with the relevant view options when answering
    a question about a specific card.

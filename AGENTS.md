@@ -15,8 +15,9 @@ chat. The user reads the cards and enters feedback on the page.
 | “Find seed papers for this topic” | [Seed research](playbooks/seed-research.md) |
 | “Add ICLR 2027” or “Refresh JMLR” | [Add a venue](playbooks/add-venue.md) |
 | “Add, remove, or refine this topic” | [Manage topics](playbooks/topics.md) |
-| “Show today's cards,” “Show unrated cards,” or feedback offered in chat | [Cards](playbooks/cards.md) |
+| “Show today's cards,” “Give me another round today,” or feedback offered in chat | [Cards](playbooks/cards.md) |
 | “Calibrate quality” | [Quality review](playbooks/quality-review.md) |
+| “What settings can I tune?” or “Adjust my quotas / quality bar” | [Explain or tune settings](playbooks/settings.md) |
 
 ## Operating rules
 
@@ -54,7 +55,7 @@ chat. The user reads the cards and enters feedback on the page.
 | Command | Who runs it | What it does |
 |---|---|---|
 | `paperflow check` | Agent | Check provider connectivity and credentials, validate the profile, resolve and embed seeds, check OpenReview credentials, and report scheduler registration |
-| `paperflow daily [--force]` | Scheduler or agent | Ingest arXiv, train the interest gate, screen candidates, and produce cards |
+| `paperflow daily [--force \| --extra]` | Scheduler or agent | Ingest arXiv, train the interest gate, screen candidates, and produce cards (`--extra` appends another round today without interrupting the daily schedule) |
 | `paperflow ingest venue <id> [--limit N]` | Agent | Ingest an accepted conference edition such as `iclr-2027` or `colt-2026` |
 | `paperflow ingest journal <jmlr\|natmi> [--since D] [--limit N]` | Agent | Ingest journal papers, optionally starting from date `D` |
 | `paperflow ingest list` | Agent | List ingested venues and journals with paper counts and last ingest times |
