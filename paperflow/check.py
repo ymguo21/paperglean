@@ -7,6 +7,7 @@ from pathlib import Path
 from paperflow.config import Settings
 from paperflow.embed import create_embedding_client
 from paperflow.gate import prepare_seeds, seed_shortfalls
+from paperflow.paths import UserPaths
 from paperflow.profile import load_profile
 from paperflow.schedule import schedule_action
 from paperflow.screen.llm import create_llm_client
@@ -39,7 +40,8 @@ def _openreview() -> str:
     return "Cached session accepted"
 
 
-def run_check(db: Database, settings: Settings, profile_path: Path, root: Path) -> bool:
+def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) -> bool:
+    print(f"PaperFlow user: {paths.user_id}", flush=True)
     failures = []
 
     def report(name: str, passed: bool, detail: str, *, warning: bool = False) -> None:
@@ -83,7 +85,7 @@ def run_check(db: Database, settings: Settings, profile_path: Path, root: Path) 
         report("Embedding endpoint", False, f"requires {embed_key}")
     profile = None
     try:
-        profile = load_profile(profile_path, settings.gate)
+        profile = load_profile(paths.profile, settings.gate)
     except ValueError as exc:
         report("Profile", False, str(exc))
     else:
@@ -117,7 +119,7 @@ def run_check(db: Database, settings: Settings, profile_path: Path, root: Path) 
                 report("Seeds", True, f"{topic} {count}/{len(references)}{suffix}")
     run("OpenReview token", _openreview)
     try:
-        schedule = schedule_action("status", root, profile.schedule if profile else None)
+        schedule = schedule_action("status", root, profile.schedule if profile else None, paths=paths)
         registered = schedule["registered"]
         detail = f"registered at {schedule['daily_at']} {schedule['timezone']}" if registered else "unregistered"
         report("Schedule", registered, detail, warning=True)

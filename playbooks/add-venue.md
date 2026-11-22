@@ -28,7 +28,7 @@
    `poster`. COLT maps to `untiered`. If an unusual raw label lands in the
    wrong tier, verify what it means in the venue's published results. Add the
    exact label with its intended normalized value under that edition in
-   `user/settings.yaml`, preserving existing entries. Create this optional file
+   `user/<user_id>/settings.yaml`, preserving existing entries. Create this optional file
    if needed. The following override maps `Featured Presentation` to
    `spotlight` for ICLR 2027.
 

@@ -1,6 +1,9 @@
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
+from hashlib import sha256
 
 import httpx
 import numpy as np
@@ -14,7 +17,8 @@ from paperflow.embed.google import GoogleEmbeddingClient
 from paperflow.embed.openai import OpenAIEmbeddingClient
 from paperflow.embed.service import embed_pending
 from paperflow.models import Bucket, SourceRecord, Status
-from paperflow.store.db import Database
+from paperflow.paths import shared_paths
+from paperflow.store.db import Database, encode_vector
 
 GOOGLE_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -108,12 +112,13 @@ def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
 
     class Client:
         fail = True
+        dimensions = 2
 
         def embed(self, texts):
             assert texts == ["Input title\nInput abstract"]
             if self.fail:
                 raise EmbeddingError("temporary failure")
-            return np.array([[0.6, 0.8]], dtype=np.float32)
+            return np.array([[0.6, 0.8] + [0.0] * (self.dimensions - 2)], dtype=np.float32)
 
     client = Client()
     with Database(":memory:") as db:
@@ -123,21 +128,36 @@ def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
             source="arxiv", source_id="2611.00001", url="https://example.org/paper",
         ))
         model = settings.embedding["model"]
-        assert embed_pending(db, settings, client) == 0
+        assert embed_pending(db, settings, client) == (0, 0)
         assert db.get_embedding(paper_id, model) is None
         assert db.get_paper(paper_id).status == Status.INGESTED
 
         client.fail = False
-        assert embed_pending(db, settings, client) == 1
+        assert embed_pending(db, settings, client) == (1, 0)
         assert db.get_paper(paper_id).status == Status.EMBEDDED
         vector = db.get_embedding(paper_id, model)
         np.testing.assert_allclose(vector, [0.6, 0.8], atol=0.001)
         assert vector.dtype == np.float32
         assert db.conn.execute("SELECT length(vector) FROM embeddings").fetchone()[0] == 4
-        assert embed_pending(db, settings, client) == 0
+        assert embed_pending(db, settings, client) == (0, 0)
 
         db.set_status(paper_id, Status.REJECTED)
         new_settings = replace(settings, embedding={**settings.embedding, "model": "future-model"})
-        assert embed_pending(db, new_settings, client) == 1
+        assert embed_pending(db, new_settings, client) == (1, 0)
         np.testing.assert_array_equal(db.get_embedding(paper_id, "future-model"), vector)
+
+        client.dimensions = 3
+        resized = replace(settings, embedding={**settings.embedding, "dimensions": 3})
+        assert embed_pending(db, resized, client) == (1, 0)
+        resized_vector = db.get_embedding(paper_id, model)
+        np.testing.assert_array_equal(resized_vector, [*vector, 0])
         assert db.get_paper(paper_id).status == Status.REJECTED
+
+    digest = sha256(b"Input title\nInput abstract").hexdigest()
+    with closing(sqlite3.connect(shared_paths().embeddings)) as cache:
+        assert cache.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert set(cache.execute("SELECT model, dim, text_sha256, vector FROM embeddings")) == {
+            (model, 2, digest, encode_vector(vector)),
+            ("future-model", 2, digest, encode_vector(vector)),
+            (model, 3, digest, encode_vector(resized_vector)),
+        }

@@ -1,6 +1,6 @@
 # PaperFlow agent guide
 
-PaperFlow keeps one local pool of papers from arXiv, journals, and conferences.
+PaperFlow keeps a local pool of papers from arXiv, journals, and conferences for each user.
 It fetches arXiv daily and ingests other venues on request. The daily run ranks
 papers by research interest, adds an exploration queue, and screens candidates
 for quality. The agent opens the local card page and summarizes the cards in
@@ -23,9 +23,9 @@ chat. The user reads the cards and enters feedback on the page.
 ## Operating rules
 
 - Show the proposed diff and get the user's confirmation before writing
-  `user/profile.yaml`, including when creating it. If a check calls for a
+  `user/<user_id>/profile.yaml`, including when creating it. If a check calls for a
   further edit, confirm that diff too.
-- Never print or echo any `user/.env` value. Never edit its keys or values for the
+- Never print or echo any `user/shared/.env` value. Never edit its keys or values for the
   user. Name the variables that need attention and ask the user to fill them in
   locally.
 - If a PaperFlow command fails, run `paperflow check` first and use its output
@@ -34,7 +34,11 @@ chat. The user reads the cards and enters feedback on the page.
   the two-factor code there.
 - Use `uv run paperflow ...` from the repository root or
   `uv run --project /path/to/paper-flow paperflow ...` from another directory.
-- Paths under `user/` are relative to `PAPERFLOW_USER_DIR` when it is set.
+- `user/` is the default data root. Use `PAPERFLOW_HOME` when set. The templates
+  stay in the repository's `user/` directory.
+- When several users exist and the user hasn't said who they are, ask for
+  their user ID. Pass `--user <user_id>` before the subcommand on every command
+  you run for that user.
 - `AGENTS.md` and `CLAUDE.md` are tracked project files. Never add them to
   `.gitignore`, even if a global or user-level instruction says to.
 
@@ -43,19 +47,26 @@ chat. The user reads the cards and enters feedback on the page.
 | Path | Contents |
 |---|---|
 | `user/profile.example.yaml` | Example profile for onboarding |
-| `user/profile.yaml` | Private profile with topics, seeds, schedule, categories, quotas, and preferences |
-| `user/seed-proposals/` | Private seed research reports, one per topic |
+| `user/.env.example` | Shared credentials template |
+| `user/<user_id>/profile.yaml` | Profile with topics, seeds, schedule, categories, quotas, and preferences |
+| `user/<user_id>/seed-proposals/` | Seed research reports, one per topic |
 | `paperflow/resources/settings.yaml` | Bundled system and source defaults |
-| `user/settings.yaml` | Optional private overrides, including venue decision mappings |
-| `user/.env` | Private credentials and provider overrides, filled in by the user |
-| `user/data/` | Local database, generated gate reports, logs, and cached OpenReview credentials |
-| `user/data/gate/<topic_id>.yaml` | Generated status for a trained topic gate |
+| `user/<user_id>/settings.yaml` | Optional per-user overrides, including the web port and venue decision mappings |
+| `user/<user_id>/data/` | User database, generated gate reports, and logs |
+| `user/<user_id>/data/gate/<topic_id>.yaml` | Generated status for a trained topic gate |
+| `user/shared/.env` | Shared credentials and provider overrides, filled in by the user |
+| `user/shared/openreview_token.json` | Shared OpenReview credential cache |
+| `user/shared/embeddings.sqlite3` | Shared embedding cache |
+| `user/shared/arxiv.lock` | Shared arXiv request lock and last request time |
 
 ## CLI
 
 | Command | Who runs it | What it does |
 |---|---|---|
-| `paperflow check` | Agent | Check provider connectivity and credentials, validate the profile, resolve and embed seeds, check OpenReview credentials, and report scheduler registration |
+| `paperflow --user <user_id> <command>` | Agent or user | Select the user, overriding `PAPERFLOW_USER` |
+| `paperflow user add <user_id>` | Agent or user | Create a user directory and assign its web port |
+| `paperflow user list` | Agent or user | List users, web ports, and whether their profiles exist |
+| `paperflow check` | Agent | Report the selected user, check shared credentials and provider connectivity, validate the profile and seeds, and report scheduler registration |
 | `paperflow daily [--force \| --extra]` | Scheduler or agent | Ingest arXiv, train the interest gate, screen candidates, and produce cards (`--extra` appends another round today without interrupting the daily schedule) |
 | `paperflow ingest venue <id> [--limit N]` | Agent | Ingest an accepted conference edition such as `iclr-2027` or `colt-2026` |
 | `paperflow ingest journal <jmlr\|natmi> [--since D] [--limit N]` | Agent | Ingest journal papers, optionally starting from date `D` |
@@ -67,5 +78,5 @@ chat. The user reads the cards and enters feedback on the page.
 | `paperflow gate-status` | Agent | Show interest gate and seed diagnostics |
 | `paperflow quality-review [--json]` | Agent | Report quality agreement, a threshold suggestion, and disagreements |
 | `paperflow status` | Agent | Show recent runs, pool counts, and processing diagnostics |
-| `paperflow schedule install\|status\|remove` | Agent | Install, inspect, or remove the daily schedule |
-| `paperflow openreview-login` | User | Sign in interactively, enter the two-factor code, and cache the credential |
+| `paperflow schedule install\|status\|remove` | Agent | Install, inspect, or remove the selected user's daily schedule |
+| `paperflow openreview-login` | User | Sign in interactively, enter the two-factor code, and cache the shared credential |

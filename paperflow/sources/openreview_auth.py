@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from paperflow.paths import user_paths
+from paperflow.paths import shared_paths
 
 API_URL = "https://api2.openreview.net"
 LOGIN_COMMAND = "Run `paperflow openreview-login` in a terminal."
@@ -144,13 +144,13 @@ def login_and_cache(env: Mapping[str, str], path: Path | None = None) -> datetim
     token = _Token.parse(result.get("token"))
     if token.expires_at <= time.time():
         raise OpenReviewAuthError("OpenReview returned an expired session token.")
-    _save_token(path or user_paths().openreview_token, token)
+    _save_token(path or shared_paths().openreview_token, token)
     return datetime.fromtimestamp(token.expires_at, timezone.utc)
 
 
 def cached_token(path: Path | None = None) -> str:
     """Read a valid cached token and refresh it when it is near expiry."""
-    path = path or user_paths().openreview_token
+    path = path or shared_paths().openreview_token
     try:
         with path.open() as stream:
             if S_IMODE(os.fstat(stream.fileno()).st_mode) != 0o600:

@@ -97,20 +97,6 @@ class Database:
             self.conn.execute("PRAGMA busy_timeout = 5000")
             self.conn.execute("PRAGMA journal_mode = WAL")
             self.conn.executescript((RESOURCES / "schema.sql").read_text(encoding="utf-8"))
-            if not self._has_column("papers", "seed_only"):
-                with self.transaction(immediate=True):
-                    if not self._has_column("papers", "seed_only"):
-                        self.conn.execute(
-                            "ALTER TABLE papers ADD COLUMN seed_only INTEGER NOT NULL DEFAULT 0 "
-                            "CHECK (seed_only IN (0, 1))"
-                        )
-            if not self._has_column("feedback", "read"):
-                with self.transaction(immediate=True):
-                    if not self._has_column("feedback", "read"):
-                        self.conn.execute(
-                            "ALTER TABLE feedback ADD COLUMN read INTEGER NOT NULL DEFAULT 0 "
-                            "CHECK (read IN (0, 1))"
-                        )
         except BaseException:
             self.conn.close()
             raise
@@ -123,9 +109,6 @@ class Database:
 
     def close(self) -> None:
         self.conn.close()
-
-    def _has_column(self, table: str, column: str) -> bool:
-        return any(row["name"] == column for row in self.conn.execute(f"PRAGMA table_info({table})"))
 
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
@@ -270,8 +253,9 @@ class Database:
         blob = encode_vector(vector)
         self.conn.execute(
             """
-            INSERT INTO embeddings (paper_id, model, dim, vector) VALUES (?, ?, ?, ?)
+            INSERT OR IGNORE INTO embeddings (paper_id, model, dim, vector) VALUES (?, ?, ?, ?)
             ON CONFLICT (paper_id, model) DO UPDATE SET dim = excluded.dim, vector = excluded.vector
+            WHERE embeddings.dim != excluded.dim
             """,
             (paper_id, model, len(blob) // _FLOAT16.itemsize, blob),
         )

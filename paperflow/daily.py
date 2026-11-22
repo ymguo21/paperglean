@@ -99,6 +99,7 @@ def _run(
         "run_date": day,
         "arxiv": {},
         "embedded": 0,
+        "embedding_cache_hits": 0,
         "embedding_retries": 0,
         "queues": {},
         "llm": {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0},
@@ -127,7 +128,7 @@ def _run(
         checkpoint()
         collect_arxiv(db, settings, profile, run_date, stats["arxiv"])
         seeds = resolve_profile_seeds(db, profile, seed_resolver)
-        stats["embedded"] = embed_pending(db, settings, client)
+        stats["embedded"], stats["embedding_cache_hits"] = embed_pending(db, settings, client)
         stats["embedding_retries"] = getattr(client, "retry_count", 0)
         models = train_gate(db, settings, profile, client, seed_resolver, gate_dir, prepared=seeds)
         scores = score_pool(db, settings, models, run_date)

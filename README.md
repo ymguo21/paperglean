@@ -10,11 +10,11 @@ shape the next day's ranking and the quality calibration.
 
 ![How PaperFlow works](docs/how-it-works.jpg)
 
-1. **One local paper pool.** arXiv categories are fetched every day. Accepted
+1. **One local paper pool per user.** arXiv categories are fetched every day. Accepted
    conference papers (ICLR, NeurIPS, ICML, COLT) and journal articles (JMLR,
    Nature Machine Intelligence) join the same pool when you ask. Metadata,
    embeddings, screenings, and feedback live in one SQLite database under
-   `user/`.
+   `user/<user_id>/data/`.
 2. **Interest ranking and exploration.** Each active topic has a small
    embedding classifier trained on your seed papers and, over time, your
    interest ratings. A separate **Explore** queue brings in work outside your
@@ -40,11 +40,14 @@ supports the OpenAI Responses API, and a Gemini API key for embeddings.
 ```sh
 git clone REPOSITORY_URL paper-flow && cd paper-flow
 uv sync
-cp user/.env.example user/.env
+mkdir -p user/shared
+cp user/.env.example user/shared/.env
+uv run paperflow user add alice
 ```
 
-Fill in `user/.env`. The template provides an example LLM model ID, endpoint
-defaults, and an embedding model.
+Replace `alice` with your user ID, or have the agent create the user during
+setup. Fill in `user/shared/.env`. The template provides an example LLM model
+ID, endpoint defaults, and an embedding model.
 
 | Variable | Value |
 |---|---|
@@ -63,7 +66,7 @@ profile with you, runs the first batch, and installs the daily schedule.
 
 You operate PaperFlow by talking to your coding agent. It follows the
 [playbooks](playbooks/) and shows a diff for your confirmation before editing
-`user/profile.yaml`.
+`user/<user_id>/profile.yaml`.
 
 | What you want to do | What to say to your agent | What happens |
 |---|---|---|
@@ -71,21 +74,31 @@ You operate PaperFlow by talking to your coding agent. It follows the
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperflow daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2027 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers or journal articles, maps decisions to tiers, and embeds them. |
-| **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates `user/profile.yaml` after your confirmation. |
+| **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares the LLM's quality scores with yours, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
 | **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and ranking settings, and applies the edits you confirm. |
 
 ### Using the reading page directly
 
-- Open the page with `uv run paperflow web`, or `uv run paperflow web --date YYYY-MM-DD` for another day.
-- On a remote machine, forward the port with `ssh -L 58371:127.0.0.1:58371 user@host` and open the printed URL locally.
+- Open the page with `uv run paperflow --user alice web`, adding `--date YYYY-MM-DD` for another day.
+- On a remote machine, look up the user's port with `uv run paperflow user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
 
 ## Data and configuration
 
-Your profile (`user/profile.yaml`), credentials (`user/.env`), seed proposals
-(`user/seed-proposals/`), and local database (`user/data/`) live under `user/`,
-which git ignores. Set `PAPERFLOW_USER_DIR` to store them elsewhere. See
-[AGENTS.md](AGENTS.md) for the CLI reference and playbook map.
+PaperFlow stores local files under `user/` by default. Set `PAPERFLOW_HOME` to
+use another directory. Git tracks the templates in `user/` and ignores
+the local files.
+
+- `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
+  including the web port, seed proposals, and `data/`. The database, gate
+  reports, and logs live in `data/`.
+- `user/shared/` holds provider credentials in `.env`, the OpenReview token
+  cache, the embedding cache, and the arXiv rate limiter.
+
+Select a user with `--user <user_id>` or set `PAPERFLOW_USER`. The option takes
+precedence, and PaperFlow selects the only user automatically when neither is
+set. Users sharing one OS account can access each other's directories and data.
+See [AGENTS.md](AGENTS.md) for the CLI reference and playbook map.
 
 ## License
 

@@ -2,7 +2,7 @@ import http.client
 import json
 import re
 import shutil
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Thread
@@ -62,9 +62,8 @@ def cards_db():
     return paths, settings, profile
 
 
-@pytest.fixture
-def server(cards_db):
-    paths, settings, _ = cards_db
+@contextmanager
+def serve_cards(paths, settings):
     with web.CardServer(0, paths, settings.gate) as instance:
         thread = Thread(target=instance.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
@@ -75,11 +74,47 @@ def server(cards_db):
             thread.join()
 
 
+@pytest.fixture
+def server(cards_db):
+    paths, settings, _ = cards_db
+    with serve_cards(paths, settings) as instance:
+        yield instance
+
+
 def request(server, method, path, *, headers=None, body=None):
     with closing(http.client.HTTPConnection(web.HOST, server.server_port, timeout=2)) as connection:
         connection.request(method, path, body=body, headers=headers or {})
         with connection.getresponse() as response:
             return response.status, response.headers, response.read()
+
+
+def test_users_have_independent_servers_tokens_and_card_data(server, cards_db):
+    first_paths, _, _ = cards_db
+    (first_paths.home / "bob").mkdir()
+    second_paths = user_paths("bob")
+    shutil.copyfile(first_paths.profile, second_paths.profile)
+    with serve_cards(second_paths, load_settings(credentials=False, paths=second_paths)) as second_server:
+        assert server.server_port != second_server.server_port
+        assert server.token != second_server.token
+        assert web._probe(server.server_port, first_paths.db)
+        assert web._probe(second_server.server_port, second_paths.db)
+        with pytest.raises(RuntimeError, match="different PaperFlow database"):
+            web._probe(second_server.server_port, first_paths.db)
+        target = f"/api/cards?date={DAY}"
+        assert len(json.loads(request(server, "GET", target)[2])["cards"]) == 2
+        assert json.loads(request(second_server, "GET", target)[2])["cards"] == []
+        status, _, _ = request(
+            second_server, "POST", "/api/feedback", body=json.dumps({"ref": REF, "interest": 5}),
+            headers={
+                "Content-Type": "application/json",
+                "Origin": f"http://127.0.0.1:{second_server.server_port}",
+                "X-PaperFlow-Token": server.token,
+            },
+        )
+        assert status == 403
+    with Database(first_paths.db) as first_db, Database(second_paths.db) as second_db:
+        assert first_db.conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 3
+        assert second_db.conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 0
 
 
 @pytest.fixture
@@ -412,7 +447,9 @@ def test_cli_reuses_server_and_passes_requested_date(monkeypatch, capsys):
 
 
 def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, capsys):
-    user_paths().user_settings.write_text("web:\n  port: 9071\n")
+    (user_paths().home / "bob").mkdir()
+    paths = user_paths("bob")
+    paths.user_settings.write_text("web:\n  port: 9071\n")
     probe = Mock(side_effect=[False, False, True])
     process = Mock()
     process.poll.return_value = None
@@ -422,15 +459,17 @@ def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, 
     monkeypatch.setattr(web.subprocess, "Popen", spawn)
     monkeypatch.setattr(web.webbrowser, "open", browser)
     monkeypatch.setattr(web.time, "sleep", Mock())
-    assert main(["web", "--unread"]) == 0
+    assert main(["--user", "bob", "web", "--unread"]) == 0
     call = spawn.call_args
     assert call.args[0][-2:] == ["-m", "paperflow.web"]
     assert call.kwargs["start_new_session"]
     assert call.kwargs["stdin"] == web.subprocess.DEVNULL
     assert call.kwargs["stderr"] == web.subprocess.STDOUT
-    assert Path(call.kwargs["stdout"].name) == user_paths().logs_dir / "web.log"
+    assert call.kwargs["env"]["PAPERFLOW_HOME"] == str(paths.home)
+    assert call.kwargs["env"]["PAPERFLOW_USER"] == "bob"
+    assert Path(call.kwargs["stdout"].name) == paths.logs_dir / "web.log"
     assert probe.call_count == 3
-    assert all(args == (9071, user_paths().db) for args, _ in probe.call_args_list)
+    assert all(args == (9071, paths.db) for args, _ in probe.call_args_list)
     output = capsys.readouterr()
     assert output.out == "http://127.0.0.1:9071/?unread=1\n"
     assert "Could not open a browser" in output.err
