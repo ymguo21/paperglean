@@ -703,7 +703,7 @@ function renderSummary() {
     statusLabel.textContent = "Idle";
   } else {
     const when = run.finished_at ? timestamp.format(new Date(run.finished_at)) : formatDate(run.date);
-    lastRunEl.textContent = run.job === "extra" ? `${when} · extra round` : when;
+    lastRunEl.textContent = run.job === "extra" ? `${when} · extra` : when;
     if (run.status === "succeeded") {
       statusBadge.classList.add("ok");
       statusLabel.textContent = "Healthy";
