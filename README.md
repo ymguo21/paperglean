@@ -1,36 +1,40 @@
 # PaperFlow
 
-PaperFlow is a local, personal research feed operated by your coding agent.
-Every day it pulls new papers from arXiv, conferences, and journals, ranks them
-against your research interests, screens the best candidates using full-text
-sections, and presents short reading cards on a local web page. Your ratings
-shape the next day's ranking and the quality calibration.
+**Turn the daily paper flood into calibrated reading cards and agent-guided deep reads.**
+
+PaperFlow is a 100% local, personal research feed operated by your coding agent.
+Every day it pulls fresh preprints from arXiv alongside accepted papers from top
+conferences and journals, curates candidates around your taste, screens them
+using key sections, and presents concise reading cards on a local web page. Your
+ratings train tomorrow's feed and sharpen your quality bar—and marking any card
+for **Deep read** hands it straight to your coding agent for a dedicated
+full-paper Q&A conversation.
 
 ## How it works
 
 ![How PaperFlow works](docs/how-it-works.jpg)
 
-1. **One local paper pool per user.** arXiv categories are fetched every day. Accepted
-   conference papers (ICLR, NeurIPS, ICML, COLT) and journal articles (JMLR,
-   Nature Machine Intelligence) join the same pool when you ask. Metadata,
-   embeddings, screenings, and feedback live in one SQLite database under
-   `user/<user_id>/data/`.
-2. **Interest ranking and exploration.** Each active topic has a small
-   embedding classifier trained on your seed papers and, over time, your
-   interest ratings. A separate **Explore** queue brings in work outside your
-   topics. You can turn either path off in your profile.
-3. **Section extraction and quality screening.** PaperFlow extracts the
-   outline, introduction, and conclusion from arXiv HTML or the paper's PDF.
-   An LLM writes a plain-language **gist** and a **Problem / Idea /
-   Contribution** breakdown, then gives a **1–5 quality score** with a reason.
-   The score is guided by the contribution type and your research preferences,
-   and major soundness concerns cap it at 2.
-4. **Reading page and feedback.** Read the cards on a local page with Light,
-   Warm, and Dark themes. Mark cards **Read** to track progress, rate
-   **Interest** and **Quality** (1–5), or leave notes. Interest ratings retrain
-   the next day's topic classifiers; quality ratings measure agreement with the
-   screener. Use **Deep read** to mark papers you want to discuss with your agent
-   in separate conversations.
+1. **Collect into one local library.** Fresh arXiv preprints are pulled
+   automatically every day. Accepted conference papers (ICLR, NeurIPS, ICML,
+   COLT) and journal articles (JMLR, Nature Machine Intelligence) join the same
+   local SQLite pool under `user/<user_id>/data/` whenever you ask.
+2. **Curate for taste and discovery.** Each active **Interest** topic learns
+   your taste from your seed papers and, over time, your past ratings. A
+   companion **Explore** path sparks discovery beyond your usual topics. You can
+   tune or turn off either path in your profile.
+3. **Screen with lightweight section parsing.** The **Section Extractor** parses
+   the outline, introduction, and conclusion directly from arXiv HTML or
+   PDF—reading past the abstract without full-document overhead. The **LLM
+   Screener** then distills a plain-language **gist** and **Problem / Idea /
+   Contribution** breakdown, giving a **1–5 quality score** with a rationale
+   guided by the contribution type and your preferences (major soundness
+   concerns cap the score at 2).
+4. **Read, calibrate, and deep-dive with your agent.** Browse your cards on a
+   local page with Light, Sage, Warm, and Dark themes. Mark cards **Read** to
+   track progress, rate **Interest** and **Quality** (1–5), or leave notes—your
+   interest ratings train tomorrow's feed, while your quality ratings sharpen
+   your quality bar. Click **Deep read** on any card to start a dedicated
+   full-paper Q&A chat with your coding agent (one chat per paper).
 
 ## Quick start
 
@@ -40,8 +44,7 @@ supports the OpenAI Responses API, and a Gemini API key for embeddings.
 ```sh
 git clone REPOSITORY_URL paper-flow && cd paper-flow
 uv sync
-mkdir -p user/shared
-cp user/.env.example user/shared/.env
+cp user/shared/.env.example user/shared/.env
 uv run paperflow user add alice
 ```
 

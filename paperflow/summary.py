@@ -26,6 +26,8 @@ def read_summary(
             SELECT {topic_expression} AS topic, COUNT(*) AS cards,
                    SUM({RATED_FILTER}) AS rated,
                    SUM(COALESCE(f.read, 0)) AS read,
+                   SUM(CASE WHEN f.deep_done_at IS NOT NULL THEN 1 ELSE 0 END) AS deep_done,
+                   SUM(CASE WHEN f.deep_marked_at IS NOT NULL AND f.deep_done_at IS NULL THEN 1 ELSE 0 END) AS deep_pending,
                    AVG(f.interest) AS mean_interest,
                    SUM(CASE WHEN {RATED_FILTER}
                             AND julianday(f.updated_at) BETWEEN julianday(?) AND julianday(?)
@@ -62,6 +64,8 @@ def read_summary(
         "paths": profile.paths,
         "reading": {
             "cards": cards, "rated": rated, "read": read, "unread": cards - read,
+            "deep_done": sum(row["deep_done"] for row in rows),
+            "deep_pending": sum(row["deep_pending"] for row in rows),
             "rated_last_7_days": sum(row["rated_last_7_days"] for row in rows),
         },
         "topics": [

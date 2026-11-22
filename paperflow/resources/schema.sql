@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     quality INTEGER CHECK (quality BETWEEN 1 AND 5),
     note TEXT,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
+    read_at TEXT,
     deep_marked_at TEXT,
     deep_done_at TEXT,
     updated_at TEXT NOT NULL

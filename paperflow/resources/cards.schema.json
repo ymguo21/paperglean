@@ -52,12 +52,13 @@
     "feedback": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["interest", "quality", "note", "read", "deep_marked_at", "deep_done_at"],
+      "required": ["interest", "quality", "note", "read", "read_at", "deep_marked_at", "deep_done_at"],
       "properties": {
         "interest": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
         "quality": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
         "note": {"type": ["string", "null"]},
         "read": {"type": "boolean"},
+        "read_at": {"type": ["string", "null"], "format": "date-time"},
         "deep_marked_at": {"type": ["string", "null"], "format": "date-time"},
         "deep_done_at": {"type": ["string", "null"], "format": "date-time"}
       }

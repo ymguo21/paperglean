@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from paperflow.config import ConfigError, load_settings
-from paperflow.paths import REPO_ROOT
+from paperflow.config import ConfigError, load_settings, load_web_port
+from paperflow.paths import REPO_ROOT, UserPaths, user_ids
 from paperflow.profile import load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,8 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
 
 
 def test_example_template_includes_seeds_and_new_settings(gate_defaults):
-    example = REPO_ROOT / "user" / "profile.example.yaml"
+    example_dir = REPO_ROOT / "user" / "alice.example"
+    example = example_dir / "profile.yaml"
     profile = load_profile(example, gate_defaults)
     assert [topic.id for topic in profile.active_topics] == ["t_icl", "t_sc_perturbation"]
     assert all(len(topic.seeds) >= 5 for topic in profile.active_topics)
@@ -45,6 +46,10 @@ def test_example_template_includes_seeds_and_new_settings(gate_defaults):
     assert sum(profile.quotas["interest"].values()) == 20
     assert sum(profile.quotas["explore"].values()) == 10
     assert profile.tau_q == 3
+    assert load_web_port(UserPaths(REPO_ROOT / "user", "alice.example")) == 58371
+    assert (REPO_ROOT / "user" / "shared" / ".env.example").is_file()
+    assert "alice.example" not in user_ids(REPO_ROOT / "user")
+    assert "shared" not in user_ids(REPO_ROOT / "user")
 
 
 def test_reject_four_seeds(tmp_path, gate_defaults):

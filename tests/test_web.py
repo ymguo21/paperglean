@@ -28,7 +28,7 @@ DAY = date(2026, 11, 22)
 EARLIER = DAY - timedelta(days=2)
 REF = f"{DAY}/1"
 EMPTY = {
-    "interest": None, "quality": None, "note": None, "read": False,
+    "interest": None, "quality": None, "note": None, "read": False, "read_at": None,
     "deep_marked_at": None, "deep_done_at": None,
 }
 
@@ -103,6 +103,8 @@ def test_users_have_independent_servers_tokens_and_card_data(server, cards_db):
         target = f"/api/cards?date={DAY}"
         assert len(json.loads(request(server, "GET", target)[2])["cards"]) == 2
         assert json.loads(request(second_server, "GET", target)[2])["cards"] == []
+        assert json.loads(request(server, "GET", "/api/summary")[2])["user_id"] == "alice"
+        assert json.loads(request(second_server, "GET", "/api/summary")[2])["user_id"] == "bob"
         status, _, _ = request(
             second_server, "POST", "/api/feedback", body=json.dumps({"ref": REF, "interest": 5}),
             headers={
@@ -220,8 +222,9 @@ def test_summary(server, cards_db, monkeypatch):
     status, _, body = request(server, "GET", "/api/summary")
     assert status == 200
     assert json.loads(body) == {
+        "user_id": "alice",
         "paths": {"interest": False, "explore": True},
-        "reading": {"cards": 3, "rated": 3, "read": 0, "unread": 3, "rated_last_7_days": 2},
+        "reading": {"cards": 3, "rated": 3, "read": 0, "unread": 3, "deep_done": 0, "deep_pending": 0, "rated_last_7_days": 2},
         "topics": [
             {"id": "t_icl", "name": "In-Context Learning", "cards": 1, "rated": 1, "read": 0,
              "mean_interest": 5, "seeds_ok": 4, "seeds_missing": 1},
@@ -286,7 +289,9 @@ def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
 @pytest.mark.parametrize("fields", [
     {"interest": 6}, {"quality": -1}, {"interest": True}, {"quality": 3.0},
     {"note": None}, {"read": 1}, {"read": "yes"}, {"other": "field"}, {},
-    {"deep": 1}, {"deep": "true"}, {"deep": None}, {"deep_done_at": "2026-11-22T12:00:00Z"},
+    {"deep": 1}, {"deep": "true"}, {"deep": None}, {"deep_done": 1}, {"deep_done": "true"},
+    {"deep_done": None}, {"deep": False, "deep_done": True},
+    {"read_at": "2026-11-22T12:00:00Z"}, {"deep_done_at": "2026-11-22T12:00:00Z"},
 ])
 def test_feedback_api_rejects_invalid_fields(post_feedback, fields):
     status, payload = post_feedback({"ref": REF, **fields})
@@ -306,7 +311,11 @@ def test_feedback_api_toggles_read_and_filters_unread(server, post_feedback):
         return [card["ref"] for card in json.loads(body)["cards"]]
 
     assert unread_refs() == [REF, f"{DAY}/2", f"{EARLIER}/1"]
-    assert post_feedback({"ref": REF, "read": True}) == (200, EMPTY | {"read": True})
+    status, marked = post_feedback({"ref": REF, "read": True})
+    assert status == 200
+    assert marked["read"] is True
+    assert isinstance(marked["read_at"], str) and marked["read_at"]
+    assert marked == EMPTY | {"read": True, "read_at": marked["read_at"]}
     assert unread_refs() == [f"{DAY}/2", f"{EARLIER}/1"]
     assert post_feedback({"ref": REF, "read": False}) == (200, EMPTY)
     assert unread_refs() == [REF, f"{DAY}/2", f"{EARLIER}/1"]
@@ -316,8 +325,10 @@ def test_feedback_module_preserves_omitted_values_and_validates(cards_db):
     paths, _, _ = cards_db
     with Database(paths.db) as db:
         assert write_feedback(db, REF, interest=5, note="note") == EMPTY | {"interest": 5, "note": "note"}
-        assert write_feedback(db, "1", quality=4, read=True) == EMPTY | {
-            "interest": 5, "quality": 4, "note": "note", "read": True,
+        saved = write_feedback(db, "1", quality=4, read=True)
+        assert isinstance(saved["read_at"], str) and saved["read_at"]
+        assert saved == EMPTY | {
+            "interest": 5, "quality": 4, "note": "note", "read": True, "read_at": saved["read_at"],
         }
         assert write_feedback(db, REF, interest=0, quality=0, note="", read=False) == EMPTY
         with pytest.raises(CardNotFound, match="No card"):
@@ -358,7 +369,7 @@ def test_deep_mark_gives_the_gate_no_interest_label(cards_db):
 def test_deep_feedback_api_sets_and_clears_mark_and_done(post_feedback, server, monkeypatch, capsys):
     mark = "2026-11-22T12:00:00.000001Z"
     done = "2026-11-22T12:00:00.000002Z"
-    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[mark, done, done]))
+    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[mark] + [done] * 5))
     marked = EMPTY | {"deep_marked_at": mark}
     completed = marked | {"deep_done_at": done}
 
@@ -372,6 +383,9 @@ def test_deep_feedback_api_sets_and_clears_mark_and_done(post_feedback, server, 
     Draft202012Validator(
         json.loads((RESOURCES / "cards.schema.json").read_text()), format_checker=Draft202012Validator.FORMAT_CHECKER,
     ).validate(payload)
+    assert post_feedback({"ref": REF, "deep": False}) == (200, EMPTY)
+    assert post_feedback({"ref": REF, "deep_done": True}) == (200, EMPTY | {"deep_marked_at": done, "deep_done_at": done})
+    assert post_feedback({"ref": REF, "deep_done": False}) == (200, EMPTY | {"deep_marked_at": done})
     assert post_feedback({"ref": REF, "deep": False}) == (200, EMPTY)
 
 

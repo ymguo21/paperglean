@@ -4,5 +4,10 @@ __pycache__/
 .pytest_cache/
 .venv/
 user/*
-!user/.env.example
-!user/profile.example.yaml
+!user/shared/
+user/shared/*
+!user/shared/.env.example
+!user/alice.example/
+user/alice.example/*
+!user/alice.example/profile.yaml
+!user/alice.example/settings.yaml
