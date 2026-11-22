@@ -46,8 +46,9 @@ chat. The user reads the cards and enters feedback on the page.
 
 | Path | Contents |
 |---|---|
-| `user/profile.example.yaml` | Example profile for onboarding |
-| `user/.env.example` | Shared credentials template |
+| `user/shared/.env.example` | Shared credentials template |
+| `user/alice.example/profile.yaml` | Example user profile for onboarding |
+| `user/alice.example/settings.yaml` | Example per-user settings override |
 | `user/<user_id>/profile.yaml` | Profile with topics, seeds, schedule, categories, quotas, and preferences |
 | `user/<user_id>/seed-proposals/` | Seed research reports, one per topic |
 | `paperflow/resources/settings.yaml` | Bundled system and source defaults |

@@ -178,7 +178,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         write_feedback(db, "2", interest=0)
         write_feedback(db, f"{DAY}/2", quality=5, interest=5)
         assert read_cards(db, profile, DAY)["cards"][0]["feedback"] == {
-            "interest": None, "quality": 2, "note": "Too routine", "read": False,
+            "interest": None, "quality": 2, "note": "Too routine", "read": False, "read_at": None,
             "deep_marked_at": None, "deep_done_at": None,
         }
         with pytest.raises(ValueError, match="No card"):

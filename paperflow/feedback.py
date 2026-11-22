@@ -12,7 +12,7 @@ class CardNotFound(ValueError):
 
 
 UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
-_FEEDBACK_COLUMNS = "interest, quality, note, read, deep_marked_at, deep_done_at"
+_FEEDBACK_COLUMNS = "interest, quality, note, read, read_at, deep_marked_at, deep_done_at"
 
 
 def feedback_fields(row: sqlite3.Row | dict) -> dict:
@@ -21,6 +21,7 @@ def feedback_fields(row: sqlite3.Row | dict) -> dict:
         "quality": row["quality"],
         "note": row["note"],
         "read": bool(row["read"]),
+        "read_at": row["read_at"],
         "deep_marked_at": row["deep_marked_at"],
         "deep_done_at": row["deep_done_at"],
     }
@@ -46,6 +47,7 @@ def _card_paper_id(conn: sqlite3.Connection, ref: str) -> int:
 def write_feedback(
     db: Database, ref: str, *, interest: int | None = None, quality: int | None = None,
     note: str | None = None, read: bool | None = None, deep: bool | None = None,
+    deep_done: bool | None = None,
 ) -> dict:
     updates = {}
     for key, score in (("interest", interest), ("quality", quality)):
@@ -66,20 +68,35 @@ def write_feedback(
         updates["read"] = int(read)
     if deep is not None and type(deep) is not bool:
         raise ValueError("deep must be a boolean")
-    if not updates and deep is None:
+    if deep_done is not None and type(deep_done) is not bool:
+        raise ValueError("deep_done must be a boolean")
+    if deep is False and deep_done is True:
+        raise ValueError("Cannot mark deep_done while clearing deep")
+    if not updates and deep is None and deep_done is None:
         raise ValueError("Provide at least one feedback field")
     with db.transaction(immediate=True) as conn:
         paper_id = _card_paper_id(conn, ref)
         now = utc_now()
+        if read is not None:
+            updates["read_at"] = now if read else None
         if deep is not None:
             updates["deep_marked_at"] = now if deep else None
             if not deep:
                 updates["deep_done_at"] = None
+        if deep_done is True:
+            updates.setdefault("deep_marked_at", now)
+            updates["deep_done_at"] = now
+        elif deep_done is False:
+            updates["deep_done_at"] = None
         replacements = {
             key: f"excluded.{key}" for key in updates
         }
-        if deep:
+        if read is True:
+            replacements["read_at"] = "COALESCE(feedback.read_at, excluded.read_at)"
+        if deep is True or deep_done is True:
             replacements["deep_marked_at"] = "COALESCE(feedback.deep_marked_at, excluded.deep_marked_at)"
+        if deep_done is True:
+            replacements["deep_done_at"] = "COALESCE(feedback.deep_done_at, excluded.deep_done_at)"
         if rated:
             replacements["updated_at"] = "excluded.updated_at"
         updates["updated_at"] = now

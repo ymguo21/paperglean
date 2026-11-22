@@ -36,6 +36,7 @@ STATIC = {
 
 class CardServer(ThreadingHTTPServer):
     def __init__(self, port: int, paths: UserPaths, gate: GateSettings, *, clock=time.monotonic):
+        self.user_id = paths.user_id
         self.db_path = paths.db.resolve()
         self.profile_path = paths.profile
         self.gate_dir = paths.gate_dir
@@ -138,7 +139,7 @@ class CardHandler(BaseHTTPRequestHandler):
             elif target.path == "/api/summary":
                 profile = load_profile(self.server.profile_path, self.server.gate)
                 with Database(self.server.db_path) as db:
-                    self._json(200, read_summary(db, profile, self.server.gate_dir))
+                    self._json(200, {"user_id": self.server.user_id, **read_summary(db, profile, self.server.gate_dir)})
             elif target.path in STATIC:
                 name, media_type = STATIC[target.path]
                 body = (RESOURCES / "web" / name).read_bytes()
@@ -166,7 +167,7 @@ class CardHandler(BaseHTTPRequestHandler):
             raise ValueError("Send a valid JSON object") from exc
         if not isinstance(fields, dict) or not isinstance(fields.get("ref"), str):
             raise ValueError("Provide a card ref as a string")
-        fields_by_type = {"interest": int, "quality": int, "note": str, "read": bool, "deep": bool}
+        fields_by_type = {"interest": int, "quality": int, "note": str, "read": bool, "deep": bool, "deep_done": bool}
         for field in fields.keys() - {"ref"}:
             if field not in fields_by_type:
                 raise ValueError(f"Unknown feedback field: {field!a}")

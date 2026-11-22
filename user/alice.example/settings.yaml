@@ -1,0 +1,5 @@
+# Optional per-user overrides for paperflow/resources/settings.yaml.
+# `paperflow user add <user_id>` creates this file with an assigned web port.
+
+web:
+  port: 58371

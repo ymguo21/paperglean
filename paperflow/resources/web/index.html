@@ -46,6 +46,10 @@
             <circle cx="10" cy="10" r="3.4"/>
             <path d="M10 2.75v1.5M10 15.75v1.5M2.75 10h1.5M15.75 10h1.5M4.87 4.87l1.06 1.06M14.07 14.07l1.06 1.06M15.13 4.87l-1.06 1.06M5.93 14.07l-1.06 1.06"/>
           </svg>
+          <svg class="theme-icon icon-sage" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <path d="M15.75 4.25C10.5 4.25 6 7 5 12.25c-.2.95-.25 2-.25 3 1 0 2.05-.05 3-.25C13 14 15.75 9.5 15.75 4.25Z"/>
+            <path d="M4.75 15.25 11.5 8.5"/>
+          </svg>
           <svg class="theme-icon icon-warm" viewBox="0 0 20 20" aria-hidden="true" hidden>
             <path d="M4.25 5.5c2-.9 4-.9 5.75 0v9.75c-1.75-.9-3.75-.9-5.75 0V5.5Z"/>
             <path d="M15.75 5.5c-2-.9-4-.9-5.75 0v9.75c1.75-.9 3.75-.9 5.75 0V5.5Z"/>
@@ -91,7 +95,12 @@
 
     <aside class="panel" id="panel" aria-label="Profile summary" hidden>
       <details class="panel-fold" id="panel-fold" open>
-        <summary>Your profile</summary>
+        <summary class="panel-summary" id="panel-summary">
+          <span class="panel-user">
+            <span class="panel-avatar" id="panel-avatar" aria-hidden="true"></span>
+            <span class="panel-user-id" id="panel-user-id">Profile</span>
+          </span>
+        </summary>
         <section class="panel-block reading-block">
           <div class="panel-head">
             <h2 id="reading-heading">Today's reading</h2>
@@ -101,10 +110,17 @@
           <div class="meter" aria-hidden="true"><span id="day-read-meter"></span></div>
           <div class="milestone">
             <div class="milestone-head">
-              <span class="milestone-label">Milestone · <strong id="all-read-count">0</strong> read</span>
+              <span class="milestone-label">Read · <strong id="all-read-count">0</strong></span>
               <span class="milestone-goal" id="milestone-goal">0 / 10</span>
             </div>
             <div class="meter meter-thin" aria-hidden="true"><span id="milestone-meter"></span></div>
+          </div>
+          <div class="milestone milestone-sub">
+            <div class="milestone-head">
+              <span class="milestone-label">Deep read · <strong id="all-deep-count">0</strong><span class="milestone-extra" id="deep-queued" hidden></span></span>
+              <span class="milestone-goal" id="deep-milestone-goal">0 / 5</span>
+            </div>
+            <div class="meter meter-thin meter-deep" aria-hidden="true"><span id="deep-milestone-meter"></span></div>
           </div>
         </section>
 
@@ -186,7 +202,7 @@
     <dl class="shortcuts-list">
       <div><dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next / previous card</dd></div>
       <div><dt><kbd>d</kbd></dt><dd>Toggle read on active card</dd></div>
-      <div><dt><kbd>b</kbd></dt><dd>Toggle deep reading on active card</dd></div>
+      <div><dt><kbd>b</kbd></dt><dd>Cycle deep reading (mark / done / clear)</dd></div>
       <div><dt><kbd>o</kbd></dt><dd>Open paper in new tab</dd></div>
       <div><dt><kbd>r</kbd></dt><dd>Toggle quality rationale</dd></div>
       <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Rate interest on active card</dd></div>
@@ -194,7 +210,7 @@
       <div><dt><kbd>n</kbd></dt><dd>Focus note on active card</dd></div>
       <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / next date</dd></div>
       <div><dt><kbd>u</kbd></dt><dd>Toggle unread only</dd></div>
-      <div><dt><kbd>t</kbd></dt><dd>Switch Auto / Light / Warm / Dark</dd></div>
+      <div><dt><kbd>t</kbd></dt><dd>Switch Auto / Light / Sage / Warm / Dark</dd></div>
       <div><dt><kbd>?</kbd></dt><dd>Show or hide this guide</dd></div>
     </dl>
   </dialog>

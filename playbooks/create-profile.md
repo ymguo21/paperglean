@@ -1,6 +1,6 @@
 # Create a research profile
 
-1. Read [`user/profile.example.yaml`](../user/profile.example.yaml)
+1. Read [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml)
    and use its fields and defaults as the starting point. If
    `user/<user_id>/profile.yaml` exists, work from its current contents. Keep the
    draft separate until the user approves the diff.

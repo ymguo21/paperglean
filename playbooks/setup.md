@@ -5,9 +5,10 @@
    reported Python or dependency issue before moving on. Use `uv run paperflow`
    for the CLI commands below when the project environment is inactive.
 2. Ask the user to fill in `user/shared/.env` locally using the
-   [README](../README.md#quick-start). If the file is missing, have them create
-   `user/shared/` and run `cp user/.env.example user/shared/.env`. When
-   `PAPERFLOW_HOME` is set, use its `shared/` directory as the destination.
+   [README](../README.md#quick-start). If the file is missing, have them run
+   `cp user/shared/.env.example user/shared/.env`. When `PAPERFLOW_HOME` is set,
+   create its `shared/` directory if needed and copy `user/shared/.env.example`
+   to `$PAPERFLOW_HOME/shared/.env`.
    For the daily run, confirm they have configured the LLM and embedding
    providers. Ask whether they want OpenReview conference ingest now.
 3. Run `paperflow user list`. Identify the user's ID and run

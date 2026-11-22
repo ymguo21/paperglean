@@ -11,23 +11,25 @@ const elements = {
 };
 const OTHER = "__other__";
 const THEME_KEY = "paperflow-theme";
-const THEMES = ["system", "light", "warm", "dark"];
-const THEME_LABELS = { system: "Auto", light: "Light", warm: "Warm", dark: "Dark" };
+const THEMES = ["system", "light", "sage", "warm", "dark"];
+const THEME_LABELS = { system: "Auto", light: "Light", sage: "Sage", warm: "Warm", dark: "Dark" };
 const THEME_DESCRIPTIONS = {
   system: "Auto (follows system)",
   light: "Light (soft daylight)",
-  warm: "Warm (low-blue-light paper)",
+  sage: "Sage (soft green paper)",
+  warm: "Warm (linen paper, low glare)",
   dark: "Dark (soft night)",
 };
 const MILESTONES = [10, 25, 50, 100, 250, 500, 1000];
+const DEEP_MILESTONES = [5, 10, 25, 50, 100, 250, 500];
 const RATING_HINTS = {
   interest: ["Not relevant", "Low interest", "Neutral", "Interested", "Must read"],
   quality: ["Weak", "Below average", "Solid / neutral", "Strong", "Exceptional"],
 };
 const initialView = new URLSearchParams(location.search);
-const longDate = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const longDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const shortDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
-const deepDoneDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
+const actionTimestamp = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 const timestamp = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const drafts = new Map();
 const saves = new Map();
@@ -85,6 +87,31 @@ function externalIcon() {
   }], "ext-icon");
 }
 
+function interestIcon() {
+  return svgIcon([
+    { tag: "circle", cx: "8", cy: "8", r: "6.25", stroke: "currentColor", "stroke-width": "1.5" },
+    { tag: "circle", cx: "8", cy: "8", r: "3.1", stroke: "currentColor", "stroke-width": "1.4" },
+    { tag: "circle", cx: "8", cy: "8", r: "1.05", fill: "currentColor" },
+  ], "badge-icon");
+}
+
+function exploreIcon() {
+  return svgIcon([
+    { tag: "circle", cx: "8", cy: "8", r: "6.25", stroke: "currentColor", "stroke-width": "1.5" },
+    { d: "M10.8 5.2 9.1 9.1 5.2 10.8 6.9 6.9 10.8 5.2Z", stroke: "currentColor", "stroke-width": "1.4", "stroke-linejoin": "round" },
+  ], "badge-icon");
+}
+
+function deepIcon(state) {
+  if (state === "done") {
+    return svgIcon([
+      { d: "M4.25 2.5h7.5v11l-3.75-2.6-3.75 2.6z" },
+      { d: "M6.1 6.7 7.45 8l2.55-2.6" },
+    ]);
+  }
+  return svgIcon([{ d: "M4.5 2.5h7v11l-3.5-2.75-3.5 2.75z" }]);
+}
+
 function readIcon(checked) {
   if (checked) {
     return svgIcon([
@@ -103,11 +130,12 @@ function plural(count, word) {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
-function nextMilestone(count) {
-  for (const tier of MILESTONES) {
+function nextMilestone(count, tiers = MILESTONES) {
+  for (const tier of tiers) {
     if (count < tier) return tier;
   }
-  return Math.ceil((count + 1) / 500) * 500;
+  const step = tiers === DEEP_MILESTONES ? 250 : 500;
+  return Math.ceil((count + 1) / step) * step;
 }
 
 function setNotice(message = "", isError = false) {
@@ -379,15 +407,26 @@ function renderCard(card) {
   });
 
   const [runDate, number] = card.ref.split("/");
+  const ribbon = node("span", "deep-ribbon");
+  ribbon.setAttribute("aria-hidden", "true");
+  article.append(ribbon);
   const main = node("div", "card-main");
 
   const top = node("div", "card-top");
-  const cardNo = node("span", "card-no", `#${number}`);
-  cardNo.title = `Card ${card.ref}`;
+  const isExplore = card.path === "explore";
+  const badge = node("span", `card-badge ${isExplore ? "explore" : "interest"}`);
+  badge.title = `Card ${card.ref} · ${isExplore ? "Explore queue" : "Interest queue"}`;
+  badge.append(node("span", "badge-no", `#${number}`));
+  badge.append(node("span", "badge-sep", "·"));
+  badge.append(isExplore ? exploreIcon() : interestIcon());
+  badge.append(node("span", "badge-path", isExplore ? "Explore" : "Interest"));
+
+  const divider = node("span", "top-divider");
+  divider.setAttribute("aria-hidden", "true");
+
   const chips = node("div", "chips");
-  if (card.path === "explore") chips.append(node("span", "chip explore", "Explore"));
   chips.append(node("span", card.topic_id ? "chip topic" : "chip other", card.topic));
-  chips.append(node("span", "chip", card.classification));
+  chips.append(node("span", "chip kind", card.classification));
 
   const scores = node("div", "scores");
   const interest = node("span", "score");
@@ -397,7 +436,7 @@ function renderCard(card) {
   quality.title = "Show why the screening gave this quality score (r)";
   quality.append("Quality", node("strong", "", String(card.quality)));
   scores.append(interest, quality);
-  top.append(cardNo, chips, scores);
+  top.append(badge, divider, chips, scores);
 
   const heading = node("h2");
   heading.append(titleLink(card));
@@ -447,17 +486,32 @@ function feedbackControls(card, article) {
   let pendingNote;
 
   const readBtn = button("read-toggle");
-  const readText = node("span", "", "Mark read");
+  const readOff = node("span", "toggle-state state-off");
+  readOff.append(readIcon(false), node("span", "", "Read"));
+  const readOn = node("span", "toggle-state state-on");
+  readOn.append(readIcon(true), node("span", "", "Read"));
+  readBtn.append(readOff, readOn);
+
   const deepBtn = button("deep-toggle");
-  const deepText = node("span");
-  deepBtn.append(svgIcon([{ d: "M4.5 2.5h7v11l-3.5-2.75-3.5 2.75z" }]), deepText);
+  const deepOff = node("span", "toggle-state state-off");
+  deepOff.append(deepIcon("off"), node("span", "", "Deep read"));
+  const deepOn = node("span", "toggle-state state-on");
+  deepOn.append(deepIcon("on"), node("span", "", "Deep read"));
+  const deepDone = node("span", "toggle-state state-done");
+  deepDone.append(deepIcon("done"), node("span", "", "Deep read"));
+  deepBtn.append(deepOff, deepOn, deepDone);
 
   function syncReadButton() {
     const read = isRead(card);
+    const readAt = card.feedback?.read_at;
     readBtn.setAttribute("aria-pressed", String(read));
-    readBtn.title = read ? "Marked as read · Click or press d to undo" : "Mark as read (d)";
-    readText.textContent = read ? "Read" : "Mark read";
-    readBtn.replaceChildren(readIcon(read), readText);
+    readBtn.title = read
+      ? readAt
+        ? `Read on ${actionTimestamp.format(new Date(readAt))} · Click or press d to undo`
+        : "Marked as read · Click or press d to undo"
+      : "Mark as read (d)";
+    readOff.setAttribute("aria-hidden", String(read));
+    readOn.setAttribute("aria-hidden", String(!read));
     article.classList.toggle("is-read", read);
   }
 
@@ -465,10 +519,19 @@ function feedbackControls(card, article) {
     syncReadButton();
     const marked = Boolean(card.feedback.deep_marked_at);
     const done = card.feedback.deep_done_at;
-    deepBtn.setAttribute("aria-pressed", String(marked));
-    deepBtn.classList.toggle("is-done", Boolean(done));
-    deepBtn.title = marked ? "Clear deep reading mark (b)" : "Mark for deep reading (b)";
-    deepText.textContent = done ? `Deep read · ${deepDoneDate.format(new Date(done))}` : "Deep read";
+    const isDone = Boolean(done);
+    deepBtn.setAttribute("aria-pressed", String(marked || isDone));
+    deepBtn.classList.toggle("is-done", isDone);
+    deepBtn.title = isDone
+      ? `Deep-read on ${actionTimestamp.format(new Date(done))} · Click or press b to clear`
+      : marked
+        ? "Queued for deep reading · Click or press b to mark as deep-read"
+        : "Mark for deep reading (b)";
+    deepOff.setAttribute("aria-hidden", String(marked || isDone));
+    deepOn.setAttribute("aria-hidden", String(!marked || isDone));
+    deepDone.setAttribute("aria-hidden", String(!isDone));
+    article.classList.toggle("is-deep", marked || isDone);
+    article.classList.toggle("is-deep-done", isDone);
     for (const [field, buttons] of Object.entries(ratings)) {
       for (const [index, control] of buttons.entries()) {
         const score = index + 1;
@@ -516,7 +579,12 @@ function feedbackControls(card, article) {
   readBtn.addEventListener("click", () => save({ read: !isRead(card) }));
   deepBtn.addEventListener("click", () => {
     deepBtn.disabled = true;
-    save({ deep: !card.feedback.deep_marked_at }).then(() => { deepBtn.disabled = false; });
+    const change = card.feedback.deep_done_at
+      ? { deep: false }
+      : card.feedback.deep_marked_at
+        ? { deep_done: true }
+        : { deep: true };
+    save(change).then(() => { deepBtn.disabled = false; });
   });
   const toggles = node("div", "feedback-toggles");
   toggles.append(readBtn, deepBtn);
@@ -616,6 +684,16 @@ function renderReadingProgress() {
   $("all-read-count").textContent = totalRead;
   $("milestone-goal").textContent = `${totalRead} / ${goal}`;
   $("milestone-meter").style.width = `${Math.min(100, (100 * totalRead) / goal)}%`;
+
+  const totalDeep = summary.reading.deep_done ?? 0;
+  const deepPending = summary.reading.deep_pending ?? 0;
+  const deepGoal = nextMilestone(totalDeep, DEEP_MILESTONES);
+  $("all-deep-count").textContent = totalDeep;
+  const queuedEl = $("deep-queued");
+  queuedEl.hidden = deepPending === 0;
+  queuedEl.textContent = deepPending ? ` (${deepPending} queued)` : "";
+  $("deep-milestone-goal").textContent = `${totalDeep} / ${deepGoal}`;
+  $("deep-milestone-meter").style.width = `${Math.min(100, (100 * totalDeep) / deepGoal)}%`;
 }
 
 function renderSummary() {
@@ -624,6 +702,12 @@ function renderSummary() {
     return;
   }
   elements.panel.hidden = false;
+  if (summary.user_id) {
+    $("panel-user-id").textContent = summary.user_id;
+    $("panel-avatar").textContent = summary.user_id.charAt(0).toUpperCase();
+    elements.panel.setAttribute("aria-label", `${summary.user_id} profile summary`);
+    document.title = `PaperFlow · ${summary.user_id}`;
+  }
   renderReadingProgress();
 
   const list = $("topic-list");
