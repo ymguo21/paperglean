@@ -1,28 +1,9 @@
 # Add, retire, or refine a topic
 
-1. Read `user/<user_id>/profile.yaml` and identify the topic by stable `id` or
-   display `name`. If the request could refer to more than one topic, ask the
-   user which one they mean. If the profile is missing, use
-   [Create a profile](create-profile.md).
-2. Prepare the requested change.
-
-   - **Add a topic.** Ask which problems, methods, and adjacent work belong.
-     Draft a unique `id`, `name`, and `description`. Reuse the original ID if
-     the user is reviving an inactive topic. Follow [Seed research](seed-research.md),
-     compare against existing topics, and present the proposal in
-     `user/<user_id>/seed-proposals/<topic_id>.md`. Use the agreed description and
-     verified seeds in the profile diff, with `active: true`.
-   - **Retire a topic.** Set `active: false` and keep the entry and its ID.
-     Existing feedback and history remain available when the topic is revived.
-   - **Refine a topic.** Ask for examples of papers that should enter or leave
-     its scope. Edit `description` while keeping the ID. Check the existing
-     seeds against the new description, and use the seed procedure to replace
-     any outside the revised scope.
-3. Show the diff for `user/<user_id>/profile.yaml` and get confirmation. Apply the
-   approved change and run `paperflow check`. Confirm profile validation and
-   seed resolution. If a seed or field fails, use the diagnostic to prepare
-   a corrected diff, get confirmation again, and rerun the check.
-4. Tell the user which change passed validation. The next `paperflow daily`
-   trains the gate with the active topics and uses their descriptions for
-   screening. Use `paperflow gate-status` to inspect the trained gate and
-   `user/<user_id>/data/gate/<topic_id>.yaml` for the generated topic report.
+1. Read `user/<user_id>/profile.yaml` and find the topic by stable `id` or `name`. Ask the user to disambiguate if multiple match. If the profile is missing, use [Create a profile](create-profile.md).
+2. Prepare the change:
+   - **Add:** ask which problems, methods, and adjacent work belong. Draft a unique `id`, `name`, and `description` (reuse the original `id` when reviving an inactive topic). Follow [Seed research](seed-research.md), check overlap with existing topics, save the proposal to `user/<user_id>/seed-proposals/<topic_id>.md`, and include the agreed description and verified seeds with `active: true` in the profile diff.
+   - **Retire:** set `active: false` while keeping the entry and its `id` so past feedback and history persist if revived.
+   - **Refine:** ask for examples that should enter or leave scope, edit `description` keeping `id`, check existing seeds against the new scope, and replace out-of-scope seeds via [Seed research](seed-research.md).
+3. Show the diff for `user/<user_id>/profile.yaml`, get confirmation, write, and run `paperflow check` to confirm profile validation and seed resolution. On any failure, confirm a corrected diff from the diagnostics and rerun `paperflow check`.
+4. Report which change passed validation. The next `paperflow daily` trains the gate on active topics and uses their descriptions for screening. Inspect the trained gate via `paperflow gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml`.

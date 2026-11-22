@@ -1,6 +1,6 @@
 Use the `paperflow-deep-read` skill to explain this paper. Write in {output_language}.
 
-Card (automatic screening of the abstract):
+Card (automatic screening; check it against the paper):
 Ref: {ref}
 User ID: {user_id}
 Title: {title}

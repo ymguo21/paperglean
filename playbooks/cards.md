@@ -1,29 +1,11 @@
 # Open and summarize cards
 
-1. Run `paperflow web` for today's cards in the profile's time zone,
-   `paperflow web --date YYYY-MM-DD` for a requested date, or
-   `paperflow web --unread` for cards not marked read across dates. Then run
-   `paperflow cards --json` with the same view options.
-2. Give a short chat summary with the date or date range, the total cards split
-   into interest and explore, the active profile topics covered (including
-   **Other** for cards without an active topic), and how many cards are unread.
-   Keep individual cards on the page. For `status: pending`,
-   say the run is pending and check `paperflow status` for a running or failed
-   job. If the run finished with an empty list, say it produced no cards. For
-   an empty unread view, say that every card has been read.
-3. If the browser could not open, give the user the URL printed by the command.
-   For a remote machine, look up the user's port with `paperflow user list`.
-   The user can forward that port with SSH and open the
-   printed URL locally. If a PaperFlow command fails, run `paperflow check`
-   first and use its diagnostics.
-4. If the user gives ratings or a note in chat, direct them
-   to the controls on the page. All feedback is entered by the user there.
-5. If the user asks for more papers today (an extra round), run
-   `paperflow daily --extra` (repeated once per requested round). This screens
-   a fresh batch from unscreened papers in the pool and appends new numbered
-   cards to today's date without disrupting the normal daily schedule or
-   overwriting existing feedback. Then open or refresh the card page and
-   summarize the newly added cards. `paperflow status` lists extra rounds
-   under `recent_runs` with `job: extra`.
-6. Read `paperflow cards --json` with the relevant view options when answering
-   a question about a specific card.
+1. Run `paperflow web` (today in the profile's time zone), `paperflow web --date YYYY-MM-DD`, or `paperflow web --unread` (cards not marked read across dates), then run `paperflow cards --json` with the same options.
+2. Give a brief chat summary: date or date range, total cards split into interest and explore, active profile topics covered (including **Other** for cards without an active topic), and unread count. Keep individual cards on the page.
+   - `status: pending`: say the run is pending and check `paperflow status` for a running or failed job.
+   - Finished with an empty list: say the run produced no cards.
+   - Empty unread view: say all cards have been read.
+3. If the browser did not open, give the user the printed URL. On a remote host, look up the user's port with `paperflow user list` so they can SSH-forward it and open the URL locally. On command failure, run `paperflow check` first.
+4. If the user offers ratings or notes in chat, direct them to the page controls—all feedback is entered there.
+5. For an extra round today, run `paperflow daily --extra` (once per requested round) to screen unscreened pool papers and append numbered cards to today without affecting the daily schedule or existing feedback. Open or refresh the page and summarize the added cards (`paperflow status` lists extra rounds under `recent_runs` with `job: extra`).
+6. Use `paperflow cards --json` with the relevant view options to answer questions about a specific card.

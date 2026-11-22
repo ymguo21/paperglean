@@ -1,37 +1,15 @@
 # Calibrate quality
 
-1. Run `paperflow quality-review --json`. If it fails, run `paperflow check`
-   and resolve the cause before rerunning the report.
-2. Present the agreement figures and `tau_q` suggestion first. Include Spearman
-   correlation, the share of scores within one point, and the direction of the
-   average score difference. Show classification and path breakdowns when
-   informative. State the suggested threshold and reported effect on past
-   card counts. If the report has insufficient ratings for a statistic or
-   recommendation, say which result is unavailable and ask the user to rate
-   more cards on the local page. See [Cards](cards.md).
-3. Group disagreements of two points or more by scoring dimension or
-   classification. For each group, show representative cards with the user's
-   score and note, and the LLM's score and reason. The contribution type guides
-   the originality and significance ratings, which determine the base score.
-   The reason gives the base score, any soundness and presentation deductions,
-   the step 3 preference adjustment with the matched item, and any cap at 2
-   for major soundness concerns. Ask why the user's score differs and what
-   made the discrepancy matter. Discuss `new_topic_candidates` for high-interest
-   cards labeled **Other**, and low-interest
-   papers assigned to a topic whose scope may be too broad. If the report has
-   a comparison with mean reviewer scores, present it as additional context.
-4. Translate the user's reasons into specific proposed edits.
+1. Run `paperflow quality-review --json`. On failure, run `paperflow check`, resolve the cause, and rerun.
+2. Present agreement metrics and the `tau_q` suggestion first: Spearman correlation, share within 1 point, direction of average score difference, informative classification/path breakdowns, and the suggested threshold with its effect on past card counts. If ratings are insufficient for any metric or recommendation, state which is unavailable and ask the user to rate more cards on the local page ([Cards](cards.md)).
+3. Group disagreements (>=2 points) by scoring dimension or classification. For each group, show representative cards with user score/note and LLM score/reason (contribution type guides originality/significance -> base score; `reason` notes base score, soundness/presentation deductions, step 3 preference +/-1 with matched item, and any cap at 2 for major soundness concerns). Ask why the user's score differs and what mattered. Also discuss `new_topic_candidates` (high-interest **Other** cards), low-interest papers assigned to an overly broad topic, and any mean reviewer-score comparison as extra context.
+4. Map the user's reasons to edits (keep the scoring method in [`paperflow/resources/screen.md`](../paperflow/resources/screen.md) fixed):
 
-   | Reason the user gives | Edit to propose |
+   | User reason | Proposed edit |
    |---|---|
-   | The overall admission threshold is too permissive or too strict | Adjust `tau_q` |
-   | A recurring kind of contribution deserves a one-point bonus or deduction in step 3 | Add or revise `quality_preferences.prefer` or `quality_preferences.avoid` |
-   | A recurring kind of paper should never appear on a card | Add a precise `negative_constraints` entry |
-   | The topic label misses the scope the user intended | Refine the topic description. If the user wants a new topic, follow [Manage topics](topics.md). |
+   | Overall admission threshold is too permissive or too strict | Adjust `tau_q` |
+   | Recurring contribution type deserves +/-1 in step 3 | Add or revise `quality_preferences.prefer` / `avoid` |
+   | Recurring paper type should never appear on a card | Add a precise `negative_constraints` entry |
+   | Topic label misses intended scope | Refine topic `description` (for a new topic, use [Manage topics](topics.md)) |
 
-   Keep the scoring method in [`paperflow/resources/screen.md`](../paperflow/resources/screen.md) fixed.
-5. Show the diff for `user/<user_id>/profile.yaml` and get the user's confirmation.
-   Write the approved changes and run `paperflow check`. Verify profile
-   validation and seed checks. If either fails, propose a corrected diff and
-   confirm it before writing. Summarize which judgments changed the profile
-   and which checks passed.
+5. Show the diff for `user/<user_id>/profile.yaml`, get confirmation, write, and run `paperflow check` to verify profile validation and seeds. If either fails, confirm a corrected diff before writing. Summarize which judgments drove the edits and which checks passed.

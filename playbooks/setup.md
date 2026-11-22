@@ -1,36 +1,11 @@
 # Set up PaperFlow
 
-1. Work from the repository root. Check that `uv` is available and run `uv sync`
-   to provision the project's Python 3.12 environment. If this fails, resolve the
-   reported Python or dependency issue before moving on. Use `uv run paperflow`
-   for the CLI commands below when the project environment is inactive.
-2. Ask the user to fill in `user/shared/.env` locally using the
-   [README](../README.md#quick-start). If the file is missing, have them run
-   `cp user/shared/.env.example user/shared/.env`. When `PAPERFLOW_HOME` is set,
-   create its `shared/` directory if needed and copy `user/shared/.env.example`
-   to `$PAPERFLOW_HOME/shared/.env`.
-   For the daily run, confirm they have configured the LLM and embedding
-   providers. Ask whether they want OpenReview conference ingest now.
-3. Run `paperflow user list`. Identify the user's ID and run
-   `paperflow user add <user_id>` if it has no directory. Tell the user their
-   assigned web port. Pass `--user <user_id>` before each user-specific
-   subcommand for the rest of setup.
-4. For OpenReview, have the user set `OPENREVIEW_USERNAME` and
-   `OPENREVIEW_PASSWORD`, then run `paperflow openreview-login` in their own
-   terminal and enter their two-factor code there. Ask whether the terminal
-   reported success. If login fails, run `paperflow check`, then ask the user
-   to correct the indicated credentials or retry the interactive login.
-5. Run `paperflow check`. Review the LLM and embedding endpoint results, profile
-   and seed validation, OpenReview credential status, and scheduler
-   registration. If a provider check fails, give the user the variable names and
-   the issue to resolve, such as bad credentials, an unreachable endpoint, or
-   an unavailable model. Rerun `paperflow check` after the correction. On a
-   fresh clone, a missing profile and unregistered schedule identify the
-   remaining setup steps. An unregistered schedule is a warning. Treat
-   OpenReview login as a prerequisite for OpenReview ingestion and continue
-   onboarding if the user defers it.
-6. Follow [Create a profile](create-profile.md) to finish onboarding. If the user
-   already has a profile, validate it and reuse it unless they ask for changes.
-   With a valid profile, proceed to the first-run, card-review, and scheduling
-   steps in that playbook.
-
+1. From the repo root, verify `uv` is available and run `uv sync` to provision the Python 3.12 environment. Resolve any Python or dependency errors before continuing. Run commands with `uv run paperflow` when the environment is inactive.
+2. Ask the user to fill in `user/shared/.env` locally using [README](../README.md#quick-start). If missing, have them run `cp user/shared/.env.example user/shared/.env` (or, when `PAPERFLOW_HOME` is set, create `$PAPERFLOW_HOME/shared/` if needed and copy `user/shared/.env.example` to `$PAPERFLOW_HOME/shared/.env`). Confirm LLM and embedding providers are configured for the daily run, and ask if they want OpenReview conference ingest now.
+3. Run `paperflow user list`. Identify the user's ID, run `paperflow user add <user_id>` if they have no directory, and tell them their assigned web port. Pass `--user <user_id>` before each user-specific subcommand for the rest of setup.
+4. If they want OpenReview ingest, have them set `OPENREVIEW_USERNAME` and `OPENREVIEW_PASSWORD`, run `paperflow openreview-login` in their own terminal, and enter the 2FA code. Ask whether login succeeded. If it failed, run `paperflow check` and ask them to fix the indicated credentials or retry login.
+5. Run `paperflow check` and review LLM/embedding endpoints, profile and seed validation, OpenReview status, and scheduler registration.
+   - If a provider check fails, report the variable names and issue (bad credentials, unreachable endpoint, or unavailable model), then rerun `paperflow check` after the fix.
+   - On a fresh clone, a missing profile and unregistered schedule (a warning) show the remaining steps.
+   - OpenReview login is only needed for OpenReview ingest—continue onboarding if deferred.
+6. Finish onboarding via [Create a profile](create-profile.md). If a profile already exists, validate and reuse it unless the user wants edits, then proceed to its first-run, card-review, and scheduling steps.

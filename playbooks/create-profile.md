@@ -1,26 +1,9 @@
 # Create a research profile
 
-1. Read [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml)
-   and use its fields and defaults as the starting point. If
-   `user/<user_id>/profile.yaml` exists, work from its current contents. Keep the
-   draft separate until the user approves the diff.
-   Ask which paths the user wants. Interest ranks papers by topic, and Explore
-   adds journal and conference papers beyond the topic ranking. Record both
-   choices under `paths` and keep at least one path on.
-2. Ask which research topics the user wants to follow. Explore-only profiles
-   can use `topics: []`. For each topic in turn,
-   ask what problems and methods belong, what adjacent work should be left out,
-   and whether any papers define the boundary. Draft a display `name`, a
-   `description` with concrete inclusion boundaries, and a stable unique `id`.
-   Keep existing IDs. Set new topics to `active: true` and start with
-   `weight: 1.0`. Use the global gate defaults unless the user wants to tune
-   a topic.
-3. Ask which work they never want on a card, and record those hard exclusions in
-   `negative_constraints`. Ask what makes a contribution strong or weak in
-   their field. Use the example's `quality_preferences.prefer` and `avoid` as
-   conversation starters and keep the preferences the user endorses.
-4. Ask about card language, volume, and the minimum acceptable quality score.
-   Offer the following defaults.
+1. Read [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml) for fields and defaults, or `user/<user_id>/profile.yaml` if it exists. Keep the draft separate until the user confirms the diff. Ask which `paths` to enable—Interest (topic-ranked) and Explore (journal/conference papers beyond topic ranking)—keeping at least one on.
+2. Ask which research topics to follow (Explore-only profiles may use `topics: []`). For each topic, ask what problems/methods belong, what adjacent work to exclude, and whether specific papers define the boundary. Draft a display `name`, a `description` with concrete inclusion boundaries, and a stable unique `id` (keep existing IDs). New topics use `active: true`, `weight: 1.0`, and global gate defaults unless tuned.
+3. Ask for hard exclusions (`negative_constraints`) and what makes a contribution strong or weak in their field. Use the example's `quality_preferences.prefer` and `avoid` as starters and keep what the user endorses.
+4. Ask for card language, volume, and quality bar, offering these defaults:
 
    | Field | Default |
    |---|---|
@@ -29,47 +12,16 @@
    | `quotas.explore` | journal 5, conference 5 |
    | `tau_q` | 3 out of 5 |
 
-5. Recommend `arxiv_categories` based on the agreed topics. For ML and learning
-   theory, start with `cs.LG`, `cs.AI`, and `stat.ML`. Cross-listed submissions
-   are included. For single-cell topics, explain that this already picks up
-   relevant `q-bio` papers cross-listed into the selected categories. Recommend
-   adding a relevant `q-bio` category if the user also wants papers outside
-   those cross-lists. Explain how each proposed category serves the profile.
-6. Ask when the user wants cards and which time zone to schedule in. arXiv
-   normally announces papers at 20:00 US Eastern, Sunday through Thursday.
-   Convert that time into the user's time zone, allow a buffer after the
-   announcement, and record the agreed local `schedule.daily_at` in `HH:MM`
-   and `schedule.timezone` as an IANA time zone. If the user has no preference,
-   use `09:00` in `America/Los_Angeles`.
-   [arXiv announcement schedule](https://info.arxiv.org/help/availability.html#announcement-schedule)
-7. Follow [Seed research](seed-research.md) for every topic using the agreed draft
-   descriptions and preferences. Put proposals in
-   `user/<user_id>/seed-proposals/<topic_id>.md`, verify the references, and check for
-   overlap across topics. Show the proposals to the user and discuss any
-   borderline papers or resulting changes to topic boundaries.
-8. Assemble the profile with the approved seed candidates and the template's
-   `version`. Set `updated_at` to the current date and `updated_by` to `agent`.
-   Show the full diff
-   against `user/<user_id>/profile.yaml` or against an empty file for a new profile.
-   Get confirmation, write the file, and run `paperflow check`. Verify that
-   the provider checks and profile validation pass. Check that every active
-   topic has at least five resolved seeds if Interest is on. For Explore-only
-   profiles, review seed warnings for topics the user wants scored.
-   If a seed fails to resolve, verify
-   its identifier or exact title and show any proposed replacement in a new
-   diff. Get confirmation before writing and rerun `paperflow check`.
-9. Run `paperflow daily` manually, then open the page and summarize the run
-   using [Cards](cards.md).
-   Inspect the trained gate as described in [Seed research](seed-research.md).
-   If the command fails, run `paperflow check`, address the failure, and use
-   `paperflow status` for run and queue details. If there are no cards, check
-   whether the run finished and whether candidates were available. On a new
-   installation, journal and conference queues need on-demand ingest. If the
-   user wants a trial of those queues, follow [Add a venue](add-venue.md).
-10. After the first run and card review, run `paperflow schedule install` and
-    then `paperflow schedule status`. Check that registration succeeded and
-    report the configured time and time zone. If installation fails, run
-    `paperflow check`, then inspect the scheduler error. On a Linux host where
-    the job should run without an active login, check whether the user's
-    systemd session has lingering enabled. If the schedule changes, confirm the
-    profile diff, run `paperflow check`, and reinstall the schedule.
+5. Recommend `arxiv_categories` from the agreed topics and explain each choice. For ML and learning theory, start with `cs.LG`, `cs.AI`, and `stat.ML` (cross-lists included). For single-cell topics, note that relevant cross-listed `q-bio` papers are already included, and suggest adding a `q-bio` category if the user wants papers outside those cross-lists.
+6. Ask when the user wants cards and in what time zone. arXiv normally announces at 20:00 US Eastern, Sunday–Thursday ([arXiv announcement schedule](https://info.arxiv.org/help/availability.html#announcement-schedule)). Convert to the user's time zone with a buffer and set `schedule.daily_at` (`HH:MM`) and `schedule.timezone` (IANA). Default if no preference: `09:00` in `America/Los_Angeles`.
+7. Run [Seed research](seed-research.md) for every topic using the draft descriptions and preferences. Write proposals to `user/<user_id>/seed-proposals/<topic_id>.md`, verify references, check cross-topic overlap, and review borderline papers or boundary changes with the user.
+8. Assemble the profile with approved seeds, the template's `version`, `updated_at` set to today, and `updated_by: agent`. Show the full diff against `user/<user_id>/profile.yaml` (or an empty file if new), get confirmation, write the file, and run `paperflow check`.
+   - Confirm provider checks and profile validation pass.
+   - If Interest is on, verify every active topic has >=5 resolved seeds; for Explore-only profiles, review seed warnings for any topics the user wants scored.
+   - For any unresolved seed, verify its identifier or exact title, confirm a new diff for any replacement, write, and rerun `paperflow check`.
+9. Run `paperflow daily`, open and summarize the cards via [Cards](cards.md), and inspect the trained gate per [Seed research](seed-research.md).
+   - On failure: run `paperflow check`, fix the cause, and check `paperflow status` for run/queue details.
+   - If no cards appear: check run completion and candidate availability. On a new install, journal and conference queues require on-demand ingest—use [Add a venue](add-venue.md) for a trial.
+10. After the first run and card review, run `paperflow schedule install`, then `paperflow schedule status`. Verify registration and report the configured time and time zone.
+    - On failure: run `paperflow check`, then inspect the scheduler error. On Linux hosts that must run without an active login, check whether systemd lingering is enabled.
+    - Whenever the schedule changes: confirm the profile diff, run `paperflow check`, and reinstall the schedule.
