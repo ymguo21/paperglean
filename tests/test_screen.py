@@ -22,7 +22,8 @@ _FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture
-def screen_input():
+def screen_input(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = replace(load_settings(), env={"LLM_API_KEY": "offline"})
     profile = load_profile(_FIXTURES / "profile_with_seeds.yaml", settings.gate)
     paper = Paper(
@@ -93,8 +94,8 @@ def test_response_request_excludes_metadata_and_records_usage(screen_input, open
     constructor.assert_called_once_with(api_key="offline", base_url=None, max_retries=0, timeout=180)
     create.assert_called_once()
     request = create.call_args.kwargs
-    assert request["model"] == "gpt-6.2-sol"
-    assert request["reasoning"] == {"effort": "medium"}
+    assert request["model"] == "offline-model"
+    assert request["reasoning"] == {"effort": "high"}
     assert request["store"] is False
     assert "prompt_cache_key" not in request
     assert "instructions" not in request

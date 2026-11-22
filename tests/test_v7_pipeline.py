@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator
 
 from paperflow.cards import print_cards, read_cards
 from paperflow.check import run_check
-from paperflow.config import load_settings
+from paperflow.config import ConfigError, load_settings
 from paperflow.daily import run_daily
 from paperflow.feedback import write_feedback
 from paperflow.gate import explore_auc
@@ -32,7 +32,8 @@ class Embeddings:
 
 
 @pytest.fixture
-def inputs():
+def inputs(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
     settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
     profile = replace(
@@ -41,6 +42,15 @@ def inputs():
                 "explore": {"journal": 0, "conference": 0}},
     )
     return settings, profile
+
+
+def test_daily_requires_a_model_before_starting_a_run(inputs, monkeypatch, tmp_path):
+    _, profile = inputs
+    monkeypatch.delenv("LLM_MODEL")
+    with Database(":memory:") as db:
+        with pytest.raises(ConfigError, match="LLM_MODEL"):
+            run_daily(db, load_settings(), profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
+        assert db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
 
 
 def _record(title, bucket=Bucket.ARXIV, *, era=DAY, **metadata):
@@ -195,11 +205,14 @@ def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch)
     assert dates == [date(2023, 11, 21), last + timedelta(days=1)]
 
 
-@pytest.mark.parametrize("fail_openreview", [False, True])
+@pytest.mark.parametrize(("fail_openreview", "missing_model"), [(False, False), (True, False), (False, True)])
 def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
-    inputs, monkeypatch, capsys, fail_openreview,
+    inputs, monkeypatch, capsys, fail_openreview, missing_model,
 ):
     settings, _ = inputs
+    if missing_model:
+        monkeypatch.delenv("LLM_MODEL")
+        settings = load_settings()
     settings = replace(settings, env={"LLM_API_KEY": "offline", "EMBED_API_KEY": "offline"})
 
     def openreview():
@@ -214,10 +227,14 @@ def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
     monkeypatch.setattr("paperflow.check.prepare_seeds", lambda *_: {})
     monkeypatch.setattr("paperflow.check.schedule_action", lambda *_: {"registered": False})
     with Database(":memory:") as db:
-        assert run_check(db, settings, ROOT / "tests/fixtures/profile_with_seeds.yaml", ROOT) is not fail_openreview
+        assert run_check(db, settings, ROOT / "tests/fixtures/profile_with_seeds.yaml", ROOT) == (
+            not (fail_openreview or missing_model)
+        )
     output = capsys.readouterr().out
     assert "WARN Schedule" in output
     assert ("FAIL OpenReview token" in output) is fail_openreview
+    assert ("FAIL LLM endpoint — requires LLM_MODEL" in output) is missing_model
+    assert ("PASS LLM endpoint" in output) is not missing_model
 
 
 def test_render_scheduling_templates():

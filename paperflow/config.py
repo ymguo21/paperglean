@@ -50,6 +50,9 @@ class Settings:
     web_port: int
     env: Mapping[str, str] = field(repr=False)
 
+    def require_llm_model(self) -> str:
+        return _text(self.llm.get("model"), self.llm["model_env"])
+
 
 def _read_yaml(path: Traversable) -> tuple[bytes, dict[str, Any]]:
     try:
@@ -228,7 +231,7 @@ def load_settings(
     embedding_model = _text(embedding.setdefault("model_env", "EMBED_MODEL"), "embedding.model_env")
 
     llm = _mapping(raw.get("llm"), "llm")
-    _text(llm.get("model"), "llm.model")
+    llm.pop("model", None)
     llm_key = _text(llm.get("api_key_env"), "llm.api_key_env")
     llm_url = _text(llm.setdefault("base_url_env", "LLM_BASE_URL"), "llm.base_url_env")
     llm_model = _text(llm.setdefault("model_env", "LLM_MODEL"), "llm.model_env")
@@ -247,11 +250,10 @@ def load_settings(
         _environment(env_path, embedding_key, llm_key, embedding_url, llm_url, embedding_model, llm_model)
         if credentials else {}
     )
-    # Model names in .env override the settings defaults, so switching provider only touches .env.
     if env.get(embedding_model):
         embedding["model"] = env[embedding_model]
-    if env.get(llm_model):
-        llm["model"] = env[llm_model]
+    if model := env.get(llm_model, "").strip():
+        llm["model"] = model
     return Settings(
         arxiv=arxiv,
         journals=journals,

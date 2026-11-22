@@ -309,10 +309,10 @@ def test_cli_reuses_server_and_passes_requested_date(monkeypatch, capsys):
     monkeypatch.setattr(web.webbrowser, "open", browser)
     monkeypatch.setattr("paperflow.config._environment", credentials)
     assert main(["web", "--date", str(DAY)]) == 0
-    probe.assert_called_once_with(8573, user_paths().db)
+    probe.assert_called_once_with(58371, user_paths().db)
     spawn.assert_not_called()
-    browser.assert_called_once_with(f"http://127.0.0.1:8573/?date={DAY}")
-    assert capsys.readouterr().out == f"http://127.0.0.1:8573/?date={DAY}\n"
+    browser.assert_called_once_with(f"http://127.0.0.1:58371/?date={DAY}")
+    assert capsys.readouterr().out == f"http://127.0.0.1:58371/?date={DAY}\n"
 
 
 def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, capsys):
@@ -343,11 +343,11 @@ def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, 
 def test_cli_fails_if_port_is_occupied(monkeypatch, capsys):
     spawn = Mock()
     browser = Mock()
-    monkeypatch.setattr(web, "_probe", Mock(side_effect=RuntimeError("Port 8573 is in use by another service")))
+    monkeypatch.setattr(web, "_probe", Mock(side_effect=RuntimeError("Port 58371 is in use by another service")))
     monkeypatch.setattr(web.subprocess, "Popen", spawn)
     monkeypatch.setattr(web.webbrowser, "open", browser)
     assert main(["web"]) == 1
-    assert "Port 8573 is in use by another service" in capsys.readouterr().err
+    assert "Port 58371 is in use by another service" in capsys.readouterr().err
     spawn.assert_not_called()
     browser.assert_not_called()
 
