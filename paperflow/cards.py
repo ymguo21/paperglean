@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from paperflow.feedback import UNRATED_FILTER, UNREAD_FILTER, feedback_fields
+from paperflow.feedback import UNREAD_FILTER, feedback_fields
 from paperflow.models import Status
 from paperflow.profile import Profile
 from paperflow.store.db import Database
@@ -17,7 +17,6 @@ def local_date(profile: Profile) -> date:
 def read_card_dates(db: Database) -> list[dict]:
     rows = db.conn.execute(f"""
         SELECT s.run_date AS date, COUNT(*) AS count,
-               SUM({UNRATED_FILTER}) AS unrated,
                SUM(COALESCE(f.read, 0)) AS read,
                SUM({UNREAD_FILTER}) AS unread
         FROM screenings s LEFT JOIN feedback f ON f.paper_id = s.paper_id
@@ -52,9 +51,7 @@ def assign_card_numbers(db: Database, run_date: date) -> None:
             db.set_status(row["paper_id"], Status.CARDED)
 
 
-def read_cards(
-    db: Database, profile: Profile, day: date, *, unrated: bool = False, unread: bool = False,
-) -> dict:
+def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = False) -> dict:
     date_key = day.isoformat()
     complete = db.conn.execute(
         """
@@ -62,7 +59,7 @@ def read_cards(
         AND json_extract(stats_json, '$.run_date') = ? LIMIT 1
         """, (date_key,),
     ).fetchone()
-    payload = {"date": date_key, "status": "done" if complete or unrated or unread else "pending", "cards": []}
+    payload = {"date": date_key, "status": "done" if complete or unread else "pending", "cards": []}
     if payload["status"] == "pending":
         return payload
 
@@ -74,10 +71,7 @@ def read_cards(
         LEFT JOIN feedback f ON f.paper_id = s.paper_id
         WHERE s.card_no IS NOT NULL
     """
-    if unrated:
-        query += f" AND {UNRATED_FILTER}"
-        params = ()
-    elif unread:
+    if unread:
         query += f" AND {UNREAD_FILTER}"
         params = ()
     else:

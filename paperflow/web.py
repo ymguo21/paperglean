@@ -111,19 +111,18 @@ class CardHandler(BaseHTTPRequestHandler):
 
     def _cards(self, query: str) -> dict:
         params = parse_qs(query, keep_blank_values=True)
-        unrated = params == {"unrated": ["1"]}
         unread = params == {"unread": ["1"]}
         day = None
-        if params and not unrated and not unread:
+        if params and not unread:
             if params.keys() != {"date"} or len(params["date"]) != 1:
-                raise ValueError("Use date=YYYY-MM-DD, unread=1, or unrated=1")
+                raise ValueError("Use date=YYYY-MM-DD or unread=1")
             value = params["date"][0]
             day = date.fromisoformat(value)
             if day.isoformat() != value:
                 raise ValueError("Use a date in YYYY-MM-DD format")
         profile = load_profile(self.server.profile_path, self.server.gate)
         with Database(self.server.db_path) as db:
-            return read_cards(db, profile, day or local_date(profile), unrated=unrated, unread=unread)
+            return read_cards(db, profile, day or local_date(profile), unread=unread)
 
     def do_GET(self) -> None:
         try:
@@ -235,7 +234,7 @@ def _start_server(log_path: Path) -> subprocess.Popen:
         )
 
 
-def open_web(port: int, paths: UserPaths, *, day: date | None = None, unrated: bool = False) -> None:
+def open_web(port: int, paths: UserPaths, *, day: date | None = None, unread: bool = False) -> None:
     db_path = paths.db.resolve()
     if not _probe(port, db_path):
         log_path = paths.logs_dir / "web.log"
@@ -245,7 +244,7 @@ def open_web(port: int, paths: UserPaths, *, day: date | None = None, unrated: b
             if process.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError(f"The local card server did not start on port {port}. See {log_path}")
             time.sleep(0.1)
-    query = {"unrated": "1"} if unrated else {"date": day.isoformat()} if day else {}
+    query = {"unread": "1"} if unread else {"date": day.isoformat()} if day else {}
     url = f"http://{HOST}:{port}/"
     if query:
         url += f"?{urlencode(query)}"

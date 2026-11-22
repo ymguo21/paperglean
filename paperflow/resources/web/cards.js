@@ -33,7 +33,6 @@ const saves = new Map();
 const openReasons = new Set();
 let chosenDate = initialView.get("date");
 let unread = initialView.get("unread") === "1";
-let unrated = !unread && initialView.get("unrated") === "1";
 let queue = "";
 let topicFilter = "";
 let payload = null;
@@ -213,30 +212,21 @@ function activeCardElement() {
 /* Header and filters */
 
 function updateNavigation() {
-  const crossDate = unread || unrated;
   const anchor = chosenDate || payload?.date;
   const previous = dates.find(entry => entry.date < anchor);
   const next = dates.filter(entry => entry.date > anchor).at(-1);
   for (const [control, entry] of [[elements.previous, previous], [elements.next, next]]) {
-    control.disabled = crossDate || !entry;
+    control.disabled = unread || !entry;
     control.dataset.date = entry?.date || "";
     control.title = entry ? `${formatDate(entry.date)} · ${entry.read}/${entry.count} read` : "";
   }
-  elements.viewDate.textContent = unread
-    ? "All unread cards"
-    : unrated
-      ? "All unrated cards"
-      : anchor
-        ? formatDate(anchor)
-        : "Cards";
+  elements.viewDate.textContent = unread ? "All unread cards" : anchor ? formatDate(anchor) : "Cards";
   elements.unread.setAttribute("aria-pressed", String(unread));
   if (payload && payload.status === "done") {
     const readCount = payload.cards.filter(isRead).length;
     elements.viewCount.textContent = unread
       ? plural(payload.cards.length - readCount, "unread card")
-      : unrated
-        ? plural(payload.cards.length, "card")
-        : `${readCount} / ${payload.cards.length} read`;
+      : `${readCount} / ${payload.cards.length} read`;
   } else {
     elements.viewCount.textContent = "";
   }
@@ -273,7 +263,6 @@ function setTopicFilter(value) {
 
 function viewQuery() {
   if (unread) return new URLSearchParams({ unread: "1" });
-  if (unrated) return new URLSearchParams({ unrated: "1" });
   if (chosenDate) return new URLSearchParams({ date: chosenDate });
   return new URLSearchParams();
 }
@@ -339,11 +328,7 @@ function renderList() {
   if (payload.status === "pending") {
     setNotice(chosenDate ? `The run for ${formatDate(payload.date)} has not finished yet.` : "Today's run has not finished yet.");
   } else if (!payload.cards.length) {
-    setNotice(
-      unread ? "All caught up. Every card has been marked read."
-        : unrated ? "Every card has feedback. Nothing is waiting."
-        : "This run finished with no cards."
-    );
+    setNotice(unread ? "All caught up. Every card has been marked read." : "This run finished with no cards.");
   } else {
     setNotice(shown.length ? "" : "No cards match these filters.");
   }
@@ -410,7 +395,7 @@ function renderCard(card) {
   heading.append(titleLink(card));
 
   const meta = node("ul", "meta");
-  if (unread || unrated) meta.append(node("li", "", `Card from ${formatDate(runDate, shortDate)}`));
+  if (unread) meta.append(node("li", "", `Card from ${formatDate(runDate, shortDate)}`));
   for (const label of [
     card.venue, card.decision, card.rating_mean == null ? null : `Review avg ${card.rating_mean}`,
     card.date ? formatDate(card.date, longDate) : null,
@@ -580,7 +565,7 @@ function renderReadingProgress() {
   let badgeLabel = "";
   let isTodayView = true;
 
-  if (!unread && !unrated && payload && payload.status === "done") {
+  if (!unread && payload && payload.status === "done") {
     dayTotal = payload.cards.length;
     dayRead = payload.cards.filter(isRead).length;
     isTodayView = !chosenDate || (dates[0] && payload.date === dates[0].date);
@@ -718,7 +703,7 @@ function renderSummary() {
     statusLabel.textContent = "Idle";
   } else {
     const when = run.finished_at ? timestamp.format(new Date(run.finished_at)) : formatDate(run.date);
-    lastRunEl.textContent = when;
+    lastRunEl.textContent = run.job === "extra" ? `${when} · extra round` : when;
     if (run.status === "succeeded") {
       statusBadge.classList.add("ok");
       statusLabel.textContent = "Healthy";
@@ -869,7 +854,6 @@ for (const control of [elements.previous, elements.next]) {
   control.addEventListener("click", () => {
     chosenDate = control.dataset.date;
     unread = false;
-    unrated = false;
     activeRef = null;
     updateUrl();
     refresh();
@@ -877,7 +861,6 @@ for (const control of [elements.previous, elements.next]) {
 }
 elements.unread.addEventListener("click", () => {
   unread = !unread;
-  unrated = false;
   activeRef = null;
   updateUrl();
   refresh();

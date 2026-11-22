@@ -133,9 +133,9 @@ def status_report(
     recent = []
     daily_queues = {}
     tokens = {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0}
-    for row in db.conn.execute("SELECT * FROM runs WHERE job = 'daily' ORDER BY id DESC"):
+    for row in db.conn.execute("SELECT * FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC"):
         data = json.loads(row["stats_json"] or "{}")
-        run = {key: row[key] for key in ("id", "status", "started_at", "finished_at", "error")}
+        run = {key: row[key] for key in ("id", "job", "status", "started_at", "finished_at", "error")}
         day = data.get("run_date", row["started_at"][:10])
         run.update(run_date=day, elapsed_s=None)
         if row["finished_at"]:
@@ -147,7 +147,7 @@ def status_report(
             recent.append(run)
         if not cutoff <= day <= today.isoformat():
             continue
-        if row["status"] == "succeeded":
+        if row["job"] == "daily" and row["status"] == "succeeded":
             daily_queues.setdefault(day, {
                 queue: {"cards": item["cards"], "quota": item["quota"], "filled": item["cards"] >= item["quota"]}
                 for queue, item in data.get("queues", {}).items()
@@ -171,7 +171,7 @@ def status_report(
         if row["id"] not in seeds
     )
     return {
-        "recent_daily": recent,
+        "recent_runs": recent,
         "pool": dict(pool),
         "ingested_sources": ingest_list(db),
         "statuses": dict(db.conn.execute("SELECT status, COUNT(*) FROM papers GROUP BY status")),

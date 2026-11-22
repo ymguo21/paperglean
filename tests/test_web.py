@@ -108,23 +108,22 @@ def test_cards_match_reader_and_schema(server, cards_db):
     )
     today = local_date(profile)
     cases = [
-        (f"date={DAY}", DAY, False, False),
-        (f"date={EARLIER - timedelta(days=1)}", EARLIER - timedelta(days=1), False, False),
-        ("unrated=1", today, True, False),
-        ("unread=1", today, False, True),
-        ("", today, False, False),
+        (f"date={DAY}", DAY, False),
+        (f"date={EARLIER - timedelta(days=1)}", EARLIER - timedelta(days=1), False),
+        ("unread=1", today, True),
+        ("", today, False),
     ]
     with Database(paths.db) as db:
-        for query, day, unrated, unread in cases:
+        for query, day, unread in cases:
             status, _, body = request(server, "GET", f"/api/cards?{query}")
             assert status == 200
             payload = json.loads(body)
-            assert payload == read_cards(db, profile, day, unrated=unrated, unread=unread)
+            assert payload == read_cards(db, profile, day, unread=unread)
             validator.validate(payload)
         status, _, body = request(server, "GET", "/api/cards?date=2026-01-01")
         assert status == 200
         assert json.loads(body) == {"date": "2026-01-01", "status": "pending", "cards": []}
-    for query in ("date=20261122", f"date={DAY}&unrated=1", "unrated=false", "unread=false", "unread=1&unrated=1"):
+    for query in ("date=20261122", f"date={DAY}&unread=1", "unrated=1", "unread=false"):
         assert request(server, "GET", f"/api/cards?{query}")[0] == 400
 
 
@@ -132,8 +131,8 @@ def test_card_dates_descending_with_counts(server):
     status, _, body = request(server, "GET", "/api/dates")
     assert status == 200
     assert json.loads(body) == [
-        {"date": str(DAY), "count": 2, "unrated": 1, "read": 0, "unread": 2},
-        {"date": str(EARLIER), "count": 1, "unrated": 1, "read": 0, "unread": 1},
+        {"date": str(DAY), "count": 2, "read": 0, "unread": 2},
+        {"date": str(EARLIER), "count": 1, "read": 0, "unread": 1},
     ]
 
 
@@ -146,19 +145,6 @@ def test_cards_use_active_topic_names_and_other(server):
     _, _, body = request(server, "GET", f"/api/cards?date={EARLIER}")
     card, = json.loads(body)["cards"]
     assert (card["topic_id"], card["topic"]) == (None, "Other")
-
-
-def test_unrated_requires_all_feedback_fields_empty(server, post_feedback):
-    def unrated_refs():
-        _, _, body = request(server, "GET", "/api/cards?unrated=1")
-        return [card["ref"] for card in json.loads(body)["cards"]]
-
-    assert unrated_refs() == [REF, f"{EARLIER}/1"]
-    assert post_feedback({"ref": REF, "interest": 4})[0] == 200
-    assert post_feedback({"ref": f"{EARLIER}/1", "quality": 2})[0] == 200
-    assert unrated_refs() == []
-    assert post_feedback({"ref": REF, "interest": 0})[0] == 200
-    assert unrated_refs() == [REF]
 
 
 def test_summary(server, cards_db, monkeypatch):
@@ -195,7 +181,7 @@ def test_summary(server, cards_db, monkeypatch):
     status, _, body = request(server, "GET", "/api/summary")
     assert status == 200
     assert json.loads(body) == {
-        "reading": {"cards": 3, "rated": 3, "unrated": 0, "read": 0, "unread": 3, "rated_last_7_days": 2},
+        "reading": {"cards": 3, "rated": 3, "read": 0, "unread": 3, "rated_last_7_days": 2},
         "topics": [
             {"id": "t_icl", "name": "In-Context Learning", "cards": 1, "rated": 1, "read": 0,
              "mean_interest": 5, "seeds_ok": 4, "seeds_missing": 1},
@@ -206,7 +192,7 @@ def test_summary(server, cards_db, monkeypatch):
         "quality_alignment": {"count": 2, "mean_difference": 0.5, "within_one": 0.5},
         "preferences": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]},
         "pool": {"papers": 1, "last_run": {
-            "date": str(EARLIER - timedelta(days=1)), "status": "succeeded", "finished_at": "2026-11-22T12:00:00Z",
+            "date": str(EARLIER - timedelta(days=1)), "job": "daily", "status": "succeeded", "finished_at": "2026-11-22T12:00:00Z",
         }},
     }
 
@@ -299,6 +285,25 @@ def test_feedback_module_preserves_omitted_values_and_validates(cards_db):
             write_feedback(db, REF, quality=6)
 
 
+def test_marking_read_keeps_the_rating_time(cards_db):
+    paths, _, _ = cards_db
+    rated_at = "2026-11-01T12:00:00Z"
+
+    def updated_at():
+        return db.conn.execute("SELECT updated_at FROM feedback WHERE paper_id = 1").fetchone()[0]
+
+    with Database(paths.db) as db:
+        write_feedback(db, REF, read=True)
+        assert updated_at() is not None
+        write_feedback(db, REF, interest=4)
+        db.conn.execute("UPDATE feedback SET updated_at = ? WHERE paper_id = 1", (rated_at,))
+        write_feedback(db, REF, read=False)
+        write_feedback(db, REF, read=True)
+        assert updated_at() == rated_at
+        write_feedback(db, REF, read=True, quality=3)
+        assert updated_at() != rated_at
+
+
 def test_static_assets_and_traversal(server):
     for path, media_type in (("/", "text/html"), ("/cards.css", "text/css"), ("/cards.js", "text/javascript")):
         status, headers, body = request(server, "GET", path)
@@ -337,7 +342,7 @@ def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, 
     monkeypatch.setattr(web.subprocess, "Popen", spawn)
     monkeypatch.setattr(web.webbrowser, "open", browser)
     monkeypatch.setattr(web.time, "sleep", Mock())
-    assert main(["web", "--unrated"]) == 0
+    assert main(["web", "--unread"]) == 0
     call = spawn.call_args
     assert call.args[0][-2:] == ["-m", "paperflow.web"]
     assert call.kwargs["start_new_session"]
@@ -347,7 +352,7 @@ def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, 
     assert probe.call_count == 3
     assert all(args == (9071, user_paths().db) for args, _ in probe.call_args_list)
     output = capsys.readouterr()
-    assert output.out == "http://127.0.0.1:9071/?unrated=1\n"
+    assert output.out == "http://127.0.0.1:9071/?unread=1\n"
     assert "Could not open a browser" in output.err
 
 

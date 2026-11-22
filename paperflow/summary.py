@@ -3,11 +3,12 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from paperflow.feedback import UNRATED_FILTER
 from paperflow.gate import gate_status
 from paperflow.profile import Profile
 from paperflow.review import quality_alignment
 from paperflow.store.db import Database
+
+RATED_FILTER = "(f.interest IS NOT NULL OR f.quality IS NOT NULL OR f.note IS NOT NULL)"
 
 
 def read_summary(
@@ -23,10 +24,10 @@ def read_summary(
         rows = conn.execute(
             f"""
             SELECT {topic_expression} AS topic, COUNT(*) AS cards,
-                   SUM(NOT ({UNRATED_FILTER})) AS rated,
+                   SUM({RATED_FILTER}) AS rated,
                    SUM(COALESCE(f.read, 0)) AS read,
                    AVG(f.interest) AS mean_interest,
-                   SUM(CASE WHEN NOT ({UNRATED_FILTER})
+                   SUM(CASE WHEN {RATED_FILTER}
                             AND julianday(f.updated_at) BETWEEN julianday(?) AND julianday(?)
                        THEN 1 ELSE 0 END) AS rated_last_7_days
             FROM screenings s LEFT JOIN feedback f USING (paper_id)
@@ -45,8 +46,8 @@ def read_summary(
         last_run = conn.execute(
             """
             SELECT COALESCE(json_extract(stats_json, '$.run_date'), substr(started_at, 1, 10)) AS date,
-                   status, finished_at
-            FROM runs WHERE job = 'daily' ORDER BY id DESC LIMIT 1
+                   job, status, finished_at
+            FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC LIMIT 1
             """
         ).fetchone()
 
@@ -59,8 +60,7 @@ def read_summary(
     read = sum(row["read"] for row in rows)
     return {
         "reading": {
-            "cards": cards, "rated": rated, "unrated": cards - rated,
-            "read": read, "unread": cards - read,
+            "cards": cards, "rated": rated, "read": read, "unread": cards - read,
             "rated_last_7_days": sum(row["rated_last_7_days"] for row in rows),
         },
         "topics": [

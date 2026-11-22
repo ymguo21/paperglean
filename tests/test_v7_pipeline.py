@@ -21,6 +21,7 @@ from paperflow.review import quality_review, status_report
 from paperflow.schedule import render_units
 from paperflow.sources.ingest import ingest, ingest_list
 from paperflow.store.db import Database
+from paperflow.summary import read_summary
 
 DAY = date(2026, 11, 21)
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,7 +140,6 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         assert read_cards(db, profile, DAY)["cards"][0]["feedback"] == {
             "interest": None, "quality": 2, "note": "Too routine", "read": False,
         }
-        assert not read_cards(db, profile, DAY, unrated=True)["cards"]
         with pytest.raises(ValueError, match="No card"):
             write_feedback(db, "3", interest=5)
         with pytest.raises(ValueError, match="1 to 5"):
@@ -194,6 +194,10 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
         assert jobs == ["daily", "extra"]
         assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
+        status = status_report(db, DAY, gate_dir)
+        assert [run["job"] for run in status["recent_runs"]] == ["extra", "daily"]
+        assert status["queues_last_7_days"][DAY.isoformat()]["interest.arxiv"]["cards"] == 2
+        assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
 
 
 def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):

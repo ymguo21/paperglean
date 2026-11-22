@@ -11,7 +11,6 @@ class CardNotFound(ValueError):
     """No published card matches the reference."""
 
 
-UNRATED_FILTER = "f.interest IS NULL AND f.quality IS NULL AND f.note IS NULL"
 UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
 
 
@@ -60,10 +59,14 @@ def write_feedback(
         ).fetchone()
         if row is None:
             raise CardNotFound(f"No card matches {ref}")
+        # updated_at is the rating time, so marking a card read leaves an existing value alone.
+        rated = updates.keys() != {"read"}
         updates["updated_at"] = utc_now()
         fields = ", ".join(updates)
         placeholders = ", ".join("?" for _ in updates)
-        replacements = ", ".join(f"{key} = excluded.{key}" for key in updates)
+        replacements = ", ".join(
+            f"{key} = excluded.{key}" for key in updates if rated or key != "updated_at"
+        )
         feedback = conn.execute(
             f"""
             INSERT INTO feedback (paper_id, {fields}) VALUES (?, {placeholders})

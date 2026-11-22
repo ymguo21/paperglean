@@ -52,12 +52,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     cards = commands.add_parser("cards", help="Read published cards")
     card_filter = cards.add_mutually_exclusive_group()
     card_filter.add_argument("--date", type=_date_arg)
-    card_filter.add_argument("--unrated", action="store_true")
+    card_filter.add_argument("--unread", action="store_true")
     cards.add_argument("--json", action="store_true")
     web = commands.add_parser("web", help="Open the local card page")
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
-    web_filter.add_argument("--unrated", action="store_true")
+    web_filter.add_argument("--unread", action="store_true")
     commands.add_parser("gate-status", help="Show the latest interest models")
     quality = commands.add_parser("quality-review", help="Review user and model quality ratings")
     quality.add_argument("--json", action="store_true")
@@ -89,7 +89,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "web":
             from paperflow.web import open_web
 
-            open_web(settings.web_port, user_paths(), day=args.date, unrated=args.unrated)
+            open_web(settings.web_port, user_paths(), day=args.date, unread=args.unread)
             return 0
         if args.command == "schedule":
             from paperflow.schedule import schedule_action
@@ -152,7 +152,7 @@ def _run_command(args, db, settings, profile_path: Path) -> int:
     elif command == "cards":
         from paperflow.cards import print_cards, read_cards
 
-        payload = read_cards(db, profile, args.date or today, unrated=args.unrated)
+        payload = read_cards(db, profile, args.date or today, unread=args.unread)
         if args.json:
             _print_json(payload)
         elif payload["status"] == "pending":

@@ -15,7 +15,7 @@ chat. The user reads the cards and enters feedback on the page.
 | “Find seed papers for this topic” | [Seed research](playbooks/seed-research.md) |
 | “Add ICLR 2027” or “Refresh JMLR” | [Add a venue](playbooks/add-venue.md) |
 | “Add, remove, or refine this topic” | [Manage topics](playbooks/topics.md) |
-| “Show today's cards,” “Show unrated cards,” “Give me another round today,” or feedback offered in chat | [Cards](playbooks/cards.md) |
+| “Show today's cards,” “Show unread cards,” “Give me another round today,” or feedback offered in chat | [Cards](playbooks/cards.md) |
 | “Calibrate quality” | [Quality review](playbooks/quality-review.md) |
 | “What settings can I tune?” or “Adjust my quotas / quality bar” | [Explain or tune settings](playbooks/settings.md) |
 
@@ -59,8 +59,8 @@ chat. The user reads the cards and enters feedback on the page.
 | `paperflow ingest venue <id> [--limit N]` | Agent | Ingest an accepted conference edition such as `iclr-2027` or `colt-2026` |
 | `paperflow ingest journal <jmlr\|natmi> [--since D] [--limit N]` | Agent | Ingest journal papers, optionally starting from date `D` |
 | `paperflow ingest list` | Agent | List ingested venues and journals with paper counts and last ingest times |
-| `paperflow web [--date D \| --unrated]` | Agent or user | Open the local page for reading cards and entering feedback |
-| `paperflow cards [--date D \| --unrated] [--json]` | Agent | List cards for today, date `D`, or across dates without an interest rating, quality rating or note |
+| `paperflow web [--date D \| --unread]` | Agent or user | Open the local page for reading cards and entering feedback |
+| `paperflow cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or across dates for cards not marked read |
 | `paperflow gate-status` | Agent | Show interest gate and seed diagnostics |
 | `paperflow quality-review [--json]` | Agent | Report quality agreement, a threshold suggestion, and disagreements |
 | `paperflow status` | Agent | Show recent runs, pool counts, and processing diagnostics |
