@@ -27,6 +27,7 @@ const RATING_HINTS = {
 const initialView = new URLSearchParams(location.search);
 const longDate = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const shortDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
+const deepDoneDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
 const timestamp = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const drafts = new Map();
 const saves = new Map();
@@ -440,6 +441,9 @@ function feedbackControls(card, article) {
 
   const readBtn = button("read-toggle");
   const readText = node("span", "", "Mark read");
+  const deepBtn = button("deep-toggle");
+  const deepText = node("span");
+  deepBtn.append(svgIcon([{ d: "M4.5 2.5h7v11l-3.5-2.75-3.5 2.75z" }]), deepText);
 
   function syncReadButton() {
     const read = isRead(card);
@@ -452,6 +456,12 @@ function feedbackControls(card, article) {
 
   function update() {
     syncReadButton();
+    const marked = Boolean(card.feedback.deep_marked_at);
+    const done = card.feedback.deep_done_at;
+    deepBtn.setAttribute("aria-pressed", String(marked));
+    deepBtn.classList.toggle("is-done", Boolean(done));
+    deepBtn.title = marked ? "Clear deep reading mark (b)" : "Mark for deep reading (b)";
+    deepText.textContent = done ? `Deep read · ${deepDoneDate.format(new Date(done))}` : "Deep read";
     for (const [field, buttons] of Object.entries(ratings)) {
       for (const [index, control] of buttons.entries()) {
         const score = index + 1;
@@ -497,7 +507,13 @@ function feedbackControls(card, article) {
   }
 
   readBtn.addEventListener("click", () => save({ read: !isRead(card) }));
-  bar.append(readBtn);
+  deepBtn.addEventListener("click", () => {
+    deepBtn.disabled = true;
+    save({ deep: !card.feedback.deep_marked_at }).then(() => { deepBtn.disabled = false; });
+  });
+  const toggles = node("div", "feedback-toggles");
+  toggles.append(readBtn, deepBtn);
+  bar.append(toggles);
 
   for (const [field, label] of [["interest", "Interest"], ["quality", "Quality"]]) {
     const group = node("div", "rating");
@@ -790,13 +806,13 @@ function handleKeydown(event) {
   }
 
   let current = activeCardElement();
-  if (!current && ["d", "o", "r", "n"].includes(event.key)) {
+  if (!current && ["d", "b", "o", "r", "n"].includes(event.key)) {
     const first = cardElements()[0];
     if (first) current = setActiveCard(first.dataset.ref, { scroll: true });
   }
 
-  if (event.key === "d" && current) {
-    const toggle = current.querySelector("button.read-toggle");
+  if ((event.key === "d" || event.key === "b") && current) {
+    const toggle = current.querySelector(event.key === "d" ? "button.read-toggle" : "button.deep-toggle");
     if (toggle) {
       event.preventDefault();
       toggle.click();

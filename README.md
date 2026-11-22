@@ -29,7 +29,8 @@ shape the next day's ranking and the quality calibration.
    Warm, and Dark themes. Mark cards **Read** to track progress, rate
    **Interest** and **Quality** (1–5), or leave notes. Interest ratings retrain
    the next day's topic classifiers; quality ratings measure agreement with the
-   screener.
+   screener. Use **Deep read** to mark papers you want to discuss with your agent
+   in separate conversations.
 
 ## Quick start
 
@@ -67,6 +68,7 @@ You operate PaperFlow by talking to your coding agent. It follows the
 | What you want to do | What to say to your agent | What happens |
 |---|---|---|
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
+| **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperflow daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2027 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers or journal articles, maps decisions to tiers, and embeds them. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates `user/profile.yaml` after your confirmation. |

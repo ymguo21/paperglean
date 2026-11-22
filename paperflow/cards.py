@@ -66,7 +66,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
     query = """
         SELECT s.*, p.title, p.url, p.venue, p.paper_date, p.decision_type, p.rating_mean,
                f.interest AS feedback_interest, f.quality AS feedback_quality, f.note,
-               COALESCE(f.read, 0) AS feedback_read
+               COALESCE(f.read, 0) AS feedback_read, f.deep_marked_at, f.deep_done_at
         FROM screenings s JOIN papers p ON p.id = s.paper_id
         LEFT JOIN feedback f ON f.paper_id = s.paper_id
         WHERE s.card_no IS NOT NULL
@@ -101,6 +101,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "feedback": feedback_fields({
                 "interest": row["feedback_interest"], "quality": row["feedback_quality"],
                 "note": row["note"], "read": row["feedback_read"],
+                "deep_marked_at": row["deep_marked_at"], "deep_done_at": row["deep_done_at"],
             }),
         })
     return payload
