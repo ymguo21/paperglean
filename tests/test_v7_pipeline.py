@@ -137,7 +137,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         write_feedback(db, "2", interest=0)
         write_feedback(db, f"{DAY}/2", quality=5, interest=5)
         assert read_cards(db, profile, DAY)["cards"][0]["feedback"] == {
-            "interest": None, "quality": 2, "note": "Too routine",
+            "interest": None, "quality": 2, "note": "Too routine", "read": False,
         }
         assert not read_cards(db, profile, DAY, unrated=True)["cards"]
         with pytest.raises(ValueError, match="No card"):
@@ -154,6 +154,46 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
         assert calls == [1, 2, 2]
         assert read_cards(db, profile, DAY)["cards"][0]["feedback"]["note"] == "Too routine"
+
+
+def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch, tmp_path):
+    settings, profile = inputs
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+    quality = output["quality"]
+    screened = []
+
+    def extract(_db, _settings, candidates):
+        return {candidate.paper_id: Extraction(paper_id=candidate.paper_id, method=ExtractionMethod.HTML,
+                                               outline=("Intro",), intro="Intro", conclusion="Conclusion")
+                for candidate in candidates}
+
+    def screen(paper, _extraction, _profile, _settings):
+        screened.append(paper.id)
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
+                         output={**output, "quality": {**quality, "score": 4}},
+                         tokens_in=50, tokens_cached=10, tokens_out=10)
+
+    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperflow.daily.screen_paper", screen)
+    gate_dir = tmp_path / "gate"
+    with Database(tmp_path / "db.sqlite") as db:
+        for number in range(4):
+            db.upsert_paper(_record(f"Paper {number}"))
+        run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        assert len(read_cards(db, profile, DAY)["cards"]) == 2
+        write_feedback(db, f"{DAY}/1", read=True, interest=5)
+        extra_stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
+        assert extra_stats is not None
+        assert extra_stats["queues"]["interest.arxiv"]["cards"] == 4
+        cards = read_cards(db, profile, DAY)["cards"]
+        assert [card["ref"] for card in cards] == [f"{DAY}/1", f"{DAY}/2", f"{DAY}/3", f"{DAY}/4"]
+        assert cards[0]["feedback"]["read"] is True
+        assert cards[0]["feedback"]["interest"] == 5
+        assert len(set(screened)) == 4
+        jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
+        assert jobs == ["daily", "extra"]
+        assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
 
 
 def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypatch, tmp_path):

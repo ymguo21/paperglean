@@ -36,7 +36,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="Check credentials, providers, profile and schedule")
     daily = commands.add_parser("daily", help="Run the daily paper pipeline")
-    daily.add_argument("--force", action="store_true")
+    daily_mode = daily.add_mutually_exclusive_group()
+    daily_mode.add_argument("--force", action="store_true")
+    daily_mode.add_argument("--extra", action="store_true", help="Append another round of cards today")
     ingestion = commands.add_parser("ingest", help="Add a conference or journal to the pool")
     sources = ingestion.add_subparsers(dest="source", required=True)
     venue = sources.add_parser("venue")
@@ -133,13 +135,16 @@ def _run_command(args, db, settings, profile_path: Path) -> int:
         from paperflow.daily import run_daily
         from paperflow.embed import create_embedding_client
 
-        if not args.force and db.conn.execute(
+        if not args.force and not args.extra and db.conn.execute(
             """SELECT 1 FROM runs WHERE job = 'daily' AND status = 'succeeded'
                AND json_extract(stats_json, '$.run_date') = ? LIMIT 1""", (today.isoformat(),),
         ).fetchone():
             print(f"Daily already completed for {today}.")
             return 0
-        stats = run_daily(db, settings, profile, create_embedding_client(settings), today, force=args.force)
+        stats = run_daily(
+            db, settings, profile, create_embedding_client(settings), today,
+            force=args.force, extra=args.extra,
+        )
         if stats is None:
             print(f"Daily already completed for {today}.")
         else:
