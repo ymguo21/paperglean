@@ -247,9 +247,14 @@ function updateTopicOptions() {
 }
 
 function updateQueueButtons() {
+  const previous = queue;
+  if (summary?.paths[queue] === false) queue = "";
   for (const control of elements.queue.querySelectorAll("button")) {
+    control.disabled = summary?.paths[control.dataset.value] === false;
+    control.title = control.disabled ? "Turned off in your profile" : "";
     control.setAttribute("aria-pressed", String(control.dataset.value === queue));
   }
+  return queue !== previous;
 }
 
 function setTopicFilter(value) {
@@ -288,6 +293,7 @@ async function refresh() {
     summary = profileSummary;
     updateNavigation();
     updateTopicOptions();
+    updateQueueButtons();
     renderList();
     renderSummary();
   } catch (error) {
@@ -310,6 +316,7 @@ async function refreshSummary() {
     summary = profileSummary;
     dates = cardDates;
     updateNavigation();
+    if (updateQueueButtons()) renderList();
     renderSummary();
   } catch {}
 }
@@ -384,7 +391,7 @@ function renderCard(card) {
   const scores = node("div", "scores");
   const interest = node("span", "score");
   interest.title = "Interest predicted from your topics and past ratings";
-  interest.append("Interest", node("strong", "", card.interest.toFixed(1)));
+  interest.append("Interest", node("strong", "", card.interest?.toFixed(1) ?? "—"));
   const quality = button("score quality-toggle");
   quality.title = "Show why the screening gave this quality score (r)";
   quality.append("Quality", node("strong", "", String(card.quality)));
@@ -867,7 +874,7 @@ elements.unread.addEventListener("click", () => {
 });
 elements.queue.addEventListener("click", event => {
   const control = event.target.closest("button");
-  if (!control) return;
+  if (!control || control.disabled) return;
   queue = control.dataset.value;
   updateQueueButtons();
   renderList();

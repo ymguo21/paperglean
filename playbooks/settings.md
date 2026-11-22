@@ -6,6 +6,12 @@
 2. Explain the knobs in plain, everyday language—focus on what changing each
    setting *feels like* in the daily reading feed, not raw implementation
    jargon:
+   - **Reading paths (`paths` in `user/profile.yaml`)**. Interest brings in
+     papers ranked by your topics. Explore brings in recent journal papers
+     and selected conference papers. Both default to on, and at least one
+     must stay on. Explore cards still show interest scores when PaperFlow
+     can train on your topics. A path keeps its quotas while it is off, and
+     PaperFlow uses them again when you turn it on.
    - **Daily volume (`quotas` in `user/profile.yaml`)**: How many cards per day
      come from each source (`interest.arxiv`, `interest.journal`,
      `interest.conference`, `explore.journal`, `explore.conference`), and how
@@ -26,7 +32,7 @@
      `n_background` in `user/settings.yaml`)**: How strongly your 1–5 interest
      ratings pull the topic ranking compared with your initial seed papers.
 3. If the user asks to change a setting:
-   - Put personal choices (`quotas`, `tau_q`, `arxiv_categories`, `schedule`,
+   - Put personal choices (`paths`, `quotas`, `tau_q`, `arxiv_categories`, `schedule`,
      `quality_preferences`) in `user/profile.yaml`.
    - Put system overrides (`try_factor`, `arxiv_window_days`, `gate`, `web`,
      `decision_overrides`) in `user/settings.yaml` (creating it if needed).

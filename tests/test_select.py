@@ -2,9 +2,9 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import numpy as np
+import pytest
 
 from paperflow.config import load_settings
-from paperflow.gate import GateModels, score_pool
 from paperflow.models import Bucket, DecisionType, PoolScore, Queue, SourceRecord, Status
 from paperflow.profile import load_profile
 from paperflow.select import select_candidates
@@ -96,6 +96,37 @@ def test_candidate_queues_apply_quota_ordering_and_deduplication():
         }
 
 
+@pytest.mark.parametrize("scored", [False, True])
+def test_explore_only_keeps_eligible_papers_and_optional_scores(scored):
+    settings = load_settings()
+    profile = load_profile("tests/fixtures/gate/profile.yaml", settings.gate)
+    profile = replace(
+        profile, paths={"interest": False, "explore": True},
+        topics=profile.topics if scored else (),
+    )
+    with Database(":memory:") as db:
+        seed = _add(db, "Beta seed 1", Bucket.JOURNAL, 0, 0.7)
+        journal = _add(db, "Eligible journal", Bucket.JOURNAL, 1, 0.4)
+        screened = _add(db, "Screened journal", Bucket.JOURNAL, 2, 0.5)
+        db.upsert_paper(_record("Ingested journal", Bucket.JOURNAL, 3))
+        db.conn.execute("""
+            INSERT INTO screenings (paper_id, run_date, path, queue, llm_model, profile_hash,
+                                    output_json, quality, passed)
+            VALUES (?, ?, 'explore', 'explore.journal', 'model', 'hash', '{}', 4, 1)
+        """, (screened.paper_id, TODAY.isoformat()))
+        scores = [seed, journal, screened] if scored else []
+
+        candidates = select_candidates(db, settings, profile, scores, TODAY)
+
+        assert all(candidate.queue == Queue.EXPLORE_JOURNAL for candidate in candidates)
+        assert [candidate.paper_id for candidate in candidates] == (
+            [journal.paper_id] if scored else [seed.paper_id, journal.paper_id]
+        )
+        assert candidates[-1].gate_score == (0.4 if scored else None)
+        assert candidates[-1].topic_scores == ({"some_topic": 0.4} if scored else {})
+        assert candidates[-1].gate_model_version == (VERSION if scored else None)
+
+
 def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
     settings = load_settings()
     settings = replace(
@@ -103,9 +134,8 @@ def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
         embedding={**settings.embedding, "dimensions": 2},
     )
     profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
-    profile = replace(profile, quotas={**profile.quotas, "interest": {"arxiv": 0, "journal": 0, "conference": 0}})
+    profile = replace(profile, paths={"interest": False, "explore": True}, topics=())
     model_name = settings.embedding["model"]
-    models = GateModels(model_version=VERSION, embedding_model=model_name, topics={})
     with Database(":memory:") as db:
         old = _add(db, "Eventually a conference paper", Bucket.ARXIV, 8, 0.5)
         boundary = _add(db, "Boundary arXiv date", Bucket.ARXIV, 7, 0.5)
@@ -114,9 +144,9 @@ def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
             db.save_embedding(score.paper_id, model_name, np.array([1, 0]))
         db.save_embedding(old.paper_id, "previous-model", np.array([0, 1]))
 
-        scores = score_pool(db, settings, models, TODAY)
-
-        assert {score.paper_id for score in scores} == {boundary.paper_id, journal.paper_id}
+        candidates = select_candidates(db, settings, profile, [], TODAY)
+        assert [candidate.paper_id for candidate in candidates] == [journal.paper_id]
+        assert db.get_paper(boundary.paper_id).status == Status.EMBEDDED
         assert db.get_paper(old.paper_id).status == Status.AGED_OUT
         published = _record(
             "Eventually a conference paper", Bucket.CONFERENCE, 8,
@@ -124,6 +154,5 @@ def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
         )
         assert db.upsert_paper(published) == old.paper_id
         assert db.get_paper(old.paper_id).status == Status.EMBEDDED
-        scores = score_pool(db, settings, models, TODAY)
-        candidates = select_candidates(db, settings, profile, scores, TODAY)
+        candidates = select_candidates(db, settings, profile, [], TODAY)
         assert _queue_titles(db, candidates, Queue.EXPLORE_CONFERENCE) == ["Eventually a conference paper"]

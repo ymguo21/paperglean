@@ -427,8 +427,13 @@ kbd {
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
-.segmented button:hover:not([aria-pressed="true"]) {
+.segmented button:hover:not(:disabled):not([aria-pressed="true"]) {
   color: var(--text);
+}
+
+.segmented button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .segmented button[aria-pressed="true"] {

@@ -100,9 +100,9 @@ class Candidate:
     path: Path
     queue: Queue
     queue_pos: int
-    gate_score: float
+    gate_score: float | None
     topic_scores: dict[str, float]
-    gate_model_version: str
+    gate_model_version: str | None
 
 
 @dataclass(frozen=True, kw_only=True)

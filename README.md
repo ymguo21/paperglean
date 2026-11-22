@@ -18,7 +18,7 @@ shape the next day's ranking and the quality calibration.
 2. **Interest ranking and exploration.** Each active topic has a small
    embedding classifier trained on your seed papers and, over time, your
    interest ratings. A separate **Explore** queue brings in work outside your
-   topics.
+   topics. You can turn either path off in your profile.
 3. **Section extraction and quality screening.** PaperFlow extracts the
    outline, introduction, and conclusion from arXiv HTML or the paper's PDF.
    An LLM writes a plain-language **gist** and a **Problem / Idea /

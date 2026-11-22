@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from jsonschema import Draft202012Validator
 
 from paperflow.cards import print_cards, read_cards
@@ -13,7 +14,7 @@ from paperflow.check import run_check
 from paperflow.config import ConfigError, load_settings
 from paperflow.daily import run_daily
 from paperflow.feedback import write_feedback
-from paperflow.gate import explore_auc
+from paperflow.gate import explore_auc, gate_status
 from paperflow.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperflow.paths import RESOURCES, user_paths
 from paperflow.profile import Schedule, load_profile
@@ -37,11 +38,18 @@ def inputs(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
     settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(
-        load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate), topics=(),
+        loaded, topics=(loaded.active_topics[0],),
         quotas={"interest": {"arxiv": 2, "journal": 0, "conference": 0},
                 "explore": {"journal": 0, "conference": 0}},
     )
+
+    def resolve(ref, **_kwargs):
+        kind, _, title = ref.partition(":")
+        return _record(title.strip(), arxiv_id=title.strip() if kind == "arxiv" else None)
+
+    monkeypatch.setattr("paperflow.daily.resolve_seed", resolve)
     return settings, profile
 
 
@@ -158,6 +166,10 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
 
 def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
+    profile = replace(
+        profile, paths={"interest": True, "explore": False},
+        quotas={**profile.quotas, "explore": {"journal": 2, "conference": 2}},
+    )
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     quality = output["quality"]
     screened = []
@@ -180,11 +192,17 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     with Database(tmp_path / "db.sqlite") as db:
         for number in range(4):
             db.upsert_paper(_record(f"Paper {number}"))
-        run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        db.upsert_paper(_record("Journal paper", Bucket.JOURNAL))
+        daily_stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert len(read_cards(db, profile, DAY)["cards"]) == 2
         write_feedback(db, f"{DAY}/1", read=True, interest=5)
         extra_stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
         assert extra_stats is not None
+        for stats in (daily_stats, extra_stats):
+            assert stats["queues"]["interest.arxiv"]["enabled"] is True
+            for queue in ("explore.journal", "explore.conference"):
+                assert stats["queues"][queue]["enabled"] is False
+                assert stats["queues"][queue]["candidates"] == 0
         assert extra_stats["queues"]["interest.arxiv"]["cards"] == 4
         cards = read_cards(db, profile, DAY)["cards"]
         assert [card["ref"] for card in cards] == [f"{DAY}/1", f"{DAY}/2", f"{DAY}/3", f"{DAY}/4"]
@@ -194,10 +212,64 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
         assert jobs == ["daily", "extra"]
         assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
-        status = status_report(db, DAY, gate_dir)
+        status = status_report(db, DAY, gate_dir, profile=profile)
+        assert status["paths"] == profile.paths
         assert [run["job"] for run in status["recent_runs"]] == ["extra", "daily"]
-        assert status["queues_last_7_days"][DAY.isoformat()]["interest.arxiv"]["cards"] == 2
+        queues = status["queues_last_7_days"][DAY.isoformat()]
+        assert set(queues) == {"interest.arxiv", "interest.journal", "interest.conference"}
+        assert queues["interest.arxiv"]["cards"] == 2
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
+
+
+@pytest.mark.parametrize("topics", ["none", "short", "mixed"])
+def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypatch, tmp_path, capsys, topics):
+    settings, profile = inputs
+    (topic,) = profile.topics
+    short_topic = replace(topic, id="t_short", seeds=topic.seeds[:4])
+    configured = {"none": (), "short": (short_topic,), "mixed": (topic, short_topic)}
+    profile = replace(
+        profile, paths={"interest": False, "explore": True}, topics=configured[topics],
+        quotas={**profile.quotas, "explore": {"journal": 1, "conference": 0}},
+    )
+    output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
+
+    def extract(_db, _settings, candidates):
+        return {candidate.paper_id: Extraction(paper_id=candidate.paper_id, method=ExtractionMethod.HTML)
+                for candidate in candidates}
+
+    def screen(paper, _extraction, _profile, _settings):
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
+
+    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperflow.daily.screen_paper", screen)
+    gate_dir = tmp_path / "gate"
+    with Database(":memory:") as db:
+        db.upsert_paper(_record("arXiv paper"))
+        for number in range(2):
+            db.upsert_paper(_record(f"Journal {number}", Bucket.JOURNAL))
+        for extra in (False, True):
+            stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=extra, gate_dir=gate_dir)
+            assert stats["queues"]["explore.journal"]["enabled"] is True
+            for queue in ("interest.arxiv", "interest.journal", "interest.conference"):
+                assert stats["queues"][queue]["enabled"] is False
+                assert stats["queues"][queue]["candidates"] == 0
+
+        cards = read_cards(db, profile, DAY)
+        validator = Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text()))
+        validator.validate(cards)
+        assert len(cards["cards"]) == 2
+        assert all(card["path"] == "explore" for card in cards["cards"])
+        if topics == "mixed":
+            assert all(1.0 <= card["interest"] <= 5.0 for card in cards["cards"])
+            assert {row["topic_id"] for row in gate_status(gate_dir)} == {topic.id}
+            assert all(row["gate_topic_id"] == topic.id for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
+        else:
+            assert all(card["interest"] is None for card in cards["cards"])
+            assert not (gate_dir / "models").exists()
+            assert all(row["gate_topic_id"] is None for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
+            print_cards(cards["cards"])
+            assert "[— interest," in capsys.readouterr().out
 
 
 def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):
@@ -290,9 +362,30 @@ def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
         )
     output = capsys.readouterr().out
     assert "WARN Schedule" in output
+    assert "PASS Paths — interest on, explore on" in output
     assert ("FAIL OpenReview token" in output) is fail_openreview
     assert ("FAIL LLM endpoint — requires LLM_MODEL" in output) is missing_model
     assert ("PASS LLM endpoint" in output) is not missing_model
+
+
+def test_check_warns_about_missing_explore_only_seeds(inputs, monkeypatch, tmp_path, capsys):
+    settings, _ = inputs
+    settings = replace(settings, env={"LLM_API_KEY": "offline", "EMBED_API_KEY": "offline"})
+    raw = yaml.safe_load((ROOT / "tests/fixtures/profile_with_seeds.yaml").read_text())
+    raw["paths"] = {"interest": False}
+    profile_path = tmp_path / "profile.yaml"
+    profile_path.write_text(yaml.safe_dump(raw))
+    monkeypatch.setattr("paperflow.check._llm", lambda _: "Reachable")
+    monkeypatch.setattr("paperflow.check._embedding", lambda _: "Reachable")
+    monkeypatch.setattr("paperflow.check._openreview", lambda: "Accepted")
+    monkeypatch.setattr("paperflow.check.create_embedding_client", lambda _: Embeddings())
+    monkeypatch.setattr("paperflow.check.resolve_seed", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("paperflow.check.schedule_action", lambda *_: {"registered": False})
+    with Database(":memory:") as db:
+        assert run_check(db, settings, profile_path, ROOT)
+    output = capsys.readouterr().out
+    assert "PASS Paths — interest off, explore on" in output
+    assert "WARN Seeds — Topic t_icl requires 5 distinct usable seeds (found 0)" in output
 
 
 def test_render_scheduling_templates():

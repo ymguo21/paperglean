@@ -4,6 +4,9 @@ schedule:
   daily_at: "09:00"
   timezone: America/Los_Angeles
 arxiv_categories: [cs.LG, cs.AI, stat.ML]
+paths:
+  interest: true
+  explore: true
 quotas:
   interest: { arxiv: 5, journal: 5, conference: 10 }
   explore: { journal: 5, conference: 5 }

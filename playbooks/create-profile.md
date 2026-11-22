@@ -4,7 +4,11 @@
    and use its fields and defaults as the starting point. If
    `user/profile.yaml` exists, work from its current contents. Keep the
    draft separate until the user approves the diff.
-2. Ask which research topics the user wants to follow. For each topic in turn,
+   Ask which paths the user wants. Interest ranks papers by topic, and Explore
+   adds journal and conference papers beyond the topic ranking. Record both
+   choices under `paths` and keep at least one path on.
+2. Ask which research topics the user wants to follow. Explore-only profiles
+   can use `topics: []`. For each topic in turn,
    ask what problems and methods belong, what adjacent work should be left out,
    and whether any papers define the boundary. Draft a display `name`, a
    `description` with concrete inclusion boundaries, and a stable unique `id`.
@@ -48,8 +52,10 @@
    Show the full diff
    against `user/profile.yaml` or against an empty file for a new profile.
    Get confirmation, write the file, and run `paperflow check`. Verify that
-   the provider checks and profile validation pass and that every active
-   topic has at least five resolved seeds. If a seed fails to resolve, verify
+   the provider checks and profile validation pass. Check that every active
+   topic has at least five resolved seeds if Interest is on. For Explore-only
+   profiles, review seed warnings for topics the user wants scored.
+   If a seed fails to resolve, verify
    its identifier or exact title and show any proposed replacement in a new
    diff. Get confirmation before writing and rerun `paperflow check`.
 9. Run `paperflow daily` manually, then open the page and summarize the run

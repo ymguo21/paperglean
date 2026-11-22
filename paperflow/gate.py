@@ -23,7 +23,7 @@ from paperflow.embed.base import EmbeddingClient
 from paperflow.embed.service import embed_papers
 from paperflow.models import Bucket, Paper, PoolScore, SourceRecord, Status
 from paperflow.paths import user_paths
-from paperflow.profile import Profile, Topic
+from paperflow.profile import MIN_TOPIC_SEEDS, Profile, Topic
 from paperflow.store.db import Database, decode_vector
 
 logger = logging.getLogger(__name__)
@@ -235,27 +235,34 @@ def resolve_profile_seeds(
     profile: Profile,
     resolve_seed: Callable[[str], SourceRecord | None],
 ) -> dict[str, dict[str, Paper | None]]:
-    """Resolve each seed once and verify five distinct papers per active topic."""
+    """Resolve each active seed once and enforce the interest path's minimum."""
     resolved = {}
     topic_seeds = {}
-    errors = []
     for topic in profile.active_topics:
         seeds = {}
         for ref in topic.seeds:
             if ref not in resolved:
                 resolved[ref] = _seed_paper(db, ref, resolve_seed)
             seeds[ref] = resolved[ref]
-        seed_count = len({paper.id for paper in seeds.values() if paper is not None})
-        if seed_count < 5:
-            missing = ", ".join(ref for ref, paper in seeds.items() if paper is None)
-            detail = f" Missing references: {missing}." if missing else ""
-            errors.append(
-                f"Topic {topic.id} requires five distinct resolved seeds (found {seed_count}).{detail}"
-            )
         topic_seeds[topic.id] = seeds
-    if errors:
-        raise GateTrainingError(" ".join(errors))
+    if profile.paths["interest"]:
+        errors = seed_shortfalls(topic_seeds)
+        if errors:
+            raise GateTrainingError(" ".join(errors.values()))
     return topic_seeds
+
+
+def seed_shortfalls(topic_seeds: dict[str, dict[str, Paper | None]]) -> dict[str, str]:
+    errors = {}
+    for topic_id, seeds in topic_seeds.items():
+        seed_count = len({paper.id for paper in seeds.values() if paper is not None})
+        if seed_count < MIN_TOPIC_SEEDS:
+            missing = ", ".join(ref for ref, paper in seeds.items() if paper is None)
+            detail = f" Unavailable seeds: {missing}." if missing else ""
+            errors[topic_id] = (
+                f"Topic {topic_id} requires {MIN_TOPIC_SEEDS} distinct usable seeds (found {seed_count}).{detail}"
+            )
+    return errors
 
 
 def _seed_papers(topic_seeds: dict[str, dict[str, Paper | None]]) -> dict[int, Paper]:
@@ -264,12 +271,22 @@ def _seed_papers(topic_seeds: dict[str, dict[str, Paper | None]]) -> dict[int, P
     }
 
 
-def _validate_seed_embeddings(db: Database, settings: Settings, papers: dict[int, Paper]) -> None:
+def _embedded_seeds(
+    db: Database, settings: Settings, profile: Profile,
+    topic_seeds: dict[str, dict[str, Paper | None]],
+) -> dict[str, dict[str, Paper | None]]:
     dimensions = settings.embedding["dimensions"]
-    for paper_id, paper in papers.items():
+    missing = set()
+    for paper_id, paper in _seed_papers(topic_seeds).items():
         vector = db.get_embedding(paper_id, settings.embedding["model"])
         if vector is None or vector.shape != (dimensions,):
-            raise GateTrainingError(f"Could not embed seed paper {paper.title}")
+            if profile.paths["interest"]:
+                raise GateTrainingError(f"Could not embed seed paper {paper.title}")
+            missing.add(paper_id)
+    return {
+        topic_id: {ref: paper if paper and paper.id not in missing else None for ref, paper in seeds.items()}
+        for topic_id, seeds in topic_seeds.items()
+    }
 
 
 def prepare_seeds(
@@ -278,10 +295,8 @@ def prepare_seeds(
 ) -> dict[str, dict[str, Paper | None]]:
     """Resolve and embed the profile's active seeds independently of gate artifacts."""
     topic_seeds = resolve_profile_seeds(db, profile, resolve_seed)
-    papers = _seed_papers(topic_seeds)
-    embed_papers(db, settings, client, papers.values())
-    _validate_seed_embeddings(db, settings, papers)
-    return topic_seeds
+    embed_papers(db, settings, client, _seed_papers(topic_seeds).values())
+    return _embedded_seeds(db, settings, profile, topic_seeds)
 
 
 def train_gate(
@@ -293,11 +308,20 @@ def train_gate(
     gate_dir: Path,
     *,
     prepared: dict[str, dict[str, Paper | None]] | None = None,
-) -> GateModels:
+) -> GateModels | None:
     """Train active topic models and write their parameters and diagnostics."""
-    topic_seeds = prepare_seeds(db, settings, profile, client, resolve_seed) if prepared is None else prepared
-    if prepared is not None:
-        _validate_seed_embeddings(db, settings, _seed_papers(topic_seeds))
+    if prepared is None:
+        topic_seeds = prepare_seeds(db, settings, profile, client, resolve_seed)
+    else:
+        topic_seeds = _embedded_seeds(db, settings, profile, prepared)
+    shortfalls = seed_shortfalls(topic_seeds)
+    trainable = [topic for topic in profile.active_topics if topic.id not in shortfalls]
+    trainable_ids = {topic.id for topic in trainable}
+    for path in gate_dir.glob("*.yaml"):
+        if path.stem not in trainable_ids:
+            path.unlink()
+    if not trainable:
+        return None
     model_name = settings.embedding["model"]
     dimensions = settings.embedding["dimensions"]
     papers = {paper.id: paper for paper in db.iter_papers()}
@@ -316,7 +340,7 @@ def train_gate(
     ]
     background_pool = sorted(vectors)
     models, reports = {}, {}
-    for topic in profile.active_topics:
+    for topic in trainable:
         models[topic.id], reports[topic.id] = _train_topic(
             topic, topic_seeds[topic.id], feedback, papers, vectors, background_pool,
             pool=pool,
@@ -343,43 +367,35 @@ def train_gate(
             gate_dir / f"{topic_id}.yaml",
             yaml.safe_dump({**report, "model_version": version}, sort_keys=False, allow_unicode=True),
         )
-    for path in gate_dir.glob("*.yaml"):
-        if path.stem not in reports:
-            path.unlink()
     return GateModels(model_version=version, embedding_model=model_name, topics=models,
                       seed_ids=seed_ids)
 
 
 def score_pool(
-    db: Database, settings: Settings, models: GateModels, run_date: date
+    db: Database, settings: Settings, models: GateModels | None, run_date: date
 ) -> list[PoolScore]:
-    """Age out old arXiv papers and score the eligible pool with the trained topics."""
+    """Score the embedded pool with the trained topics."""
+    if models is None:
+        return []
     model_name = settings.embedding["model"]
     if models.embedding_model != model_name:
         raise ValueError("Gate models and settings must use the same embedding model")
     cutoff = run_date - timedelta(days=settings.arxiv_window_days)
-    with db.transaction() as conn:
-        aged_out = conn.execute(
-            """SELECT id FROM papers WHERE status = ? AND bucket = ? AND paper_date < ?
-               AND NOT EXISTS (SELECT 1 FROM screenings WHERE paper_id = papers.id)""",
-            (Status.EMBEDDED, Bucket.ARXIV, cutoff.isoformat()),
-        ).fetchall()
-        for row in aged_out:
-            if row["id"] not in models.seed_ids:
-                db.set_status(row["id"], Status.AGED_OUT, "outside the arXiv window")
-        rows = conn.execute(
+    rows = [
+        row for row in db.conn.execute(
             """
             SELECT p.id, e.dim, e.vector FROM papers p
             JOIN embeddings e ON e.paper_id = p.id AND e.model = ? AND e.dim = ?
-            WHERE p.status = ? AND (p.bucket != ? OR p.paper_date <= ?)
+            WHERE p.status = ? AND (p.bucket != ? OR p.paper_date BETWEEN ? AND ?)
             ORDER BY p.id
             """,
             (
                 model_name, settings.embedding["dimensions"], Status.EMBEDDED,
-                Bucket.ARXIV, run_date.isoformat(),
+                Bucket.ARXIV, cutoff.isoformat(), run_date.isoformat(),
             ),
-        ).fetchall()
-    rows = [row for row in rows if row["id"] not in models.seed_ids]
+        )
+        if row["id"] not in models.seed_ids
+    ]
     if not rows:
         return []
     vectors = np.stack([decode_vector(row["vector"], row["dim"]) for row in rows])
@@ -392,7 +408,7 @@ def score_pool(
         per_topic = {topic_id: float(values[index]) for topic_id, values in topic_scores.items()}
         scores.append(PoolScore(
             paper_id=row["id"],
-            gate_score=min(1.0, max(per_topic.values(), default=0.0)),
+            gate_score=min(1.0, max(per_topic.values())),
             topic_scores=per_topic,
             gate_model_version=models.model_version,
         ))
@@ -425,7 +441,7 @@ def explore_auc(db: Database) -> dict[str, int | float | None]:
         """
         SELECT f.interest >= 4 AS liked, s.gate_score
         FROM feedback f JOIN screenings s USING (paper_id)
-        WHERE s.path = 'explore' AND f.interest IN (1, 2, 4, 5)
+        WHERE s.path = 'explore' AND s.gate_score IS NOT NULL AND f.interest IN (1, 2, 4, 5)
         """
     ).fetchall()
     labels = [row["liked"] for row in observations]

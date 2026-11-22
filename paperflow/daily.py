@@ -111,7 +111,9 @@ def _run(
             key: prior_queue.get(key, 0) for key in ("permanent_extract_failed", "screen_failed")
         })
         counters["extract_failed"] = counters["permanent_extract_failed"]
-        stats["queues"][queue] = {**counters, "quota": profile.quotas[path][bucket]}
+        stats["queues"][queue] = {
+            **counters, "quota": profile.quotas[path][bucket], "enabled": profile.paths[path],
+        }
 
     def checkpoint() -> None:
         db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?", (json.dumps(stats), run_id))
@@ -130,12 +132,11 @@ def _run(
         models = train_gate(db, settings, profile, client, seed_resolver, gate_dir, prepared=seeds)
         scores = score_pool(db, settings, models, run_date)
         _refresh_screening_counts(db, stats)
-        screened_ids = {
-            row[0] for row in db.conn.execute("SELECT paper_id FROM screenings")
-        }
         remaining = {}
         targets = {}
         for queue, entry in stats["queues"].items():
+            if not entry["enabled"]:
+                continue
             if extra:
                 targets[queue] = entry["cards"] + entry["quota"]
                 remaining[queue] = entry["quota"] * settings.try_factor
@@ -145,10 +146,7 @@ def _run(
                 remaining[queue] = max(0, entry["quota"] * settings.try_factor - used)
                 if entry["cards"] >= entry["quota"]:
                     remaining[queue] = 0
-        candidates = select_candidates(
-            db, settings, profile, [score for score in scores if score.paper_id not in screened_ids],
-            run_date, remaining=remaining,
-        )
+        candidates = select_candidates(db, settings, profile, scores, run_date, remaining=remaining)
         for candidate in candidates:
             stats["queues"][candidate.queue]["candidates"] += 1
         checkpoint()
