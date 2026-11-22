@@ -843,7 +843,14 @@ button.score[aria-expanded="true"]::after {
   background: var(--surface-2);
 }
 
-.read-toggle {
+.feedback-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: inherit;
+}
+
+.read-toggle,
+.deep-toggle {
   height: 30px;
   padding: 0 11px 0 9px;
   display: inline-flex;
@@ -866,14 +873,27 @@ button.score[aria-expanded="true"]::after {
   color: var(--good);
 }
 
-.read-toggle[aria-pressed="true"] {
+.read-toggle[aria-pressed="true"],
+.deep-toggle.is-done {
   border-color: var(--good-border);
   background: var(--good-soft);
   color: var(--good);
   font-weight: 600;
 }
 
-.read-toggle svg {
+.deep-toggle:not(.is-done):hover,
+.deep-toggle[aria-pressed="true"]:not(.is-done) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.deep-toggle[aria-pressed="true"]:not(.is-done) svg {
+  fill: currentColor;
+}
+
+.read-toggle svg,
+.deep-toggle svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -1554,7 +1574,9 @@ button.score[aria-expanded="true"]::after {
 
   .feedback { padding: 12px 16px; gap: 10px 14px; }
 
-  .read-toggle { width: 100%; justify-content: center; }
+  .feedback-toggles { width: 100%; }
+
+  .read-toggle, .deep-toggle { flex: 1 0 auto; justify-content: center; }
 
   .rating { width: 100%; justify-content: space-between; }
 

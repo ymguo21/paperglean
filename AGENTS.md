@@ -16,6 +16,7 @@ chat. The user reads the cards and enters feedback on the page.
 | “Add ICLR 2027” or “Refresh JMLR” | [Add a venue](playbooks/add-venue.md) |
 | “Add, remove, or refine this topic” | [Manage topics](playbooks/topics.md) |
 | “Show today's cards,” “Show unread cards,” “Give me another round today,” or feedback offered in chat | [Cards](playbooks/cards.md) |
+| “Deep-read the papers I marked” | [Deep reading](playbooks/deep-read.md) |
 | “Calibrate quality” | [Quality review](playbooks/quality-review.md) |
 | “What settings can I tune?” or “Adjust my quotas / quality bar” | [Explain or tune settings](playbooks/settings.md) |
 
@@ -61,6 +62,8 @@ chat. The user reads the cards and enters feedback on the page.
 | `paperflow ingest list` | Agent | List ingested venues and journals with paper counts and last ingest times |
 | `paperflow web [--date D \| --unread]` | Agent or user | Open the local page for reading cards and entering feedback |
 | `paperflow cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or across dates for cards not marked read |
+| `paperflow deep-read list [--date D] [--json]` | Agent | List pending deep reads or all marks made on date `D` in the profile's time zone |
+| `paperflow deep-read done <ref>` | Agent | Record that a deep-reading conversation started for a marked card |
 | `paperflow gate-status` | Agent | Show interest gate and seed diagnostics |
 | `paperflow quality-review [--json]` | Agent | Report quality agreement, a threshold suggestion, and disagreements |
 | `paperflow status` | Agent | Show recent runs, pool counts, and processing diagnostics |

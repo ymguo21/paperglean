@@ -54,6 +54,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     card_filter.add_argument("--date", type=_date_arg)
     card_filter.add_argument("--unread", action="store_true")
     cards.add_argument("--json", action="store_true")
+    deep_read = commands.add_parser("deep-read", help="List or complete cards marked for deep reading")
+    deep_actions = deep_read.add_subparsers(dest="deep_action", required=True)
+    deep_list = deep_actions.add_parser("list", help="List cards marked for deep reading")
+    deep_list.add_argument("--date", type=_date_arg, help="Include all marks made on this date in the profile time zone")
+    deep_list.add_argument("--json", action="store_true")
+    deep_done = deep_actions.add_parser("done", help="Record that a deep-reading conversation started")
+    deep_done.add_argument("ref")
     web = commands.add_parser("web", help="Open the local card page")
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
@@ -85,7 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = REPO_ROOT
     profile_path = user_paths().profile
     try:
-        settings = load_settings(credentials=args.command not in {"web", "cards"})
+        settings = load_settings(credentials=args.command not in {"web", "cards", "deep-read"})
         if args.command == "web":
             from paperflow.web import open_web
 
@@ -161,6 +168,18 @@ def _run_command(args, db, settings, profile_path: Path) -> int:
             print("No cards found.")
         else:
             print_cards(payload["cards"])
+    elif command == "deep-read":
+        from paperflow.deep_read import list_deep_reads, print_deep_reads
+        from paperflow.feedback import mark_deep_done
+
+        if args.deep_action == "done":
+            _print_json(mark_deep_done(db, args.ref))
+        else:
+            items = list_deep_reads(db, profile, args.date)
+            if args.json:
+                _print_json(items)
+            else:
+                print_deep_reads(items)
     elif command == "quality-review":
         from paperflow.review import quality_review
 

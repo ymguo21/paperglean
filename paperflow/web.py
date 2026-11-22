@@ -165,7 +165,7 @@ class CardHandler(BaseHTTPRequestHandler):
             raise ValueError("Send a valid JSON object") from exc
         if not isinstance(fields, dict) or not isinstance(fields.get("ref"), str):
             raise ValueError("Provide a card ref as a string")
-        fields_by_type = {"interest": int, "quality": int, "note": str, "read": bool}
+        fields_by_type = {"interest": int, "quality": int, "note": str, "read": bool, "deep": bool}
         for field in fields.keys() - {"ref"}:
             if field not in fields_by_type:
                 raise ValueError(f"Unknown feedback field: {field!a}")
@@ -174,7 +174,7 @@ class CardHandler(BaseHTTPRequestHandler):
                 raise ValueError({
                     int: f"{field} must be an integer from 1 to 5 (0 clears it)",
                     str: "note must be a string",
-                    bool: "read must be a boolean",
+                    bool: f"{field} must be a boolean",
                 }[expected])
         return fields
 

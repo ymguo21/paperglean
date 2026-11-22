@@ -15,7 +15,8 @@ from paperflow import web
 from paperflow.cards import local_date, read_cards
 from paperflow.cli import main
 from paperflow.config import load_settings
-from paperflow.feedback import CardNotFound, write_feedback
+from paperflow.feedback import CardNotFound, _card_paper_id, write_feedback
+from paperflow.gate import _feedback as gate_feedback
 from paperflow.models import Bucket, SourceRecord
 from paperflow.paths import RESOURCES, user_paths
 from paperflow.profile import load_profile
@@ -26,7 +27,10 @@ FIXTURES = Path(__file__).with_name("fixtures")
 DAY = date(2026, 11, 22)
 EARLIER = DAY - timedelta(days=2)
 REF = f"{DAY}/1"
-EMPTY = {"interest": None, "quality": None, "note": None, "read": False}
+EMPTY = {
+    "interest": None, "quality": None, "note": None, "read": False,
+    "deep_marked_at": None, "deep_done_at": None,
+}
 
 
 @pytest.fixture
@@ -234,7 +238,7 @@ def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
         200, EMPTY | {"interest": 4, "quality": 2},
     )
     assert post_feedback({"ref": REF, "note": "A café note"}) == (
-        200, {"interest": 4, "quality": 2, "note": "A café note", "read": False},
+        200, EMPTY | {"interest": 4, "quality": 2, "note": "A café note"},
     )
     assert post_feedback({"ref": REF, "interest": 0}) == (
         200, EMPTY | {"quality": 2, "note": "A café note"},
@@ -247,6 +251,7 @@ def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
 @pytest.mark.parametrize("fields", [
     {"interest": 6}, {"quality": -1}, {"interest": True}, {"quality": 3.0},
     {"note": None}, {"read": 1}, {"read": "yes"}, {"other": "field"}, {},
+    {"deep": 1}, {"deep": "true"}, {"deep": None}, {"deep_done_at": "2026-11-22T12:00:00Z"},
 ])
 def test_feedback_api_rejects_invalid_fields(post_feedback, fields):
     status, payload = post_feedback({"ref": REF, **fields})
@@ -276,7 +281,7 @@ def test_feedback_module_preserves_omitted_values_and_validates(cards_db):
     paths, _, _ = cards_db
     with Database(paths.db) as db:
         assert write_feedback(db, REF, interest=5, note="note") == EMPTY | {"interest": 5, "note": "note"}
-        assert write_feedback(db, "1", quality=4, read=True) == {
+        assert write_feedback(db, "1", quality=4, read=True) == EMPTY | {
             "interest": 5, "quality": 4, "note": "note", "read": True,
         }
         assert write_feedback(db, REF, interest=0, quality=0, note="", read=False) == EMPTY
@@ -286,23 +291,97 @@ def test_feedback_module_preserves_omitted_values_and_validates(cards_db):
             write_feedback(db, REF, quality=6)
 
 
-def test_marking_read_keeps_the_rating_time(cards_db):
+def test_marking_read_or_deep_keeps_the_rating_time(cards_db, monkeypatch):
     paths, _, _ = cards_db
-    rated_at = "2026-11-01T12:00:00Z"
+    first_mark = "2026-11-22T12:00:00.000001Z"
+    next_mark = "2026-11-22T12:00:00.000002Z"
+    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[first_mark] + [next_mark] * 4))
 
     def updated_at():
         return db.conn.execute("SELECT updated_at FROM feedback WHERE paper_id = 1").fetchone()[0]
 
     with Database(paths.db) as db:
-        write_feedback(db, REF, read=True)
-        assert updated_at() is not None
-        write_feedback(db, REF, interest=4)
-        db.conn.execute("UPDATE feedback SET updated_at = ? WHERE paper_id = 1", (rated_at,))
+        assert write_feedback(db, REF, deep=True) == EMPTY | {"deep_marked_at": first_mark}
+        assert updated_at() == first_mark
+        assert write_feedback(db, REF, deep=True)["deep_marked_at"] == first_mark
+        write_feedback(db, REF, read=True, deep=False)
         write_feedback(db, REF, read=False)
-        write_feedback(db, REF, read=True)
-        assert updated_at() == rated_at
-        write_feedback(db, REF, read=True, quality=3)
-        assert updated_at() != rated_at
+        assert updated_at() == first_mark
+        write_feedback(db, REF, deep=True, quality=3)
+        assert updated_at() == next_mark
+
+
+def test_deep_mark_gives_the_gate_no_interest_label(cards_db):
+    paths, _, _ = cards_db
+    with Database(paths.db) as db:
+        write_feedback(db, REF, deep=True)
+        paper_id = _card_paper_id(db.conn, REF)
+        [entry] = [entry for entry in gate_feedback(db) if entry.paper_id == paper_id]
+        assert entry.interest is None
+
+
+def test_deep_feedback_api_sets_and_clears_mark_and_done(post_feedback, server, monkeypatch, capsys):
+    mark = "2026-11-22T12:00:00.000001Z"
+    done = "2026-11-22T12:00:00.000002Z"
+    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[mark, done, done]))
+    marked = EMPTY | {"deep_marked_at": mark}
+    completed = marked | {"deep_done_at": done}
+
+    assert post_feedback({"ref": REF, "deep": True}) == (200, marked)
+    assert main(["deep-read", "done", REF]) == 0
+    assert json.loads(capsys.readouterr().out) == completed
+    status, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["cards"][0]["feedback"] == completed
+    Draft202012Validator(
+        json.loads((RESOURCES / "cards.schema.json").read_text()), format_checker=Draft202012Validator.FORMAT_CHECKER,
+    ).validate(payload)
+    assert post_feedback({"ref": REF, "deep": False}) == (200, EMPTY)
+
+
+def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch):
+    paths, _, _ = cards_db
+    first = "2026-11-22T07:59:59.999999Z"
+    local_start = "2026-11-22T08:00:00.000000Z"
+    local_end = "2026-11-23T08:00:00.000000Z"
+    paths.profile.write_text(paths.profile.read_text().replace("output_language: en", "output_language: zh"))
+    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[local_end, first, local_start, local_end]))
+    monkeypatch.setattr("paperflow.config._environment", Mock(side_effect=AssertionError("credentials accessed")))
+    with Database(paths.db) as db:
+        db.conn.execute("UPDATE papers SET arxiv_id = '2611.12345' WHERE id = 3")
+        write_feedback(db, REF, deep=True)
+        write_feedback(db, f"{DAY}/2", deep=True)
+        write_feedback(db, f"{EARLIER}/1", deep=True)
+    assert main(["deep-read", "done", f"{EARLIER}/1"]) == 0
+    assert json.loads(capsys.readouterr().out)["deep_done_at"] == local_end
+    assert main(["deep-read", "list", "--json"]) == 0
+    pending = json.loads(capsys.readouterr().out)
+    assert [card["ref"] for card in pending] == [f"{DAY}/2", REF]
+    assert [card["deep_marked_at"] for card in pending] == [first, local_end]
+    assert all(card["deep_done_at"] is None for card in pending)
+
+    assert main(["deep-read", "list", "--date", str(DAY), "--json"]) == 0
+    item, = json.loads(capsys.readouterr().out)
+    assert item["ref"] == f"{EARLIER}/1"
+    assert item["paper_id"] == 3
+    assert item["arxiv_id"] == "2611.12345"
+    assert item["venue"] == "arXiv"
+    assert item["date"] == str(EARLIER)
+    assert item["deep_marked_at"] == local_start
+    assert item["deep_done_at"] == local_end
+    for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "problem", "idea", "contribution"):
+        assert item[field] in item["prompt"]
+    assert "Write in Simplified Chinese" in item["prompt"]
+    assert main(["deep-read", "list", "--date", str(DAY)]) == 0
+    assert f"{item['title']}  [Done]" in capsys.readouterr().out
+
+
+def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
+    assert main(["deep-read", "done", REF]) == 1
+    output = capsys.readouterr()
+    assert "not marked for deep reading" in output.err
+    assert not output.out
 
 
 def test_static_assets_and_traversal(server):
