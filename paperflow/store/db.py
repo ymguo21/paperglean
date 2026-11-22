@@ -97,9 +97,6 @@ class Database:
             self.conn.execute("PRAGMA busy_timeout = 5000")
             self.conn.execute("PRAGMA journal_mode = WAL")
             self.conn.executescript((RESOURCES / "schema.sql").read_text(encoding="utf-8"))
-            columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(feedback)")}
-            if "read_at" not in columns:
-                self.conn.execute("ALTER TABLE feedback ADD COLUMN read_at TEXT")
         except BaseException:
             self.conn.close()
             raise
