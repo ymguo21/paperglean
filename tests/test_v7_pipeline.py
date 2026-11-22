@@ -196,6 +196,20 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
 
 
+def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):
+    settings, profile = inputs
+    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
+    with Database(tmp_path / "db.sqlite") as db:
+        stale = db.start_run("daily")
+        db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?",
+                        (json.dumps({"run_date": DAY.isoformat()}), stale))
+        assert run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=tmp_path / "gate")
+        rows = db.conn.execute("SELECT job, status, error FROM runs ORDER BY id").fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("daily", "failed", "Interrupted daily run"), ("daily", "succeeded", None),
+        ]
+
+
 def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypatch, tmp_path):
     settings, _ = inputs
     settings = replace(settings, decision_overrides={"colt-2025": {"Unusual": DecisionType.ORAL}})

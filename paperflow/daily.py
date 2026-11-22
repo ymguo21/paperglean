@@ -91,6 +91,8 @@ def _run(
     has_daily_success = any(row["status"] == "succeeded" for row in prior_runs)
     if not force and not extra and has_daily_success:
         return None
+    # An extra round only makes sense after today's daily run; before that it is the daily run.
+    extra = extra and has_daily_success
     settings.require_llm_model()
     previous = json.loads(prior_runs[-1]["stats_json"]) if prior_runs else {}
     stats = {
@@ -118,8 +120,7 @@ def _run(
         for row in prior_runs:
             if row["status"] == "running":
                 db.finish_run(row["id"], stats=json.loads(row["stats_json"]), error="Interrupted daily run")
-    job = "extra" if extra and has_daily_success else "daily"
-    run_id = db.start_run(job)
+    run_id = db.start_run("extra" if extra else "daily")
     try:
         checkpoint()
         collect_arxiv(db, settings, profile, run_date, stats["arxiv"])

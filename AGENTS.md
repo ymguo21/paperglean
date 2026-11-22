@@ -15,7 +15,7 @@ chat. The user reads the cards and enters feedback on the page.
 | “Find seed papers for this topic” | [Seed research](playbooks/seed-research.md) |
 | “Add ICLR 2027” or “Refresh JMLR” | [Add a venue](playbooks/add-venue.md) |
 | “Add, remove, or refine this topic” | [Manage topics](playbooks/topics.md) |
-| “Show today's cards,” “Give me another round today,” or feedback offered in chat | [Cards](playbooks/cards.md) |
+| “Show today's cards,” “Show unrated cards,” “Give me another round today,” or feedback offered in chat | [Cards](playbooks/cards.md) |
 | “Calibrate quality” | [Quality review](playbooks/quality-review.md) |
 | “What settings can I tune?” or “Adjust my quotas / quality bar” | [Explain or tune settings](playbooks/settings.md) |
 
