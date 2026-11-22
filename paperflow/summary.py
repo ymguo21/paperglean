@@ -1,0 +1,76 @@
+"""Read aggregate profile and reading statistics for the card page."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from paperflow.feedback import UNRATED_FILTER
+from paperflow.gate import gate_status
+from paperflow.profile import Profile
+from paperflow.review import quality_alignment
+from paperflow.store.db import Database
+
+
+def read_summary(
+    db: Database, profile: Profile, gate_dir: Path, *, now: datetime | None = None,
+) -> dict:
+    now = datetime.now(UTC) if now is None else now
+    active_topics = profile.active_topics
+    topic_ids = tuple(topic.id for topic in active_topics)
+    gates = {row["topic_id"]: row for row in gate_status(gate_dir)}
+    placeholders = ", ".join("?" for _ in topic_ids)
+    topic_expression = f"CASE WHEN s.topic_id IN ({placeholders}) THEN s.topic_id END" if topic_ids else "NULL"
+    with db.transaction() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT {topic_expression} AS topic, COUNT(*) AS cards,
+                   SUM(NOT ({UNRATED_FILTER})) AS rated, AVG(f.interest) AS mean_interest,
+                   SUM(CASE WHEN NOT ({UNRATED_FILTER})
+                            AND julianday(f.updated_at) BETWEEN julianday(?) AND julianday(?)
+                       THEN 1 ELSE 0 END) AS rated_last_7_days
+            FROM screenings s LEFT JOIN feedback f USING (paper_id)
+            WHERE s.card_no IS NOT NULL
+            GROUP BY topic
+            """,
+            (*topic_ids, (now - timedelta(days=7)).isoformat(), now.isoformat()),
+        ).fetchall()
+        pairs = [tuple(row) for row in conn.execute(
+            """
+            SELECT s.quality, f.quality FROM screenings s JOIN feedback f USING (paper_id)
+            WHERE s.card_no IS NOT NULL AND f.quality IS NOT NULL
+            """
+        )]
+        papers = conn.execute("SELECT COUNT(*) FROM papers WHERE status = 'embedded' AND seed_only = 0").fetchone()[0]
+        last_run = conn.execute(
+            """
+            SELECT COALESCE(json_extract(stats_json, '$.run_date'), substr(started_at, 1, 10)) AS date,
+                   status, finished_at
+            FROM runs WHERE job = 'daily' ORDER BY id DESC LIMIT 1
+            """
+        ).fetchone()
+
+    counts = {
+        row["topic"]: {key: row[key] for key in ("cards", "rated", "mean_interest")} for row in rows
+    }
+    empty = {"cards": 0, "rated": 0, "mean_interest": None}
+    cards = sum(row["cards"] for row in rows)
+    rated = sum(row["rated"] for row in rows)
+    return {
+        "reading": {
+            "cards": cards, "rated": rated, "unrated": cards - rated,
+            "rated_last_7_days": sum(row["rated_last_7_days"] for row in rows),
+        },
+        "topics": [
+            {
+                "id": topic.id, "name": topic.name, **counts.get(topic.id, empty),
+                "seeds_ok": gates.get(topic.id, {}).get("seeds_ok"),
+                "seeds_missing": gates.get(topic.id, {}).get("seeds_missing"),
+            }
+            for topic in active_topics
+        ],
+        "other": counts.get(None, empty),
+        "quality_alignment": quality_alignment(pairs),
+        "preferences": {
+            "prefer": list(profile.quality_preferences.prefer), "avoid": list(profile.quality_preferences.avoid),
+        },
+        "pool": {"papers": papers, "last_run": dict(last_run) if last_run is not None else None},
+    }

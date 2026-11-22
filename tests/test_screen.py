@@ -1,0 +1,182 @@
+import json
+from dataclasses import replace
+from datetime import date
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+from jsonschema import Draft202012Validator, ValidationError
+from openai import APIConnectionError
+
+from paperflow.config import load_settings
+from paperflow.models import Bucket, Extraction, ExtractionMethod, Paper, Status
+from paperflow.paths import RESOURCES
+from paperflow.profile import load_profile
+from paperflow.screen.llm import ScreeningError, screen_paper
+
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def screen_input():
+    settings = replace(load_settings(), env={"LLM_API_KEY": "offline"})
+    profile = load_profile(_FIXTURES / "profile_with_seeds.yaml", settings.gate)
+    paper = Paper(
+        id=1, norm_title="pairedprompts", first_seen_at="", updated_at="", status=Status.EMBEDDED,
+        title="Paired prompts", abstract="The abstract.", authors=("Hidden author",),
+        bucket=Bucket.CONFERENCE, paper_date=date(2026, 11, 21), url="https://example.test/paper",
+        venue="Secret venue", decision_raw="Secret decision", rating_mean=7.8765,
+    )
+    extraction = Extraction(
+        paper_id=paper.id, method=ExtractionMethod.HTML, outline=("Introduction", "Experiments"),
+        intro="A full introduction.",
+    )
+    return paper, extraction, profile, settings
+
+
+@pytest.fixture
+def openai_client(monkeypatch):
+    constructor = MagicMock()
+    monkeypatch.setattr("paperflow.screen.llm.OpenAI", constructor)
+    return constructor, constructor.return_value.__enter__.return_value.responses.create
+
+
+def _response(output, status="completed"):
+    return SimpleNamespace(
+        status=status,
+        output_text=json.dumps(output),
+        usage=SimpleNamespace(
+            input_tokens=43, output_tokens=17, input_tokens_details=SimpleNamespace(cached_tokens=12),
+        ),
+    )
+
+
+def _output(name="matched"):
+    return json.loads((_FIXTURES / "screen" / f"{name}.json").read_text())
+
+
+def test_bundled_prompt_keeps_reviewed_wording():
+    assert sha256((RESOURCES / "screen.md").read_bytes()).hexdigest() == (
+        "75fc0d3bdfe11a97784863f3c88a4911876fba2b36cb35171156da8beb7b113b"
+    )
+
+
+def test_screen_schema_accepts_hand_written_fixtures_and_is_strict():
+    schema = json.loads((RESOURCES / "screen.schema.json").read_text())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    validator.validate(_output())
+    validator.validate(_output("suggested"))
+    invalid = _output()
+    del invalid["summary"]["gist"]
+    assert not validator.is_valid(invalid)
+    invalid = _output()
+    invalid["quality"]["score"] = 6
+    assert not validator.is_valid(invalid)
+    invalid = _output()
+    invalid["quality"]["originality"]["extra"] = "Unexpected"
+    with pytest.raises(ValidationError):
+        validator.validate(invalid)
+    del invalid["quality"]["originality"]["extra"]
+    del invalid["quality"]["originality"]["closest_prior"]
+    assert not validator.is_valid(invalid)
+
+
+def test_response_request_excludes_metadata_and_records_usage(screen_input, openai_client):
+    constructor, create = openai_client
+    create.return_value = _response(_output())
+    screening = screen_paper(*screen_input)
+    constructor.assert_called_once_with(api_key="offline", base_url=None, max_retries=0, timeout=180)
+    create.assert_called_once()
+    request = create.call_args.kwargs
+    assert request["model"] == "gpt-6.2-sol"
+    assert request["reasoning"] == {"effort": "medium"}
+    assert request["store"] is False
+    assert "prompt_cache_key" not in request
+    assert "instructions" not in request
+    assert request["text"]["format"]["strict"] is True
+    assert request["text"]["format"]["type"] == "json_schema"
+    developer, user = request["input"]
+    assert developer["role"] == "developer"
+    assert user["role"] == "user"
+    assert "and reasons, in English." in developer["content"]
+    assert "t_icl | In-Context Learning" in developer["content"]
+    assert "t_inactive" not in developer["content"]
+    assert "Fake negative constraint for tests." in developer["content"]
+    assert "- Explanatory principles" in developer["content"]
+    assert "- Routine benchmark comparisons" in developer["content"]
+    assert user["content"] == (
+        "<paper>\nTitle: Paired prompts\n\nAbstract:\nThe abstract.\n\nOutline:\nIntroduction\nExperiments"
+        "\n\nIntroduction:\nA full introduction.\n\nConclusion:\n(no conclusion section)\n</paper>"
+    )
+    assert (screening.profile_hash, screening.tokens_in, screening.tokens_cached, screening.tokens_out) == (
+        screen_input[2].hash, 43, 12, 17,
+    )
+    assert screening.output == _output()
+
+
+def test_render_multiline_profile_entries_as_single_lines(screen_input, openai_client):
+    paper, extraction, profile, settings = screen_input
+    topic = replace(profile.active_topics[0], description="Topic description\n\twith more detail.")
+    profile = replace(
+        profile, topics=(topic,), negative_constraints=("Exclude\t\nthis.",),
+        quality_preferences=replace(profile.quality_preferences,
+                                    prefer=("Prefer\nthis.",), avoid=("Avoid\nthat.",)),
+    )
+    _, create = openai_client
+    output = _output()
+    output["negative_hits"] = ["Exclude this."]
+    create.return_value = _response(output)
+
+    assert screen_paper(paper, extraction, profile, settings).output["negative_hits"] == ["Exclude this."]
+    developer = create.call_args.kwargs["input"][0]["content"]
+    assert f"- {topic.id} | {topic.name} | Topic description with more detail." in developer
+    assert all(f"- {text}" in developer for text in ("Exclude this.", "Prefer this.", "Avoid that."))
+
+
+def test_render_chinese_output_language(screen_input, openai_client):
+    paper, extraction, profile, settings = screen_input
+    _, create = openai_client
+    create.return_value = _response(_output())
+
+    screen_paper(paper, extraction, replace(profile, output_language="zh"), settings)
+    developer = create.call_args.kwargs["input"][0]["content"]
+    assert "and reasons, in Simplified Chinese." in developer
+
+
+def test_profile_mismatch_retries_and_repairs_suggestion_and_score(screen_input, openai_client, caplog):
+    _, create = openai_client
+    wrong_profile = _output()
+    wrong_profile["classification"] = "Scientific resource"
+    corrected = _output("suggested")
+    corrected["topic"]["suggested_topic"] = " "
+    corrected["quality"]["soundness"]["rating"] = "major_concerns"
+    create.side_effect = [_response(wrong_profile), _response(corrected)]
+    screening = screen_paper(*screen_input)
+    assert create.call_count == 2
+    assert screening.output["topic"]["suggested_topic"] == "Paired prompts"
+    assert screening.output["quality"]["score"] == 2
+    assert screening.score_capped
+    assert (screening.tokens_in, screening.tokens_cached, screening.tokens_out) == (86, 24, 34)
+    assert "Retrying invalid screening output" in caplog.text
+    assert "Capped paper 1" in caplog.text
+
+
+def test_api_failure_raises_without_retrying(screen_input, openai_client):
+    _, create = openai_client
+    create.side_effect = APIConnectionError(request=httpx.Request("POST", "https://example.test/responses"))
+    with pytest.raises(ScreeningError, match="Paper 1 screening failed"):
+        screen_paper(*screen_input)
+    assert create.call_count == 1
+
+
+def test_invalid_extraction_does_not_call_api(screen_input, openai_client):
+    paper, extraction, profile, settings = screen_input
+    constructor, _ = openai_client
+    with pytest.raises(ScreeningError, match="no successful introduction"):
+        screen_paper(paper, replace(extraction, intro=None), profile, settings)
+    constructor.assert_not_called()

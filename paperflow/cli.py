@@ -1,0 +1,171 @@
+"""Command-line entry point for PaperFlow."""
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
+
+from paperflow.paths import REPO_ROOT, user_paths
+
+
+def _date_arg(value: str) -> date:
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("use a date in YYYY-MM-DD format") from None
+    if day.isoformat() != value:
+        raise argparse.ArgumentTypeError("use a date in YYYY-MM-DD format")
+    return day
+
+
+def _limit(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("limit must be positive")
+    return count
+
+
+def _print_json(value: object) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="paperflow")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="Check credentials, providers, profile and schedule")
+    daily = commands.add_parser("daily", help="Run the daily paper pipeline")
+    daily.add_argument("--force", action="store_true")
+    ingestion = commands.add_parser("ingest", help="Add a conference or journal to the pool")
+    sources = ingestion.add_subparsers(dest="source", required=True)
+    venue = sources.add_parser("venue")
+    venue.add_argument("id")
+    venue.add_argument("--limit", type=_limit)
+    journal = sources.add_parser("journal")
+    journal.add_argument("id", choices=("jmlr", "natmi"))
+    journal.add_argument("--since", type=_date_arg)
+    journal.add_argument("--limit", type=_limit)
+    sources.add_parser("list")
+    cards = commands.add_parser("cards", help="Read published cards")
+    card_filter = cards.add_mutually_exclusive_group()
+    card_filter.add_argument("--date", type=_date_arg)
+    card_filter.add_argument("--unrated", action="store_true")
+    cards.add_argument("--json", action="store_true")
+    web = commands.add_parser("web", help="Open the local card page")
+    web_filter = web.add_mutually_exclusive_group()
+    web_filter.add_argument("--date", type=_date_arg)
+    web_filter.add_argument("--unrated", action="store_true")
+    commands.add_parser("gate-status", help="Show the latest interest models")
+    quality = commands.add_parser("quality-review", help="Review user and model quality ratings")
+    quality.add_argument("--json", action="store_true")
+    commands.add_parser("status", help="Report runs, pool and queues")
+    schedule = commands.add_parser("schedule", help="Manage the daily user schedule")
+    schedule.add_argument("action", choices=("install", "status", "remove"))
+    commands.add_parser("openreview-login", help="Sign in and cache an OpenReview token")
+    args = parser.parse_args(argv)
+    if args.command == "openreview-login":
+        from paperflow.config import load_settings
+        from paperflow.sources.openreview_auth import OpenReviewAuthError, login_and_cache
+
+        try:
+            expiry = login_and_cache(load_settings().env)
+        except OpenReviewAuthError as error:
+            print(error, file=sys.stderr)
+            return 1
+        print(f"OpenReview login complete. Cached session expires {expiry:%Y-%m-%d %H:%M UTC}.")
+        return 0
+    from paperflow.config import load_settings
+    from paperflow.profile import load_profile
+    from paperflow.store.db import Database
+    from httpx import HTTPError
+
+    root = REPO_ROOT
+    profile_path = user_paths().profile
+    try:
+        settings = load_settings(credentials=args.command not in {"web", "cards"})
+        if args.command == "web":
+            from paperflow.web import open_web
+
+            open_web(settings.web_port, user_paths(), day=args.date, unrated=args.unrated)
+            return 0
+        if args.command == "schedule":
+            from paperflow.schedule import schedule_action
+
+            profile = load_profile(profile_path, settings.gate) if args.action == "install" or profile_path.exists() else None
+            _print_json(schedule_action(args.action, root, profile.schedule if profile else None))
+            return 0
+        with Database() as db:
+            if args.command == "check":
+                from paperflow.check import run_check
+
+                return 0 if run_check(db, settings, profile_path, root) else 1
+            return _run_command(args, db, settings, profile_path)
+    except (RuntimeError, ValueError, OSError, OverflowError, HTTPError) as exc:
+        print(f"paperflow: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run_command(args, db, settings, profile_path: Path) -> int:
+    from paperflow.cards import local_date
+    from paperflow.profile import load_profile
+
+    command = args.command
+    if command == "ingest":
+        from paperflow.embed import create_embedding_client
+        from paperflow.sources.ingest import ingest, ingest_list
+
+        if args.source == "list":
+            _print_json(ingest_list(db))
+        else:
+            _print_json(ingest(db, settings, create_embedding_client(settings), args.source, args.id,
+                               today=date.today(), since=getattr(args, "since", None), limit=args.limit))
+        return 0
+    if command == "gate-status":
+        from paperflow.gate import explore_auc, gate_status
+
+        _print_json({"topics": gate_status(), "explore_feedback": explore_auc(db)})
+        return 0
+
+    profile = load_profile(profile_path, settings.gate) if command != "status" or profile_path.exists() else None
+    today = local_date(profile) if profile else date.today()
+    if command == "daily":
+        from paperflow.daily import run_daily
+        from paperflow.embed import create_embedding_client
+
+        if not args.force and db.conn.execute(
+            """SELECT 1 FROM runs WHERE job = 'daily' AND status = 'succeeded'
+               AND json_extract(stats_json, '$.run_date') = ? LIMIT 1""", (today.isoformat(),),
+        ).fetchone():
+            print(f"Daily already completed for {today}.")
+            return 0
+        stats = run_daily(db, settings, profile, create_embedding_client(settings), today, force=args.force)
+        if stats is None:
+            print(f"Daily already completed for {today}.")
+        else:
+            _print_json(stats)
+    elif command == "cards":
+        from paperflow.cards import print_cards, read_cards
+
+        payload = read_cards(db, profile, args.date or today, unrated=args.unrated)
+        if args.json:
+            _print_json(payload)
+        elif payload["status"] == "pending":
+            print(f"Daily is pending for {payload['date']}.")
+        elif not payload["cards"]:
+            print("No cards found.")
+        else:
+            print_cards(payload["cards"])
+    elif command == "quality-review":
+        from paperflow.review import quality_review
+
+        report = quality_review(db, settings, profile)
+        if not args.json and not report["agreement"]["overall"]["count"]:
+            print("No cards with quality feedback yet.")
+        else:
+            _print_json(report)
+    elif command == "status":
+        from paperflow.review import status_report
+
+        _print_json(status_report(db, today, profile=profile))
+    return 0

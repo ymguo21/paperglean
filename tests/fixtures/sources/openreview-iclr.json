@@ -1,0 +1,65 @@
+{
+  "notes": [
+    {
+      "id": "oral001",
+      "forum": "oral001",
+      "pdate": 1769436531000,
+      "content": {
+        "title": {"value": "An Archived arXiv Paper"},
+        "abstract": {"value": "We study learning theory."},
+        "authors": {"value": ["Name One", "Name Two"]},
+        "pdf": {"value": "/pdf?id=oral001"},
+        "venue": {"value": "ICLR 2026 Oral"},
+        "venueid": {"value": "ICLR.cc/2026/Conference"}
+      },
+      "details": {
+        "replies": [
+          {
+            "id": "review1",
+            "invitations": ["ICLR.cc/2026/Conference/Submission11/-/Official_Review"],
+            "content": {"rating": {"value": "8: Strong accept"}, "review": {"value": "A detailed review."}}
+          },
+          {
+            "id": "review2",
+            "invitations": ["ICLR.cc/2026/Conference/Submission11/-/Official_Review"],
+            "content": {"rating": {"value": 6}}
+          },
+          {
+            "id": "review3",
+            "invitations": ["ICLR.cc/2026/Conference/Submission11/-/Official_Review"],
+            "content": {"rating": {"value": "unavailable"}}
+          },
+          {
+            "id": "comment1",
+            "invitations": ["ICLR.cc/2026/Conference/Submission11/-/Official_Comment"],
+            "content": {"rating": {"value": 10}}
+          }
+        ]
+      }
+    },
+    {
+      "id": "spotlight001",
+      "content": {
+        "title": {"value": "Another Accepted Paper"},
+        "venue": {"value": "ICLR 2026 Spotlight"},
+        "venueid": {"value": "ICLR.cc/2026/Conference"}
+      }
+    },
+    {
+      "id": "poster001",
+      "content": {
+        "title": {"value": "A Poster Study"},
+        "venue": {"value": "ICLR 2026 Focus Session"},
+        "venueid": {"value": "ICLR.cc/2026/Conference"}
+      }
+    },
+    {
+      "id": "reject001",
+      "content": {
+        "title": {"value": "A Rejected Study"},
+        "venue": {"value": "Submitted to ICLR 2026"},
+        "venueid": {"value": "ICLR.cc/2026/Conference/Rejected_Submission"}
+      }
+    }
+  ]
+}

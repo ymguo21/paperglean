@@ -1,0 +1,385 @@
+import http.client
+import json
+import re
+import shutil
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from threading import Thread
+from unittest.mock import Mock
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from paperflow import web
+from paperflow.cards import local_date, read_cards
+from paperflow.cli import main
+from paperflow.config import load_settings
+from paperflow.feedback import CardNotFound, write_feedback
+from paperflow.models import Bucket, SourceRecord
+from paperflow.paths import RESOURCES, user_paths
+from paperflow.profile import load_profile
+from paperflow.store.db import Database
+from paperflow.summary import read_summary
+
+FIXTURES = Path(__file__).with_name("fixtures")
+DAY = date(2026, 11, 22)
+EARLIER = DAY - timedelta(days=2)
+REF = f"{DAY}/1"
+EMPTY = {"interest": None, "quality": None, "note": None}
+
+
+@pytest.fixture
+def cards_db():
+    paths = user_paths()
+    shutil.copyfile(FIXTURES / "profile_with_seeds.yaml", paths.profile)
+    settings = load_settings(credentials=False)
+    profile = load_profile(paths.profile, settings.gate)
+    output = (FIXTURES / "screen" / "suggested.json").read_text()
+    with Database(paths.db) as db:
+        for run_date, card_no, topic_id in [(DAY, 1, "t_icl"), (DAY, 2, None), (EARLIER, 1, "t_inactive")]:
+            title = f"A $literal$ title {run_date} #{card_no}"
+            db.upsert_paper(SourceRecord(
+                title=title, abstract="Abstract", authors=(), paper_date=EARLIER,
+                url="https://example.test/paper", bucket=Bucket.ARXIV, source="fixture", source_id=title,
+            ))
+            db.conn.execute(
+                """
+                INSERT INTO screenings
+                  (paper_id, run_date, path, queue, gate_score, llm_model, profile_hash, output_json,
+                   quality, topic_id, suggested_topic, passed, card_no)
+                VALUES (?, ?, 'interest', 'interest.arxiv', 0.75, 'fixture', ?, ?, 4, ?, 'Topic', 1, ?)
+                """,
+                (db.find_paper_by_title(title).id, run_date.isoformat(), profile.hash, output, topic_id, card_no),
+            )
+        for run_date in (DAY, EARLIER, EARLIER - timedelta(days=1)):
+            db.finish_run(db.start_run("daily"), stats={"run_date": run_date.isoformat()})
+        write_feedback(db, f"{DAY}/2", note="A note without a rating")
+    return paths, settings, profile
+
+
+@pytest.fixture
+def server(cards_db):
+    paths, settings, _ = cards_db
+    with web.CardServer(0, paths, settings.gate) as instance:
+        thread = Thread(target=instance.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield instance
+        finally:
+            instance.shutdown()
+            thread.join()
+
+
+def request(server, method, path, *, headers=None, body=None):
+    with closing(http.client.HTTPConnection(web.HOST, server.server_port, timeout=2)) as connection:
+        connection.request(method, path, body=body, headers=headers or {})
+        with connection.getresponse() as response:
+            return response.status, response.headers, response.read()
+
+
+@pytest.fixture
+def post_feedback(server):
+    status, _, page = request(server, "GET", "/")
+    assert status == 200
+    token = re.search(rb'name="paperflow-token" content="([^"]+)"', page)[1].decode()
+    assert token != "__PAPERFLOW_TOKEN__"
+    headers = {
+        "Content-Type": "application/json",
+        "Origin": f"http://127.0.0.1:{server.server_port}",
+        "X-PaperFlow-Token": token,
+    }
+
+    def post(fields, **overrides):
+        request_headers = {key: value for key, value in (headers | overrides).items() if value is not None}
+        status, response_headers, body = request(
+            server, "POST", "/api/feedback", body=json.dumps(fields), headers=request_headers,
+        )
+        assert "Access-Control-Allow-Origin" not in response_headers
+        return status, json.loads(body)
+
+    return post
+
+
+def test_cards_match_reader_and_schema(server, cards_db):
+    paths, _, profile = cards_db
+    validator = Draft202012Validator(
+        json.loads((RESOURCES / "cards.schema.json").read_text()), format_checker=Draft202012Validator.FORMAT_CHECKER,
+    )
+    today = local_date(profile)
+    cases = [
+        (f"date={DAY}", DAY, False),
+        (f"date={EARLIER - timedelta(days=1)}", EARLIER - timedelta(days=1), False),
+        ("unrated=1", today, True),
+        ("", today, False),
+    ]
+    with Database(paths.db) as db:
+        for query, day, unrated in cases:
+            status, _, body = request(server, "GET", f"/api/cards?{query}")
+            assert status == 200
+            payload = json.loads(body)
+            assert payload == read_cards(db, profile, day, unrated=unrated)
+            validator.validate(payload)
+        status, _, body = request(server, "GET", "/api/cards?date=2026-01-01")
+        assert status == 200
+        assert json.loads(body) == {"date": "2026-01-01", "status": "pending", "cards": []}
+    for query in ("date=20261122", f"date={DAY}&unrated=1", "unrated=false"):
+        assert request(server, "GET", f"/api/cards?{query}")[0] == 400
+
+
+def test_card_dates_descending_with_counts(server):
+    status, _, body = request(server, "GET", "/api/dates")
+    assert status == 200
+    assert json.loads(body) == [
+        {"date": str(DAY), "count": 2, "unrated": 1},
+        {"date": str(EARLIER), "count": 1, "unrated": 1},
+    ]
+
+
+def test_cards_use_active_topic_names_and_other(server):
+    _, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    cards = json.loads(body)["cards"]
+    assert [(card["topic_id"], card["topic"]) for card in cards] == [
+        ("t_icl", "In-Context Learning"), (None, "Other"),
+    ]
+    _, _, body = request(server, "GET", f"/api/cards?date={EARLIER}")
+    card, = json.loads(body)["cards"]
+    assert (card["topic_id"], card["topic"]) == (None, "Other")
+
+
+def test_unrated_requires_all_feedback_fields_empty(server, post_feedback):
+    def unrated_refs():
+        _, _, body = request(server, "GET", "/api/cards?unrated=1")
+        return [card["ref"] for card in json.loads(body)["cards"]]
+
+    assert unrated_refs() == [REF, f"{EARLIER}/1"]
+    assert post_feedback({"ref": REF, "interest": 4})[0] == 200
+    assert post_feedback({"ref": f"{EARLIER}/1", "quality": 2})[0] == 200
+    assert unrated_refs() == []
+    assert post_feedback({"ref": REF, "interest": 0})[0] == 200
+    assert unrated_refs() == [REF]
+
+
+def test_summary(server, cards_db, monkeypatch):
+    paths, settings, _ = cards_db
+    now = datetime(2026, 11, 22, 12, tzinfo=UTC)
+    monkeypatch.setattr(web, "read_summary", lambda db, profile, gate_dir: read_summary(db, profile, gate_dir, now=now))
+    profile_text = paths.profile.read_text()
+    paths.profile.write_text(profile_text.replace(
+        "  - id: t_inactive",
+        """  - id: t_empty
+    name: Zero-card topic
+    description: Another topic.
+    seeds: [arxiv:2601.98761, arxiv:2601.98762, arxiv:2601.98763, "title: Seed four", "title: Seed five"]
+  - id: t_inactive""",
+    ))
+    paths.gate_dir.mkdir()
+    (paths.gate_dir / "t_icl.yaml").write_text(
+        "topic_id: t_icl\nname: In-Context Learning\nmodel_version: fixture\n"
+        "positives: {seeds: 4, feedback: 0}\nnegatives: {explicit: 0, background: 0}\n"
+        "seeds: [{status: not_found}]\nmetrics: {explicit_auc: null, pool_top10: []}\n",
+    )
+    with Database(paths.db) as db:
+        profile = load_profile(paths.profile, settings.gate)
+        assert read_summary(db, profile, paths.gate_dir, now=now)["quality_alignment"] == {
+            "count": 0, "mean_difference": None, "within_one": None,
+        }
+        write_feedback(db, REF, interest=5, quality=2)
+        write_feedback(db, f"{EARLIER}/1", interest=3, quality=5)
+        db.conn.execute("UPDATE feedback SET updated_at = '2026-11-14T12:00:00Z' WHERE paper_id = 1")
+        db.conn.execute("UPDATE feedback SET updated_at = '2026-11-15T12:00:00Z' WHERE paper_id IN (2, 3)")
+        db.conn.execute("UPDATE papers SET status = 'embedded', seed_only = (id = 2) WHERE id IN (1, 2)")
+        db.conn.execute("UPDATE runs SET finished_at = '2026-11-22T12:00:00Z' WHERE id = 3")
+        db.finish_run(db.start_run("ingest:fixture"))
+    status, _, body = request(server, "GET", "/api/summary")
+    assert status == 200
+    assert json.loads(body) == {
+        "reading": {"cards": 3, "rated": 3, "unrated": 0, "rated_last_7_days": 2},
+        "topics": [
+            {"id": "t_icl", "name": "In-Context Learning", "cards": 1, "rated": 1,
+             "mean_interest": 5, "seeds_ok": 4, "seeds_missing": 1},
+            {"id": "t_empty", "name": "Zero-card topic", "cards": 0, "rated": 0,
+             "mean_interest": None, "seeds_ok": None, "seeds_missing": None},
+        ],
+        "other": {"cards": 2, "rated": 2, "mean_interest": 3},
+        "quality_alignment": {"count": 2, "mean_difference": 0.5, "within_one": 0.5},
+        "preferences": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]},
+        "pool": {"papers": 1, "last_run": {
+            "date": str(EARLIER - timedelta(days=1)), "status": "succeeded", "finished_at": "2026-11-22T12:00:00Z",
+        }},
+    }
+
+
+def test_health_distinguishes_database(server, cards_db, tmp_path):
+    paths, _, _ = cards_db
+    assert web._probe(server.server_port, paths.db)
+    with pytest.raises(RuntimeError, match="different PaperFlow database"):
+        web._probe(server.server_port, tmp_path / "different.sqlite")
+
+
+def test_host_is_local_for_get_and_post(server, post_feedback):
+    assert request(server, "GET", "/", headers={"Host": f"localhost:{server.server_port}"})[0] == 200
+    for host in ("example.test", "localhost", "127.0.0.1:65536"):
+        assert request(server, "GET", "/", headers={"Host": host})[0] == 403
+        assert request(server, "GET", "/api/summary", headers={"Host": host})[0] == 403
+        assert post_feedback({"ref": REF, "interest": 4}, Host=host)[0] == 403
+    localhost = f"localhost:{server.server_port}"
+    assert post_feedback({"ref": REF, "interest": 4}, Host=localhost)[0] == 403
+    assert post_feedback({"ref": REF, "interest": 4}, Host=localhost, Origin=f"http://{localhost}")[0] == 200
+
+
+@pytest.mark.parametrize("headers", [
+    {"X-PaperFlow-Token": None},
+    {"X-PaperFlow-Token": "wrong"},
+    {"Origin": "http://example.test"},
+    {"Content-Type": "text/plain"},
+])
+def test_feedback_rejects_unsafe_post(post_feedback, headers, cards_db):
+    assert post_feedback({"ref": REF, "interest": 4}, **headers)[0] == 403
+    paths, _, profile = cards_db
+    with Database(paths.db) as db:
+        assert read_cards(db, profile, DAY)["cards"][0]["feedback"] == EMPTY
+
+
+def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
+    assert post_feedback({"ref": REF, "interest": 4, "quality": 2}) == (
+        200, EMPTY | {"interest": 4, "quality": 2},
+    )
+    assert post_feedback({"ref": REF, "note": "A café note"}) == (
+        200, {"interest": 4, "quality": 2, "note": "A café note"},
+    )
+    assert post_feedback({"ref": REF, "interest": 0}) == (
+        200, EMPTY | {"quality": 2, "note": "A café note"},
+    )
+    assert post_feedback({"ref": REF, "quality": 0, "note": ""}) == (200, EMPTY)
+    _, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    assert json.loads(body)["cards"][0]["feedback"] == EMPTY
+
+
+@pytest.mark.parametrize("fields", [
+    {"interest": 6}, {"quality": -1}, {"interest": True}, {"quality": 3.0},
+    {"note": None}, {"other": "field"}, {},
+])
+def test_feedback_api_rejects_invalid_fields(post_feedback, fields):
+    status, payload = post_feedback({"ref": REF, **fields})
+    assert status == 400
+    assert payload["error"]
+
+
+def test_feedback_api_reports_unknown_ref(post_feedback):
+    status, payload = post_feedback({"ref": f"{DAY}/100", "interest": 3})
+    assert status == 404
+    assert "No card matches" in payload["error"]
+
+
+def test_feedback_api_rejects_unknown_read_field(post_feedback):
+    assert post_feedback({"ref": REF, "read": True}) == (400, {"error": "Unknown feedback field: 'read'"})
+
+
+def test_feedback_module_preserves_omitted_values_and_validates(cards_db):
+    paths, _, _ = cards_db
+    with Database(paths.db) as db:
+        assert write_feedback(db, REF, interest=5, note="note") == EMPTY | {"interest": 5, "note": "note"}
+        assert write_feedback(db, "1", quality=4) == {"interest": 5, "quality": 4, "note": "note"}
+        assert write_feedback(db, REF, interest=0, quality=0, note="") == EMPTY
+        with pytest.raises(CardNotFound, match="No card"):
+            write_feedback(db, f"{DAY}/100", note="note")
+        with pytest.raises(ValueError, match="1 to 5"):
+            write_feedback(db, REF, quality=6)
+
+
+def test_static_assets_and_traversal(server):
+    for path, media_type in (("/", "text/html"), ("/cards.css", "text/css"), ("/cards.js", "text/javascript")):
+        status, headers, body = request(server, "GET", path)
+        assert status == 200
+        assert headers["Content-Type"].startswith(media_type)
+        assert headers["Cache-Control"] == "no-store"
+        assert body
+    for path in ("/../settings.yaml", "/%2e%2e/settings.yaml", "/cards.js/../index.html"):
+        assert request(server, "GET", path)[0] == 404
+
+
+def test_cli_reuses_server_and_passes_requested_date(monkeypatch, capsys):
+    probe = Mock(return_value=True)
+    spawn = Mock()
+    browser = Mock(return_value=True)
+    credentials = Mock(side_effect=AssertionError("credentials accessed"))
+    monkeypatch.setattr(web, "_probe", probe)
+    monkeypatch.setattr(web.subprocess, "Popen", spawn)
+    monkeypatch.setattr(web.webbrowser, "open", browser)
+    monkeypatch.setattr("paperflow.config._environment", credentials)
+    assert main(["web", "--date", str(DAY)]) == 0
+    probe.assert_called_once_with(8573, user_paths().db)
+    spawn.assert_not_called()
+    browser.assert_called_once_with(f"http://127.0.0.1:8573/?date={DAY}")
+    assert capsys.readouterr().out == f"http://127.0.0.1:8573/?date={DAY}\n"
+
+
+def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, capsys):
+    user_paths().user_settings.write_text("web:\n  port: 9071\n")
+    probe = Mock(side_effect=[False, False, True])
+    process = Mock()
+    process.poll.return_value = None
+    spawn = Mock(return_value=process)
+    browser = Mock(side_effect=web.webbrowser.Error("Unavailable"))
+    monkeypatch.setattr(web, "_probe", probe)
+    monkeypatch.setattr(web.subprocess, "Popen", spawn)
+    monkeypatch.setattr(web.webbrowser, "open", browser)
+    monkeypatch.setattr(web.time, "sleep", Mock())
+    assert main(["web", "--unrated"]) == 0
+    call = spawn.call_args
+    assert call.args[0][-2:] == ["-m", "paperflow.web"]
+    assert call.kwargs["start_new_session"]
+    assert call.kwargs["stdin"] == web.subprocess.DEVNULL
+    assert call.kwargs["stderr"] == web.subprocess.STDOUT
+    assert Path(call.kwargs["stdout"].name) == user_paths().logs_dir / "web.log"
+    assert probe.call_count == 3
+    assert all(args == (9071, user_paths().db) for args, _ in probe.call_args_list)
+    output = capsys.readouterr()
+    assert output.out == "http://127.0.0.1:9071/?unrated=1\n"
+    assert "Could not open a browser" in output.err
+
+
+def test_cli_fails_if_port_is_occupied(monkeypatch, capsys):
+    spawn = Mock()
+    browser = Mock()
+    monkeypatch.setattr(web, "_probe", Mock(side_effect=RuntimeError("Port 8573 is in use by another service")))
+    monkeypatch.setattr(web.subprocess, "Popen", spawn)
+    monkeypatch.setattr(web.webbrowser, "open", browser)
+    assert main(["web"]) == 1
+    assert "Port 8573 is in use by another service" in capsys.readouterr().err
+    spawn.assert_not_called()
+    browser.assert_not_called()
+
+
+def test_idle_shutdown_counts_from_latest_request(cards_db, monkeypatch):
+    paths, settings, _ = cards_db
+    clock = Mock(return_value=0)
+    with web.CardServer(0, paths, settings.gate, clock=clock) as instance:
+        def advance():
+            if clock.return_value == 0:
+                assert instance.timeout == 3600
+                clock.return_value = 10
+                instance.touch()
+                clock.return_value += 3599
+            else:
+                assert clock.return_value == 3609
+                assert instance.timeout == 1
+                clock.return_value += 1
+
+        handle = Mock(side_effect=advance)
+        monkeypatch.setattr(instance, "handle_request", handle)
+        instance.serve_until_idle()
+        assert clock.return_value == 3610
+        assert handle.call_count == 2
+
+
+def test_cards_cli_shows_the_quality_reason(cards_db, capsys):
+    lines = json.loads((FIXTURES / "screen" / "suggested.json").read_text())
+    reason = lines["quality"]["reason"]
+    assert main(["cards", "--date", str(DAY), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["cards"][0]["reason"] == reason
+    assert main(["cards", "--date", str(DAY)]) == 0
+    text = capsys.readouterr().out.splitlines()
+    contribution_index = text.index(f"  {lines['summary']['contribution']}")
+    assert text[contribution_index + 1] == f"  Quality reason: {reason}"

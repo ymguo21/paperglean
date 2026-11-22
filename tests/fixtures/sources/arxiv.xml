@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <id>https://arxiv.org/api/query</id>
+  <entry>
+    <id>http://arxiv.org/abs/1706.03762v7</id>
+    <title>Attention Is All You Need</title>
+    <updated>2023-08-02T00:41:18Z</updated>
+    <summary>A sequence transduction model based on attention.</summary>
+    <category term="cs.CL"/>
+    <category term="cs.LG"/>
+    <published>2017-06-12T17:57:34Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author><name>Ashish Vaswani</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1706.03999v1</id>
+    <title>Attention Is All You Need for Certain Tasks</title>
+    <updated>2017-06-13T12:00:00Z</updated>
+    <summary>A representative primary-category entry.</summary>
+    <category term="stat.ML"/>
+    <published>2017-06-13T12:00:00Z</published>
+    <arxiv:primary_category term="stat.ML"/>
+    <author><name>Example Author</name></author>
+  </entry>
+</feed>

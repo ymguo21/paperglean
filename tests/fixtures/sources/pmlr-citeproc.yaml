@@ -1,0 +1,15 @@
+- title: "Conference on Learning Theory 2025: Preface"
+  id: haghtalab25a
+  volume: 291
+  URL: https://proceedings.mlr.press/v291/haghtalab25a.html
+  issued: {date-parts: [2025, 7, 2]}
+- title: Optimistic Q-learning for average reward and episodic reinforcement learning extended abstract
+  abstract: We study a tabular Q-learning algorithm for average and episodic returns.
+  id: agrawal25a
+  volume: 291
+  author:
+    - {given: Priyank, family: Agrawal}
+    - {given: Shipra, family: Agrawal}
+  URL: https://proceedings.mlr.press/v291/agrawal25a.html
+  PDF: https://raw.githubusercontent.com/mlresearch/v291/main/assets/agrawal25a/agrawal25a.pdf
+  issued: {date-parts: [2025, 7, 2]}

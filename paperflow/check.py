@@ -1,0 +1,115 @@
+"""Verify credentials, providers, profile seeds and scheduler registration."""
+
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+
+from paperflow.config import Settings
+from paperflow.embed import create_embedding_client
+from paperflow.gate import prepare_seeds
+from paperflow.profile import load_profile
+from paperflow.schedule import schedule_action
+from paperflow.screen.llm import create_llm_client
+from paperflow.sources.openreview import OpenReviewAdapter
+from paperflow.sources.resolve import resolve_seed
+from paperflow.store.db import Database
+
+
+def _llm(settings: Settings) -> str:
+    with create_llm_client(settings) as client:
+        result = client.responses.create(
+            model=settings.llm["model"],
+            input=[{"role": "user", "content": "Reply with OK."}],
+            reasoning={"effort": settings.llm["reasoning"]["effort"]},
+            max_output_tokens=32, store=False,
+        )
+    if result.status not in ("completed", "incomplete"):
+        raise RuntimeError("Provider did not accept the test response")
+    return "Responses endpoint reachable"
+
+
+def _embedding(settings: Settings) -> str:
+    client = create_embedding_client(settings)
+    vector = client.embed(["PaperFlow connectivity check"])
+    return f"Received a {vector.shape[1]}-dimensional vector"
+
+
+def _openreview() -> str:
+    next(OpenReviewAdapter("iclr-2026").fetch(limit=1), None)
+    return "Cached session accepted"
+
+
+def run_check(db: Database, settings: Settings, profile_path: Path, root: Path) -> bool:
+    failures = []
+
+    def report(name: str, passed: bool, detail: str, *, warning: bool = False) -> None:
+        level = "PASS" if passed else "WARN" if warning else "FAIL"
+        if level == "FAIL":
+            failures.append(name)
+        print(f"{level} {name} — {detail}", flush=True)
+
+    def run(name: str, probe: Callable[[], str], *, provider: bool = False) -> bool:
+        try:
+            detail = probe()
+        except Exception as exc:
+            if provider:
+                status = getattr(exc, "status_code", None)
+                detail = f"Provider returned HTTP {status}" if status is not None else type(exc).__name__
+                from paperflow.embed.base import EmbeddingError
+                if isinstance(exc, EmbeddingError):
+                    detail = str(exc)
+            else:
+                detail = str(exc)
+            report(name, False, detail)
+            return False
+        report(name, True, detail)
+        return True
+
+    llm_key = settings.llm["api_key_env"]
+    embed_key = settings.embedding["api_key_env"]
+    for key in (llm_key, embed_key):
+        report(key, key in settings.env, "present" if key in settings.env else "missing")
+    if llm_key in settings.env:
+        run("LLM endpoint", lambda: _llm(settings), provider=True)
+    else:
+        report("LLM endpoint", False, f"requires {llm_key}")
+    embedding_ok = False
+    if embed_key in settings.env:
+        embedding_ok = run("Embedding endpoint", lambda: _embedding(settings), provider=True)
+    else:
+        report("Embedding endpoint", False, f"requires {embed_key}")
+    profile = None
+    try:
+        profile = load_profile(profile_path, settings.gate)
+    except ValueError as exc:
+        report("Profile", False, str(exc))
+    else:
+        report("Profile", True, f"{len(profile.active_topics)} active topics")
+
+    def seeds() -> str:
+        resolver = partial(
+            resolve_seed, request_interval_seconds=settings.arxiv["request_interval_seconds"],
+            s2_api_key=settings.env.get("S2_API_KEY"),
+        )
+        resolved = prepare_seeds(db, settings, profile, create_embedding_client(settings), resolver)
+        parts = []
+        for topic, references in resolved.items():
+            count = len({paper.id for paper in references.values() if paper})
+            missing = [ref for ref, paper in references.items() if paper is None]
+            suffix = f" (unresolved {', '.join(missing)})" if missing else ""
+            parts.append(f"{topic} {count}/{len(references)}{suffix}")
+        return ", ".join(parts) or "No active topics"
+
+    if profile is not None and embedding_ok:
+        run("Seeds", seeds)
+    else:
+        report("Seeds", False, "requires a valid profile and embedding endpoint")
+    run("OpenReview token", _openreview)
+    try:
+        schedule = schedule_action("status", root, profile.schedule if profile else None)
+        registered = schedule["registered"]
+        detail = f"registered at {schedule['daily_at']} {schedule['timezone']}" if registered else "unregistered"
+        report("Schedule", registered, detail, warning=True)
+    except (RuntimeError, OSError, ValueError) as exc:
+        report("Schedule", False, str(exc))
+    return not failures

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["date", "status", "cards"],
+  "properties": {
+    "date": {"type": "string", "format": "date"},
+    "status": {"enum": ["pending", "done"]},
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref", "paper_id", "path", "title", "url", "venue", "decision", "rating_mean",
+          "date", "classification", "topic_id", "topic", "gist", "problem", "idea", "contribution",
+          "interest", "quality", "reason", "feedback"
+        ],
+        "properties": {
+          "ref": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}/[1-9]\\d*$"},
+          "paper_id": {"type": "integer", "minimum": 1},
+          "path": {"enum": ["interest", "explore"]},
+          "title": {"type": "string"},
+          "url": {"type": "string", "format": "uri"},
+          "venue": {"type": ["string", "null"]},
+          "decision": {"type": ["string", "null"]},
+          "rating_mean": {"type": ["number", "null"]},
+          "date": {"type": "string", "format": "date"},
+          "classification": {
+            "enum": [
+              "Theory", "Method", "Empirical analysis", "Infrastructure",
+              "Computational method", "Scientific discovery", "Scientific resource", "Evaluation study"
+            ]
+          },
+          "topic_id": {"type": ["string", "null"]},
+          "topic": {"type": "string"},
+          "gist": {"type": "string"},
+          "problem": {"type": "string"},
+          "idea": {"type": "string"},
+          "contribution": {"type": "string"},
+          "interest": {"type": "number", "minimum": 1, "maximum": 5},
+          "quality": {"type": "integer", "minimum": 1, "maximum": 5},
+          "reason": {"type": "string"},
+          "feedback": {"$ref": "#/$defs/feedback"}
+        }
+      }
+    }
+  },
+  "if": {"properties": {"status": {"const": "pending"}}},
+  "then": {"properties": {"cards": {"maxItems": 0}}},
+  "$defs": {
+    "feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interest", "quality", "note"],
+      "properties": {
+        "interest": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+        "quality": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+        "note": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

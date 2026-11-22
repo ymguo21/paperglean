@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>$command</string>
+    </array>
+    <key>WorkingDirectory</key><string>$root</string>
+    <key>EnvironmentVariables</key>
+    <dict><key>PAPERFLOW_USER_DIR</key><string>$user_dir</string></dict>
+    <key>StartInterval</key><integer>60</integer>
+    <key>StandardOutPath</key><string>$stdout</string>
+    <key>StandardErrorPath</key><string>$stderr</string>
+</dict>
+</plist>

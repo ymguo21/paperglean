@@ -1,0 +1,240 @@
+import json
+import plistlib
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+from jsonschema import Draft202012Validator
+
+from paperflow.cards import print_cards, read_cards
+from paperflow.check import run_check
+from paperflow.config import load_settings
+from paperflow.daily import run_daily
+from paperflow.feedback import write_feedback
+from paperflow.gate import explore_auc
+from paperflow.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
+from paperflow.paths import RESOURCES, user_paths
+from paperflow.profile import Schedule, load_profile
+from paperflow.review import quality_review, status_report
+from paperflow.schedule import render_units
+from paperflow.sources.ingest import ingest, ingest_list
+from paperflow.store.db import Database
+
+DAY = date(2026, 11, 21)
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Embeddings:
+    def embed(self, texts):
+        return np.tile([1.0, 0.0], (len(texts), 1))
+
+
+@pytest.fixture
+def inputs():
+    settings = load_settings()
+    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    profile = replace(
+        load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate), topics=(),
+        quotas={"interest": {"arxiv": 2, "journal": 0, "conference": 0},
+                "explore": {"journal": 0, "conference": 0}},
+    )
+    return settings, profile
+
+
+def _record(title, bucket=Bucket.ARXIV, *, era=DAY, **metadata):
+    return SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=era,
+                        url="https://example.test/paper", bucket=bucket, source="fixture",
+                        source_id=title, **metadata)
+
+
+def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monkeypatch, tmp_path):
+    settings, profile = inputs
+    settings = replace(settings, try_factor=1)
+    selections = []
+
+    def extract(db, _settings, candidates):
+        selections.append([candidate.paper_id for candidate in candidates])
+        if len(selections) == 1:
+            db.set_status(candidates[0].paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
+        return {}
+
+    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
+    gate_dir = tmp_path / "gate"
+    with Database(tmp_path / "db.sqlite") as db:
+        db.upsert_paper(_record("First paper"))
+        db.upsert_paper(_record("Second paper"))
+        first = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        second = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
+
+    assert len(selections[0]) == 2
+    assert selections[1] == selections[0][1:]
+    for stats in (first, second):
+        queue = stats["queues"]["interest.arxiv"]
+        assert queue["extract_failed"] == 2
+        assert queue["permanent_extract_failed"] == 1
+        assert queue["screened"] == 0
+
+
+def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path, capsys):
+    settings, profile = inputs
+    calls = []
+    output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
+    quality = output["quality"]
+
+    def extract(db, settings, candidates):
+        return {candidate.paper_id: Extraction(paper_id=candidate.paper_id,
+                                                method=ExtractionMethod.HTML, intro="Intro")
+                for candidate in candidates}
+
+    def screen(paper, _extraction, _profile, _settings):
+        calls.append(paper.id)
+        if len(calls) == 2:
+            raise RuntimeError("interrupted")
+        score = {1: 3, 2: 5}[paper.id]
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
+                         output={**output, "quality": {**quality, "score": score}},
+                         tokens_in=100, tokens_cached=25, tokens_out=10)
+
+    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperflow.daily.screen_paper", screen)
+    gate_dir = tmp_path / "gate"
+    with Database(tmp_path / "db.sqlite") as db:
+        for number in range(4):
+            db.upsert_paper(_record(f"Paper {number}"))
+        with pytest.raises(RuntimeError, match="interrupted"):
+            run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        assert read_cards(db, profile, DAY) == {"date": str(DAY), "status": "pending", "cards": []}
+        stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        assert calls == [1, 2, 2]
+        assert stats["queues"]["interest.arxiv"]["cards"] == 2
+        assert stats["llm"] == {"calls": 1, "tokens_in": 100, "tokens_cached": 25, "tokens_out": 10}
+        cards = read_cards(db, profile, DAY)
+        validator = Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text()))
+        validator.validate(cards)
+        assert [card["paper_id"] for card in cards["cards"]] == [2, 1]
+        assert [card["ref"] for card in cards["cards"]] == [f"{DAY}/1", f"{DAY}/2"]
+        gist = output["summary"]["gist"]
+        assert cards["cards"][0]["gist"] == gist
+        print_cards(cards["cards"])
+        lines = capsys.readouterr().out.splitlines()
+        assert "Paper 1" in lines[0]
+        assert lines[1].strip() == gist
+        write_feedback(db, f"{DAY}/1", interest=5, quality=2, note="Too routine")
+        write_feedback(db, "2", interest=0)
+        write_feedback(db, f"{DAY}/2", quality=5, interest=5)
+        assert read_cards(db, profile, DAY)["cards"][0]["feedback"] == {
+            "interest": None, "quality": 2, "note": "Too routine",
+        }
+        assert not read_cards(db, profile, DAY, unrated=True)["cards"]
+        with pytest.raises(ValueError, match="No card"):
+            write_feedback(db, "3", interest=5)
+        with pytest.raises(ValueError, match="1 to 5"):
+            write_feedback(db, f"{DAY}/1", quality=6)
+        report = quality_review(db, settings, profile)
+        assert report["agreement"]["overall"]["spearman"] == pytest.approx(-1)
+        assert len(report["quality_disagreements"]) == 2
+        assert report["new_topic_candidates"][0]["paper_id"] == 1
+        assert explore_auc(db)["auc"] is None
+        assert status_report(db, DAY, gate_dir)["llm_last_7_days"]["calls"] == 2
+        assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
+        run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
+        assert calls == [1, 2, 2]
+        assert read_cards(db, profile, DAY)["cards"][0]["feedback"]["note"] == "Too routine"
+
+
+def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypatch, tmp_path):
+    settings, _ = inputs
+    settings = replace(settings, decision_overrides={"colt-2025": {"Unusual": DecisionType.ORAL}})
+    records = [_record("Conference title", Bucket.CONFERENCE, venue="COLT", venue_year=2025,
+                       decision_raw="Unusual", decision_type=DecisionType.UNTIERED)]
+
+    class Adapter:
+        def __init__(self, year, *, request_interval_seconds):
+            assert year == 2025
+            assert request_interval_seconds == settings.arxiv["request_interval_seconds"]
+
+        def fetch(self, *, since, limit):
+            assert since is None
+            return iter(records[:limit])
+
+    monkeypatch.setattr("paperflow.sources.ingest.ColtAdapter", Adapter)
+    with Database(tmp_path / "db.sqlite") as db:
+        assert ingest(db, settings, Embeddings(), "venue", "colt-2025", today=DAY, limit=1) == {
+            "since": None, "embedded": 1, "embedding_retries": 0, "fetched": 1, "added": 1,
+            "decision_types": {"oral": 1}, "decision_raw": {"Unusual": 1},
+        }
+        paper = db.find_paper_by_title("Conference title")
+        assert paper.status == Status.EMBEDDED
+        assert paper.decision_type == DecisionType.ORAL
+        rerun = ingest(db, settings, Embeddings(), "venue", "colt-2025", today=DAY, limit=1)
+        assert (rerun["added"], rerun["embedded"], rerun["decision_raw"]) == (0, 0, {"Unusual": 1})
+        assert ingest_list(db)[0]["papers"] == 1
+
+
+def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch):
+    settings, _ = inputs
+    dates = []
+
+    class Adapter:
+        def __init__(self, *, request_interval_seconds):
+            assert request_interval_seconds == settings.arxiv["request_interval_seconds"]
+
+        def fetch(self, *, since, limit):
+            dates.append(since)
+            return iter(())
+
+    monkeypatch.setattr("paperflow.sources.ingest.JmlrAdapter", Adapter)
+    with Database(tmp_path / "db.sqlite") as db:
+        ingest(db, settings, Embeddings(), "journal", "jmlr", today=DAY)
+        last = date.fromisoformat(db.last_successful_run("ingest:jmlr")["finished_at"][:10])
+        ingest(db, settings, Embeddings(), "journal", "jmlr", today=DAY)
+    assert dates == [date(2023, 11, 21), last + timedelta(days=1)]
+
+
+@pytest.mark.parametrize("fail_openreview", [False, True])
+def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
+    inputs, monkeypatch, capsys, fail_openreview,
+):
+    settings, _ = inputs
+    settings = replace(settings, env={"LLM_API_KEY": "offline", "EMBED_API_KEY": "offline"})
+
+    def openreview():
+        if fail_openreview:
+            raise RuntimeError("Expired")
+        return "Accepted"
+
+    monkeypatch.setattr("paperflow.check._llm", lambda _: "Reachable")
+    monkeypatch.setattr("paperflow.check._embedding", lambda _: "Reachable")
+    monkeypatch.setattr("paperflow.check._openreview", openreview)
+    monkeypatch.setattr("paperflow.check.create_embedding_client", lambda _: Embeddings())
+    monkeypatch.setattr("paperflow.check.prepare_seeds", lambda *_: {})
+    monkeypatch.setattr("paperflow.check.schedule_action", lambda *_: {"registered": False})
+    with Database(":memory:") as db:
+        assert run_check(db, settings, ROOT / "tests/fixtures/profile_with_seeds.yaml", ROOT) is not fail_openreview
+    output = capsys.readouterr().out
+    assert "WARN Schedule" in output
+    assert ("FAIL OpenReview token" in output) is fail_openreview
+
+
+def test_render_scheduling_templates():
+    schedule = Schedule(daily_at="09:00", timezone="Asia/Shanghai")
+    linux = render_units("Linux", ROOT, schedule, "/usr/bin/uv")
+    assert "OnCalendar=*-*-* 09:00:00 Asia/Shanghai" in linux["paperflow.timer"]
+    assert "Persistent=true" in linux["paperflow.timer"]
+    assert "run paperflow daily" in linux["paperflow.service"]
+    paths = user_paths()
+    assert f"WorkingDirectory={ROOT}" in linux["paperflow.service"]
+    assert f'Environment="PAPERFLOW_USER_DIR={paths.directory}"' in linux["paperflow.service"]
+    assert f"StandardError=append:{paths.logs_dir / 'daily.err.log'}" in linux["paperflow.service"]
+    contents, = render_units("Darwin", ROOT, schedule, "/opt/homebrew/bin/uv").values()
+    agent = plistlib.loads(contents.encode())
+    assert agent["WorkingDirectory"] == str(ROOT)
+    assert agent["StartInterval"] == 60
+    assert "TZ=Asia/Shanghai /bin/date +%H:%M" in agent["ProgramArguments"][-1]
+    assert "09:00" in agent["ProgramArguments"][-1]
+    assert agent["EnvironmentVariables"] == {"PAPERFLOW_USER_DIR": str(paths.directory)}
+    assert agent["StandardErrorPath"] == str(paths.logs_dir / "daily.err.log")

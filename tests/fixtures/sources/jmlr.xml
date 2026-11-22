@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>JMLR</title>
+    <item>
+      <title>Semidefinite programming relaxations and debiasing for MAXCUT-based clustering</title>
+      <link>http://jmlr.org/papers/v27/25-1670.html</link>
+      <pdf>http://jmlr.org/papers/volume27/25-1670/25-1670.pdf</pdf>
+      <pubDate>2026</pubDate>
+      <author>Shuheng Zhou</author>
+      <description>Statistical and computational approaches to MAXCUT-based clustering.</description>
+    </item>
+  </channel>
+</rss>

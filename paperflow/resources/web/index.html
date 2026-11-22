@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="paperflow-token" content="__PAPERFLOW_TOKEN__">
+  <title>PaperFlow</title>
+  <link rel="stylesheet" href="/cards.css">
+  <script src="/cards.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="PaperFlow, today's cards"><span class="brand-mark" aria-hidden="true"></span>PaperFlow</a>
+      <nav class="day-nav" aria-label="Card dates">
+        <button type="button" class="icon-button" id="previous" aria-label="Previous date" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>
+        </button>
+        <div class="day-label">
+          <span id="view-date">Cards</span>
+          <span id="view-count" class="day-sub" aria-live="polite"></span>
+        </div>
+        <button type="button" class="icon-button" id="next" aria-label="Next date" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4.5 13 10l-5.5 5.5"/></svg>
+        </button>
+      </nav>
+      <button type="button" class="icon-button" id="refresh" aria-label="Refresh">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.7h-3.7"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <main class="feed">
+      <div class="filters" role="toolbar" aria-label="Filters">
+        <div class="segmented" role="group" aria-label="Queue" id="queue">
+          <button type="button" data-value="" aria-pressed="true">All</button>
+          <button type="button" data-value="interest" aria-pressed="false">Interest</button>
+          <button type="button" data-value="explore" aria-pressed="false">Explore</button>
+        </div>
+        <label class="select">
+          <span class="visually-hidden">Topic</span>
+          <select id="topic"><option value="">All topics</option></select>
+        </label>
+        <button type="button" class="switch" id="unrated" aria-pressed="false">
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          Unrated only
+        </button>
+      </div>
+      <p class="notice" id="notice" role="status">Loading cards…</p>
+      <div class="cards" id="cards"></div>
+    </main>
+
+    <aside class="panel" id="panel" aria-label="Profile summary" hidden>
+      <details class="panel-fold" id="panel-fold" open>
+        <summary>Your profile</summary>
+        <section class="panel-block">
+          <h2>Reading</h2>
+          <p class="big-number"><span id="rated-count">0</span><span class="of"> / <span id="card-total">0</span> cards rated</span></p>
+          <div class="meter" aria-hidden="true"><span id="rated-meter"></span></div>
+          <p class="panel-note"><span id="week-count">0</span> rated this week · <span id="unrated-count">0</span> waiting</p>
+        </section>
+        <section class="panel-block">
+          <h2>Topics</h2>
+          <ul class="topic-list" id="topic-list"></ul>
+        </section>
+        <section class="panel-block">
+          <h2>Quality alignment</h2>
+          <p class="panel-note" id="alignment"></p>
+        </section>
+        <section class="panel-block">
+          <h2>Quality preferences</h2>
+          <ul class="pref-list" id="preferences"></ul>
+        </section>
+        <section class="panel-block panel-foot">
+          <p class="panel-note" id="pool"></p>
+          <p class="panel-note">A 3 is neutral. Leave anything blank.</p>
+        </section>
+      </details>
+    </aside>
+  </div>
+</body>
+</html>

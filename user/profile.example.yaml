@@ -1,0 +1,49 @@
+output_language: en              # en or zh
+
+schedule:
+  daily_at: "09:00"
+  timezone: America/Los_Angeles
+arxiv_categories: [cs.LG, cs.AI, stat.ML]
+quotas:
+  interest: { arxiv: 5, journal: 5, conference: 10 }
+  explore: { journal: 5, conference: 5 }
+tau_q: 3
+
+topics:
+  - id: t_icl
+    name: "In-Context Learning"
+    description: |
+      How and why models learn from examples or instructions in the prompt without
+      weight updates: mechanisms, theory, emergence, capabilities and limits.
+    seeds:
+      - arxiv:2208.01066
+      - arxiv:2310.15213
+      - arxiv:2404.07129
+      - arxiv:2605.06609
+      - arxiv:2310.10616
+      - title: "Prior Forgetting and In-Context Overfitting"
+  - id: t_sc_perturbation
+    name: "Single-Cell Perturbation Prediction"
+    description: |
+      Predicting cellular responses to genetic or chemical perturbations from
+      single-cell data, including generalization to unseen perturbations, cell
+      types or combinations.
+    seeds:
+      - title: "PerturbNet predicts single-cell responses to unseen chemical and genetic perturbations"
+      - title: "Predicting cellular responses to perturbation across diverse contexts with State"
+      - title: "scPRAM accurately predicts single-cell gene expression perturbation response based on attention mechanism"
+      - title: "Predicting cellular responses to complex perturbations in high\u2010throughput screens"
+      - title: "Deep learning perturbation models can outperform baselines on calibrated metrics"
+
+negative_constraints: []
+
+quality_preferences:
+  prefer:
+    - "For ML theory or principled methods: a new lens or a substantive learning result."
+    - "For interdisciplinary work: a meaningful scientific target with a principled AI/ML contribution."
+  avoid:
+    - "Minor bound variants or technical extensions of known theory without a new lens or learning insight."
+    - "Routine application of existing models to a new dataset, domain or task."
+    - "Interdisciplinary theory disconnected from a meaningful scientific target."
+    - "Gains from tuning, scaling or engineering that reveal no method or theory principle."
+    - "Benchmarks or comparisons that only rank methods without explaining why they work or fail."

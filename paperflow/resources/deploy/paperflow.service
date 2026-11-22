@@ -1,0 +1,10 @@
+[Unit]
+Description=PaperFlow daily research screening
+
+[Service]
+Type=oneshot
+WorkingDirectory=$root
+Environment="PAPERFLOW_USER_DIR=$user_dir"
+ExecStart=$uv run paperflow daily
+StandardOutput=append:$stdout
+StandardError=append:$stderr

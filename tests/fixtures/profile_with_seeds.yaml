@@ -1,0 +1,29 @@
+version: 1
+updated_at: 2026-11-21
+updated_by: agent
+output_language: en
+topics:
+  - id: t_icl
+    name: In-Context Learning
+    description: Mechanisms and theory of learning from examples in the prompt.
+    seeds:
+      - arxiv:2601.98761
+      - arxiv:2601.98762
+      - arxiv:2601.98763
+      - title: "Fake Seed: In-Context Induction"
+      - "title: Fake Seed for Prompt Examples"
+    weight: 1.25
+    active: true
+    gate:
+      C: 0.2
+      w_pos: { 5: 3.0 }
+  - id: t_inactive
+    name: Inactive Topic
+    description: An inactive topic used to test validation.
+    active: false
+    seeds: []
+negative_constraints:
+  - Fake negative constraint for tests.
+quality_preferences:
+  prefer: [Explanatory principles]
+  avoid: [Routine benchmark comparisons]

@@ -1,0 +1,93 @@
+import pytest
+import yaml
+
+from paperflow.config import ConfigError, load_settings
+from paperflow.models import DecisionType
+from paperflow.paths import RESOURCES, user_paths
+
+SETTINGS = RESOURCES / "settings.yaml"
+
+
+def test_load_settings_and_credentials(isolated_user_dir, monkeypatch):
+    dotenv = isolated_user_dir / ".env"
+    dotenv.write_text(
+        "EMBED_API_KEY=fake-from-file\nLLM_API_KEY=fake-file-value\n"
+        "LLM_MODEL=offline-llm\nEMBED_MODEL=offline-embedding\n"
+        "LLM_BASE_URL=https://llm.example.test/v1\nEMBED_BASE_URL=https://embed.example.test\n"
+    )
+    monkeypatch.delenv("EMBED_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_API_KEY", "fake-process-value")
+
+    settings = load_settings()
+
+    assert settings.env["EMBED_API_KEY"] == "fake-from-file"
+    assert settings.env["LLM_API_KEY"] == "fake-process-value"
+    assert "fake-process-value" not in repr(settings)
+    assert settings.arxiv["request_interval_seconds"] == 3
+    assert settings.journals["backfill_years"] == 3
+    assert settings.decision_overrides == {}
+    assert settings.llm["model"] == "offline-llm"
+    assert settings.embedding["model"] == "offline-embedding"
+    assert settings.env["LLM_BASE_URL"] == "https://llm.example.test/v1"
+    assert settings.env["EMBED_BASE_URL"] == "https://embed.example.test"
+
+
+def test_load_bundled_settings_without_user_file():
+    assert not user_paths().user_settings.exists()
+    settings = load_settings()
+    assert settings.gate.C == 100
+    assert settings.llm["reasoning"] == {"effort": "medium"}
+    assert settings.journals["natmi"]["article_types"] == ["Article"]
+    assert settings.pdf.timeout_seconds == 30
+    assert settings.pdf.max_bytes == 52_428_800
+
+
+def test_deep_merge_user_settings():
+    user_paths().user_settings.write_text(
+        "gate:\n  w_pos: {5: 4}\n"
+        "journals:\n  natmi:\n    article_types: [Review]\n"
+        "pdf:\n  timeout_seconds: 1.5\n"
+    )
+    settings = load_settings()
+    assert settings.gate.w_pos == {5: 4, 4: 1}
+    assert settings.gate.C == 100
+    assert settings.journals["natmi"]["article_types"] == ["Review"]
+    assert settings.journals["natmi"]["issn"] == "2522-5839"
+    assert settings.pdf.timeout_seconds == 1.5
+    assert settings.pdf.max_bytes == 52_428_800
+
+
+def test_reject_invalid_user_override():
+    user_paths().user_settings.write_text("gate:\n  C: 0\n")
+    with pytest.raises(ConfigError, match=r"gate\.C"):
+        load_settings()
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("arxiv", "request_interval_seconds", 1),
+        ("pdf", "timeout_seconds", 0),
+        ("pdf", "max_bytes", False),
+        ("gate", "C", 0),
+    ],
+)
+def test_reject_invalid_settings(tmp_path, section, key, value):
+    settings_file = tmp_path / "settings.yaml"
+    raw = yaml.safe_load(SETTINGS.read_text())
+    raw[section][key] = value
+    settings_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match=rf"{section}\.{key}"):
+        load_settings(settings_file)
+
+
+def test_decision_overrides_validate_venue_and_tier(tmp_path):
+    settings_file = tmp_path / "settings.yaml"
+    raw = yaml.safe_load(SETTINGS.read_text())
+    raw["decision_overrides"] = {"iclr-2026": {"Featured": "spotlight"}}
+    settings_file.write_text(yaml.safe_dump(raw))
+    assert load_settings(settings_file).decision_overrides == {"iclr-2026": {"Featured": DecisionType.SPOTLIGHT}}
+    raw["decision_overrides"] = {"unknown-2026": {"Featured": "spotlight"}}
+    settings_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="Invalid venue id"):
+        load_settings(settings_file)

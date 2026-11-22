@@ -1,0 +1,48 @@
+arxiv:
+  request_interval_seconds: 3
+
+journals:
+  backfill_years: 3
+  jmlr: {}
+  natmi:
+    issn: "2522-5839"
+    article_types: [Article]
+
+decision_overrides: {}
+
+try_factor: 3
+arxiv_window_days: 7
+
+gate:
+  C: 100
+  n_background: 5000
+  w_seed: 1.0
+  w_pos: { 5: 2.0, 4: 1.0 }
+  w_neg: { 1: 2.0, 2: 1.0 }
+
+embedding:
+  provider: google
+  model: gemini-embedding-001
+  dimensions: 768
+  task_type: CLASSIFICATION
+  api_key_env: EMBED_API_KEY
+  model_env: EMBED_MODEL          # .env value overrides model
+  base_url_env: EMBED_BASE_URL     # unset → https://generativelanguage.googleapis.com/v1beta
+
+llm:
+  model: gpt-6.2-sol
+  reasoning: { effort: medium }
+  api_key_env: LLM_API_KEY
+  model_env: LLM_MODEL            # .env value overrides model
+  base_url_env: LLM_BASE_URL       # OpenAI Responses API compatible; unset → https://api.openai.com/v1
+  store: false
+  invalid_output_retries: 1
+  training_cutoff: null
+
+pdf:
+  timeout_seconds: 30
+  max_bytes: 52428800
+
+web:
+  port: 8573
+

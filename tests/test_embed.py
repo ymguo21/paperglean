@@ -1,0 +1,143 @@
+import json
+from dataclasses import replace
+from datetime import date
+
+import httpx
+import numpy as np
+import pytest
+import respx
+
+from paperflow.config import ConfigError, load_settings
+from paperflow.embed import create_embedding_client
+from paperflow.embed.base import BATCH_SIZE, EmbeddingError
+from paperflow.embed.google import GoogleEmbeddingClient
+from paperflow.embed.openai import OpenAIEmbeddingClient
+from paperflow.embed.service import embed_pending
+from paperflow.models import Bucket, SourceRecord, Status
+from paperflow.store.db import Database
+
+GOOGLE_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/"
+    "gemini-embedding-001:batchEmbedContents"
+)
+OPENAI_URL = "https://api.openai.com/v1/embeddings"
+
+
+@respx.mock
+def test_google_batches_retries_and_normalizes(monkeypatch):
+    waits = []
+    monkeypatch.setattr("paperflow.embed.base.sleep", waits.append)
+    monkeypatch.setattr("paperflow.embed.base.uniform", lambda *_: 0)
+    vector = [3.0, 4.0] + [0.0] * 766
+    route = respx.post(GOOGLE_URL).mock(side_effect=[
+        httpx.Response(429, headers={"retry-after": "2"}),
+        httpx.Response(200, json={"embeddings": [{"values": vector}] * BATCH_SIZE}),
+        httpx.Response(200, json={"embeddings": [{"values": vector}]}),
+    ])
+    client = GoogleEmbeddingClient(api_key="test-key")
+    texts = [f"Paper {index}\nAbstract" for index in range(BATCH_SIZE + 1)]
+
+    result = client.embed(texts)
+
+    assert result.shape == (BATCH_SIZE + 1, 768)
+    np.testing.assert_allclose(np.linalg.norm(result, axis=1), 1)
+    np.testing.assert_allclose(result[0, :2], [0.6, 0.8])
+    assert waits[0] == 2
+    assert len(waits) == 2
+    assert 0 < waits[1] <= client.batch_interval
+    assert client.retry_count == 1
+    requests = [json.loads(call.request.content)["requests"] for call in route.calls]
+    assert requests[0] == requests[1]
+    assert requests[1][0] == {
+        "model": "models/gemini-embedding-001",
+        "content": {"parts": [{"text": texts[0]}]},
+        "taskType": "CLASSIFICATION",
+        "outputDimensionality": 768,
+    }
+    assert requests[2][0]["content"]["parts"] == [{"text": texts[-1]}]
+    assert route.calls[0].request.headers["x-goog-api-key"] == "test-key"
+    assert client.embed([]).shape == (0, 768)
+
+
+@respx.mock
+def test_openai_factory_and_response_order():
+    settings = load_settings()
+    settings = replace(
+        settings,
+        embedding={
+            "provider": "openai", "model": "text-embedding-3-small",
+            "dimensions": 2, "api_key_env": "TEST_EMBED_KEY",
+        },
+        env={"TEST_EMBED_KEY": "test-key"},
+    )
+    route = respx.post(OPENAI_URL).respond(200, json={"data": [
+        {"index": 1, "embedding": [0, 9]},
+        {"index": 0, "embedding": [8, 0]},
+    ]})
+
+    client = create_embedding_client(settings)
+
+    assert isinstance(client, OpenAIEmbeddingClient)
+    np.testing.assert_array_equal(client.embed(["first", "second"]), [[1, 0], [0, 1]])
+    assert json.loads(route.calls[0].request.content) == {
+        "model": "text-embedding-3-small", "input": ["first", "second"],
+        "encoding_format": "float", "dimensions": 2,
+    }
+    assert route.calls[0].request.headers["authorization"] == "Bearer test-key"
+    with pytest.raises(ConfigError, match="TEST_EMBED_KEY"):
+        create_embedding_client(replace(settings, env={}))
+
+
+@respx.mock
+def test_provider_rejects_zero_vector_and_does_not_retry_auth_failure():
+    route = respx.post(GOOGLE_URL).mock(side_effect=[
+        httpx.Response(200, json={"embeddings": [{"values": [0, 0]}]}),
+        httpx.Response(401),
+    ])
+    client = GoogleEmbeddingClient(api_key="test-key", dimensions=2)
+    with pytest.raises(EmbeddingError, match="nonzero norm"):
+        client.embed(["title"])
+    with pytest.raises(EmbeddingError, match="HTTP 401"):
+        client.embed(["title"])
+    assert route.call_count == 2
+
+
+def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
+    settings = load_settings()
+    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+
+    class Client:
+        fail = True
+
+        def embed(self, texts):
+            assert texts == ["Input title\nInput abstract"]
+            if self.fail:
+                raise EmbeddingError("temporary failure")
+            return np.array([[0.6, 0.8]], dtype=np.float32)
+
+    client = Client()
+    with Database(":memory:") as db:
+        paper_id = db.upsert_paper(SourceRecord(
+            title="Input title", abstract="Input abstract", authors=(),
+            paper_date=date(2026, 11, 21), bucket=Bucket.ARXIV,
+            source="arxiv", source_id="2611.00001", url="https://example.org/paper",
+        ))
+        model = settings.embedding["model"]
+        assert embed_pending(db, settings, client) == 0
+        assert db.get_embedding(paper_id, model) is None
+        assert db.get_paper(paper_id).status == Status.INGESTED
+
+        client.fail = False
+        assert embed_pending(db, settings, client) == 1
+        assert db.get_paper(paper_id).status == Status.EMBEDDED
+        vector = db.get_embedding(paper_id, model)
+        np.testing.assert_allclose(vector, [0.6, 0.8], atol=0.001)
+        assert vector.dtype == np.float32
+        assert db.conn.execute("SELECT length(vector) FROM embeddings").fetchone()[0] == 4
+        assert embed_pending(db, settings, client) == 0
+
+        db.set_status(paper_id, Status.REJECTED)
+        new_settings = replace(settings, embedding={**settings.embedding, "model": "future-model"})
+        assert embed_pending(db, new_settings, client) == 1
+        np.testing.assert_array_equal(db.get_embedding(paper_id, "future-model"), vector)
+        assert db.get_paper(paper_id).status == Status.REJECTED

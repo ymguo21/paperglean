@@ -1,0 +1,38 @@
+{
+  "profile": "ai4science",
+  "classification": "Scientific resource",
+  "summary": {
+    "problem": "Cross-survey error comparisons are hard when instruments report different metadata.",
+    "idea": "A common metadata representation exposes uncertainty across calibrated observations.",
+    "contribution": "The resulting atlas supports direct comparisons across sky surveys.",
+    "gist": "The authors put separate sky surveys on the same map so researchers can compare what each survey saw."
+  },
+  "topic": {
+    "reason": "The work concerns astronomical data calibration.",
+    "topic_id": null,
+    "suggested_topic": "Cross-survey calibration"
+  },
+  "negative_hits": [],
+  "quality": {
+    "central_claim": "Harmonized metadata enables cross-survey error comparisons.",
+    "originality": {
+      "closest_prior": null,
+      "assessment": "The release adds coverage, but a closest comparable atlas is unclear.",
+      "rating": "medium"
+    },
+    "significance": {
+      "assessment": "The release supports comparisons across the included surveys.",
+      "rating": "medium"
+    },
+    "soundness": {
+      "assessment": "The claim is confined to surveys with known calibration.",
+      "rating": "no_concerns"
+    },
+    "presentation": {
+      "assessment": "The metadata and intended comparisons are clear.",
+      "rating": "high"
+    },
+    "reason": "The resource is reusable and the scope is limited.",
+    "score": 3
+  }
+}

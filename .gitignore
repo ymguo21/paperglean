@@ -1,0 +1,8 @@
+.agent-tmp/
+dev/
+__pycache__/
+.pytest_cache/
+.venv/
+user/*
+!user/.env.example
+!user/profile.example.yaml

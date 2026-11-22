@@ -1,0 +1,33 @@
+version: 1
+output_language: en
+topics:
+  - id: t_alpha
+    name: Topic Alpha
+    description: Synthetic vectors with a positive first component.
+    seeds:
+      - arxiv:2611.00001v2
+      - "title: Alpha seed 2"
+      - "title: Alpha seed 3"
+      - "title: Alpha seed 4"
+      - "title: Alpha seed 5"
+      - "title: Missing seed"
+    gate:
+      C: 2.0
+      w_seed: 1.5
+      w_pos: {5: 3.0}
+      n_background: 100
+  - id: t_beta
+    name: Topic Beta
+    description: Synthetic vectors with a negative first component.
+    seeds:
+      - "title: Beta seed 1"
+      - "title: Beta seed 2"
+      - "title: Beta seed 3"
+      - "title: Beta seed 4"
+      - "title: Beta seed 5"
+    gate:
+      C: 2.0
+negative_constraints: []
+quality_preferences:
+  prefer: []
+  avoid: []

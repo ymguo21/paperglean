@@ -1,0 +1,186 @@
+"""Calculate quality calibration and operational diagnostics."""
+
+import json
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from statistics import mean
+
+import yaml
+from scipy.stats import spearmanr
+
+from paperflow.config import Settings
+from paperflow.gate import profile_seed_ids
+from paperflow.paths import user_paths
+from paperflow.profile import Profile
+from paperflow.sources.ingest import ingest_list
+from paperflow.store.db import Database
+
+_DIMENSIONS = ("originality", "significance", "soundness", "presentation")
+
+
+def _spearman(left: list, right: list) -> float | None:
+    if len(set(left)) < 2 or len(set(right)) < 2:
+        return None
+    return float(spearmanr(left, right).statistic)
+
+
+def quality_alignment(pairs: list[tuple[int, int]]) -> dict:
+    if not pairs:
+        return {"count": 0, "mean_difference": None, "within_one": None}
+    differences = [predicted - actual for predicted, actual in pairs]
+    return {"count": len(pairs), "mean_difference": mean(differences),
+            "within_one": mean(abs(difference) <= 1 for difference in differences)}
+
+
+def _agreement(pairs: list[tuple[int, int]]) -> dict:
+    alignment = quality_alignment(pairs)
+    bias = alignment.pop("mean_difference")
+    llm, user = map(list, zip(*pairs)) if pairs else ([], [])
+    return {**alignment, "spearman": _spearman(llm, user), "mean_bias": bias}
+
+
+def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
+    rows = db.conn.execute(
+        """
+        SELECT s.*, p.title, p.url, p.paper_date, p.bucket, p.venue, p.venue_year, p.rating_mean,
+               f.interest, f.quality AS user_quality, f.note
+        FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = s.paper_id
+        WHERE s.card_no IS NOT NULL AND f.quality IS NOT NULL
+        ORDER BY s.run_date DESC, s.card_no
+        """
+    ).fetchall()
+    pairs, disagreements, new_topics, broad_topics = [], [], [], []
+    classifications, paths, reviews = defaultdict(list), defaultdict(list), defaultdict(list)
+    cutoff = settings.llm.get("training_cutoff")
+    active_topics = {topic.id for topic in profile.active_topics}
+    for row in rows:
+        output = json.loads(row["output_json"])
+        pair = row["quality"], row["user_quality"]
+        pairs.append(pair)
+        classification = output["classification"]
+        classifications[classification].append(pair)
+        paths[row["path"]].append(pair)
+        record = {
+            "ref": f"{row['run_date']}/{row['card_no']}", "paper_id": row["paper_id"],
+            "title": row["title"], "url": row["url"], "note": row["note"],
+        }
+        difference = pair[0] - pair[1]
+        if abs(difference) >= 2:
+            quality = output["quality"]
+            disagreements.append({
+                **record, "classification": classification, "path": row["path"],
+                "llm_quality": pair[0], "user_quality": pair[1], "difference": difference,
+                "dimensions": {name: quality[name] for name in _DIMENSIONS}, "reason": quality["reason"],
+            })
+        if row["interest"] in (4, 5) and row["topic_id"] not in active_topics:
+            new_topics.append({**record, "interest": row["interest"], "suggested_topic": row["suggested_topic"]})
+        if row["interest"] in (1, 2) and row["topic_id"] in active_topics:
+            broad_topics.append({**record, "interest": row["interest"], "topic_id": row["topic_id"]})
+        if (cutoff and row["bucket"] == "conference" and row["rating_mean"] is not None
+                and row["llm_model"] == settings.llm["model"] and row["paper_date"] > cutoff.isoformat()):
+            reviews[f"{row['venue']} {row['venue_year']}"].append((pair[0], row["rating_mean"]))
+
+    positives = [llm for llm, user in pairs if user >= 4]
+    negatives = [llm for llm, user in pairs if user <= 2]
+    accuracy = {}
+    if positives and negatives:
+        accuracy = {
+            threshold: mean((mean(score >= threshold for score in positives),
+                             mean(score < threshold for score in negatives)))
+            for threshold in range(1, 6)
+        }
+    suggestion = max(accuracy, key=lambda threshold: (accuracy[threshold], -abs(threshold - profile.tau_q)), default=None)
+    simulated = None
+    if suggestion is not None:
+        simulated = dict(db.conn.execute(
+            """
+            SELECT COUNT(card_no) AS published,
+                   COALESCE(SUM(card_no IS NOT NULL AND quality < ?), 0) AS fewer,
+                   COALESCE(SUM(reject_reason = 'low_quality' AND quality >= ?), 0) AS more
+            FROM screenings
+            """, (suggestion, suggestion),
+        ).fetchone())
+        simulated["net_change"] = simulated["more"] - simulated["fewer"]
+    return {
+        "agreement": {
+            "overall": _agreement(pairs),
+            "by_classification": {key: _agreement(group) for key, group in sorted(classifications.items())},
+            "by_path": {key: _agreement(group) for key, group in sorted(paths.items())},
+        },
+        "tau_q": {"current": profile.tau_q, "suggested": suggestion, "positive_count": len(positives),
+                  "negative_count": len(negatives), "balanced_accuracy": accuracy, "past_cards": simulated},
+        "quality_disagreements": disagreements,
+        "new_topic_candidates": new_topics,
+        "overbroad_topic_candidates": broad_topics,
+        "review_agreement": {
+            "training_cutoff": cutoff.isoformat() if cutoff else None,
+            "by_venue_year": {
+                venue: {"count": len(group), "spearman": _spearman(*map(list, zip(*group)))}
+                for venue, group in sorted(reviews.items())
+            },
+        },
+    }
+
+
+def status_report(
+    db: Database, today: date, gate_dir: Path | None = None, *,
+    profile: Profile | None = None,
+) -> dict:
+    gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
+    cutoff = (today - timedelta(days=6)).isoformat()
+    recent = []
+    daily_queues = {}
+    tokens = {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0}
+    for row in db.conn.execute("SELECT * FROM runs WHERE job = 'daily' ORDER BY id DESC"):
+        data = json.loads(row["stats_json"] or "{}")
+        run = {key: row[key] for key in ("id", "status", "started_at", "finished_at", "error")}
+        day = data.get("run_date", row["started_at"][:10])
+        run.update(run_date=day, elapsed_s=None)
+        if row["finished_at"]:
+            run["elapsed_s"] = round(
+                (datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"])).total_seconds(),
+                3,
+            )
+        if len(recent) < 7:
+            recent.append(run)
+        if not cutoff <= day <= today.isoformat():
+            continue
+        if row["status"] == "succeeded":
+            daily_queues.setdefault(day, {
+                queue: {"cards": item["cards"], "quota": item["quota"], "filled": item["cards"] >= item["quota"]}
+                for queue, item in data.get("queues", {}).items()
+            })
+        for key in tokens:
+            tokens[key] += data.get("llm", {}).get(key, 0)
+
+    missing_seeds = {}
+    for path in sorted(gate_dir.glob("*.yaml")):
+        report = yaml.safe_load(path.read_text(encoding="utf-8"))
+        missing = [entry["ref"] for entry in report["seeds"] if entry["status"] == "not_found"]
+        if missing:
+            missing_seeds[report["topic_id"]] = missing
+    capped = db.conn.execute(
+        "SELECT COUNT(*) FROM screenings WHERE score_capped = 1 AND run_date BETWEEN ? AND ?",
+        (cutoff, today.isoformat()),
+    ).fetchone()[0]
+    seeds = profile_seed_ids(db, profile) if profile is not None else frozenset()
+    pool = Counter(
+        row["bucket"] for row in db.conn.execute("SELECT id, bucket FROM papers WHERE status = 'embedded'")
+        if row["id"] not in seeds
+    )
+    return {
+        "recent_daily": recent,
+        "pool": dict(pool),
+        "ingested_sources": ingest_list(db),
+        "statuses": dict(db.conn.execute("SELECT status, COUNT(*) FROM papers GROUP BY status")),
+        "rejected_and_failed": [dict(row) for row in db.conn.execute(
+            """
+            SELECT status, status_detail AS reason, COUNT(*) AS count FROM papers
+            WHERE status IN ('rejected', 'extract_failed', 'screen_failed')
+            GROUP BY status, status_detail ORDER BY status, count DESC
+            """
+        )],
+        "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
+        "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
+    }
