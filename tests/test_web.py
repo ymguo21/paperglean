@@ -4,11 +4,13 @@ import re
 import shutil
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
+from io import StringIO
 from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock
 
 import pytest
+import yaml
 from jsonschema import Draft202012Validator
 
 from paperflow import web
@@ -435,6 +437,83 @@ def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
     output = capsys.readouterr()
     assert "not marked for deep reading" in output.err
     assert not output.out
+
+
+def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, isolated_home, capsys, monkeypatch):
+    paths, _, _ = cards_db
+    (isolated_home / "bob").mkdir()
+    monkeypatch.setenv("PAPERFLOW_USER", "bob")
+    monkeypatch.setattr("paperflow.cards.local_date", lambda profile: DAY)
+    monkeypatch.setattr("paperflow.config._environment", Mock(side_effect=AssertionError("credentials accessed")))
+    with Database(paths.db) as db:
+        paper_id = _card_paper_id(db.conn, REF)
+        db.conn.execute(
+            """
+            UPDATE papers SET authors_json = ?, venue = 'ICLR', venue_year = 2027,
+                   arxiv_id = '2611.12345', doi = '10.1234/fixture'
+            WHERE id = ?
+            """,
+            (json.dumps(["Élodie Li", "Wei Chen"]), paper_id),
+        )
+        write_feedback(db, REF, deep=True)
+    command = ["--user", "alice", "deep-read"]
+    assert main([*command, "done", REF]) == 0
+    capsys.readouterr()
+
+    monkeypatch.setattr("sys.stdin", StringIO("## First draft\n\nA note to replace.\n"))
+    assert main([*command, "archive", REF]) == 0
+    destination = isolated_home / "alice" / "archive" / f"paper-{paper_id}.md"
+    assert capsys.readouterr().out == f"{destination}\n"
+    assert destination.read_text(encoding="utf-8").endswith("A note to replace.\n")
+
+    body = (
+        "## Takeaway\n\nA common representation makes calibrated observations comparable.\n\n"
+        "## Discussion\n\nWe clarified that the comparison covers calibrated observations only.\n"
+    )
+    monkeypatch.setattr("sys.stdin", StringIO(body))
+    assert main([*command, "archive", str(paper_id)]) == 0
+    assert capsys.readouterr().out == f"{destination}\n"
+    assert list(destination.parent.iterdir()) == [destination]
+    assert not (isolated_home / "bob" / "archive").exists()
+    opening, frontmatter, saved_body = destination.read_text(encoding="utf-8").split("---\n", 2)
+    assert opening == ""
+    assert yaml.safe_load(frontmatter) == {
+        "title": f"A $literal$ title {DAY} #1",
+        "authors": ["Élodie Li", "Wei Chen"],
+        "venue": "ICLR",
+        "year": 2027,
+        "date": EARLIER,
+        "url": "https://example.test/paper",
+        "topic": "In-Context Learning",
+        "archived_at": DAY,
+        "arxiv_id": "2611.12345",
+        "doi": "10.1234/fixture",
+    }
+    assert saved_body == f"\n{body}"
+
+
+def test_deep_read_archive_omits_missing_identifiers(cards_db, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", StringIO("A Markdown note"))
+    assert main(["deep-read", "archive", f"{DAY}/2"]) == 0
+    destination = Path(capsys.readouterr().out.strip())
+    metadata = yaml.safe_load(destination.read_text(encoding="utf-8").split("---\n", 2)[1])
+    assert metadata["venue"] == "arXiv"
+    assert metadata["year"] == EARLIER.year
+    assert metadata["topic"] == "Other"
+    assert metadata["authors"] == []
+    assert "arxiv_id" not in metadata
+    assert "doi" not in metadata
+
+
+def test_deep_read_archive_reports_an_unknown_ref(cards_db, capsys, monkeypatch):
+    paths, _, _ = cards_db
+    ref = f"{DAY}/99"
+    monkeypatch.setattr("sys.stdin", StringIO("A Markdown note"))
+    assert main(["deep-read", "archive", ref]) == 1
+    output = capsys.readouterr()
+    assert f"No card matches {ref}" in output.err
+    assert not output.out
+    assert not paths.archive_dir.exists()
 
 
 def test_static_assets_and_traversal(server):

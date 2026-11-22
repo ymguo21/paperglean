@@ -15,3 +15,12 @@
    start the agent for each paper and follow their instructions. Keep the
    explanations in those conversations. Mark each paper done only after
    its conversation starts.
+
+## Archive a deep read
+
+When the user asks to archive a paper in its deep-read conversation, use the
+`paperflow-archive` project skill. It distills the discussion into a Markdown
+note and passes the body on stdin to
+`uv run paperflow --user <user_id> deep-read archive <ref>`. Use the user ID and
+card reference from the first message. PaperFlow adds the metadata and prints
+the path to share with the user.

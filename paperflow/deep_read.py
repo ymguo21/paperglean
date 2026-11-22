@@ -1,9 +1,14 @@
-"""Build deep-reading prompts for marked cards."""
+"""Build deep-reading prompts and archive notes for published cards."""
 
 import json
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo
 
+import yaml
+
+from paperflow.feedback import CardNotFound, _card_paper_id
 from paperflow.paths import RESOURCES
 from paperflow.profile import OUTPUT_LANGUAGES, Profile
 from paperflow.store.db import Database
@@ -61,3 +66,45 @@ def print_deep_reads(items: list[dict]) -> None:
     for item in items:
         status = "Done" if item["deep_done_at"] else "Marked"
         print(f"{item['ref']}  {item['title']}  [{status}]")
+
+
+def archive_deep_read(
+    db: Database, profile: Profile, ref: str, body: str, directory: Path, *, archived_at: date,
+) -> Path:
+    paper_id = _card_paper_id(db.conn, ref)
+    paper = db.get_paper(paper_id)
+    if paper is None:
+        raise CardNotFound(f"No card matches {ref}")
+    if not body.strip():
+        raise ValueError("Pass a Markdown note on stdin")
+
+    screening = db.conn.execute("SELECT topic_id FROM screenings WHERE paper_id = ?", (paper_id,)).fetchone()
+    topics = {topic.id: topic.name for topic in profile.topics}
+    metadata = {
+        "title": paper.title,
+        "authors": list(paper.authors),
+        "venue": paper.venue or "arXiv",
+        "year": paper.venue_year or paper.paper_date.year,
+        "date": paper.paper_date,
+        "url": paper.url,
+        "topic": topics.get(screening["topic_id"], "Other"),
+        "archived_at": archived_at,
+    }
+    if paper.arxiv_id:
+        metadata["arxiv_id"] = paper.arxiv_id
+    if paper.doi:
+        metadata["doi"] = paper.doi
+    frontmatter = yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True)
+    note = body.rstrip("\r\n")
+
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / f"paper-{paper.id}.md"
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(f"---\n{frontmatter}---\n\n{note}\n")
+            stream.close()
+            pending.replace(destination)
+        finally:
+            pending.unlink(missing_ok=True)
+    return destination

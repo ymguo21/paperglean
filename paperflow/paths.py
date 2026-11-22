@@ -57,6 +57,10 @@ class UserPaths:
         return self.directory / "seed-proposals"
 
     @property
+    def archive_dir(self) -> Path:
+        return self.directory / "archive"
+
+    @property
     def data_dir(self) -> Path:
         return self.directory / "data"
 

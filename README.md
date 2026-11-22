@@ -75,6 +75,7 @@ You operate PaperFlow by talking to your coding agent. It follows the
 |---|---|---|
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
+| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Distills the explanation and discussion into a Markdown note with PaperFlow metadata for later Notion import. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperflow daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2027 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers or journal articles, maps decisions to tiers, and embeds them. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
@@ -85,6 +86,7 @@ You operate PaperFlow by talking to your coding agent. It follows the
 
 - Open the page with `uv run paperflow --user alice web`, adding `--date YYYY-MM-DD` for another day.
 - On a remote machine, look up the user's port with `uv run paperflow user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
+- Save a Markdown note you already wrote with `uv run paperflow --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. The command prints the saved path.
 
 ## Data and configuration
 
@@ -93,8 +95,8 @@ use another directory. Git tracks the templates in `user/` and ignores
 the local files.
 
 - `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
-  including the web port, seed proposals, and `data/`. The database, gate
-  reports, and logs live in `data/`.
+  including the web port, seed proposals, `archive/` for deep-read notes, and
+  `data/` for the database, gate reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, and the arXiv rate limiter.
 
