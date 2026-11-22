@@ -2,7 +2,7 @@
 
 1. Read [`user/profile.example.yaml`](../user/profile.example.yaml)
    and use its fields and defaults as the starting point. If
-   `user/profile.yaml` exists, work from its current contents. Keep the
+   `user/<user_id>/profile.yaml` exists, work from its current contents. Keep the
    draft separate until the user approves the diff.
 2. Ask which research topics the user wants to follow. For each topic in turn,
    ask what problems and methods belong, what adjacent work should be left out,
@@ -40,13 +40,13 @@
    [arXiv announcement schedule](https://info.arxiv.org/help/availability.html#announcement-schedule)
 7. Follow [Seed research](seed-research.md) for every topic using the agreed draft
    descriptions and preferences. Put proposals in
-   `user/seed-proposals/<topic_id>.md`, verify the references, and check for
+   `user/<user_id>/seed-proposals/<topic_id>.md`, verify the references, and check for
    overlap across topics. Show the proposals to the user and discuss any
    borderline papers or resulting changes to topic boundaries.
 8. Assemble the profile with the approved seed candidates and the template's
    `version`. Set `updated_at` to the current date and `updated_by` to `agent`.
    Show the full diff
-   against `user/profile.yaml` or against an empty file for a new profile.
+   against `user/<user_id>/profile.yaml` or against an empty file for a new profile.
    Get confirmation, write the file, and run `paperflow check`. Verify that
    the provider checks and profile validation pass and that every active
    topic has at least five resolved seeds. If a seed fails to resolve, verify

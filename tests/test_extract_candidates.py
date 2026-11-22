@@ -184,8 +184,7 @@ def test_arxiv_api_and_extraction_share_a_rate_limiter(monkeypatch, interval, ex
             return httpx.Response(status, **kwargs)
         return respond
 
-    monkeypatch.setattr(arxiv_rate, "_last_request", None)
-    monkeypatch.setattr(arxiv_rate, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+    monkeypatch.setattr(arxiv_rate, "time", SimpleNamespace(time=lambda: elapsed, sleep=sleep))
     settings = load_settings()
     settings = replace(settings, arxiv={**settings.arxiv, "request_interval_seconds": interval})
     publisher_pdf = "https://example.test/1.pdf"

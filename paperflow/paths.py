@@ -1,16 +1,21 @@
-"""Locate bundled resources and files in the user directory."""
+"""Locate bundled resources, shared files, and per-user files."""
 
+import fcntl
 import os
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = files("paperflow") / "resources"
+_USER_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 
 @dataclass(frozen=True)
-class UserPaths:
+class SharedPaths:
     directory: Path
 
     @property
@@ -18,12 +23,30 @@ class UserPaths:
         return self.directory / ".env"
 
     @property
-    def profile(self) -> Path:
-        return self.directory / "profile.yaml"
+    def openreview_token(self) -> Path:
+        return self.directory / "openreview_token.json"
 
     @property
-    def profile_example(self) -> Path:
-        return self.directory / "profile.example.yaml"
+    def embeddings(self) -> Path:
+        return self.directory / "embeddings.sqlite3"
+
+    @property
+    def arxiv_lock(self) -> Path:
+        return self.directory / "arxiv.lock"
+
+
+@dataclass(frozen=True)
+class UserPaths:
+    home: Path
+    user_id: str
+
+    @property
+    def directory(self) -> Path:
+        return self.home / self.user_id
+
+    @property
+    def profile(self) -> Path:
+        return self.directory / "profile.yaml"
 
     @property
     def user_settings(self) -> Path:
@@ -49,11 +72,54 @@ class UserPaths:
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
 
-    @property
-    def openreview_token(self) -> Path:
-        return self.data_dir / "openreview_token.json"
+
+def paperflow_home() -> Path:
+    override = os.environ.get("PAPERFLOW_HOME")
+    return REPO_ROOT / "user" if override is None else Path(override).expanduser().resolve()
 
 
-def user_paths() -> UserPaths:
-    override = os.environ.get("PAPERFLOW_USER_DIR")
-    return UserPaths(REPO_ROOT / "user" if override is None else Path(override).expanduser().resolve())
+def shared_paths() -> SharedPaths:
+    return SharedPaths(paperflow_home() / "shared")
+
+
+@contextmanager
+def lock_directory(directory: Path) -> Iterator[None]:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def validate_user_id(user_id: str) -> None:
+    if user_id == "shared":
+        raise ValueError("The PaperFlow user id 'shared' is reserved")
+    if not _USER_ID.fullmatch(user_id):
+        raise ValueError(f"Invalid PaperFlow user id {user_id!r}. Use [a-z0-9][a-z0-9_-]*")
+
+
+def user_ids(home: Path) -> list[str]:
+    if not home.exists():
+        return []
+    return sorted(
+        path.name for path in home.iterdir()
+        if path.name != "shared" and _USER_ID.fullmatch(path.name) and path.is_dir()
+    )
+
+
+def user_paths(user_id: str | None = None) -> UserPaths:
+    home = paperflow_home()
+    ids = user_ids(home)
+    selected = os.environ.get("PAPERFLOW_USER") if user_id is None else user_id
+    if selected is not None:
+        validate_user_id(selected)
+        if selected in ids:
+            return UserPaths(home, selected)
+        detail = f"PaperFlow user {selected!r} does not exist"
+    elif len(ids) == 1:
+        return UserPaths(home, ids[0])
+    else:
+        detail = "Select a PaperFlow user"
+    existing = ", ".join(ids) or "(none)"
+    raise ValueError(f"{detail}. Existing users: {existing}. Pass --user <id>")

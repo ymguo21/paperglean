@@ -5,9 +5,8 @@ import json
 import sys
 from collections.abc import Sequence
 from datetime import date
-from pathlib import Path
 
-from paperflow.paths import REPO_ROOT, user_paths
+from paperflow.paths import REPO_ROOT, UserPaths, user_paths
 
 
 def _date_arg(value: str) -> date:
@@ -33,7 +32,12 @@ def _print_json(value: object) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="paperflow")
+    parser.add_argument("--user", metavar="ID", help="Select a user (overrides PAPERFLOW_USER)")
     commands = parser.add_subparsers(dest="command", required=True)
+    users = commands.add_parser("user", help="Manage PaperFlow users")
+    user_actions = users.add_subparsers(dest="user_action", required=True)
+    user_actions.add_parser("add").add_argument("id")
+    user_actions.add_parser("list")
     commands.add_parser("check", help="Check credentials, providers, profile and schedule")
     daily = commands.add_parser("daily", help="Run the daily paper pipeline")
     daily_mode = daily.add_mutually_exclusive_group()
@@ -67,11 +71,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("openreview-login", help="Sign in and cache an OpenReview token")
     args = parser.parse_args(argv)
     if args.command == "openreview-login":
-        from paperflow.config import load_settings
+        from paperflow.config import load_openreview_credentials
         from paperflow.sources.openreview_auth import OpenReviewAuthError, login_and_cache
 
         try:
-            expiry = login_and_cache(load_settings().env)
+            expiry = login_and_cache(load_openreview_credentials())
         except OpenReviewAuthError as error:
             print(error, file=sys.stderr)
             return 1
@@ -83,32 +87,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     from httpx import HTTPError
 
     root = REPO_ROOT
-    profile_path = user_paths().profile
     try:
-        settings = load_settings(credentials=args.command not in {"web", "cards"})
+        if args.command == "user":
+            from paperflow.users import add_user, list_users
+
+            _print_json(add_user(args.id) if args.user_action == "add" else list_users())
+            return 0
+        paths = user_paths(args.user)
+        profile_path = paths.profile
+        settings = load_settings(credentials=args.command not in {"web", "cards"}, paths=paths)
         if args.command == "web":
             from paperflow.web import open_web
 
-            open_web(settings.web_port, user_paths(), day=args.date, unread=args.unread)
+            open_web(settings.web_port, paths, day=args.date, unread=args.unread)
             return 0
         if args.command == "schedule":
             from paperflow.schedule import schedule_action
 
             profile = load_profile(profile_path, settings.gate) if args.action == "install" or profile_path.exists() else None
-            _print_json(schedule_action(args.action, root, profile.schedule if profile else None))
+            _print_json(schedule_action(args.action, root, profile.schedule if profile else None, paths=paths))
             return 0
-        with Database() as db:
+        with Database(paths.db) as db:
             if args.command == "check":
                 from paperflow.check import run_check
 
-                return 0 if run_check(db, settings, profile_path, root) else 1
-            return _run_command(args, db, settings, profile_path)
+                return 0 if run_check(db, settings, paths, root) else 1
+            return _run_command(args, db, settings, paths)
     except (RuntimeError, ValueError, OSError, OverflowError, HTTPError) as exc:
         print(f"paperflow: {exc}", file=sys.stderr)
         return 1
 
 
-def _run_command(args, db, settings, profile_path: Path) -> int:
+def _run_command(args, db, settings, paths: UserPaths) -> int:
     from paperflow.cards import local_date
     from paperflow.profile import load_profile
 
@@ -126,9 +136,10 @@ def _run_command(args, db, settings, profile_path: Path) -> int:
     if command == "gate-status":
         from paperflow.gate import explore_auc, gate_status
 
-        _print_json({"topics": gate_status(), "explore_feedback": explore_auc(db)})
+        _print_json({"topics": gate_status(paths.gate_dir), "explore_feedback": explore_auc(db)})
         return 0
 
+    profile_path = paths.profile
     profile = load_profile(profile_path, settings.gate) if command != "status" or profile_path.exists() else None
     today = local_date(profile) if profile else date.today()
     if command == "daily":
@@ -143,7 +154,7 @@ def _run_command(args, db, settings, profile_path: Path) -> int:
             return 0
         stats = run_daily(
             db, settings, profile, create_embedding_client(settings), today,
-            force=args.force, extra=args.extra,
+            force=args.force, extra=args.extra, gate_dir=paths.gate_dir,
         )
         if stats is None:
             print(f"Daily already completed for {today}.")
@@ -172,5 +183,5 @@ def _run_command(args, db, settings, profile_path: Path) -> int:
     elif command == "status":
         from paperflow.review import status_report
 
-        _print_json(status_report(db, today, profile=profile))
+        _print_json(status_report(db, today, paths.gate_dir, profile=profile))
     return 0

@@ -8,7 +8,7 @@
 
 ## 2. 输入
 
-- 方向的 `id`、`name`、`description`（来自 `user/profile.yaml`）
+- 方向的 `id`、`name`、`description`（来自 `user/<user_id>/profile.yaml`）
 - 用户给的提示（可选）：一定要包含的论文、明确不要的论文或子方向
 - 画像里的 `quality_preferences` 和 `negative_constraints`
 - 其他方向已经确定的种子论文（用来避免重叠）
@@ -45,7 +45,7 @@
 
 ## 5. 输出
 
-每个方向一个文件 `user/seed-proposals/<topic_id>.md`，包含：
+每个方向一个文件 `user/<user_id>/seed-proposals/<topic_id>.md`，包含：
 
 1. **可以直接粘贴的 YAML**：
 
@@ -60,7 +60,7 @@
 4. **方向描述的修改建议**（如果有）：调研中发现 `description` 太宽、太窄或漏了重要的侧面，就写出建议的改法。
 
 Show the proposed diff and get confirmation before writing seeds to
-`user/profile.yaml`.
+`user/<user_id>/profile.yaml`.
 
 ## 6. 验收
 
@@ -78,7 +78,7 @@ embed the seeds immediately. Verify that at least five seeds resolve per active
 topic. Investigate any unresolved seed and confirm the diff for any replacement
 before writing it and rerunning `paperflow check`.
 
-Use `paperflow gate-status` and `user/data/gate/<topic_id>.yaml` to review a trained
+Use `paperflow gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml` to review a trained
 gate. For the latest training that includes these seeds, check that each entry
 under `seeds` has `status: ok` and that at least seven titles in
 `metrics.pool_top10` fit the topic. If the ranking misses the topic, propose

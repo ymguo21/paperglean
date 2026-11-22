@@ -12,7 +12,8 @@
    job. If the run finished with an empty list, say it produced no cards. For
    an empty unread view, say that every card has been read.
 3. If the browser could not open, give the user the URL printed by the command.
-   For a remote machine, the user can forward the port with SSH and open the
+   For a remote machine, look up the user's port with `paperflow user list`.
+   The user can forward that port with SSH and open the
    printed URL locally. If a PaperFlow command fails, run `paperflow check`
    first and use its diagnostics.
 4. If the user gives ratings or a note in chat, direct them

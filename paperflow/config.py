@@ -14,7 +14,7 @@ import yaml
 from dotenv import dotenv_values
 
 from paperflow.models import DecisionType
-from paperflow.paths import RESOURCES, user_paths
+from paperflow.paths import RESOURCES, UserPaths, shared_paths, user_paths
 
 
 class ConfigError(ValueError):
@@ -180,6 +180,10 @@ def _environment(path: Path, *key_names: str) -> dict[str, str]:
     return {key: value for key in keys if (value := os.getenv(key, dotenv.get(key)))}
 
 
+def load_openreview_credentials() -> dict[str, str]:
+    return _environment(shared_paths().env_file)
+
+
 def _merge_settings(defaults: dict, overrides: dict) -> dict:
     merged = defaults.copy()
     for key, value in overrides.items():
@@ -190,9 +194,31 @@ def _merge_settings(defaults: dict, overrides: dict) -> dict:
     return merged
 
 
+def _user_overrides(paths: UserPaths) -> dict:
+    try:
+        _, overrides = _read_yaml(paths.user_settings)
+    except ConfigError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return {}
+        raise
+    return overrides
+
+
+def _web_port(raw: dict) -> int:
+    web = _mapping(raw.get("web"), "web")
+    return _integer(web.get("port"), "web.port", 1, 65535)
+
+
+def load_web_port(paths: UserPaths | None = None) -> int:
+    _, raw = _read_yaml(RESOURCES / "settings.yaml")
+    if paths is not None:
+        raw = _merge_settings(raw, _user_overrides(paths))
+    return _web_port(raw)
+
+
 def load_settings(
     path: Traversable | str | None = None, *, dotenv_path: Path | str | None = None,
-    credentials: bool = True,
+    credentials: bool = True, paths: UserPaths | None = None,
 ) -> Settings:
     """Load bundled defaults and user overrides, with optional provider credentials."""
     if path is None:
@@ -200,14 +226,8 @@ def load_settings(
     elif isinstance(path, str):
         path = Path(path)
     _, raw = _read_yaml(path)
-    paths = user_paths()
-    try:
-        _, overrides = _read_yaml(paths.user_settings)
-    except ConfigError as exc:
-        if not isinstance(exc.__cause__, FileNotFoundError):
-            raise
-    else:
-        raw = _merge_settings(raw, overrides)
+    paths = user_paths() if paths is None else paths
+    raw = _merge_settings(raw, _user_overrides(paths))
     arxiv = _mapping(raw.get("arxiv"), "arxiv")
     _number(arxiv.get("request_interval_seconds"), "arxiv.request_interval_seconds")
     if arxiv["request_interval_seconds"] < 3:
@@ -243,9 +263,8 @@ def load_settings(
         llm["training_cutoff"] = _date(llm["training_cutoff"], "llm.training_cutoff")
 
     pdf = _mapping(raw.get("pdf"), "pdf")
-    web = _mapping(raw.get("web"), "web")
 
-    env_path = Path(dotenv_path) if dotenv_path is not None else paths.env_file
+    env_path = Path(dotenv_path) if dotenv_path is not None else shared_paths().env_file
     env = (
         _environment(env_path, embedding_key, llm_key, embedding_url, llm_url, embedding_model, llm_model)
         if credentials else {}
@@ -267,6 +286,6 @@ def load_settings(
             timeout_seconds=_number(pdf.get("timeout_seconds"), "pdf.timeout_seconds"),
             max_bytes=_integer(pdf.get("max_bytes"), "pdf.max_bytes", 1),
         ),
-        web_port=_integer(web.get("port"), "web.port", 1, 65535),
+        web_port=_web_port(raw),
         env=env,
     )

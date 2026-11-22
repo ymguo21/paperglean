@@ -30,7 +30,7 @@
    | The topic label misses the scope the user intended | Refine the topic description. If the user wants a new topic, follow [Manage topics](topics.md). |
 
    Keep the scoring method in [`paperflow/resources/screen.md`](../paperflow/resources/screen.md) fixed.
-5. Show the diff for `user/profile.yaml` and get the user's confirmation.
+5. Show the diff for `user/<user_id>/profile.yaml` and get the user's confirmation.
    Write the approved changes and run `paperflow check`. Verify profile
    validation and seed checks. If either fails, propose a corrected diff and
    confirm it before writing. Summarize which judgments changed the profile

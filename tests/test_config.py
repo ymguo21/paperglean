@@ -3,13 +3,13 @@ import yaml
 
 from paperflow.config import ConfigError, load_settings
 from paperflow.models import DecisionType
-from paperflow.paths import RESOURCES, user_paths
+from paperflow.paths import RESOURCES, shared_paths, user_paths
 
 SETTINGS = RESOURCES / "settings.yaml"
 
 
-def test_load_settings_and_credentials(isolated_user_dir, monkeypatch):
-    dotenv = isolated_user_dir / ".env"
+def test_load_settings_and_credentials(monkeypatch):
+    dotenv = shared_paths().env_file
     dotenv.write_text(
         "EMBED_API_KEY=fake-from-file\nLLM_API_KEY=fake-file-value\n"
         "LLM_MODEL=offline-llm\nEMBED_MODEL=offline-embedding\n"
@@ -42,9 +42,9 @@ def test_load_bundled_settings_without_user_file():
     assert settings.pdf.max_bytes == 52_428_800
 
 
-def test_llm_model_requires_environment_even_with_legacy_settings(isolated_user_dir, monkeypatch):
-    user_paths().user_settings.write_text("llm:\n  model: legacy-model\n")
-    dotenv = isolated_user_dir / ".env"
+def test_llm_model_comes_from_environment(monkeypatch):
+    user_paths().user_settings.write_text("llm:\n  model: settings-model\n")
+    dotenv = shared_paths().env_file
     dotenv.write_text("LLM_MODEL=\n")
     with pytest.raises(ConfigError, match="LLM_MODEL"):
         load_settings().require_llm_model()

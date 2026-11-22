@@ -24,9 +24,8 @@ def arxiv_feed(monkeypatch):
         waits.append(delay)
         clock[0] += delay
 
-    monkeypatch.setattr(arxiv_rate, "_last_request", None)
     monkeypatch.setattr(arxiv_rate, "time", type("Clock", (), {
-        "monotonic": staticmethod(lambda: clock[0]),
+        "time": staticmethod(lambda: clock[0]),
         "sleep": staticmethod(sleep),
     }))
     feed = (FIXTURES / "arxiv.xml").read_text()

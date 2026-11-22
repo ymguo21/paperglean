@@ -8,7 +8,7 @@ import pytest
 import respx
 
 from paperflow.cli import main
-from paperflow.paths import user_paths
+from paperflow.paths import shared_paths, user_paths
 from paperflow.sources import openreview, openreview_auth as auth
 
 NOW = 1_800_000_000
@@ -25,7 +25,7 @@ def example_token(expiry):
 @pytest.fixture
 def cache(monkeypatch):
     monkeypatch.setattr(auth.time, "time", lambda: NOW)
-    return user_paths().openreview_token
+    return shared_paths().openreview_token
 
 
 @respx.mock
@@ -37,8 +37,9 @@ def test_cli_login_without_mfa_writes_private_token_cache(cache, monkeypatch, ca
         pytest.fail("A plain login should never prompt")
 
     monkeypatch.setattr(auth.getpass, "getpass", no_prompt)
-    for name, value in ENV.items():
-        monkeypatch.setenv(name, value)
+    user_paths().directory.rmdir()
+    monkeypatch.delenv("PAPERFLOW_USER")
+    shared_paths().env_file.write_text("".join(f"{name}={value}\n" for name, value in ENV.items()))
     assert main(["openreview-login"]) == 0
     assert json.loads(route.calls[0].request.content) == {
         "id": ENV["OPENREVIEW_USERNAME"], "password": ENV["OPENREVIEW_PASSWORD"], "expiresIn": 604800,
@@ -117,7 +118,6 @@ def test_refresh_replaces_an_unexpired_token_near_expiry(cache):
 @respx.mock
 def test_missing_or_expired_session_fails_without_interactive_login(cache, state):
     if state == "expired":
-        cache.parent.mkdir(parents=True)
         cache.write_text(json.dumps({"token": example_token(NOW - 1)}))
         cache.chmod(0o600)
     adapter = openreview.OpenReviewAdapter("iclr-2026", {}, env=ENV)

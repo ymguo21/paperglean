@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from paperflow.config import ConfigError, load_settings
-from paperflow.paths import REPO_ROOT, UserPaths
+from paperflow.paths import REPO_ROOT
 from paperflow.profile import load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +33,7 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
 
 
 def test_example_template_includes_seeds_and_new_settings(gate_defaults):
-    example = UserPaths(REPO_ROOT / "user").profile_example
+    example = REPO_ROOT / "user" / "profile.example.yaml"
     profile = load_profile(example, gate_defaults)
     assert [topic.id for topic in profile.active_topics] == ["t_icl", "t_sc_perturbation"]
     assert all(len(topic.seeds) >= 5 for topic in profile.active_topics)

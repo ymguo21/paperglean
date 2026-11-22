@@ -10,16 +10,17 @@ from pathlib import Path
 from string import Template
 from xml.sax.saxutils import escape
 
-from paperflow.paths import RESOURCES, user_paths
+from paperflow.paths import RESOURCES, UserPaths
 from paperflow.profile import Schedule
 
 
-def _label(root: Path) -> str:
-    return f"org.paperflow.daily.{sha256(os.fsencode(root)).hexdigest()[:12]}"
+def _label(root: Path, user_id: str) -> str:
+    return f"org.paperflow.daily.{sha256(os.fsencode(root)).hexdigest()[:12]}.{user_id}"
 
 
-def render_units(system: str, root: Path, schedule: Schedule, uv: str) -> dict[str, str]:
-    paths = user_paths()
+def render_units(
+    system: str, root: Path, schedule: Schedule, uv: str, *, paths: UserPaths,
+) -> dict[str, str]:
     logs = paths.logs_dir
     stdout, stderr = str(logs / "daily.log"), str(logs / "daily.err.log")
     values = {"daily_at": schedule.daily_at, "timezone": schedule.timezone}
@@ -29,29 +30,31 @@ def render_units(system: str, root: Path, schedule: Schedule, uv: str) -> dict[s
         return template.substitute(fields)
 
     if system == "Linux":
-        if any(character in value for value in (str(root), str(paths.directory), uv) for character in "\r\n"):
+        if any(character in value for value in (str(root), str(paths.home), uv) for character in "\r\n"):
             raise ValueError("Scheduler paths must not contain line breaks")
         executable = '"' + uv.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
-        user_dir = str(paths.directory).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+        home = str(paths.home).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
         return {
-            "paperflow.service": render(
+            f"paperflow-{paths.user_id}.service": render(
                 "paperflow.service", root=str(root).replace("%", "%%"), uv=executable.replace("$", "$$"),
-                stdout=stdout.replace("%", "%%"), stderr=stderr.replace("%", "%%"), user_dir=user_dir,
+                stdout=stdout.replace("%", "%%"), stderr=stderr.replace("%", "%%"),
+                home=home, user_id=paths.user_id,
             ),
-            "paperflow.timer": render("paperflow.timer", **values),
+            f"paperflow-{paths.user_id}.timer": render("paperflow.timer", **values),
         }
     if system == "Darwin":
-        label = _label(root)
+        label = _label(root, paths.user_id)
         now = f'$(TZ={shlex.quote(schedule.timezone)} /bin/date +%H:%M)'
         path = f"{Path(uv).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         command = (
             f'if [ "{now}" = {shlex.quote(schedule.daily_at)} ]; then '
-            f"export PATH={shlex.quote(path)}; exec {shlex.quote(uv)} run paperflow daily; fi"
+            f"export PATH={shlex.quote(path)}; "
+            f"exec {shlex.quote(uv)} run paperflow --user {paths.user_id} daily; fi"
         )
         return {f"{label}.plist": render(
             "paperflow.launchagent.plist", label=label, root=escape(str(root)),
             command=escape(command), stdout=escape(stdout), stderr=escape(stderr),
-            user_dir=escape(str(paths.directory)),
+            home=escape(str(paths.home)),
         )}
     raise ValueError(f"Scheduling is unsupported on {system}")
 
@@ -65,13 +68,14 @@ def _command(*args: str, required: bool = True) -> bool:
 
 
 def schedule_action(
-    action: str, root: Path, schedule: Schedule | None = None, *, system: str | None = None,
+    action: str, root: Path, schedule: Schedule | None = None, *,
+    paths: UserPaths, system: str | None = None,
 ) -> dict:
     system = system or platform.system()
     root = root.resolve()
     if system == "Darwin":
         directory = Path.home() / "Library" / "LaunchAgents"
-        label = _label(root)
+        label = _label(root, paths.user_id)
         target = f"gui/{os.getuid()}"
         service = f"{target}/{label}"
         unit_path = directory / f"{label}.plist"
@@ -79,25 +83,26 @@ def schedule_action(
         if action in ("install", "remove") and running:
             _command("launchctl", "bootout", service)
         if action == "install":
-            _install_units(system, root, schedule, directory)
+            _install_units(system, root, schedule, directory, paths)
             _command("launchctl", "bootstrap", target, str(unit_path))
         elif action == "remove":
             unit_path.unlink(missing_ok=True)
         running = _command("launchctl", "print", service, required=False)
     elif system == "Linux":
         directory = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-        unit_path = directory / "paperflow.timer"
+        timer = f"paperflow-{paths.user_id}.timer"
+        unit_path = directory / timer
         if action == "install":
-            _install_units(system, root, schedule, directory)
+            _install_units(system, root, schedule, directory, paths)
             _command("systemctl", "--user", "daemon-reload")
-            _command("systemctl", "--user", "enable", "--now", "paperflow.timer")
-            _command("systemctl", "--user", "restart", "paperflow.timer")
+            _command("systemctl", "--user", "enable", "--now", timer)
+            _command("systemctl", "--user", "restart", timer)
         elif action == "remove" and unit_path.exists():
-            _command("systemctl", "--user", "disable", "--now", "paperflow.timer")
-            for name in ("paperflow.service", "paperflow.timer"):
-                (directory / name).unlink(missing_ok=True)
+            _command("systemctl", "--user", "disable", "--now", timer)
+            unit_path.unlink(missing_ok=True)
+            unit_path.with_suffix(".service").unlink(missing_ok=True)
             _command("systemctl", "--user", "daemon-reload")
-        running = _command("systemctl", "--user", "is-active", "paperflow.timer", required=False)
+        running = _command("systemctl", "--user", "is-active", timer, required=False)
     else:
         raise ValueError(f"Scheduling is unsupported on {system}")
     return {"registered": running and unit_path.exists(), "unit": str(unit_path),
@@ -105,13 +110,15 @@ def schedule_action(
             "timezone": schedule.timezone if schedule else None}
 
 
-def _install_units(system: str, root: Path, schedule: Schedule | None, directory: Path) -> None:
+def _install_units(
+    system: str, root: Path, schedule: Schedule | None, directory: Path, paths: UserPaths,
+) -> None:
     if schedule is None:
         raise ValueError("A valid profile schedule is required")
     if not (uv := shutil.which("uv")):
         raise RuntimeError("uv is missing from PATH")
-    units = render_units(system, root, schedule, uv)
-    user_paths().logs_dir.mkdir(parents=True, exist_ok=True)
+    units = render_units(system, root, schedule, uv, paths=paths)
+    paths.logs_dir.mkdir(parents=True, exist_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
     for filename, text in units.items():
         (directory / filename).write_text(text, encoding="utf-8")

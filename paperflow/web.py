@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import secrets
 import sqlite3
 import subprocess
@@ -224,13 +225,14 @@ def _probe(port: int, db_path: Path) -> bool:
     return True
 
 
-def _start_server(log_path: Path) -> subprocess.Popen:
+def _start_server(log_path: Path, paths: UserPaths) -> subprocess.Popen:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as log:
         return subprocess.Popen(
             [sys.executable, "-u", "-m", "paperflow.web"],
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True,
+            env={**os.environ, "PAPERFLOW_HOME": str(paths.home), "PAPERFLOW_USER": paths.user_id},
         )
 
 
@@ -238,7 +240,7 @@ def open_web(port: int, paths: UserPaths, *, day: date | None = None, unread: bo
     db_path = paths.db.resolve()
     if not _probe(port, db_path):
         log_path = paths.logs_dir / "web.log"
-        process = _start_server(log_path)
+        process = _start_server(log_path, paths)
         deadline = time.monotonic() + 8
         while not _probe(port, db_path):
             if process.poll() is not None or time.monotonic() >= deadline:
@@ -258,8 +260,9 @@ def open_web(port: int, paths: UserPaths, *, day: date | None = None, unread: bo
 
 
 def main() -> None:
-    settings = load_settings(credentials=False)
-    with CardServer(settings.web_port, user_paths(), settings.gate) as server:
+    paths = user_paths()
+    settings = load_settings(credentials=False, paths=paths)
+    with CardServer(settings.web_port, paths, settings.gate) as server:
         server.serve_until_idle()
 
 

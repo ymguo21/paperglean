@@ -108,7 +108,10 @@ def ingest(
         raise ValueError(f"Unknown ingestion kind {kind!r}")
 
     run_id = db.start_run(f"ingest:{source_id}")
-    stats = {"since": since.isoformat() if since else None, "embedded": 0, "embedding_retries": 0}
+    stats = {
+        "since": since.isoformat() if since else None, "embedded": 0,
+        "embedding_cache_hits": 0, "embedding_retries": 0,
+    }
     try:
         records = adapter.fetch(since=since, limit=limit)
         if kind == "venue" and family == "colt":
@@ -120,7 +123,7 @@ def ingest(
             )
         ids = collect(db, records, stats)
         papers = [db.get_paper(paper_id) for paper_id in sorted(ids)]
-        stats["embedded"] = embed_papers(db, settings, client, papers)
+        stats["embedded"], stats["embedding_cache_hits"] = embed_papers(db, settings, client, papers)
         stats["embedding_retries"] = getattr(client, "retry_count", 0)
         if stats["embedded"] < len(papers):
             raise RuntimeError(f"Embedding incomplete for {len(papers) - stats['embedded']} papers")

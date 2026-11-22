@@ -1,5 +1,6 @@
 import json
 import plistlib
+import shutil
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -58,6 +59,36 @@ def _record(title, bucket=Bucket.ARXIV, *, era=DAY, **metadata):
     return SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=era,
                         url="https://example.test/paper", bucket=bucket, source="fixture",
                         source_id=title, **metadata)
+
+
+def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
+    settings, profile = inputs
+    first_user = user_paths()
+    (first_user.home / "bob").mkdir()
+    second_user = user_paths("bob")
+    record = _record("Shared paper")
+    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda db, *_: db.upsert_paper(record))
+    monkeypatch.setattr("paperflow.daily.extract_candidates", lambda *_: {})
+
+    class NoProviderCalls:
+        def embed(self, texts):
+            pytest.fail(f"Unexpected embedding request for {texts}")
+
+    with Database(first_user.db) as first_db, Database(second_user.db) as second_db:
+        first = run_daily(first_db, settings, profile, Embeddings(), DAY, gate_dir=first_user.gate_dir)
+        assert second_db.find_paper_by_title(record.title) is None
+        second = run_daily(second_db, settings, profile, NoProviderCalls(), DAY, gate_dir=second_user.gate_dir)
+        model = settings.embedding["model"]
+        first_paper = first_db.find_paper_by_title(record.title)
+        second_paper = second_db.find_paper_by_title(record.title)
+        np.testing.assert_array_equal(
+            first_db.get_embedding(first_paper.id, model), second_db.get_embedding(second_paper.id, model),
+        )
+        assert first_paper.status == second_paper.status == Status.EMBEDDED
+        assert (first["embedded"], first["embedding_cache_hits"]) == (1, 0)
+        assert (second["embedded"], second["embedding_cache_hits"]) == (1, 1)
+        saved_stats = json.loads(second_db.last_successful_run("daily")["stats_json"])
+        assert saved_stats["embedding_cache_hits"] == 1
 
 
 def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monkeypatch, tmp_path):
@@ -232,7 +263,8 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
     monkeypatch.setattr("paperflow.sources.ingest.ColtAdapter", Adapter)
     with Database(tmp_path / "db.sqlite") as db:
         assert ingest(db, settings, Embeddings(), "venue", "colt-2025", today=DAY, limit=1) == {
-            "since": None, "embedded": 1, "embedding_retries": 0, "fetched": 1, "added": 1,
+            "since": None, "embedded": 1, "embedding_cache_hits": 0, "embedding_retries": 0,
+            "fetched": 1, "added": 1,
             "decision_types": {"oral": 1}, "decision_raw": {"Unusual": 1},
         }
         paper = db.find_paper_by_title("Conference title")
@@ -283,12 +315,13 @@ def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
     monkeypatch.setattr("paperflow.check._openreview", openreview)
     monkeypatch.setattr("paperflow.check.create_embedding_client", lambda _: Embeddings())
     monkeypatch.setattr("paperflow.check.prepare_seeds", lambda *_: {})
-    monkeypatch.setattr("paperflow.check.schedule_action", lambda *_: {"registered": False})
+    monkeypatch.setattr("paperflow.check.schedule_action", lambda *_, **__: {"registered": False})
+    paths = user_paths()
+    shutil.copyfile(ROOT / "tests/fixtures/profile_with_seeds.yaml", paths.profile)
     with Database(":memory:") as db:
-        assert run_check(db, settings, ROOT / "tests/fixtures/profile_with_seeds.yaml", ROOT) == (
-            not (fail_openreview or missing_model)
-        )
+        assert run_check(db, settings, paths, ROOT) == (not (fail_openreview or missing_model))
     output = capsys.readouterr().out
+    assert f"PaperFlow user: {paths.user_id}" in output
     assert "WARN Schedule" in output
     assert ("FAIL OpenReview token" in output) is fail_openreview
     assert ("FAIL LLM endpoint — requires LLM_MODEL" in output) is missing_model
@@ -297,19 +330,23 @@ def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
 
 def test_render_scheduling_templates():
     schedule = Schedule(daily_at="09:00", timezone="Asia/Shanghai")
-    linux = render_units("Linux", ROOT, schedule, "/usr/bin/uv")
-    assert "OnCalendar=*-*-* 09:00:00 Asia/Shanghai" in linux["paperflow.timer"]
-    assert "Persistent=true" in linux["paperflow.timer"]
-    assert "run paperflow daily" in linux["paperflow.service"]
     paths = user_paths()
-    assert f"WorkingDirectory={ROOT}" in linux["paperflow.service"]
-    assert f'Environment="PAPERFLOW_USER_DIR={paths.directory}"' in linux["paperflow.service"]
-    assert f"StandardError=append:{paths.logs_dir / 'daily.err.log'}" in linux["paperflow.service"]
-    contents, = render_units("Darwin", ROOT, schedule, "/opt/homebrew/bin/uv").values()
+    linux = render_units("Linux", ROOT, schedule, "/usr/bin/uv", paths=paths)
+    assert "OnCalendar=*-*-* 09:00:00 Asia/Shanghai" in linux["paperflow-alice.timer"]
+    assert "Persistent=true" in linux["paperflow-alice.timer"]
+    service = linux["paperflow-alice.service"]
+    assert "run paperflow --user alice daily" in service
+    assert f"WorkingDirectory={ROOT}" in service
+    assert f'Environment="PAPERFLOW_HOME={paths.home}"' in service
+    assert f"StandardError=append:{paths.logs_dir / 'daily.err.log'}" in service
+    (name, contents), = render_units("Darwin", ROOT, schedule, "/opt/homebrew/bin/uv", paths=paths).items()
     agent = plistlib.loads(contents.encode())
+    assert name == agent["Label"] + ".plist"
+    assert agent["Label"].endswith(".alice")
     assert agent["WorkingDirectory"] == str(ROOT)
     assert agent["StartInterval"] == 60
     assert "TZ=Asia/Shanghai /bin/date +%H:%M" in agent["ProgramArguments"][-1]
     assert "09:00" in agent["ProgramArguments"][-1]
-    assert agent["EnvironmentVariables"] == {"PAPERFLOW_USER_DIR": str(paths.directory)}
+    assert "run paperflow --user alice daily" in agent["ProgramArguments"][-1]
+    assert agent["EnvironmentVariables"] == {"PAPERFLOW_HOME": str(paths.home)}
     assert agent["StandardErrorPath"] == str(paths.logs_dir / "daily.err.log")
