@@ -186,7 +186,7 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         if args.deep_action == "done":
             _print_json(mark_deep_done(db, args.ref))
         else:
-            items = list_deep_reads(db, profile, args.date)
+            items = list_deep_reads(db, profile, args.date, user_id=paths.user_id)
             if args.json:
                 _print_json(items)
             else:

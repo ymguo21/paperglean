@@ -421,7 +421,11 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert item["deep_done_at"] == local_end
     for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "problem", "idea", "contribution"):
         assert item[field] in item["prompt"]
-    assert "Write in Simplified Chinese" in item["prompt"]
+    assert item["prompt"].startswith(
+        "Use the `paperflow-deep-read` skill to explain this paper. Write in Simplified Chinese."
+    )
+    assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]
+    assert "Start by reading the paper itself" not in item["prompt"]
     assert main(["deep-read", "list", "--date", str(DAY)]) == 0
     assert f"{item['title']}  [Done]" in capsys.readouterr().out
 

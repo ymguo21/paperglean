@@ -9,7 +9,7 @@ from paperflow.profile import OUTPUT_LANGUAGES, Profile
 from paperflow.store.db import Database
 
 
-def list_deep_reads(db: Database, profile: Profile, day: date | None = None) -> list[dict]:
+def list_deep_reads(db: Database, profile: Profile, day: date | None = None, *, user_id: str) -> list[dict]:
     query = """
         SELECT s.run_date, s.card_no, s.paper_id, s.output_json,
                p.title, p.url, p.arxiv_id, p.venue, p.paper_date,
@@ -29,7 +29,7 @@ def list_deep_reads(db: Database, profile: Profile, day: date | None = None) -> 
         )
         query += " AND f.deep_marked_at >= ? AND f.deep_marked_at < ?"
 
-    template = (RESOURCES / "deep_read.md").read_text(encoding="utf-8")
+    template = (RESOURCES / "deep_read_message.md").read_text(encoding="utf-8")
     language = OUTPUT_LANGUAGES[profile.output_language]
     items = []
     for row in db.conn.execute(query + " ORDER BY f.deep_marked_at, s.paper_id", params):
@@ -49,6 +49,7 @@ def list_deep_reads(db: Database, profile: Profile, day: date | None = None) -> 
         item["prompt"] = template.format(**(item | {
             "arxiv_id": item["arxiv_id"] or "(none)",
             "output_language": language,
+            "user_id": user_id,
         }))
         items.append(item)
     return items
