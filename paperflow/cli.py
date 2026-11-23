@@ -6,6 +6,7 @@ import sys
 from collections.abc import Sequence
 from datetime import date
 
+from paperflow.config import CONFERENCES
 from paperflow.paths import REPO_ROOT, UserPaths, user_paths
 
 
@@ -45,8 +46,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     daily_mode.add_argument("--extra", action="store_true", help="Append another round of cards today")
     ingestion = commands.add_parser("ingest", help="Add a conference or journal to the pool")
     sources = ingestion.add_subparsers(dest="source", required=True)
-    venue = sources.add_parser("venue")
-    venue.add_argument("id")
+    venue = sources.add_parser("venue", help="Ingest one edition of a conference")
+    venue.add_argument("id", choices=CONFERENCES)
+    venue.add_argument("--year", type=int, help="Edition year (default: newest; the latest five are supported)")
     venue.add_argument("--limit", type=_limit)
     journal = sources.add_parser("journal")
     journal.add_argument("id", choices=("jmlr", "natmi"))
@@ -140,7 +142,8 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
             _print_json(ingest_list(db))
         else:
             _print_json(ingest(db, settings, create_embedding_client(settings), args.source, args.id,
-                               today=date.today(), since=getattr(args, "since", None), limit=args.limit))
+                               today=date.today(), year=getattr(args, "year", None),
+                               since=getattr(args, "since", None), limit=args.limit))
         return 0
     if command == "gate-status":
         from paperflow.gate import explore_auc, gate_status

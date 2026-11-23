@@ -7,4 +7,4 @@
 
 ## Archive a deep read
 
-When the user asks to archive a paper in its deep-read conversation, use the `paperflow-archive` project skill. It distills the explanation and discussion into a Markdown note and pipes the body to `uv run paperflow --user <user_id> deep-read archive <ref>`, using the user ID and card reference from the first message. PaperFlow adds the metadata from its database and prints the path to share with the user.
+When the user asks to archive a paper in its deep-read conversation, use the `paperflow-archive` project skill. It distills the explanation and discussion into a Markdown note and pipes the body to `uv run paperflow --user <user_id> deep-read archive <ref>`, using the user ID and card reference from the first message. PaperFlow adds the metadata from its database, saves SVG figures beside the note, and prints the path to share with the user.

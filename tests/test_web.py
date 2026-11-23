@@ -460,11 +460,25 @@ def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, is
     assert main([*command, "done", REF]) == 0
     capsys.readouterr()
 
-    monkeypatch.setattr("sys.stdin", StringIO("## First draft\n\nA note to replace.\n"))
+    draft = (
+        "## First draft\n\n```svg\n<svg viewBox=\"0 0 10 10\"><rect/></svg>\n```\n\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle/></svg>\n\nA note to replace.\n"
+    )
+    monkeypatch.setattr("sys.stdin", StringIO(draft))
     assert main([*command, "archive", REF]) == 0
     destination = isolated_home / "alice" / "archive" / f"paper-{paper_id}.md"
+    figures = destination.parent / f"paper-{paper_id}"
     assert capsys.readouterr().out == f"{destination}\n"
-    assert destination.read_text(encoding="utf-8").endswith("A note to replace.\n")
+    assert destination.read_text(encoding="utf-8").endswith(
+        f"## First draft\n\n![Figure 1](paper-{paper_id}/figure-1.svg)\n\n"
+        f"![Figure 2](paper-{paper_id}/figure-2.svg)\n\nA note to replace.\n"
+    )
+    assert (figures / "figure-1.svg").read_text(encoding="utf-8") == (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>\n'
+    )
+    assert (figures / "figure-2.svg").read_text(encoding="utf-8") == (
+        '<svg xmlns="http://www.w3.org/2000/svg"><circle/></svg>\n'
+    )
 
     body = (
         "## Takeaway\n\nA common representation makes calibrated observations comparable.\n\n"

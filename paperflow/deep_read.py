@@ -1,6 +1,7 @@
 """Build deep-reading prompts and archive notes for published cards."""
 
 import json
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -12,6 +13,8 @@ from paperflow.feedback import CardNotFound, _card_paper_id
 from paperflow.paths import RESOURCES
 from paperflow.profile import OUTPUT_LANGUAGES, Profile
 from paperflow.store.db import Database
+
+_SVG = re.compile(r"```svg[^\n]*\n\s*(<svg\b.*?</svg>)\s*```|(<svg\b.*?</svg>)", re.S | re.I)
 
 
 def list_deep_reads(db: Database, profile: Profile, day: date | None = None, *, user_id: str) -> list[dict]:
@@ -95,9 +98,8 @@ def archive_deep_read(
     if paper.doi:
         metadata["doi"] = paper.doi
     frontmatter = yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True)
-    note = body.rstrip("\r\n")
-
     directory.mkdir(parents=True, exist_ok=True)
+    note = _save_figures(body.rstrip("\r\n"), directory, f"paper-{paper.id}")
     destination = directory / f"paper-{paper.id}.md"
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as stream:
         pending = Path(stream.name)
@@ -108,3 +110,26 @@ def archive_deep_read(
         finally:
             pending.unlink(missing_ok=True)
     return destination
+
+
+def _save_figures(note: str, directory: Path, stem: str) -> str:
+    """Move inline SVG figures to files beside the note and link them as images."""
+    figures = directory / stem
+    for stale in figures.glob("figure-*.svg"):
+        stale.unlink()
+    count = 0
+
+    def save(match: re.Match) -> str:
+        nonlocal count
+        count += 1
+        svg = match[1] or match[2]
+        if not re.match(r"<svg\b[^>]*\bxmlns=", svg, re.I):
+            svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+        figures.mkdir(exist_ok=True)
+        (figures / f"figure-{count}.svg").write_text(svg + "\n", encoding="utf-8")
+        return f"![Figure {count}]({stem}/figure-{count}.svg)"
+
+    note = _SVG.sub(save, note)
+    if figures.is_dir() and not any(figures.iterdir()):
+        figures.rmdir()
+    return note

@@ -52,7 +52,7 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
    | low | 3 | 2 | 2 |
 
 2. **Soundness & presentation:** `minor_concerns` may lower the score by 1. `presentation` lowers it by 1 only when it prevents understanding the contribution.
-3. **Researcher's preferences:** +1 if the work clearly matches an item under Prefer, or -1 if it clearly matches an item under Avoid; quote the matched item verbatim in `reason`. General qualities (e.g., "principled") do not match unless named by an item. If unclear, do not adjust. Preferences never raise a score to 5 or lower it to 1.
+3. **Researcher's preferences:** +1 if the work clearly matches an item under Prefer, or -1 if it clearly matches an item under Avoid; quote the matched item verbatim in `reason`. If it clearly matches items under both, they cancel: do not adjust, and quote both. General qualities (e.g., "principled") do not match unless named by an item. If unclear, do not adjust. Preferences never raise a score to 5 or lower it to 1.
 4. **Limits:** `major_concerns` caps the final score at 2. Use 1 only for uninformative or fundamentally flawed work.
 
 Final score meaning (value of the work, not acceptance likelihood):

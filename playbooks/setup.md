@@ -7,5 +7,5 @@
 5. Run `paperflow check` and review LLM/embedding endpoints, profile and seed validation, OpenReview status, and scheduler registration.
    - If a provider check fails, report the variable names and issue (bad credentials, unreachable endpoint, or unavailable model), then rerun `paperflow check` after the fix.
    - On a fresh clone, a missing profile and unregistered schedule (a warning) show the remaining steps.
-   - OpenReview login is only needed for OpenReview ingest—continue onboarding if deferred.
+   - OpenReview login is only needed for OpenReview ingest; without it, `check` warns and onboarding continues.
 6. Finish onboarding via [Create a profile](create-profile.md). If a profile already exists, validate and reuse it unless the user wants edits, then proceed to its first-run, card-review, and scheduling steps.

@@ -50,7 +50,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
             failures.append(name)
         print(f"{level} {name} — {detail}", flush=True)
 
-    def run(name: str, probe: Callable[[], str], *, provider: bool = False) -> bool:
+    def run(name: str, probe: Callable[[], str], *, provider: bool = False, warning: bool = False) -> bool:
         try:
             detail = probe()
         except Exception as exc:
@@ -62,7 +62,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
                     detail = str(exc)
             else:
                 detail = str(exc)
-            report(name, False, detail)
+            report(name, False, detail, warning=warning)
             return False
         report(name, True, detail)
         return True
@@ -117,7 +117,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
                 missing = [ref for ref, paper in references.items() if paper is None]
                 suffix = f" (unavailable {', '.join(missing)})" if missing else ""
                 report("Seeds", True, f"{topic} {count}/{len(references)}{suffix}")
-    run("OpenReview token", _openreview)
+    run("OpenReview token", _openreview, warning=True)
     try:
         schedule = schedule_action("status", root, profile.schedule if profile else None, paths=paths)
         registered = schedule["registered"]

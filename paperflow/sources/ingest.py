@@ -1,24 +1,25 @@
 """Collect arXiv for daily and embed on-demand venue and journal additions."""
 
 import json
-import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from paperflow.config import Settings
+from paperflow.config import CONFERENCES, Settings
 from paperflow.embed.base import EmbeddingClient
 from paperflow.embed.service import embed_papers
 from paperflow.models import DecisionType, SourceRecord, Status
 from paperflow.profile import Profile
 from paperflow.sources.arxiv import ArxivAdapter
-from paperflow.sources.colt import ColtAdapter
+from paperflow.sources.colt import ColtAdapter, latest_colt_year
 from paperflow.sources.jmlr import JmlrAdapter
 from paperflow.sources.natmi import NatmiAdapter
 from paperflow.sources.openreview import OpenReviewAdapter
 from paperflow.store.db import Database, normalize_title
+
+SUPPORTED_EDITIONS = 5
 
 
 def collect(db: Database, records: Iterable[SourceRecord], stats: dict) -> set[int]:
@@ -74,18 +75,38 @@ def _backfill_start(today: date, years: int) -> date:
         return today.replace(year=target_year, day=28)
 
 
+def _latest_edition(family: str, interval: float, today: date) -> int:
+    """Return the newest year with accepted papers at the conference's source."""
+    if family == "colt":
+        return latest_colt_year(request_interval_seconds=interval)
+    for year in range(today.year + 1, today.year - SUPPORTED_EDITIONS, -1):
+        if next(OpenReviewAdapter(f"{family}-{year}").fetch(limit=1), None) is not None:
+            return year
+    raise ValueError(
+        f"OpenReview lists no accepted {CONFERENCES[family]} papers since {today.year - SUPPORTED_EDITIONS + 1}"
+    )
+
+
 def ingest(
     db: Database, settings: Settings, client: EmbeddingClient, kind: str, source_id: str,
-    *, today: date, since: date | None = None, limit: int | None = None,
+    *, today: date, year: int | None = None, since: date | None = None, limit: int | None = None,
 ) -> dict[str, Any]:
     interval = settings.arxiv["request_interval_seconds"]
     if kind == "venue":
-        if not re.fullmatch(r"(?:iclr|neurips|icml|colt)-[0-9]{4}", source_id):
-            raise ValueError("Venue id must be iclr, neurips, icml or colt followed by a four-digit year")
-        family, year = source_id.split("-")
+        if source_id not in CONFERENCES:
+            raise ValueError(f"Venue must be one of {', '.join(CONFERENCES)}")
+        family, name = source_id, CONFERENCES[source_id]
+        latest = _latest_edition(family, interval, today)
+        year = latest if year is None else year
+        if not latest - SUPPORTED_EDITIONS < year <= latest:
+            raise ValueError(
+                f"{name} {year} has no accepted papers yet; the newest is {latest}" if year > latest
+                else f"{name} ingest supports {latest - SUPPORTED_EDITIONS + 1}–{latest}"
+            )
+        source_id = f"{family}-{year}"
         overrides = settings.decision_overrides.get(source_id, {})
         if family == "colt":
-            adapter = ColtAdapter(int(year), request_interval_seconds=interval)
+            adapter = ColtAdapter(year, request_interval_seconds=interval)
         else:
             adapter = OpenReviewAdapter(source_id, overrides)
     elif kind == "journal":

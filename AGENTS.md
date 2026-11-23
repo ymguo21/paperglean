@@ -9,7 +9,7 @@ PaperFlow maintains a local per-user paper pool from arXiv (fetched daily), conf
 | "Set up PaperFlow" | [Setup](playbooks/setup.md), then [Create a profile](playbooks/create-profile.md) |
 | "Build my research profile" | [Create a profile](playbooks/create-profile.md) |
 | "Find seed papers for this topic" | [Seed research](playbooks/seed-research.md) |
-| "Add ICLR 2027" / "Refresh JMLR" | [Add a venue](playbooks/add-venue.md) |
+| "Add ICLR 2026" / "Refresh JMLR" | [Add a venue](playbooks/add-venue.md) |
 | "Add, remove, or refine this topic" | [Manage topics](playbooks/topics.md) |
 | "Show today's cards" / "Show unread cards" / "Give me another round today" / feedback in chat | [Cards](playbooks/cards.md) |
 | "Deep-read the papers I marked" | [Deep reading](playbooks/deep-read.md) |
@@ -19,7 +19,7 @@ PaperFlow maintains a local per-user paper pool from arXiv (fetched daily), conf
 
 ## Operating rules
 
-- Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` (including initial creation and any follow-up fix after a check).
+- Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml` (including initial creation and any follow-up fix after a check).
 - Never print, echo, or edit `user/shared/.env`. Name any variables that need attention and ask the user to update the file locally.
 - On any PaperFlow command failure, run `paperflow check` first and diagnose from its output (or from `check`'s own diagnostics if it fails).
 - The user must run `paperflow openreview-login` in their own terminal and enter the 2FA code there.
@@ -55,16 +55,16 @@ PaperFlow maintains a local per-user paper pool from arXiv (fetched daily), conf
 | `paperflow --user <user_id> <command>` | Agent / user | Select user (overrides `PAPERFLOW_USER`) |
 | `paperflow user add <user_id>` | Agent / user | Create user directory and assign web port |
 | `paperflow user list` | Agent / user | List users, web ports, and profile presence |
-| `paperflow check` | Agent | Verify selected user, credentials, providers, profile, seeds, and scheduler |
+| `paperflow check` | Agent | Verify selected user, credentials, providers, profile, seeds, OpenReview login (a warning only), and scheduler |
 | `paperflow daily [--force \| --extra]` | Scheduler / agent | Ingest arXiv, train gate, screen candidates, emit cards (`--extra` appends another round today without affecting the daily schedule) |
-| `paperflow ingest venue <id> [--limit N]` | Agent | Ingest accepted conference papers (e.g., `iclr-2027`, `colt-2026`) |
+| `paperflow ingest venue <iclr\|icml\|neurips\|colt> [--year Y] [--limit N]` | Agent | Ingest accepted papers from one edition (default newest; the latest five are supported) |
 | `paperflow ingest journal <jmlr\|natmi> [--since D] [--limit N]` | Agent | Ingest journal papers, optionally from date `D` |
 | `paperflow ingest list` | Agent | List ingested venues/journals, paper counts, and last ingest times |
 | `paperflow web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
 | `paperflow cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperflow deep-read list [--date D] [--json]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperflow deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
-| `paperflow deep-read archive <ref>` | Agent | Read a Markdown note from stdin, add the card metadata, and print the archive path |
+| `paperflow deep-read archive <ref>` | Agent | Read a Markdown note from stdin, add the card metadata, save SVG figures beside it, and print the archive path |
 | `paperflow gate-status` | Agent | Show interest gate and seed diagnostics |
 | `paperflow quality-review [--json]` | Agent | Show quality agreement, threshold suggestion, and disagreements |
 | `paperflow status` | Agent | Show recent runs, pool counts, and processing diagnostics |

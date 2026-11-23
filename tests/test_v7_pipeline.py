@@ -335,8 +335,9 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
             return iter(records[:limit])
 
     monkeypatch.setattr("paperflow.sources.ingest.ColtAdapter", Adapter)
+    monkeypatch.setattr("paperflow.sources.ingest.latest_colt_year", lambda **_: 2026)
     with Database(tmp_path / "db.sqlite") as db:
-        assert ingest(db, settings, Embeddings(), "venue", "colt-2025", today=DAY, limit=1) == {
+        assert ingest(db, settings, Embeddings(), "venue", "colt", today=DAY, year=2025, limit=1) == {
             "since": None, "embedded": 1, "embedding_cache_hits": 0, "embedding_retries": 0,
             "fetched": 1, "added": 1,
             "decision_types": {"oral": 1}, "decision_raw": {"Unusual": 1},
@@ -344,9 +345,41 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
         paper = db.find_paper_by_title("Conference title")
         assert paper.status == Status.EMBEDDED
         assert paper.decision_type == DecisionType.ORAL
-        rerun = ingest(db, settings, Embeddings(), "venue", "colt-2025", today=DAY, limit=1)
+        rerun = ingest(db, settings, Embeddings(), "venue", "colt", today=DAY, year=2025, limit=1)
         assert (rerun["added"], rerun["embedded"], rerun["decision_raw"]) == (0, 0, {"Unusual": 1})
-        assert ingest_list(db)[0]["papers"] == 1
+        assert ingest_list(db) == [{
+            "id": "colt-2025", "papers": 1,
+            "last_ingested_at": db.last_successful_run("ingest:colt-2025")["finished_at"],
+        }]
+
+
+def test_openreview_ingest_defaults_to_newest_edition_and_supports_five(inputs, monkeypatch, tmp_path):
+    settings, _ = inputs
+    editions = []
+
+    class Adapter:
+        def __init__(self, edition, overrides=None):
+            self.edition = edition
+
+        def fetch(self, *, since=None, limit=None):
+            if limit is None:
+                editions.append(self.edition)
+            if self.edition == "iclr-2027":
+                return iter(())
+            year = int(self.edition.split("-")[1])
+            return iter([_record(f"ICLR paper {year}", Bucket.CONFERENCE, venue="ICLR",
+                                 venue_year=year, decision_type=DecisionType.POSTER)])
+
+    monkeypatch.setattr("paperflow.sources.ingest.OpenReviewAdapter", Adapter)
+    today = date(2026, 11, 22)
+    with Database(tmp_path / "db.sqlite") as db:
+        assert ingest(db, settings, Embeddings(), "venue", "iclr", today=today)["added"] == 1
+        assert ingest(db, settings, Embeddings(), "venue", "iclr", today=today, year=2022)["added"] == 1
+        with pytest.raises(ValueError, match="ICLR ingest supports 2022–2026"):
+            ingest(db, settings, Embeddings(), "venue", "iclr", today=today, year=2021)
+        with pytest.raises(ValueError, match="ICLR 2027 has no accepted papers yet; the newest is 2026"):
+            ingest(db, settings, Embeddings(), "venue", "iclr", today=today, year=2027)
+    assert editions == ["iclr-2026", "iclr-2022"]
 
 
 def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch):
@@ -393,12 +426,12 @@ def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
     paths = user_paths()
     shutil.copyfile(ROOT / "tests/fixtures/profile_with_seeds.yaml", paths.profile)
     with Database(":memory:") as db:
-        assert run_check(db, settings, paths, ROOT) == (not (fail_openreview or missing_model))
+        assert run_check(db, settings, paths, ROOT) == (not missing_model)
     output = capsys.readouterr().out
     assert f"PaperFlow user: {paths.user_id}" in output
     assert "WARN Schedule" in output
     assert "PASS Paths — interest on, explore on" in output
-    assert ("FAIL OpenReview token" in output) is fail_openreview
+    assert ("WARN OpenReview token" in output) is fail_openreview
     assert ("FAIL LLM endpoint — requires LLM_MODEL" in output) is missing_model
     assert ("PASS LLM endpoint" in output) is not missing_model
 

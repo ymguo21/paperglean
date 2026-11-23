@@ -13,6 +13,32 @@ from paperflow.models import Bucket, DecisionType, SourceRecord
 from paperflow.sources.arxiv_rate import arxiv_request_hooks
 
 CATALOG_URL = "https://proceedings.mlr.press/"
+_VOLUME = re.compile(r"\b(?:COLT|Conference on Learning Theory)\s+([0-9]{4})\b", re.I)
+
+
+def _client(request_interval_seconds: float) -> httpx.Client:
+    return httpx.Client(
+        headers={"User-Agent": "paperflow/0.1"}, follow_redirects=True, timeout=30,
+        event_hooks=arxiv_request_hooks(request_interval_seconds),
+    )
+
+
+def _volumes(client: httpx.Client) -> dict[int, str]:
+    catalog = client.get(CATALOG_URL)
+    catalog.raise_for_status()
+    volumes = {}
+    for entry in BeautifulSoup(catalog.text, "html.parser").select("li:has(a[href])"):
+        if entry.a and (match := _VOLUME.search(entry.get_text(" ", strip=True))):
+            volumes.setdefault(int(match[1]), entry.a["href"])
+    return volumes
+
+
+def latest_colt_year(*, request_interval_seconds: float = 3) -> int:
+    with _client(request_interval_seconds) as client:
+        volumes = _volumes(client)
+    if not volumes:
+        raise ValueError("PMLR lists no COLT volumes")
+    return max(volumes)
 
 
 class ColtAdapter:
@@ -25,19 +51,8 @@ class ColtAdapter:
     ) -> Iterator[SourceRecord]:
         if limit == 0:
             return
-        with httpx.Client(
-            headers={"User-Agent": "paperflow/0.1"}, follow_redirects=True, timeout=30,
-            event_hooks=arxiv_request_hooks(self.request_interval),
-        ) as client:
-            catalog = client.get(CATALOG_URL)
-            catalog.raise_for_status()
-            page = BeautifulSoup(catalog.text, "html.parser")
-            venue_pattern = re.compile(rf"\b(?:COLT|Conference on Learning Theory)\s+{self.year}\b", re.I)
-            volume = next(
-                (entry.a["href"] for entry in page.select("li:has(a[href])")
-                 if entry.a and venue_pattern.search(entry.get_text(" ", strip=True))),
-                None,
-            )
+        with _client(self.request_interval) as client:
+            volume = _volumes(client).get(self.year)
             if volume is None:
                 raise ValueError(f"PMLR has no published COLT {self.year} volume")
             url = urljoin(CATALOG_URL, f"{volume.rstrip('/')}/assets/bib/citeproc.yaml")

@@ -16,6 +16,7 @@ from dotenv import dotenv_values
 from paperflow.models import DecisionType
 from paperflow.paths import RESOURCES, UserPaths, shared_paths, user_paths
 
+CONFERENCES = {"iclr": "ICLR", "icml": "ICML", "neurips": "NeurIPS", "colt": "COLT"}
 
 class ConfigError(ValueError):
     """A configuration file is missing, malformed, or invalid."""
@@ -161,7 +162,7 @@ def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:
     values = _mapping(value, "decision_overrides")
     result = {}
     for event_id, entry in values.items():
-        if not isinstance(event_id, str) or not re.fullmatch(r"(?:iclr|icml|neurips|colt)-[0-9]{4}", event_id):
+        if not isinstance(event_id, str) or not re.fullmatch(rf"(?:{'|'.join(CONFERENCES)})-[0-9]{{4}}", event_id):
             raise ConfigError(f"Invalid venue id in decision_overrides: {event_id!r}")
         mapping = {}
         for label, tier in _mapping(entry, f"decision_overrides.{event_id}").items():

@@ -8,9 +8,9 @@
    - **Sources & schedule** (`arxiv_categories`, `schedule` in `profile.yaml`): daily arXiv categories and run time.
    - **Taste rules** (`quality_preferences` in `profile.yaml`): plain-text `prefer` / `avoid` criteria steering the LLM screener.
    - **Screening budget & recency** (`try_factor`, `arxiv_window_days` in `user/<user_id>/settings.yaml`): how hard PaperFlow tries to fill each slot before stopping (LLM cost control), and how many recent days of arXiv papers stay eligible.
-   - **Interest classifier weights** (`gate`: `C`, `w_seed`, `w_pos`, `w_neg`, `n_background` in `user/<user_id>/settings.yaml`): how strongly 1–5 interest ratings pull topic rankings relative to initial seeds.
+   - **Interest classifier weights** (`gate`: `C`, `w_seed`, `w_pos`, `w_neg`, `n_background` in `user/<user_id>/settings.yaml`): how strongly 1–5 interest ratings pull topic rankings relative to initial seeds. A topic's own `gate` block in `profile.yaml` overrides any of these for that topic only.
 3. Applying changes:
-   - Personal choices (`paths`, `quotas`, `tau_q`, `arxiv_categories`, `schedule`, `quality_preferences`) go in `user/<user_id>/profile.yaml`.
+   - Personal choices (`paths`, `quotas`, `tau_q`, `arxiv_categories`, `schedule`, `quality_preferences`, per-topic `gate`) go in `user/<user_id>/profile.yaml`.
    - System overrides (`try_factor`, `arxiv_window_days`, `gate`, `web`, `decision_overrides`, `web.port`) go in `user/<user_id>/settings.yaml` (create if needed; check used ports with `paperflow user list`).
    - Never edit `paperflow/resources/settings.yaml` for personal preferences, and never edit `user/shared/.env`.
    - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml`.
