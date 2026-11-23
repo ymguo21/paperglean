@@ -592,7 +592,7 @@ wheels = [
 ]
 
 [[package]]
-name = "paperflow"
+name = "paperglean"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

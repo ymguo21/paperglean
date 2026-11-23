@@ -8,12 +8,12 @@ import pytest
 import respx
 
 from fixtures.extract.make_pdf import make_pdf
-from paperflow.config import load_settings
-from paperflow.extract.sections import extract_candidates
-from paperflow.models import Bucket, Candidate, ExtractionMethod, Path, Queue, SourceRecord, Status
-from paperflow.papers import rate as arxiv_rate
-from paperflow.papers.arxiv import API_URL, ArxivAdapter
-from paperflow.store.db import Database
+from paperglean.config import load_settings
+from paperglean.extract.sections import extract_candidates
+from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, Queue, SourceRecord, Status
+from paperglean.papers import rate as arxiv_rate
+from paperglean.papers.arxiv import API_URL, ArxivAdapter
+from paperglean.store.db import Database
 
 
 HTML = b"""

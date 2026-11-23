@@ -15,13 +15,13 @@
 5. Recommend `arxiv_categories` from the agreed topics and explain each choice. For ML and learning theory, start with `cs.LG`, `cs.AI`, and `stat.ML` (cross-lists included). For single-cell topics, note that relevant cross-listed `q-bio` papers are already included, and suggest adding a `q-bio` category if the user wants papers outside those cross-lists.
 6. Ask when the user wants cards and in what time zone. arXiv normally announces at 20:00 US Eastern, Sunday–Thursday ([arXiv announcement schedule](https://info.arxiv.org/help/availability.html#announcement-schedule)). Convert to the user's time zone with a buffer and set `schedule.daily_at` (`HH:MM`) and `schedule.timezone` (IANA). Default if no preference: `09:00` in `America/Los_Angeles`.
 7. Run [Seed research](seed-research.md) for every topic using the draft descriptions and preferences. Write proposals to `user/<user_id>/seed-proposals/<topic_id>.md`, verify references, check cross-topic overlap, and review borderline papers or boundary changes with the user.
-8. Assemble the profile with approved seeds, the template's `version`, `updated_at` set to today, and `updated_by: agent`. Show the full diff against `user/<user_id>/profile.yaml` (or an empty file if new), get confirmation, write the file, and run `paperflow check`.
+8. Assemble the profile with approved seeds, the template's `version`, `updated_at` set to today, and `updated_by: agent`. Show the full diff against `user/<user_id>/profile.yaml` (or an empty file if new), get confirmation, write the file, and run `paperglean check`.
    - Confirm provider checks and profile validation pass.
    - If Interest is on, verify every active topic has >=5 resolved seeds; for Explore-only profiles, review seed warnings for any topics the user wants scored.
-   - For any unresolved seed, verify its identifier or exact title, confirm a new diff for any replacement, write, and rerun `paperflow check`.
-9. Run `paperflow daily`, open and summarize the cards via [Cards](cards.md), and inspect the trained gate per [Seed research](seed-research.md).
-   - On failure: run `paperflow check`, fix the cause, and check `paperflow status` for run/queue details.
+   - For any unresolved seed, verify its identifier or exact title, confirm a new diff for any replacement, write, and rerun `paperglean check`.
+9. Run `paperglean daily`, open and summarize the cards via [Cards](cards.md), and inspect the trained gate per [Seed research](seed-research.md).
+   - On failure: run `paperglean check`, fix the cause, and check `paperglean status` for run/queue details.
    - If no cards appear: check run completion and candidate availability. On a new install, journal and conference queues require on-demand ingest—use [Add a venue](add-venue.md) for a trial.
-10. After the first run and card review, run `paperflow schedule install`, then `paperflow schedule status`. Verify registration and report the configured time and time zone.
-    - On failure: run `paperflow check`, then inspect the scheduler error. On Linux hosts that must run without an active login, check whether systemd lingering is enabled.
-    - Whenever the schedule changes: confirm the profile diff, run `paperflow check`, and reinstall the schedule.
+10. After the first run and card review, run `paperglean schedule install`, then `paperglean schedule status`. Verify registration and report the configured time and time zone.
+    - On failure: run `paperglean check`, then inspect the scheduler error. On Linux hosts that must run without an active login, check whether systemd lingering is enabled.
+    - Whenever the schedule changes: confirm the profile diff, run `paperglean check`, and reinstall the schedule.

@@ -34,14 +34,14 @@ Exclude:
 
 1. **Split facets:** break `description` into 2–4 facets (one sentence each).
 2. **Gather 15–25 candidates:**
-   - Search with 2–3 keyword sets per facet using your own tools or [PaperFlow's paper tools](../AGENTS.md#paper-tools) (e.g., `paperflow paper search s2|openreview|arxiv`, plus `pubmed` for biomedical topics).
-   - From 1–2 recognized landmark papers, inspect citing and similar papers (e.g., `paperflow paper citations <ref>`, `paperflow paper similar <ref>...`).
+   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|openreview|arxiv`, plus `pubmed` for biomedical topics).
+   - From 1–2 recognized landmark papers, inspect citing and similar papers (e.g., `paperglean paper citations <ref>`, `paperglean paper similar <ref>...`).
    - Add user-specified must-include papers directly.
 3. **Screen abstracts:** read each candidate's title and abstract; log facet, year, venue, citations, on-target status, and exclusion reason (if excluded).
 4. **Select 5–8 seeds** meeting all Section 3 criteria.
-5. **Verify identifiers** (never write IDs from memory): run `paperflow paper show` on each seed; it resolves refs exactly as `paperflow check` does.
-   - With arXiv ID: `paperflow paper show arxiv:<id>` must return the intended title; record `arxiv:<id>`.
-   - Without arXiv ID: `paperflow paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, PubMed, then Semantic Scholar; requires an exact normalized-title match with an abstract).
+5. **Verify identifiers** (never write IDs from memory): run `paperglean paper show` on each seed; it resolves refs exactly as `paperglean check` does.
+   - With arXiv ID: `paperglean paper show arxiv:<id>` must return the intended title; record `arxiv:<id>`.
+   - Without arXiv ID: `paperglean paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, PubMed, then Semantic Scholar; requires an exact normalized-title match with an abstract).
 6. **Write the proposal** (Section 5).
 
 ## 5. Proposal output
@@ -71,12 +71,12 @@ Show the proposed diff and get confirmation before writing seeds to `user/<user_
 
 ## 7. Validate approved seeds
 
-After writing the approved profile diff, run `paperflow check` to resolve and embed seeds immediately. Confirm >=5 seeds resolve per active topic; investigate unresolved seeds, confirm any replacement diff before writing, and rerun `paperflow check`.
+After writing the approved profile diff, run `paperglean check` to resolve and embed seeds immediately. Confirm >=5 seeds resolve per active topic; investigate unresolved seeds, confirm any replacement diff before writing, and rerun `paperglean check`.
 
-Review trained gates via `paperflow gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml`: for the latest training including these seeds, verify every `seeds` entry has `status: ok` and >=7 titles in `metrics.pool_top10` fit the topic. If ranking misses, propose seed or description edits and confirm before modifying the profile.
+Review trained gates via `paperglean gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml`: for the latest training including these seeds, verify every `seeds` entry has `status: ok` and >=7 titles in `metrics.pool_top10` fit the topic. If ranking misses, propose seed or description edits and confirm before modifying the profile.
 
 ## 8. Constraints
 
-- PaperFlow commands share rate limits for arXiv (>=3 s), Semantic Scholar (1/s), and NCBI. For your own queries, keep arXiv >=3 s apart and Semantic Scholar <=1/s.
+- PaperGlean commands share rate limits for arXiv (>=3 s), Semantic Scholar (1/s), and NCBI. For your own queries, keep arXiv >=3 s apart and Semantic Scholar <=1/s.
 - Use only topic-related search terms; never include the user's name, email, or other personal info.
 - Research multiple topics sequentially if needed, then cross-check all topics for overlap.

@@ -10,15 +10,15 @@ import numpy as np
 import pytest
 import respx
 
-from paperflow.config import ConfigError, load_settings
-from paperflow.embed import create_embedding_client
-from paperflow.embed.base import BATCH_SIZE, EmbeddingError
-from paperflow.embed.google import GoogleEmbeddingClient
-from paperflow.embed.openai import OpenAIEmbeddingClient
-from paperflow.embed.service import embed_pending
-from paperflow.models import Bucket, SourceRecord, Status
-from paperflow.paths import shared_paths
-from paperflow.store.db import Database, encode_vector
+from paperglean.config import ConfigError, load_settings
+from paperglean.embed import create_embedding_client
+from paperglean.embed.base import BATCH_SIZE, EmbeddingError
+from paperglean.embed.google import GoogleEmbeddingClient
+from paperglean.embed.openai import OpenAIEmbeddingClient
+from paperglean.embed.service import embed_pending
+from paperglean.models import Bucket, SourceRecord, Status
+from paperglean.paths import shared_paths
+from paperglean.store.db import Database, encode_vector
 
 GOOGLE_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -30,8 +30,8 @@ OPENAI_URL = "https://api.openai.com/v1/embeddings"
 @respx.mock
 def test_google_batches_retries_and_normalizes(monkeypatch):
     waits = []
-    monkeypatch.setattr("paperflow.embed.base.sleep", waits.append)
-    monkeypatch.setattr("paperflow.embed.base.uniform", lambda *_: 0)
+    monkeypatch.setattr("paperglean.embed.base.sleep", waits.append)
+    monkeypatch.setattr("paperglean.embed.base.uniform", lambda *_: 0)
     vector = [3.0, 4.0] + [0.0] * 766
     route = respx.post(GOOGLE_URL).mock(side_effect=[
         httpx.Response(429, headers={"retry-after": "2"}),

@@ -9,9 +9,9 @@ def isolated_home(monkeypatch, tmp_path):
         "OPENAI_API_KEY", "OPENAI_BASE_URL", "NCBI_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
-    home = tmp_path / "paperflow-home"
+    home = tmp_path / "paperglean-home"
     (home / "alice").mkdir(parents=True)
     (home / "shared").mkdir()
-    monkeypatch.setenv("PAPERFLOW_HOME", str(home))
-    monkeypatch.setenv("PAPERFLOW_USER", "alice")
+    monkeypatch.setenv("PAPERGLEAN_HOME", str(home))
+    monkeypatch.setenv("PAPERGLEAN_USER", "alice")
     return home

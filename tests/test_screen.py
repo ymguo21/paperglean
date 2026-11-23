@@ -11,11 +11,11 @@ import pytest
 from jsonschema import Draft202012Validator, ValidationError
 from openai import APIConnectionError
 
-from paperflow.config import load_settings
-from paperflow.models import Bucket, Extraction, ExtractionMethod, Paper, Status
-from paperflow.paths import RESOURCES
-from paperflow.profile import load_profile
-from paperflow.screen.llm import ScreeningError, screen_paper
+from paperglean.config import load_settings
+from paperglean.models import Bucket, Extraction, ExtractionMethod, Paper, Status
+from paperglean.paths import RESOURCES
+from paperglean.profile import load_profile
+from paperglean.screen.llm import ScreeningError, screen_paper
 
 
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -42,7 +42,7 @@ def screen_input(monkeypatch):
 @pytest.fixture
 def openai_client(monkeypatch):
     constructor = MagicMock()
-    monkeypatch.setattr("paperflow.screen.llm.OpenAI", constructor)
+    monkeypatch.setattr("paperglean.screen.llm.OpenAI", constructor)
     return constructor, constructor.return_value.__enter__.return_value.responses.create
 
 

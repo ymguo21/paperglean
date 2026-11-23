@@ -2,8 +2,8 @@ from datetime import date
 
 import pytest
 
-from paperflow.decide import decide
-from paperflow.models import Candidate, Path, Queue, Screening
+from paperglean.decide import decide
+from paperglean.models import Candidate, Path, Queue, Screening
 
 
 @pytest.mark.parametrize("path,queue", [(Path.INTEREST, Queue.INTEREST_ARXIV), (Path.EXPLORE, Queue.EXPLORE_JOURNAL)])

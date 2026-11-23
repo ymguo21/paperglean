@@ -8,11 +8,11 @@ import pytest
 import requests
 import respx
 
-from paperflow.config import load_settings
-from paperflow.models import DecisionType
-from paperflow.papers import arxiv, rate as arxiv_rate, s2
-from paperflow.papers.resolve import resolve
-from paperflow.sources import colt, jmlr, natmi, openreview
+from paperglean.config import load_settings
+from paperglean.models import DecisionType
+from paperglean.papers import arxiv, rate as arxiv_rate, s2
+from paperglean.papers.resolve import resolve
+from paperglean.sources import colt, jmlr, natmi, openreview
 
 resolve_seed = partial(resolve, seed=True)
 

@@ -1,8 +1,8 @@
-# PaperFlow
+# PaperGlean
 
 **Turn the daily paper flood into calibrated reading cards and agent-guided deep reads.**
 
-PaperFlow is a 100% local, personal research feed operated by your coding agent.
+PaperGlean is a 100% local, personal research feed operated by your coding agent.
 Every day it pulls fresh preprints from arXiv alongside accepted papers from top
 conferences and journals, curates candidates around your taste, screens them
 using key sections, and presents concise reading cards on a local web page. Your
@@ -12,7 +12,7 @@ full-paper Q&A conversation.
 
 ## How it works
 
-![How PaperFlow works](docs/how-it-works.jpg)
+![How PaperGlean works](docs/how-it-works.jpg)
 
 1. **Collect into one local library.** Fresh arXiv preprints are pulled
    automatically every day. Accepted conference papers (ICLR, NeurIPS, ICML,
@@ -42,10 +42,10 @@ You need Python 3.12, [uv](https://docs.astral.sh/uv/), an LLM provider that
 supports the OpenAI Responses API, and a Gemini API key for embeddings.
 
 ```sh
-git clone REPOSITORY_URL paper-flow && cd paper-flow
+git clone REPOSITORY_URL paperglean && cd paperglean
 uv sync
 cp user/shared/.env.example user/shared/.env
-uv run paperflow user add alice
+uv run paperglean user add alice
 ```
 
 Replace `alice` with your user ID, or have the agent create the user during
@@ -59,16 +59,16 @@ ID, endpoint defaults, and an embedding model.
 | `LLM_BASE_URL` | Responses API base URL for your LLM provider. Defaults to the OpenAI API |
 | `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account, needed to ingest OpenReview conferences |
-| `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperflow paper` and seed title resolution |
+| `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperglean paper` and seed title resolution |
 | `NCBI_API_KEY` | Optional. Raises the [NCBI](https://www.ncbi.nlm.nih.gov/books/NBK25497/) request limit for PubMed and PMC tools |
 
-Then open your coding agent in the repository and say **"Set up PaperFlow."**
+Then open your coding agent in the repository and say **"Set up PaperGlean."**
 The agent checks your setup, researches seed papers and builds your research
 profile with you, runs the first batch, and installs the daily schedule.
 
 ## Working with your agent
 
-You operate PaperFlow by talking to your coding agent. It follows the
+You operate PaperGlean by talking to your coding agent. It follows the
 [playbooks](playbooks/) and shows a diff for your confirmation before editing
 `user/<user_id>/profile.yaml`.
 
@@ -76,8 +76,8 @@ You operate PaperFlow by talking to your coding agent. It follows the
 |---|---|---|
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
-| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Distills the explanation and discussion into a Markdown note with PaperFlow metadata for later Notion import. |
-| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperflow daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
+| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Distills the explanation and discussion into a Markdown note with PaperGlean metadata for later Notion import. |
+| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest five editions) or journal articles, maps decisions to tiers, and embeds them. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares the LLM's quality scores with yours, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
@@ -85,13 +85,13 @@ You operate PaperFlow by talking to your coding agent. It follows the
 
 ### Using the reading page directly
 
-- Open the page with `uv run paperflow --user alice web`, adding `--date YYYY-MM-DD` for another day.
-- On a remote machine, look up the user's port with `uv run paperflow user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
-- Save a Markdown note you already wrote with `uv run paperflow --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. Inline SVG figures are saved as files beside the note. The command prints the saved path.
+- Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
+- On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
+- Save a Markdown note you already wrote with `uv run paperglean --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. Inline SVG figures are saved as files beside the note. The command prints the saved path.
 
 ## Data and configuration
 
-PaperFlow stores local files under `user/` by default. Set `PAPERFLOW_HOME` to
+PaperGlean stores local files under `user/` by default. Set `PAPERGLEAN_HOME` to
 use another directory. Git tracks the templates in `user/` and ignores
 the local files.
 
@@ -101,11 +101,11 @@ the local files.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, and rate locks for arXiv, Semantic Scholar, and NCBI.
 
-Select a user with `--user <user_id>` or set `PAPERFLOW_USER`. The option takes
-precedence, and PaperFlow selects the only user automatically when neither is
+Select a user with `--user <user_id>` or set `PAPERGLEAN_USER`. The option takes
+precedence, and PaperGlean selects the only user automatically when neither is
 set. Users sharing one OS account can access each other's directories and data.
 See [AGENTS.md](AGENTS.md) for the CLI reference and playbook map.
 
 ## License
 
-PaperFlow is available under the [MIT License](LICENSE).
+PaperGlean is available under the [MIT License](LICENSE).

@@ -8,15 +8,15 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from paperflow.cli import main
-from paperflow.papers import rate as arxiv_rate
-from paperflow.paths import REPO_ROOT, shared_paths, user_paths
-from paperflow.profile import Schedule
-from paperflow.schedule import schedule_action
+from paperglean.cli import main
+from paperglean.papers import rate as arxiv_rate
+from paperglean.paths import REPO_ROOT, shared_paths, user_paths
+from paperglean.profile import Schedule
+from paperglean.schedule import schedule_action
 
 
 def test_select_user_from_option_environment_or_only_directory(isolated_home, monkeypatch, capsys):
-    monkeypatch.delenv("PAPERFLOW_USER")
+    monkeypatch.delenv("PAPERGLEAN_USER")
     (isolated_home / "Invalid").mkdir()
     (isolated_home / "_ignored").mkdir()
     (isolated_home / "file").touch()
@@ -32,12 +32,12 @@ def test_select_user_from_option_environment_or_only_directory(isolated_home, mo
     assert "Pass --user" in error
     assert not (bob_dir / "data").exists()
 
-    monkeypatch.setenv("PAPERFLOW_USER", "bob-2")
+    monkeypatch.setenv("PAPERGLEAN_USER", "bob-2")
     assert main(["status"]) == 0
     assert user_paths().db.exists()
     assert user_paths().directory == bob_dir
 
-    monkeypatch.setenv("PAPERFLOW_USER", "unrecognized")
+    monkeypatch.setenv("PAPERGLEAN_USER", "unrecognized")
     assert main(["--user", "alice", "status"]) == 0
     assert main(["status"]) == 1
     error = capsys.readouterr().err
@@ -56,7 +56,7 @@ def test_reject_invalid_user_ids(value, message, capsys):
 
 def test_create_and_list_users_without_a_selection(isolated_home, monkeypatch, capsys):
     user_paths().directory.rmdir()
-    monkeypatch.delenv("PAPERFLOW_USER")
+    monkeypatch.delenv("PAPERGLEAN_USER")
     assert main(["status"]) == 1
     assert "Existing users: (none). Pass --user" in capsys.readouterr().err
     assert main(["user", "list"]) == 0
@@ -89,9 +89,9 @@ def test_schedule_actions_only_touch_selected_users_units(system, isolated_home,
     alice = user_paths("alice")
     bob = user_paths("bob")
     command = Mock(return_value=True)
-    monkeypatch.setattr("paperflow.schedule._command", command)
-    monkeypatch.setattr("paperflow.schedule.Path.home", lambda: tmp_path / "system")
-    monkeypatch.setattr("paperflow.schedule.shutil.which", lambda _: "/usr/bin/uv")
+    monkeypatch.setattr("paperglean.schedule._command", command)
+    monkeypatch.setattr("paperglean.schedule.Path.home", lambda: tmp_path / "system")
+    monkeypatch.setattr("paperglean.schedule.shutil.which", lambda _: "/usr/bin/uv")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     schedule = Schedule(daily_at="09:00", timezone="America/Los_Angeles")
 

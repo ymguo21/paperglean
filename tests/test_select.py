@@ -4,11 +4,11 @@ from datetime import date, timedelta
 import numpy as np
 import pytest
 
-from paperflow.config import load_settings
-from paperflow.models import Bucket, DecisionType, PoolScore, Queue, SourceRecord, Status
-from paperflow.profile import load_profile
-from paperflow.select import select_candidates
-from paperflow.store.db import Database
+from paperglean.config import load_settings
+from paperglean.models import Bucket, DecisionType, PoolScore, Queue, SourceRecord, Status
+from paperglean.profile import load_profile
+from paperglean.select import select_candidates
+from paperglean.store.db import Database
 
 TODAY = date(2026, 11, 21)
 VERSION = "2026-11-21T03:00:00Z"

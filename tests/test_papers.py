@@ -12,15 +12,15 @@ import pytest
 import respx
 
 from fixtures.extract.make_pdf import make_pdf
-from paperflow import check, daily
-from paperflow.cli import main
-from paperflow.papers import arxiv, openreview, pubmed, rate, resolve, s2
-from paperflow.papers.download import ExtractionError
-from paperflow.papers.fulltext import _pdf_from_tgz
-from paperflow.papers.html import html_markdown
-from paperflow.papers.refs import Ref, parse_ref
-from paperflow.paths import REPO_ROOT, shared_paths, user_paths
-from paperflow.store.db import Database
+from paperglean import check, daily
+from paperglean.cli import main
+from paperglean.papers import arxiv, openreview, pubmed, rate, resolve, s2
+from paperglean.papers.download import ExtractionError
+from paperglean.papers.fulltext import _pdf_from_tgz
+from paperglean.papers.html import html_markdown
+from paperglean.papers.refs import Ref, parse_ref
+from paperglean.paths import REPO_ROOT, shared_paths, user_paths
+from paperglean.store.db import Database
 
 ATOM = Path(__file__).with_name("fixtures").joinpath("sources/arxiv.xml").read_bytes()
 EMPTY_ATOM = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
@@ -146,8 +146,8 @@ def test_pubmed_search_has_full_abstract_and_one_batch(remote, capsys, monkeypat
     )
     for route in (search, detail):
         request = route.calls.last.request
-        assert request.headers["user-agent"] == "paperflow/0.1"
-        assert request.url.params["tool"] == "paperflow" and request.url.params["api_key"] == "offline-example"
+        assert request.headers["user-agent"] == "paperglean/0.1"
+        assert request.url.params["tool"] == "paperglean" and request.url.params["api_key"] == "offline-example"
         assert "email" not in request.url.params
     assert json.loads(batch.calls.last.request.content) == {"ids": ["DOI:10.1234/pmid", "PMID:123"]}
 
@@ -247,7 +247,7 @@ def test_show_keeps_openreview_title_match_when_replies_fail(remote, capsys, jso
     args = ["paper", "show", 'title:"OpenReview paper"']
     assert main(args + (["--json"] if json_output else [])) == 0
     output = capsys.readouterr()
-    notice = "OpenReview rating unavailable (OpenReview: HTTP 403. Run `paperflow openreview-login` for authenticated access)"
+    notice = "OpenReview rating unavailable (OpenReview: HTTP 403. Run `paperglean openreview-login` for authenticated access)"
     assert output.err == ""
     assert replies.call_count == 1 and "authorization" not in replies.calls.last.request.headers
     if json_output:
@@ -268,8 +268,8 @@ def test_show_openreview_lookup_reports_authentication_hint_for_anonymous_denial
     get(remote, f"{openreview.API_URL}/notes", id="forum01").respond(status)
     assert main(["paper", "show", "openreview:forum01"]) == 1
     output = capsys.readouterr()
-    hint = ". Run `paperflow openreview-login` for authenticated access" if status in {401, 403} else ""
-    assert output.err == f"paperflow: OpenReview: HTTP {status}{hint}\n"
+    hint = ". Run `paperglean openreview-login` for authenticated access" if status in {401, 403} else ""
+    assert output.err == f"paperglean: OpenReview: HTTP {status}{hint}\n"
     assert output.out == ""
 
 
@@ -315,12 +315,12 @@ def test_card_uses_pool_identifiers_without_adding_any_record(remote, capsys):
 
 def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, monkeypatch):
     (isolated_home / "bob").mkdir()
-    monkeypatch.delenv("PAPERFLOW_USER")
+    monkeypatch.delenv("PAPERGLEAN_USER")
     get(remote, f"{s2.GRAPH}/paper/abc").respond(json=paper("abc"))
     assert main(["paper", "show", "s2:abc", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["ids"]["s2"] == "abc"
     assert main(["paper", "show", "2024-03-04/2"]) == 1
-    assert "Select a PaperFlow user" in capsys.readouterr().err
+    assert "Select a PaperGlean user" in capsys.readouterr().err
 
 
 def test_service_locks_space_requests_independently(monkeypatch):
@@ -390,7 +390,7 @@ def test_html_conversion_keeps_requested_elements():
 
 
 def test_fetch_html_downloads_pdf_for_figures_and_stops(remote, capsys, tmp_path, monkeypatch):
-    from paperflow.papers import fulltext
+    from paperglean.papers import fulltext
 
     target = tmp_path / "output"
     stale = target / "figures"
@@ -499,7 +499,7 @@ def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path):
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == "openreview_pdf"
     assert meta["failures"]["openreview_rating"] == (
-        "OpenReview: HTTP 403. Run `paperflow openreview-login` for authenticated access"
+        "OpenReview: HTTP 403. Run `paperglean openreview-login` for authenticated access"
     )
     assert pdf.call_count == 1 and remote.calls.last.request.url.host == "openreview.net"
     assert capsys.readouterr().out.strip() == str(target.resolve())

@@ -1,0 +1,95 @@
+"""Search public OpenReview forums and retrieve paper metadata."""
+
+import re
+from dataclasses import replace
+from datetime import UTC, datetime
+from urllib.parse import urljoin
+
+import httpx
+
+from paperglean.models import Bucket, SourceRecord
+from paperglean.papers.errors import SourceError, source_errors
+from paperglean.papers.rate import USER_AGENT
+from paperglean.papers.refs import arxiv_id
+from paperglean.sources.openreview import BASE_URL, _rating_mean, _value
+from paperglean.sources.openreview_auth import API_URL, OpenReviewAuthError, cached_token
+from paperglean.store.db import normalize_title
+
+_VENUE_ID = re.compile(r"^([A-Za-z]+)[^/]*/([0-9]{4})(?:/|$)")
+
+
+def _notes(endpoint: str, params: dict) -> list[dict]:
+    try:
+        token = cached_token(refresh=False)
+    except OpenReviewAuthError:
+        token = None
+    with source_errors("OpenReview"), httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT}) as client:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = client.get(f"{API_URL}/notes{endpoint}", params=params, headers=headers)
+        if response.status_code in {401, 403}:
+            if not token:
+                status = response.status_code
+                raise SourceError(
+                    "OpenReview", f"HTTP {status}. Run `paperglean openreview-login` for authenticated access", status,
+                )
+            response = client.get(f"{API_URL}/notes{endpoint}", params=params)
+        response.raise_for_status()
+        return response.json().get("notes", [])
+
+
+def _record(note: dict) -> SourceRecord:
+    content = note.get("content") or {}
+    identifier = note.get("forum") or note["id"]
+    stamp = note.get("pdate") or note.get("cdate")
+    event = _VENUE_ID.match(_value(content, "venueid") or note.get("domain") or "")
+    pdf = _value(content, "pdf")
+    preprint = next((
+        identifier for field in ("arxiv_id", "arxiv", "arxiv_url")
+        if isinstance(value := _value(content, field), str) and (identifier := arxiv_id(value))
+    ), None)
+    return SourceRecord(
+        source="openreview", source_id=identifier, bucket=Bucket.CONFERENCE,
+        title=_value(content, "title") or "", abstract=_value(content, "abstract") or "",
+        authors=tuple(_value(content, "authors") or ()),
+        paper_date=datetime.fromtimestamp(stamp / 1000, UTC).date() if stamp else None,
+        url=f"{BASE_URL}/forum?id={identifier}",
+        pdf_url=urljoin(BASE_URL, pdf) if pdf else None,
+        openreview_id=identifier, arxiv_id=preprint, doi=_value(content, "doi"),
+        venue=event[1] if event else None,
+        venue_year=int(event[2]) if event else None,
+        decision_raw=_value(content, "venue"),
+    )
+
+
+def search(keywords: str) -> list[SourceRecord]:
+    notes = _notes("/search", {"term": keywords, "source": "forum", "limit": 100})
+    with source_errors("OpenReview"):
+        return [record for note in notes if (record := _record(note)).title][:100]
+
+
+def lookup_title(title: str) -> SourceRecord | None:
+    notes = _notes("/search", {"term": title, "content": "title", "source": "forum", "limit": 10})
+    expected = normalize_title(title)
+    with source_errors("OpenReview"):
+        for note in notes:
+            content = note.get("content") or {}
+            if normalize_title(_value(content, "title") or "") == expected and _value(content, "abstract"):
+                record = _record(note)
+                if record.paper_date:
+                    return record
+    return None
+
+
+def lookup(identifier: str) -> SourceRecord | None:
+    notes = _notes("", {"id": identifier})
+    with source_errors("OpenReview"):
+        return _record(notes[0]) if notes else None
+
+
+def add_rating(record: SourceRecord) -> SourceRecord:
+    notes = _notes("", {"id": record.openreview_id, "details": "replies"})
+    with source_errors("OpenReview"):
+        note = notes[0] if notes else {}
+        replies = (note.get("details") or {}).get("replies") or []
+        decision = _value(note.get("content") or {}, "venue") or record.decision_raw
+        return replace(record, rating_mean=_rating_mean(replies), decision_raw=decision)

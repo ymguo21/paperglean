@@ -1,9 +1,9 @@
 import pytest
 import yaml
 
-from paperflow.config import ConfigError, load_settings
-from paperflow.models import DecisionType
-from paperflow.paths import RESOURCES, shared_paths, user_paths
+from paperglean.config import ConfigError, load_settings
+from paperglean.models import DecisionType
+from paperglean.paths import RESOURCES, shared_paths, user_paths
 
 SETTINGS = RESOURCES / "settings.yaml"
 

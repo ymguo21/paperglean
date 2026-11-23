@@ -1,0 +1,10 @@
+[Unit]
+Description=PaperGlean daily research screening
+
+[Service]
+Type=oneshot
+WorkingDirectory=$root
+Environment="PAPERGLEAN_HOME=$home"
+ExecStart=$uv run paperglean --user $user_id daily
+StandardOutput=append:$stdout
+StandardError=append:$stderr

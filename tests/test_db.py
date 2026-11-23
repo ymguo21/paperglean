@@ -5,8 +5,8 @@ from datetime import date
 import numpy as np
 import pytest
 
-from paperflow.models import Bucket, DecisionType, SourceRecord, Status
-from paperflow.store.db import (
+from paperglean.models import Bucket, DecisionType, SourceRecord, Status
+from paperglean.store.db import (
     Database,
     InvalidStatusTransition,
     decode_vector,

@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from paperflow.config import ConfigError, load_settings, load_web_port
-from paperflow.paths import REPO_ROOT, UserPaths, user_ids
-from paperflow.profile import load_profile
+from paperglean.config import ConfigError, load_settings, load_web_port
+from paperglean.paths import REPO_ROOT, UserPaths, user_ids
+from paperglean.profile import load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/profile_with_seeds.yaml"

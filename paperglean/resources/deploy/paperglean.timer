@@ -1,0 +1,9 @@
+[Unit]
+Description=Run PaperGlean daily research screening
+
+[Timer]
+OnCalendar=*-*-* $daily_at:00 $timezone
+Persistent=true
+
+[Install]
+WantedBy=timers.target

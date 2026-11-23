@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from paperflow.extract.sections import ExtractionError, parse_html
-from paperflow.models import ExtractionMethod
+from paperglean.extract.sections import ExtractionError, parse_html
+from paperglean.models import ExtractionMethod
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "extract"

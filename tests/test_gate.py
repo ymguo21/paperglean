@@ -7,14 +7,14 @@ import numpy as np
 import pytest
 import yaml
 
-from paperflow.config import load_settings
-from paperflow.gate import GateTrainingError, explore_auc, gate_status, score_pool, train_gate
-from paperflow.models import Bucket, PoolScore, Queue, SourceRecord, Status
-from paperflow.profile import load_profile
-from paperflow.review import status_report
-from paperflow.select import select_candidates
-from paperflow.sources.ingest import ingest_list
-from paperflow.store.db import Database, utc_now
+from paperglean.config import load_settings
+from paperglean.gate import GateTrainingError, explore_auc, gate_status, score_pool, train_gate
+from paperglean.models import Bucket, PoolScore, Queue, SourceRecord, Status
+from paperglean.profile import load_profile
+from paperglean.review import status_report
+from paperglean.select import select_candidates
+from paperglean.sources.ingest import ingest_list
+from paperglean.store.db import Database, utc_now
 
 TODAY = date(2026, 11, 21)
 PROFILE_FILE = Path(__file__).parent / "fixtures/gate/profile.yaml"

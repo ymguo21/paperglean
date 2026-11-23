@@ -13,17 +13,17 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from paperflow import web
-from paperflow.cards import local_date, read_cards
-from paperflow.cli import main
-from paperflow.config import load_settings
-from paperflow.feedback import CardNotFound, _card_paper_id, write_feedback
-from paperflow.gate import _feedback as gate_feedback
-from paperflow.models import Bucket, SourceRecord
-from paperflow.paths import RESOURCES, user_paths
-from paperflow.profile import load_profile
-from paperflow.store.db import Database
-from paperflow.summary import read_summary
+from paperglean import web
+from paperglean.cards import local_date, read_cards
+from paperglean.cli import main
+from paperglean.config import load_settings
+from paperglean.feedback import CardNotFound, _card_paper_id, write_feedback
+from paperglean.gate import _feedback as gate_feedback
+from paperglean.models import Bucket, SourceRecord
+from paperglean.paths import RESOURCES, user_paths
+from paperglean.profile import load_profile
+from paperglean.store.db import Database
+from paperglean.summary import read_summary
 
 FIXTURES = Path(__file__).with_name("fixtures")
 DAY = date(2026, 11, 22)
@@ -100,7 +100,7 @@ def test_users_have_independent_servers_tokens_and_card_data(server, cards_db):
         assert server.token != second_server.token
         assert web._probe(server.server_port, first_paths.db)
         assert web._probe(second_server.server_port, second_paths.db)
-        with pytest.raises(RuntimeError, match="different PaperFlow database"):
+        with pytest.raises(RuntimeError, match="different PaperGlean database"):
             web._probe(second_server.server_port, first_paths.db)
         target = f"/api/cards?date={DAY}"
         assert len(json.loads(request(server, "GET", target)[2])["cards"]) == 2
@@ -112,7 +112,7 @@ def test_users_have_independent_servers_tokens_and_card_data(server, cards_db):
             headers={
                 "Content-Type": "application/json",
                 "Origin": f"http://127.0.0.1:{second_server.server_port}",
-                "X-PaperFlow-Token": server.token,
+                "X-PaperGlean-Token": server.token,
             },
         )
         assert status == 403
@@ -125,12 +125,12 @@ def test_users_have_independent_servers_tokens_and_card_data(server, cards_db):
 def post_feedback(server):
     status, _, page = request(server, "GET", "/")
     assert status == 200
-    token = re.search(rb'name="paperflow-token" content="([^"]+)"', page)[1].decode()
-    assert token != "__PAPERFLOW_TOKEN__"
+    token = re.search(rb'name="paperglean-token" content="([^"]+)"', page)[1].decode()
+    assert token != "__PAPERGLEAN_TOKEN__"
     headers = {
         "Content-Type": "application/json",
         "Origin": f"http://127.0.0.1:{server.server_port}",
-        "X-PaperFlow-Token": token,
+        "X-PaperGlean-Token": token,
     }
 
     def post(fields, **overrides):
@@ -245,7 +245,7 @@ def test_summary(server, cards_db, monkeypatch):
 def test_health_distinguishes_database(server, cards_db, tmp_path):
     paths, _, _ = cards_db
     assert web._probe(server.server_port, paths.db)
-    with pytest.raises(RuntimeError, match="different PaperFlow database"):
+    with pytest.raises(RuntimeError, match="different PaperGlean database"):
         web._probe(server.server_port, tmp_path / "different.sqlite")
 
 
@@ -261,8 +261,8 @@ def test_host_is_local_for_get_and_post(server, post_feedback):
 
 
 @pytest.mark.parametrize("headers", [
-    {"X-PaperFlow-Token": None},
-    {"X-PaperFlow-Token": "wrong"},
+    {"X-PaperGlean-Token": None},
+    {"X-PaperGlean-Token": "wrong"},
     {"Origin": "http://example.test"},
     {"Content-Type": "text/plain"},
 ])
@@ -343,7 +343,7 @@ def test_marking_read_or_deep_keeps_the_rating_time(cards_db, monkeypatch):
     paths, _, _ = cards_db
     first_mark = "2026-11-22T12:00:00.000001Z"
     next_mark = "2026-11-22T12:00:00.000002Z"
-    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[first_mark] + [next_mark] * 4))
+    monkeypatch.setattr("paperglean.feedback.utc_now", Mock(side_effect=[first_mark] + [next_mark] * 4))
 
     def updated_at():
         return db.conn.execute("SELECT updated_at FROM feedback WHERE paper_id = 1").fetchone()[0]
@@ -371,7 +371,7 @@ def test_deep_mark_gives_the_gate_no_interest_label(cards_db):
 def test_deep_feedback_api_sets_and_clears_mark_and_done(post_feedback, server, monkeypatch, capsys):
     mark = "2026-11-22T12:00:00.000001Z"
     done = "2026-11-22T12:00:00.000002Z"
-    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[mark] + [done] * 5))
+    monkeypatch.setattr("paperglean.feedback.utc_now", Mock(side_effect=[mark] + [done] * 5))
     marked = EMPTY | {"deep_marked_at": mark}
     completed = marked | {"deep_done_at": done}
 
@@ -397,8 +397,8 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     local_start = "2026-11-22T08:00:00.000000Z"
     local_end = "2026-11-23T08:00:00.000000Z"
     paths.profile.write_text(paths.profile.read_text().replace("output_language: en", "output_language: zh"))
-    monkeypatch.setattr("paperflow.feedback.utc_now", Mock(side_effect=[local_end, first, local_start, local_end]))
-    monkeypatch.setattr("paperflow.config._environment", Mock(side_effect=AssertionError("credentials accessed")))
+    monkeypatch.setattr("paperglean.feedback.utc_now", Mock(side_effect=[local_end, first, local_start, local_end]))
+    monkeypatch.setattr("paperglean.config._environment", Mock(side_effect=AssertionError("credentials accessed")))
     with Database(paths.db) as db:
         db.conn.execute("UPDATE papers SET arxiv_id = '2611.12345' WHERE id = 3")
         write_feedback(db, REF, deep=True)
@@ -424,10 +424,11 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "problem", "idea", "contribution"):
         assert item[field] in item["prompt"]
     assert item["prompt"].startswith(
-        "Use the `paperflow-deep-read` skill to explain this paper. Write in Simplified Chinese."
+        "Use the `paperglean-deep-read` skill to explain this paper. Write in Simplified Chinese."
     )
     assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]
     assert "Start by reading the paper itself" not in item["prompt"]
+    assert f"\nContribution type: {item['classification']} ({item['profile']})\n" in item["prompt"]
     assert main(["deep-read", "list", "--date", str(DAY)]) == 0
     assert f"{item['title']}  [Done]" in capsys.readouterr().out
 
@@ -442,9 +443,9 @@ def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
 def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, isolated_home, capsys, monkeypatch):
     paths, _, _ = cards_db
     (isolated_home / "bob").mkdir()
-    monkeypatch.setenv("PAPERFLOW_USER", "bob")
-    monkeypatch.setattr("paperflow.cards.local_date", lambda profile: DAY)
-    monkeypatch.setattr("paperflow.config._environment", Mock(side_effect=AssertionError("credentials accessed")))
+    monkeypatch.setenv("PAPERGLEAN_USER", "bob")
+    monkeypatch.setattr("paperglean.cards.local_date", lambda profile: DAY)
+    monkeypatch.setattr("paperglean.config._environment", Mock(side_effect=AssertionError("credentials accessed")))
     with Database(paths.db) as db:
         paper_id = _card_paper_id(db.conn, REF)
         db.conn.execute(
@@ -499,6 +500,8 @@ def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, is
         "date": EARLIER,
         "url": "https://example.test/paper",
         "topic": "In-Context Learning",
+        "contribution_type": "Scientific resource",
+        "profile": "ai4science",
         "archived_at": DAY,
         "arxiv_id": "2611.12345",
         "doi": "10.1234/fixture",
@@ -549,7 +552,7 @@ def test_cli_reuses_server_and_passes_requested_date(monkeypatch, capsys):
     monkeypatch.setattr(web, "_probe", probe)
     monkeypatch.setattr(web.subprocess, "Popen", spawn)
     monkeypatch.setattr(web.webbrowser, "open", browser)
-    monkeypatch.setattr("paperflow.config._environment", credentials)
+    monkeypatch.setattr("paperglean.config._environment", credentials)
     assert main(["web", "--date", str(DAY)]) == 0
     probe.assert_called_once_with(58371, user_paths().db)
     spawn.assert_not_called()
@@ -572,12 +575,12 @@ def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, 
     monkeypatch.setattr(web.time, "sleep", Mock())
     assert main(["--user", "bob", "web", "--unread"]) == 0
     call = spawn.call_args
-    assert call.args[0][-2:] == ["-m", "paperflow.web"]
+    assert call.args[0][-2:] == ["-m", "paperglean.web"]
     assert call.kwargs["start_new_session"]
     assert call.kwargs["stdin"] == web.subprocess.DEVNULL
     assert call.kwargs["stderr"] == web.subprocess.STDOUT
-    assert call.kwargs["env"]["PAPERFLOW_HOME"] == str(paths.home)
-    assert call.kwargs["env"]["PAPERFLOW_USER"] == "bob"
+    assert call.kwargs["env"]["PAPERGLEAN_HOME"] == str(paths.home)
+    assert call.kwargs["env"]["PAPERGLEAN_USER"] == "bob"
     assert Path(call.kwargs["stdout"].name) == paths.logs_dir / "web.log"
     assert probe.call_count == 3
     assert all(args == (9071, paths.db) for args, _ in probe.call_args_list)

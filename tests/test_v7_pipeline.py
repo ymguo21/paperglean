@@ -10,20 +10,20 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from paperflow.cards import print_cards, read_cards
-from paperflow.check import run_check
-from paperflow.config import ConfigError, load_settings
-from paperflow.daily import run_daily
-from paperflow.feedback import write_feedback
-from paperflow.gate import explore_auc, gate_status
-from paperflow.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
-from paperflow.paths import RESOURCES, user_paths
-from paperflow.profile import Schedule, load_profile
-from paperflow.review import quality_review, status_report
-from paperflow.schedule import render_units
-from paperflow.sources.ingest import ingest, ingest_list
-from paperflow.store.db import Database
-from paperflow.summary import read_summary
+from paperglean.cards import print_cards, read_cards
+from paperglean.check import run_check
+from paperglean.config import ConfigError, load_settings
+from paperglean.daily import run_daily
+from paperglean.feedback import write_feedback
+from paperglean.gate import explore_auc, gate_status
+from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
+from paperglean.paths import RESOURCES, user_paths
+from paperglean.profile import Schedule, load_profile
+from paperglean.review import quality_review, status_report
+from paperglean.schedule import render_units
+from paperglean.sources.ingest import ingest, ingest_list
+from paperglean.store.db import Database
+from paperglean.summary import read_summary
 
 DAY = date(2026, 11, 21)
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,7 +50,7 @@ def inputs(monkeypatch):
         kind, _, title = ref.partition(":")
         return _record(title.strip(), arxiv_id=title.strip() if kind == "arxiv" else None)
 
-    monkeypatch.setattr("paperflow.daily.resolve_seed", resolve)
+    monkeypatch.setattr("paperglean.daily.resolve_seed", resolve)
     return settings, profile
 
 
@@ -75,8 +75,8 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
     (first_user.home / "bob").mkdir()
     second_user = user_paths("bob")
     record = _record("Shared paper")
-    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda db, *_: db.upsert_paper(record))
-    monkeypatch.setattr("paperflow.daily.extract_candidates", lambda *_: {})
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda db, *_: db.upsert_paper(record))
+    monkeypatch.setattr("paperglean.daily.extract_candidates", lambda *_: {})
 
     class NoProviderCalls:
         def embed(self, texts):
@@ -111,8 +111,8 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
             db.set_status(candidates[0].paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
         return {}
 
-    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
         db.upsert_paper(_record("First paper"))
@@ -149,9 +149,9 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
                          output={**output, "quality": {**quality, "score": score}},
                          tokens_in=100, tokens_cached=25, tokens_out=10)
 
-    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
-    monkeypatch.setattr("paperflow.daily.screen_paper", screen)
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
         for number in range(4):
@@ -218,9 +218,9 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
                          output={**output, "quality": {**quality, "score": 4}},
                          tokens_in=50, tokens_cached=10, tokens_out=10)
 
-    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
-    monkeypatch.setattr("paperflow.daily.screen_paper", screen)
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
         for number in range(4):
@@ -273,9 +273,9 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
     def screen(paper, _extraction, _profile, _settings):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
 
-    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperflow.daily.extract_candidates", extract)
-    monkeypatch.setattr("paperflow.daily.screen_paper", screen)
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(":memory:") as db:
         db.upsert_paper(_record("arXiv paper"))
@@ -307,7 +307,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
 
 def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
-    monkeypatch.setattr("paperflow.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
     with Database(tmp_path / "db.sqlite") as db:
         stale = db.start_run("daily")
         db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?",
@@ -334,8 +334,8 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
             assert since is None
             return iter(records[:limit])
 
-    monkeypatch.setattr("paperflow.sources.ingest.ColtAdapter", Adapter)
-    monkeypatch.setattr("paperflow.sources.ingest.latest_colt_year", lambda **_: 2026)
+    monkeypatch.setattr("paperglean.sources.ingest.ColtAdapter", Adapter)
+    monkeypatch.setattr("paperglean.sources.ingest.latest_colt_year", lambda **_: 2026)
     with Database(tmp_path / "db.sqlite") as db:
         assert ingest(db, settings, Embeddings(), "venue", "colt", today=DAY, year=2025, limit=1) == {
             "since": None, "embedded": 1, "embedding_cache_hits": 0, "embedding_retries": 0,
@@ -370,7 +370,7 @@ def test_openreview_ingest_defaults_to_newest_edition_and_supports_five(inputs, 
             return iter([_record(f"ICLR paper {year}", Bucket.CONFERENCE, venue="ICLR",
                                  venue_year=year, decision_type=DecisionType.POSTER)])
 
-    monkeypatch.setattr("paperflow.sources.ingest.OpenReviewAdapter", Adapter)
+    monkeypatch.setattr("paperglean.sources.ingest.OpenReviewAdapter", Adapter)
     today = date(2026, 11, 22)
     with Database(tmp_path / "db.sqlite") as db:
         assert ingest(db, settings, Embeddings(), "venue", "iclr", today=today)["added"] == 1
@@ -394,7 +394,7 @@ def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch)
             dates.append(since)
             return iter(())
 
-    monkeypatch.setattr("paperflow.sources.ingest.JmlrAdapter", Adapter)
+    monkeypatch.setattr("paperglean.sources.ingest.JmlrAdapter", Adapter)
     with Database(tmp_path / "db.sqlite") as db:
         ingest(db, settings, Embeddings(), "journal", "jmlr", today=DAY)
         last = date.fromisoformat(db.last_successful_run("ingest:jmlr")["finished_at"][:10])
@@ -417,18 +417,18 @@ def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
             raise RuntimeError("Expired")
         return "Accepted"
 
-    monkeypatch.setattr("paperflow.check._llm", lambda _: "Reachable")
-    monkeypatch.setattr("paperflow.check._embedding", lambda _: "Reachable")
-    monkeypatch.setattr("paperflow.check._openreview", openreview)
-    monkeypatch.setattr("paperflow.check.create_embedding_client", lambda _: Embeddings())
-    monkeypatch.setattr("paperflow.check.prepare_seeds", lambda *_: {})
-    monkeypatch.setattr("paperflow.check.schedule_action", lambda *_, **__: {"registered": False})
+    monkeypatch.setattr("paperglean.check._llm", lambda _: "Reachable")
+    monkeypatch.setattr("paperglean.check._embedding", lambda _: "Reachable")
+    monkeypatch.setattr("paperglean.check._openreview", openreview)
+    monkeypatch.setattr("paperglean.check.create_embedding_client", lambda _: Embeddings())
+    monkeypatch.setattr("paperglean.check.prepare_seeds", lambda *_: {})
+    monkeypatch.setattr("paperglean.check.schedule_action", lambda *_, **__: {"registered": False})
     paths = user_paths()
     shutil.copyfile(ROOT / "tests/fixtures/profile_with_seeds.yaml", paths.profile)
     with Database(":memory:") as db:
         assert run_check(db, settings, paths, ROOT) == (not missing_model)
     output = capsys.readouterr().out
-    assert f"PaperFlow user: {paths.user_id}" in output
+    assert f"PaperGlean user: {paths.user_id}" in output
     assert "WARN Schedule" in output
     assert "PASS Paths — interest on, explore on" in output
     assert ("WARN OpenReview token" in output) is fail_openreview
@@ -443,12 +443,12 @@ def test_check_warns_about_missing_explore_only_seeds(inputs, monkeypatch, tmp_p
     raw["paths"] = {"interest": False}
     paths = user_paths()
     paths.profile.write_text(yaml.safe_dump(raw))
-    monkeypatch.setattr("paperflow.check._llm", lambda _: "Reachable")
-    monkeypatch.setattr("paperflow.check._embedding", lambda _: "Reachable")
-    monkeypatch.setattr("paperflow.check._openreview", lambda: "Accepted")
-    monkeypatch.setattr("paperflow.check.create_embedding_client", lambda _: Embeddings())
-    monkeypatch.setattr("paperflow.check.resolve_seed", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("paperflow.check.schedule_action", lambda *_, **__: {"registered": False})
+    monkeypatch.setattr("paperglean.check._llm", lambda _: "Reachable")
+    monkeypatch.setattr("paperglean.check._embedding", lambda _: "Reachable")
+    monkeypatch.setattr("paperglean.check._openreview", lambda: "Accepted")
+    monkeypatch.setattr("paperglean.check.create_embedding_client", lambda _: Embeddings())
+    monkeypatch.setattr("paperglean.check.resolve_seed", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("paperglean.check.schedule_action", lambda *_, **__: {"registered": False})
     with Database(":memory:") as db:
         assert run_check(db, settings, paths, ROOT)
     output = capsys.readouterr().out
@@ -460,12 +460,12 @@ def test_render_scheduling_templates():
     schedule = Schedule(daily_at="09:00", timezone="Asia/Shanghai")
     paths = user_paths()
     linux = render_units("Linux", ROOT, schedule, "/usr/bin/uv", paths=paths)
-    assert "OnCalendar=*-*-* 09:00:00 Asia/Shanghai" in linux["paperflow-alice.timer"]
-    assert "Persistent=true" in linux["paperflow-alice.timer"]
-    service = linux["paperflow-alice.service"]
-    assert "run paperflow --user alice daily" in service
+    assert "OnCalendar=*-*-* 09:00:00 Asia/Shanghai" in linux["paperglean-alice.timer"]
+    assert "Persistent=true" in linux["paperglean-alice.timer"]
+    service = linux["paperglean-alice.service"]
+    assert "run paperglean --user alice daily" in service
     assert f"WorkingDirectory={ROOT}" in service
-    assert f'Environment="PAPERFLOW_HOME={paths.home}"' in service
+    assert f'Environment="PAPERGLEAN_HOME={paths.home}"' in service
     assert f"StandardError=append:{paths.logs_dir / 'daily.err.log'}" in service
     (name, contents), = render_units("Darwin", ROOT, schedule, "/opt/homebrew/bin/uv", paths=paths).items()
     agent = plistlib.loads(contents.encode())
@@ -475,6 +475,6 @@ def test_render_scheduling_templates():
     assert agent["StartInterval"] == 60
     assert "TZ=Asia/Shanghai /bin/date +%H:%M" in agent["ProgramArguments"][-1]
     assert "09:00" in agent["ProgramArguments"][-1]
-    assert "run paperflow --user alice daily" in agent["ProgramArguments"][-1]
-    assert agent["EnvironmentVariables"] == {"PAPERFLOW_HOME": str(paths.home)}
+    assert "run paperglean --user alice daily" in agent["ProgramArguments"][-1]
+    assert agent["EnvironmentVariables"] == {"PAPERGLEAN_HOME": str(paths.home)}
     assert agent["StandardErrorPath"] == str(paths.logs_dir / "daily.err.log")
