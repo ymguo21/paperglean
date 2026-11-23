@@ -11,7 +11,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from paperflow.models import Bucket, SourceRecord
-from paperflow.sources.arxiv_rate import arxiv_request_hooks
+from paperflow.papers.rate import arxiv_request_hooks
 
 BASE_URL = "https://jmlr.org"
 RSS_URL = f"{BASE_URL}/jmlr.xml"

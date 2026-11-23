@@ -80,6 +80,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     schedule = commands.add_parser("schedule", help="Manage the daily user schedule")
     schedule.add_argument("action", choices=("install", "status", "remove"))
     commands.add_parser("openreview-login", help="Sign in and cache an OpenReview token")
+    from paperflow.papers import cli as paper_cli
+
+    paper_cli.add_arguments(commands.add_parser("paper", help="Search, inspect and fetch papers"))
     args = parser.parse_args(argv)
     if args.command == "openreview-login":
         from paperflow.config import load_openreview_credentials
@@ -99,6 +102,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     root = REPO_ROOT
     try:
+        if args.command == "paper":
+            return paper_cli.run(args)
         if args.command == "user":
             from paperflow.users import add_user, list_users
 

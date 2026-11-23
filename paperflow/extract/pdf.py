@@ -6,19 +6,17 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 
-import httpx
-from liteparse import LiteParse, ParseError
+from liteparse import ParseError
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from rapidfuzz import fuzz
 
-from paperflow.config import PDFSettings
 from paperflow.extract.sections import ExtractionError, _CONCLUSION, _HEADING_JOIN, _extract_parts
 from paperflow.models import Extraction, ExtractionMethod
+from paperflow.papers.pdf import pdf_parser
 
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": True}).enable("table")
-_PDF_TYPES = {"application/pdf", "application/x-pdf", "application/octet-stream"}
 _FRONT = re.compile(
     r"abstract|keywords|article|contents|table of contents|nature machine intelligence|"
     r"arxiv:\S+.*|check for updates|authors?", re.I,
@@ -59,44 +57,6 @@ _AFFILIATION = re.compile(
     r"^(?:>\s*)?\d{1,2}\s*(?:[A-Z]|university)|^copyright\b|^[^ ]+@[^ ]+$|"
     r"^a full list of affiliations|^received:\s|^accepted:\s|^published online:\s", re.I,
 )
-
-
-class TransientPDFError(ExtractionError):
-    """A PDF download can be retried on a later day."""
-
-
-def download_pdf(client: httpx.Client, url: str, settings: PDFSettings) -> bytes:
-    """Download a PDF through the caller's request hooks, with a bounded body."""
-    try:
-        with client.stream(
-            "GET", url, follow_redirects=True, timeout=settings.timeout_seconds,
-            headers={"Accept-Encoding": "identity"},
-        ) as response:
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-            if content_type and content_type not in _PDF_TYPES:
-                raise ExtractionError(f"Expected a PDF content type, received {content_type}")
-            content_length = response.headers.get("content-length", "")
-            if content_length.isdecimal() and int(content_length) > settings.max_bytes:
-                raise ExtractionError(f"PDF exceeds {settings.max_bytes} bytes")
-            document = bytearray()
-            for chunk in response.iter_bytes(chunk_size=65536):
-                if len(document) + len(chunk) > settings.max_bytes:
-                    raise ExtractionError(f"PDF exceeds {settings.max_bytes} bytes")
-                document.extend(chunk)
-                if len(document) >= 4 and document[:4] != b"%PDF":
-                    raise ExtractionError("Response lacks the PDF signature")
-    except httpx.HTTPStatusError as exc:
-        status = exc.response.status_code
-        error = TransientPDFError if status == 429 or status >= 500 else ExtractionError
-        raise error(f"HTTP {status}") from exc
-    except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, httpx.ProxyError) as exc:
-        raise TransientPDFError(type(exc).__name__) from exc
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        raise ExtractionError(type(exc).__name__) from exc
-    if not document.startswith(b"%PDF"):
-        raise ExtractionError("Response lacks the PDF signature")
-    return bytes(document)
 
 
 def _inline_text(token: Token) -> str:
@@ -270,12 +230,8 @@ def parse_pdf(
     document: bytes, paper_id: int, *, title: str = "", abstract: str = "", venue: str | None = None,
 ) -> Extraction:
     """Parse PDF bytes locally and select sections for screening."""
-    parser = LiteParse(
-        output_format="markdown", ocr_enabled=False, keep_headers_footers=False,
-        num_workers=1, extract_images=False, quiet=True,
-    )
     try:
-        result = parser.parse(document)
+        result = pdf_parser().parse(document)
         markdown = "\n\n".join(page.markdown or "" for page in result.pages)
         parts = markdown_parts(markdown, title=title, abstract=abstract, venue=venue)
         return _extract_parts(paper_id, ExtractionMethod.PDF, parts)

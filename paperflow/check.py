@@ -12,7 +12,7 @@ from paperflow.profile import load_profile
 from paperflow.schedule import schedule_action
 from paperflow.screen.llm import create_llm_client
 from paperflow.sources.openreview import OpenReviewAdapter
-from paperflow.sources.resolve import resolve_seed
+from paperflow.papers.resolve import resolve as resolve_seed
 from paperflow.store.db import Database
 
 
@@ -101,7 +101,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     else:
         resolver = partial(
             resolve_seed, request_interval_seconds=settings.arxiv["request_interval_seconds"],
-            s2_api_key=settings.env.get("S2_API_KEY"),
+            s2_api_key=settings.env.get("S2_API_KEY"), ncbi_api_key=settings.env.get("NCBI_API_KEY"), seed=True,
         )
         try:
             resolved = prepare_seeds(db, settings, profile, create_embedding_client(settings), resolver)

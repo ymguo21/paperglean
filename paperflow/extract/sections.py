@@ -10,9 +10,11 @@ from lxml import etree
 from lxml import html as markup
 
 from paperflow.config import Settings
-from paperflow.extract.html import arxiv_id, fetch_html, lookup_title
 from paperflow.models import Candidate, Extraction, ExtractionMethod, Paper, Status
-from paperflow.sources.arxiv_rate import arxiv_request_hooks
+from paperflow.papers.arxiv import lookup_title_id
+from paperflow.papers.download import ExtractionError, TransientPDFError, download_pdf, fetch_html
+from paperflow.papers.rate import USER_AGENT, arxiv_request_hooks
+from paperflow.papers.refs import arxiv_id
 from paperflow.store.db import Database
 
 
@@ -34,10 +36,6 @@ _BLOCK_TAGS = {
 _SECTION_NUMBER = re.compile(r"^(?:\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z])(?:[.)])?\s+")
 _CONCLUSION = re.compile(r"conclusions?|discussion|concluding remarks|summary", re.IGNORECASE)
 _HEADING_JOIN = re.compile(r"\band\b|[,&:;/–—]", re.IGNORECASE)
-
-
-class ExtractionError(ValueError):
-    """A document did not contain usable screening sections."""
 
 
 def _html_parts(node: etree._Element) -> Iterator[tuple[int, str]]:
@@ -184,11 +182,11 @@ def extract_candidates(
     db: Database, settings: Settings, candidates: Sequence[Candidate],
 ) -> dict[int, Extraction]:
     """Cache usable sections and permanent failures, and return usable sections."""
-    from paperflow.extract.pdf import TransientPDFError, download_pdf, parse_pdf
+    from paperflow.extract.pdf import parse_pdf
 
     results: dict[int, Extraction] = {}
     with httpx.Client(
-        headers={"User-Agent": "paperflow/0.1"},
+        headers={"User-Agent": USER_AGENT},
         event_hooks=arxiv_request_hooks(settings.arxiv["request_interval_seconds"]),
         timeout=60,
     ) as client:
@@ -208,11 +206,11 @@ def extract_candidates(
             method = ExtractionMethod.HTML if identifier else ExtractionMethod.HTML_BY_TITLE
             try:
                 if not identifier:
-                    identifier = lookup_title(client, paper.title, paper.norm_title)
+                    identifier = lookup_title_id(client, paper.title, paper.norm_title, screening=True)
                     if not identifier:
                         raise ExtractionError("No exact arXiv title match")
                 record = parse_html(fetch_html(client, identifier), paper_id, method)
-            except (ExtractionError, httpx.HTTPError, etree.XMLSyntaxError, RecursionError) as exc:
+            except (ValueError, httpx.HTTPError, etree.XMLSyntaxError, RecursionError) as exc:
                 html_error = f"arXiv HTML: {exc}"
                 pdf_url = paper.pdf_url or (f"https://arxiv.org/pdf/{identifier}" if identifier else None)
                 if pdf_url:

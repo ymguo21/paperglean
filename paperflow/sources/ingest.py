@@ -12,7 +12,7 @@ from paperflow.embed.base import EmbeddingClient
 from paperflow.embed.service import embed_papers
 from paperflow.models import DecisionType, SourceRecord, Status
 from paperflow.profile import Profile
-from paperflow.sources.arxiv import ArxivAdapter
+from paperflow.papers.arxiv import ArxivAdapter
 from paperflow.sources.colt import ColtAdapter, latest_colt_year
 from paperflow.sources.jmlr import JmlrAdapter
 from paperflow.sources.natmi import NatmiAdapter

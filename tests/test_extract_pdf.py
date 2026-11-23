@@ -3,9 +3,10 @@ import pytest
 
 from fixtures.extract.make_pdf import make_pdf
 from paperflow.config import PDFSettings
-from paperflow.extract.pdf import download_pdf, markdown_parts, parse_pdf
+from paperflow.extract.pdf import markdown_parts, parse_pdf
 from paperflow.extract.sections import ExtractionError, _extract_parts
 from paperflow.models import ExtractionMethod
+from paperflow.papers.download import download_pdf
 
 
 def test_markdown_numbered_and_run_in_headings():

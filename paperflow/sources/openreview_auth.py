@@ -148,7 +148,7 @@ def login_and_cache(env: Mapping[str, str], path: Path | None = None) -> datetim
     return datetime.fromtimestamp(token.expires_at, timezone.utc)
 
 
-def cached_token(path: Path | None = None) -> str:
+def cached_token(path: Path | None = None, *, refresh: bool = True) -> str:
     """Read a valid cached token and refresh it when it is near expiry."""
     path = path or shared_paths().openreview_token
     try:
@@ -167,7 +167,7 @@ def cached_token(path: Path | None = None) -> str:
     remaining = token.expires_at - time.time()
     if remaining <= 0:
         raise OpenReviewAuthError(f"The OpenReview token has expired. {LOGIN_COMMAND}")
-    if remaining > _REFRESH_WINDOW:
+    if not refresh or remaining > _REFRESH_WINDOW:
         return token.value
     with _client() as client:
         client.cookies.set("openreview.accessToken", token.value)

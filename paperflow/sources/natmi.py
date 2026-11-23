@@ -9,7 +9,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from paperflow.models import Bucket, SourceRecord
-from paperflow.sources.arxiv_rate import arxiv_request_hooks
+from paperflow.papers.rate import arxiv_request_hooks
 
 BASE_URL = "https://www.nature.com"
 ARTICLES_URL = f"{BASE_URL}/natmachintell/articles"

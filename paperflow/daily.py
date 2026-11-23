@@ -20,7 +20,7 @@ from paperflow.profile import Profile
 from paperflow.screen.llm import ScreeningError, screen_paper
 from paperflow.select import select_candidates
 from paperflow.sources.ingest import collect_arxiv
-from paperflow.sources.resolve import resolve_seed
+from paperflow.papers.resolve import resolve as resolve_seed
 from paperflow.store.db import Database
 
 _COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "screen_failed",
@@ -199,7 +199,7 @@ def run_daily(
     if seed_resolver is None:
         seed_resolver = partial(
             resolve_seed, request_interval_seconds=settings.arxiv["request_interval_seconds"],
-            s2_api_key=settings.env.get("S2_API_KEY"),
+            s2_api_key=settings.env.get("S2_API_KEY"), ncbi_api_key=settings.env.get("NCBI_API_KEY"), seed=True,
         )
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
     gate_dir.parent.mkdir(parents=True, exist_ok=True)

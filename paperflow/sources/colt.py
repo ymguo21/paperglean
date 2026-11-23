@@ -10,7 +10,7 @@ import yaml
 from bs4 import BeautifulSoup
 
 from paperflow.models import Bucket, DecisionType, SourceRecord
-from paperflow.sources.arxiv_rate import arxiv_request_hooks
+from paperflow.papers.rate import arxiv_request_hooks
 
 CATALOG_URL = "https://proceedings.mlr.press/"
 _VOLUME = re.compile(r"\b(?:COLT|Conference on Learning Theory)\s+([0-9]{4})\b", re.I)

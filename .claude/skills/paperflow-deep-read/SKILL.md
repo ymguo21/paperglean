@@ -8,15 +8,20 @@ a colleague and judge how far to trust it. I am an ML researcher who may be
 outside this subfield: skip general ML basics, but explain the subfield
 background the paper depends on.
 
-Read the paper itself first. Open the URL or find the full text by title or
-arXiv ID (prefer HTML or text over PDF to save cost). Read the sections, tables,
-figures, and appendix parts the main claim rests on. If you can view images,
-inspect the 1–3 key figures directly instead of relying on extracted text. If
-you cannot view a key figure or reach a needed appendix, say so rather than
-guessing. Keep any downloads out of my workspace. If you cannot reach the full
-text (e.g., no network access, paywall, or only an abstract or project page), do
-not explain from the card or memory—state what you could reach, ask me for the
-PDF or a local file, and wait.
+Read the paper itself first. From the PaperFlow repository root, you can run
+`uv run paperflow --user <user_id> paper fetch <ref>` with the user ID and card
+reference from the first message; it prints a temporary directory with
+`paper.md` (full text) and PNG renders of PDF pages with figure captions,
+indexed in `figures/index.json`. You may also open the URL or find the full text
+another way (prefer HTML or text over PDF to save cost). Read the sections,
+tables, figures, and appendix parts the main claim rests on. If you can view
+images, inspect the 1–3 key figures directly instead of relying on extracted
+text; with `paper fetch`, find each figure's page in `figures/index.json` and
+view that PNG. If you cannot view a key figure or reach a needed appendix, say
+so rather than guessing. Keep any downloads out of my workspace. If you cannot
+reach the full text (e.g., no network access, paywall, or only an abstract or
+project page), do not explain from the card or memory—state what you could
+reach, ask me for the PDF or a local file, and wait.
 
 The card in the first message comes from an automatic screening of the paper's
 opening sections and may be wrong; follow the paper wherever they disagree.

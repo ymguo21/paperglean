@@ -34,14 +34,14 @@ Exclude:
 
 1. **Split facets:** break `description` into 2–4 facets (one sentence each).
 2. **Gather 15–25 candidates:**
-   - Search Semantic Scholar, arXiv, and OpenReview with 2–3 keyword sets per facet.
-   - From 1–2 recognized landmark papers, inspect citing and recommended papers.
+   - Search with 2–3 keyword sets per facet using your own tools or [PaperFlow's paper tools](../AGENTS.md#paper-tools) (e.g., `paperflow paper search s2|openreview|arxiv`, plus `pubmed` for biomedical topics).
+   - From 1–2 recognized landmark papers, inspect citing and similar papers (e.g., `paperflow paper citations <ref>`, `paperflow paper similar <ref>...`).
    - Add user-specified must-include papers directly.
 3. **Screen abstracts:** read each candidate's title and abstract; log facet, year, venue, citations, on-target status, and exclusion reason (if excluded).
 4. **Select 5–8 seeds** meeting all Section 3 criteria.
-5. **Verify identifiers** (never write IDs from memory):
-   - With arXiv ID: query the arXiv API and verify exact normalized-title match.
-   - Without arXiv ID: verify exact title via DOI or OpenReview ID and record as `title:`. PaperFlow resolves `title:` seeds via arXiv, OpenReview, PubMed, then Semantic Scholar, taking the first exact normalized-title match with an abstract.
+5. **Verify identifiers** (never write IDs from memory): run `paperflow paper show` on each seed; it resolves refs exactly as `paperflow check` does.
+   - With arXiv ID: `paperflow paper show arxiv:<id>` must return the intended title; record `arxiv:<id>`.
+   - Without arXiv ID: `paperflow paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, PubMed, then Semantic Scholar; requires an exact normalized-title match with an abstract).
 6. **Write the proposal** (Section 5).
 
 ## 5. Proposal output
@@ -77,6 +77,6 @@ Review trained gates via `paperflow gate-status` and `user/<user_id>/data/gate/<
 
 ## 8. Constraints
 
-- PaperFlow's in-process arXiv API, HTML, and PDF requests share a >=3 s rate limiter; also space external arXiv queries >=3 s apart. Semantic Scholar with an API key: <=1 request/second.
+- PaperFlow commands share rate limits for arXiv (>=3 s), Semantic Scholar (1/s), and NCBI. For your own queries, keep arXiv >=3 s apart and Semantic Scholar <=1/s.
 - Use only topic-related search terms; never include the user's name, email, or other personal info.
 - Research multiple topics sequentially if needed, then cross-check all topics for overlap.

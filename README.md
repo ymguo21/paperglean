@@ -59,7 +59,8 @@ ID, endpoint defaults, and an embedding model.
 | `LLM_BASE_URL` | Responses API base URL for your LLM provider. Defaults to the OpenAI API |
 | `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account, needed to ingest OpenReview conferences |
-| `S2_API_KEY` | Optional. A [Semantic Scholar](https://www.semanticscholar.org/product/api) key for seed research and the last fallback in seed title resolution |
+| `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperflow paper` and seed title resolution |
+| `NCBI_API_KEY` | Optional. Raises the [NCBI](https://www.ncbi.nlm.nih.gov/books/NBK25497/) request limit for PubMed and PMC tools |
 
 Then open your coding agent in the repository and say **"Set up PaperFlow."**
 The agent checks your setup, researches seed papers and builds your research
@@ -98,7 +99,7 @@ the local files.
   including the web port, seed proposals, `archive/` for deep-read notes, and
   `data/` for the database, gate reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
-  cache, the embedding cache, and the arXiv rate limiter.
+  cache, the embedding cache, and rate locks for arXiv, Semantic Scholar, and NCBI.
 
 Select a user with `--user <user_id>` or set `PAPERFLOW_USER`. The option takes
 precedence, and PaperFlow selects the only user automatically when neither is

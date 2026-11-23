@@ -177,7 +177,7 @@ def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:
 
 def _environment(path: Path, *key_names: str) -> dict[str, str]:
     dotenv = dotenv_values(path, interpolate=False)
-    keys = {*key_names, "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY"}
+    keys = {*key_names, "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "NCBI_API_KEY"}
     return {key: value for key in keys if (value := os.getenv(key, dotenv.get(key)))}
 
 
@@ -219,7 +219,7 @@ def load_web_port(paths: UserPaths | None = None) -> int:
 
 def load_settings(
     path: Traversable | str | None = None, *, dotenv_path: Path | str | None = None,
-    credentials: bool = True, paths: UserPaths | None = None,
+    credentials: bool = True, paths: UserPaths | None = None, shared_only: bool = False,
 ) -> Settings:
     """Load bundled defaults and user overrides, with optional provider credentials."""
     if path is None:
@@ -227,8 +227,8 @@ def load_settings(
     elif isinstance(path, str):
         path = Path(path)
     _, raw = _read_yaml(path)
-    paths = user_paths() if paths is None else paths
-    raw = _merge_settings(raw, _user_overrides(paths))
+    if not shared_only:
+        raw = _merge_settings(raw, _user_overrides(paths or user_paths()))
     arxiv = _mapping(raw.get("arxiv"), "arxiv")
     _number(arxiv.get("request_interval_seconds"), "arxiv.request_interval_seconds")
     if arxiv["request_interval_seconds"] < 3:

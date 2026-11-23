@@ -2,7 +2,6 @@
 
 import json
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +21,7 @@ from paperflow.config import Settings
 from paperflow.embed.base import EmbeddingClient
 from paperflow.embed.service import embed_papers
 from paperflow.models import Bucket, Paper, PoolScore, SourceRecord, Status
+from paperflow.papers.refs import unversioned
 from paperflow.paths import user_paths
 from paperflow.profile import MIN_TOPIC_SEEDS, Profile, Topic
 from paperflow.store.db import Database, decode_vector
@@ -70,7 +70,7 @@ def _cached_seed_paper(db: Database, ref: str) -> Paper | None:
     kind, _, value = ref.partition(":")
     value = value.strip()
     if kind == "arxiv":
-        arxiv_id = re.sub(r"v[0-9]+$", "", value)
+        arxiv_id = unversioned(value)
         row = db.conn.execute(
             """SELECT id FROM papers WHERE arxiv_id = ? OR arxiv_id GLOB ?
                ORDER BY arxiv_id = ? DESC, id LIMIT 1""",

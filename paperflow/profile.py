@@ -22,8 +22,8 @@ from paperflow.config import (
     _text,
 )
 from paperflow.models import Path as ReadingPath
+from paperflow.papers.refs import is_arxiv_id, unversioned
 
-_ARXIV_ID = re.compile(r"(?:[0-9]{4}\.[0-9]{4,5}|[A-Za-z.-]+/[0-9]{7})(?:v[0-9]+)?")
 MIN_TOPIC_SEEDS = 5
 
 
@@ -93,9 +93,9 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
         if kind not in ("arxiv", "title"):
             raise ConfigError(f"{name} entries must start with arxiv: or title:")
         reference = _text(reference, name).strip()
-        if kind == "arxiv" and not _ARXIV_ID.fullmatch(reference):
+        if kind == "arxiv" and not is_arxiv_id(reference):
             raise ConfigError(f"Invalid arXiv ID in {name}: {reference}")
-        canonical = re.sub(r"v[0-9]+$", "", reference) if kind == "arxiv" else reference.casefold()
+        canonical = unversioned(reference) if kind == "arxiv" else reference.casefold()
         key = kind, canonical
         if key in unique_refs:
             raise ConfigError(f"Duplicate seed in {name}: {reference}")

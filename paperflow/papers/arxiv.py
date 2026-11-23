@@ -8,7 +8,9 @@ from xml.etree import ElementTree
 import httpx
 
 from paperflow.models import Bucket, SourceRecord
-from paperflow.sources.arxiv_rate import arxiv_request_hooks
+from paperflow.papers.errors import source_errors
+from paperflow.papers.rate import USER_AGENT, arxiv_request_hooks
+from paperflow.papers.refs import arxiv_id, is_arxiv_id, unversioned
 from paperflow.store.db import normalize_title
 
 API_URL = "https://export.arxiv.org/api/query"
@@ -17,8 +19,16 @@ _NS = {
     "atom": "http://www.w3.org/2005/Atom",
     "arxiv": "http://arxiv.org/schemas/atom",
 }
-_ID = re.compile(r"(?:\d{4}\.\d{4,5}|[a-z][\w.-]*/\d{7})(?:v\d+)?", re.I)
-_VERSION = re.compile(r"v\d+$")
+_KEYWORD = re.compile(r"[^\w-]+")
+
+
+def _entries(client: httpx.Client, params: dict) -> list[ElementTree.Element]:
+    response = client.get(API_URL, params=params)
+    response.raise_for_status()
+    feed = ElementTree.fromstring(response.content)
+    if feed.tag != f"{{{_NS['atom']}}}feed":
+        raise ValueError("Expected an arXiv Atom feed")
+    return feed.findall("atom:entry", _NS)
 
 
 def _record(entry: ElementTree.Element) -> SourceRecord:
@@ -26,11 +36,12 @@ def _record(entry: ElementTree.Element) -> SourceRecord:
         return " ".join(entry.findtext(field, default="", namespaces=_NS).split())
 
     raw_id = text("atom:id")
-    source_id = _VERSION.sub("", raw_id.partition("/abs/")[2])
+    identifier = arxiv_id(raw_id)
     published = text("atom:published")
     title = text("atom:title")
-    if not _ID.fullmatch(source_id) or not published or not title:
+    if not identifier or not published or not title:
         raise ValueError(f"Invalid arXiv entry: {title or raw_id}")
+    source_id = unversioned(identifier)
     primary = entry.find("arxiv:primary_category", _NS)
     return SourceRecord(
         source="arxiv",
@@ -74,17 +85,12 @@ class ArxivAdapter:
 
     def _client(self) -> httpx.Client:
         return httpx.Client(
-            headers={"User-Agent": "paperflow/0.1"}, timeout=30,
+            headers={"User-Agent": USER_AGENT}, timeout=30,
             event_hooks=arxiv_request_hooks(self.request_interval),
         )
 
     def _page(self, client: httpx.Client, params: dict) -> list[SourceRecord]:
-        response = client.get(API_URL, params=params)
-        response.raise_for_status()
-        feed = ElementTree.fromstring(response.content)
-        if feed.tag != f"{{{_NS['atom']}}}feed":
-            raise ValueError("Expected an arXiv Atom feed")
-        return [_record(entry) for entry in feed.findall("atom:entry", _NS)]
+        return [_record(entry) for entry in _entries(client, params)]
 
     def fetch(
         self, *, since: date | None = None, limit: int | None = None
@@ -122,18 +128,57 @@ class ArxivAdapter:
                 offset += len(page)
 
     def lookup_id(self, arxiv_id: str) -> SourceRecord | None:
-        if not _ID.fullmatch(arxiv_id):
+        if not is_arxiv_id(arxiv_id):
             return None
         with self._client() as client:
             records = self._page(client, {"id_list": arxiv_id, "max_results": 1})
-        canonical = _VERSION.sub("", arxiv_id)
+        canonical = unversioned(arxiv_id)
         return next((record for record in records if record.arxiv_id == canonical), None)
 
     def lookup_title(self, title: str) -> SourceRecord | None:
-        title_key = normalize_title(title)
-        if not title_key:
-            return None
-        phrase = " ".join(title.replace('"', " ").split())
         with self._client() as client:
-            records = self._page(client, {"search_query": f'ti:"{phrase}"', "max_results": 50})
-        return next((record for record in records if normalize_title(record.title) == title_key), None)
+            entry = _title_entry(client, title, normalize_title(title), require_abstract=True)
+        return _record(entry) if entry is not None else None
+
+
+def _title_entry(
+    client: httpx.Client, title: str, title_key: str, *, screening: bool = False,
+    require_abstract: bool = False,
+) -> ElementTree.Element | None:
+    if not title_key:
+        return None
+    if screening:
+        phrase = " ".join(title.split()).replace("\\", "\\\\").replace('"', '\\"')
+    else:
+        phrase = " ".join(title.replace('"', " ").split())
+    entries = _entries(client, {"search_query": f'ti:"{phrase}"', "max_results": 20 if screening else 50})
+    for entry in entries:
+        if normalize_title(entry.findtext("atom:title", "", _NS)) == title_key:
+            if screening and not arxiv_id(entry.findtext("atom:id", namespaces=_NS)):
+                continue
+            if require_abstract and not entry.findtext("atom:summary", "", _NS).strip():
+                continue
+            return entry
+    return None
+
+
+def lookup_title_id(
+    client: httpx.Client, title: str, title_key: str, *, screening: bool = False,
+) -> str | None:
+    entry = _title_entry(client, title, title_key, screening=screening)
+    return arxiv_id(entry.findtext("atom:id", namespaces=_NS)) if entry is not None else None
+
+
+def search(keywords: str, since: int | None, interval: float) -> list[SourceRecord]:
+    words = [_KEYWORD.sub("", word).strip("-") for word in keywords.split()]
+    query = " AND ".join(f"all:{word}" for word in words if word)
+    if not query:
+        raise ValueError("arXiv search requires at least one keyword")
+    if since is not None:
+        today = datetime.now(timezone.utc).date()
+        if since > today.year:
+            return []
+        query += f" AND submittedDate:[{since:04}01010000 TO {today:%Y%m%d}2359]"
+    adapter = ArxivAdapter(request_interval_seconds=interval)
+    with source_errors("arXiv"), adapter._client() as client:
+        return adapter._page(client, {"search_query": query, "max_results": 100, "sortBy": "relevance"})

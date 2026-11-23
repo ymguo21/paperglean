@@ -28,6 +28,26 @@ PaperFlow maintains a local per-user paper pool from arXiv (fetched daily), conf
 - If multiple users exist and the user hasn't identified themselves, ask for their user ID and pass `--user <user_id>` before the subcommand on every command for that user.
 - `AGENTS.md` and `CLAUDE.md` are tracked project files. Never add them to `.gitignore`, even if global or user-level instructions say to.
 
+## Paper tools
+
+You can run PaperFlow's paper commands alongside your own search and fetch tools whenever they help; they use the shared API keys, OpenReview token, and rate limits.
+
+| Need | Command |
+|---|---|
+| Keyword search in one source | `paperflow paper search <arxiv\|openreview\|s2\|pubmed> "<keywords>"` |
+| Full record or seed verification | `paperflow paper show <ref>` |
+| Papers citing it / papers it cites | `paperflow paper citations <ref>` / `paperflow paper references <ref>` |
+| Papers similar to examples | `paperflow paper similar <ref>... [--not <ref>...]` |
+| Full text and figure pages | `paperflow paper fetch <ref>` |
+
+- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openreview` for conference papers, including those under review; `pubmed` for biomedical journals; `arxiv` for preprints.
+- Some OpenReview requests need the cached token. If a command says to run `paperflow openreview-login`, ask the user to run it.
+- Write queries as plain keywords; PaperFlow translates them for each source.
+- `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
+- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `pmid:<n>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
+- `fetch` prints a temporary directory with `paper.md` (full text), `figures/index.json`, and `figures/page-N.png` (rendered pages with figure captions). To read a figure, find its page in `figures/index.json` and view that PNG.
+- Add `--json` to any paper command for structured output.
+
 ## Paths
 
 | Path | Contents |
@@ -36,7 +56,7 @@ PaperFlow maintains a local per-user paper pool from arXiv (fetched daily), conf
 | `user/shared/.env` | Shared credentials and provider overrides (user-edited) |
 | `user/shared/openreview_token.json` | Shared OpenReview token cache |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
-| `user/shared/arxiv.lock` | Shared arXiv rate-limit lock and timestamp |
+| `user/shared/{arxiv,s2,ncbi}.lock` | Shared rate-limit locks and timestamps for arXiv, Semantic Scholar, and NCBI |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
 | `user/<user_id>/profile.yaml` | Topics, seeds, schedule, categories, quotas, and preferences |
@@ -65,6 +85,7 @@ PaperFlow maintains a local per-user paper pool from arXiv (fetched daily), conf
 | `paperflow deep-read list [--date D] [--json]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperflow deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
 | `paperflow deep-read archive <ref>` | Agent | Read a Markdown note from stdin, add the card metadata, save SVG figures beside it, and print the archive path |
+| `paperflow paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperflow gate-status` | Agent | Show interest gate and seed diagnostics |
 | `paperflow quality-review [--json]` | Agent | Show quality agreement, threshold suggestion, and disagreements |
 | `paperflow status` | Agent | Show recent runs, pool counts, and processing diagnostics |

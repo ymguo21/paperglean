@@ -9,10 +9,10 @@ import httpx
 import pytest
 
 from paperflow.cli import main
+from paperflow.papers import rate as arxiv_rate
 from paperflow.paths import REPO_ROOT, shared_paths, user_paths
 from paperflow.profile import Schedule
 from paperflow.schedule import schedule_action
-from paperflow.sources import arxiv_rate
 
 
 def test_select_user_from_option_environment_or_only_directory(isolated_home, monkeypatch, capsys):
