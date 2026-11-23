@@ -38,7 +38,7 @@ def resolve(
     if seed and kind not in {"title", "arxiv"}:
         return None
     if kind == "card":
-        target, ids = card_refs(ref, user)
+        target, ids, venue_pdf = card_refs(ref, user)
         record = resolve(
             target, request_interval_seconds=request_interval_seconds, s2_api_key=s2_api_key,
             ncbi_api_key=ncbi_api_key,
@@ -47,6 +47,7 @@ def resolve(
             return replace(
                 record, arxiv_id=record.arxiv_id or ids.get("arxiv"), doi=record.doi or ids.get("doi"),
                 openreview_id=record.openreview_id or ids.get("openreview"),
+                raw={**record.raw, "venue_pdf": venue_pdf},
             )
         return None
 

@@ -1,12 +1,91 @@
+import gzip
+from pathlib import Path
+
 import httpx
 import pytest
 
 from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import PDFSettings
-from paperglean.extract.pdf import markdown_parts, parse_pdf
+from paperglean.extract.markdown import markdown_parts, markdown_sections
 from paperglean.extract.sections import ExtractionError, _extract_parts
 from paperglean.models import ExtractionMethod
 from paperglean.papers.download import download_pdf
+from paperglean.papers.html import html_markdown
+from paperglean.papers.pdf import page_markdown, pdf_parser
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "extract"
+
+
+def html_sections(document: bytes, **metadata):
+    return markdown_sections(html_markdown(document), 11, ExtractionMethod.HTML, **metadata)
+
+
+@pytest.mark.parametrize(
+    ("identifier", "title", "count", "intro_length", "conclusion_length"),
+    [
+        ("2411.15771", "A semi-supervised framework for diverse multiple hypothesis testing scenarios",
+         78, 2732, 5504),
+        ("2412.02866", "A note on the no-$(d+2)$-on-a-sphere problem", 4, 2983, 2488),
+    ],
+)
+def test_real_arxiv_html(identifier, title, count, intro_length, conclusion_length):
+    document = gzip.decompress((FIXTURES / f"{identifier}.html.gz").read_bytes())
+    result = html_sections(document, title=title)
+
+    assert result.paper_id == 11
+    assert result.outline[0] == "1 Introduction"
+    assert len(result.outline) == count
+    assert len(result.intro) == intro_length
+    assert len(result.conclusion) == conclusion_length
+    assert "$" in result.intro
+
+
+def test_real_arxiv_html_with_run_in_introduction():
+    document = gzip.decompress((FIXTURES / "2404.02965.html.gz").read_bytes())
+    result = html_sections(
+        document, title="Quantum thermodynamics of nonequilibrium processes in lattice gauge theories",
+    )
+
+    assert result.outline == ("Introduction",)
+    assert result.intro.startswith("An overarching goal in nuclear and high-energy physics")
+    assert len(result.intro) > 20_000
+    assert not result.has_conclusion
+
+
+def test_html_unheaded_introduction_excludes_front_matter_and_never_truncates():
+    preamble = "First paragraph. " * 30_000 + "Last sentence of unheaded introduction."
+    document = f"""
+    <article>
+      <h1 class="ltx_title_document">Title</h1>
+      <div class="ltx_authors">Author names</div>
+      <div class="ltx_abstract"><h6 class="ltx_title_abstract">Abstract</h6><p>Source abstract</p></div>
+      <nav><h2>Contents</h2></nav>
+      <p>{preamble}</p>
+      <h2>1 Results</h2><p>Results text.</p>
+      <h2>2 Discussion</h2><p>Earlier discussion.</p>
+      <h2>3 Conclusion, Limitations and Future Work</h2><p>Final paragraph.</p>
+      <h3>3.1 Future work</h3><p>Concluding subsection.</p>
+      <h2>Appendix A</h2><p>Supporting details.</p>
+    </article>
+    """.encode()
+    result = html_sections(document, title="Title", abstract="Source abstract")
+
+    assert result.intro == preamble.strip()
+    assert result.conclusion == "Final paragraph.\n\n3.1 Future work\n\nConcluding subsection."
+    assert result.outline == (
+        "Introduction", "1 Results", "2 Discussion", "3 Conclusion, Limitations and Future Work",
+        "3.1 Future work", "Appendix A",
+    )
+
+
+def test_html_abstract_only_has_no_introduction():
+    document = b"""
+    <article><div class="ltx_abstract"><h6 class="ltx_title_abstract">Abstract</h6>
+    <p>A detailed abstract.</p></div><h2>Results</h2><p>Results text.</p></article>
+    """
+    with pytest.raises(ExtractionError, match="No introduction"):
+        html_sections(document)
 
 
 def test_markdown_numbered_and_run_in_headings():
@@ -109,7 +188,8 @@ def test_download_rejects_non_pdf_or_oversize_response(headers, body, error):
 
 
 def test_liteparse_extracts_sections_from_synthetic_pdf():
-    result = parse_pdf(make_pdf(), 7, title="A Synthetic Paper")
+    pages = pdf_parser().parse(make_pdf()).pages
+    result = markdown_sections(page_markdown(pages), 7, ExtractionMethod.PDF, title="A Synthetic Paper")
 
     assert result.paper_id == 7
     assert result.method == ExtractionMethod.PDF

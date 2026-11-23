@@ -96,7 +96,8 @@ def parse_ref(ref: str) -> Ref:
     raise ValueError(f"Invalid paper reference {ref!r}. Accepted forms: {ACCEPTED_REFS}")
 
 
-def card_refs(ref: Ref, user: str | None) -> tuple[Ref, dict]:
+def card_refs(ref: Ref, user: str | None) -> tuple[Ref, dict, str | None]:
+    """Return a card's lookup ref, its stored IDs, and the PDF URL its listing gave."""
     from paperglean.feedback import CardNotFound, _card_paper_id
 
     path = user_paths(user).db
@@ -106,7 +107,7 @@ def card_refs(ref: Ref, user: str | None) -> tuple[Ref, dict]:
         conn.row_factory = sqlite3.Row
         paper_id = _card_paper_id(conn, ref.value)
         row = conn.execute(
-            "SELECT arxiv_id, doi, openreview_id, title FROM papers WHERE id = ?", (paper_id,)
+            "SELECT arxiv_id, doi, openreview_id, title, pdf_url FROM papers WHERE id = ?", (paper_id,)
         ).fetchone()
     if row is None:
         raise CardNotFound(f"No card matches {ref.value}")
@@ -114,4 +115,4 @@ def card_refs(ref: Ref, user: str | None) -> tuple[Ref, dict]:
         ("arxiv", "arxiv_id"), ("doi", "doi"), ("openreview", "openreview_id"),
     ) if row[column]}
     kind, value = next(iter(ids.items()), ("title", row["title"]))
-    return Ref(kind, value), ids
+    return Ref(kind, value), ids, row["pdf_url"]

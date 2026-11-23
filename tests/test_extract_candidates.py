@@ -51,9 +51,13 @@ def make_candidate(db, title, slot, *, identifier=None, pdf_url=None):
     )
 
 
+S2_ARXIV = "https://api.semanticscholar.org/graph/v1/paper/ARXIV:"
+S2_MATCH = "https://api.semanticscholar.org/graph/v1/paper/search/match"
+
+
 @pytest.fixture
 def mock_arxiv(monkeypatch):
-    monkeypatch.setattr(arxiv_rate, "_wait", lambda request, *, interval: None)
+    monkeypatch.setattr(arxiv_rate, "_wait", lambda *_args, **_kwargs: None)
     with respx.mock(assert_all_mocked=True) as router:
         yield router
 
@@ -85,13 +89,15 @@ def test_exact_title_lookup_and_cached_arxiv_source(mock_arxiv):
     assert stored[1]["conclusion"]
 
 
-def test_html_then_pdf_per_candidate_and_permanent_failure_cache(mock_arxiv):
+def test_html_then_pdf_chain_per_candidate_and_permanent_failure_cache(mock_arxiv):
     mock_arxiv.get("https://arxiv.org/html/2412.00001").respond(404)
     mock_arxiv.get("https://arxiv.org/pdf/2412.00001").respond(200, content=make_pdf())
     mock_arxiv.get("https://arxiv.org/html/2412.00002").respond(
         200, content=b"<article><h2>Results</h2><p>Text.</p></article>"
     )
+    mock_arxiv.get("https://arxiv.org/pdf/2412.00002").respond(404)
     mock_arxiv.get("https://example.test/2.pdf").respond(200, content=b"%PDF-invalid")
+    mock_arxiv.get(f"{S2_ARXIV}2412.00002").respond(404)
     mock_arxiv.get("https://arxiv.org/html/2412.00003").respond(200, content=HTML)
     settings = load_settings()
     with Database(":memory:") as db:
@@ -108,9 +114,10 @@ def test_html_then_pdf_per_candidate_and_permanent_failure_cache(mock_arxiv):
             "SELECT error, method, intro FROM extractions WHERE paper_id = ?", (second.paper_id,)
         ).fetchone()
 
-    assert [str(call.request.url) for call in mock_arxiv.calls] == [
+    assert [str(call.request.url).partition("?")[0] for call in mock_arxiv.calls] == [
         "https://arxiv.org/html/2412.00001", "https://arxiv.org/pdf/2412.00001",
-        "https://arxiv.org/html/2412.00002", "https://example.test/2.pdf",
+        "https://arxiv.org/html/2412.00002", "https://arxiv.org/pdf/2412.00002",
+        "https://example.test/2.pdf", f"{S2_ARXIV}2412.00002",
         "https://arxiv.org/html/2412.00003",
     ]
     assert set(result) == {first.paper_id, third.paper_id}
@@ -119,10 +126,29 @@ def test_html_then_pdf_per_candidate_and_permanent_failure_cache(mock_arxiv):
     assert result[third.paper_id].method == ExtractionMethod.HTML
     assert failed.status == Status.EXTRACT_FAILED
     assert failed.status_detail == row["error"]
-    assert "No introduction text" in row["error"]
-    assert "PDF parse error" in row["error"]
-    assert row["method"] == "pdf"
+    assert [part.partition(":")[0] for part in row["error"].split("; ")] == [
+        "arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "pmc_pdf", "s2_pdf",
+    ]
+    assert "arxiv_html: No introduction text" in row["error"]
+    assert "arxiv_pdf: HTTP 404" in row["error"]
+    assert row["method"] is None
     assert row["intro"] is None
+
+
+def test_journal_paper_falls_back_to_semantic_scholar_pdf(mock_arxiv):
+    mock_arxiv.get(API_URL).respond(200, content=b'<feed xmlns="http://www.w3.org/2005/Atom"/>')
+    mock_arxiv.get("https://example.test/1.pdf").respond(403)
+    match = mock_arxiv.get(S2_MATCH).respond(200, json={"data": [{
+        "paperId": "abc", "title": "Paywalled paper", "openAccessPdf": {"url": "https://mirror.test/1.pdf"},
+    }]})
+    mirror = mock_arxiv.get("https://mirror.test/1.pdf").respond(200, content=make_pdf())
+    with Database(":memory:") as db:
+        candidate = make_candidate(db, "Paywalled paper", 1, pdf_url="https://example.test/1.pdf")
+        result = extract_candidates(db, load_settings(), [candidate])
+
+    assert match.call_count == mirror.call_count == 1
+    assert result[candidate.paper_id].method == ExtractionMethod.PDF
+    assert result[candidate.paper_id].intro == "This opening explains why we measure the signal."
 
 
 @pytest.mark.parametrize("error", [
@@ -132,6 +158,7 @@ def test_retryable_pdf_errors_leave_paper_eligible(mock_arxiv, error):
     mock_arxiv.get("https://arxiv.org/html/2412.00001").respond(404)
     pdf = mock_arxiv.get("https://arxiv.org/pdf/2412.00001")
     pdf.side_effect = [error, httpx.Response(200, content=make_pdf())]
+    mock_arxiv.get(f"{S2_ARXIV}2412.00001").respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "A Synthetic Paper", 1, identifier="2412.00001")
         settings = load_settings()
@@ -145,18 +172,20 @@ def test_retryable_pdf_errors_leave_paper_eligible(mock_arxiv, error):
 def test_pdf_http_client_error_is_cached(mock_arxiv):
     mock_arxiv.get("https://arxiv.org/html/2412.00001").respond(404)
     pdf = mock_arxiv.get("https://arxiv.org/pdf/2412.00001").respond(403)
+    mock_arxiv.get(f"{S2_ARXIV}2412.00001").respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "Restricted paper", 1, identifier="2412.00001")
         settings = load_settings()
         assert extract_candidates(db, settings, [candidate]) == {}
         assert extract_candidates(db, settings, [candidate]) == {}
         assert db.get_paper(candidate.paper_id).status == Status.EXTRACT_FAILED
-        assert db.conn.execute("SELECT error FROM extractions").fetchone()[0].endswith("PDF: HTTP 403")
+        assert "arxiv_pdf: HTTP 403" in db.conn.execute("SELECT error FROM extractions").fetchone()[0]
     assert pdf.call_count == 1
 
 
 def test_title_without_exact_match_and_no_pdf_fails(mock_arxiv):
-    mock_arxiv.get("https://export.arxiv.org/api/query").respond(200, content=ATOM)
+    mock_arxiv.get(API_URL).respond(200, content=ATOM)
+    mock_arxiv.get(S2_MATCH).respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "Different match", 1)
         result = extract_candidates(db, load_settings(), [candidate])
@@ -164,7 +193,11 @@ def test_title_without_exact_match_and_no_pdf_fails(mock_arxiv):
 
     assert result == {}
     assert failed.status == Status.EXTRACT_FAILED
-    assert failed.status_detail == "arXiv HTML: No exact arXiv title match; no PDF URL"
+    assert failed.status_detail == (
+        "arxiv_html: no exact arXiv title match; arxiv_pdf: no arXiv ID found; "
+        "venue_pdf: no venue PDF URL; openreview_pdf: no OpenReview ID; pmc_pdf: no PMCID found; "
+        "s2_pdf: no openAccessPdf URL"
+    )
 
 
 @pytest.mark.parametrize(("interval", "expected"), [(1, 3), (5, 5)])
@@ -194,6 +227,7 @@ def test_arxiv_api_and_extraction_share_a_rate_limiter(monkeypatch, interval, ex
             side_effect=reply(200, content=b'<feed xmlns="http://www.w3.org/2005/Atom"/>'),
         )
         router.get("https://arxiv.org/html/2412.00001").mock(side_effect=reply(404))
+        router.get("https://arxiv.org/pdf/2412.00001").mock(side_effect=reply(404))
         router.get(publisher_pdf).mock(side_effect=reply(302, headers={"Location": arxiv_pdf}))
         router.get(arxiv_pdf).mock(side_effect=reply(200, content=make_pdf()))
 
@@ -203,12 +237,13 @@ def test_arxiv_api_and_extraction_share_a_rate_limiter(monkeypatch, interval, ex
         )
         assert extract_candidates(db, settings, [candidate])[candidate.paper_id].method == ExtractionMethod.PDF
 
-    assert delays == [expected, expected]
+    assert delays == [expected] * 3
     assert requests == [
         ("export.arxiv.org", 37),
         ("arxiv.org", 37 + expected),
-        ("example.test", 37 + expected),
-        ("www.arxiv.org", 37 + 2 * expected),
+        ("arxiv.org", 37 + 2 * expected),
+        ("example.test", 37 + 2 * expected),
+        ("www.arxiv.org", 37 + 3 * expected),
     ]
 
 

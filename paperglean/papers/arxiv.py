@@ -142,19 +142,15 @@ class ArxivAdapter:
 
 
 def _title_entry(
-    client: httpx.Client, title: str, title_key: str, *, screening: bool = False,
-    require_abstract: bool = False,
+    client: httpx.Client, title: str, title_key: str, *, require_abstract: bool = False,
 ) -> ElementTree.Element | None:
     if not title_key:
         return None
-    if screening:
-        phrase = " ".join(title.split()).replace("\\", "\\\\").replace('"', '\\"')
-    else:
-        phrase = " ".join(title.replace('"', " ").split())
-    entries = _entries(client, {"search_query": f'ti:"{phrase}"', "max_results": 20 if screening else 50})
+    phrase = " ".join(title.replace('"', " ").split())
+    entries = _entries(client, {"search_query": f'ti:"{phrase}"', "max_results": 50})
     for entry in entries:
         if normalize_title(entry.findtext("atom:title", "", _NS)) == title_key:
-            if screening and not arxiv_id(entry.findtext("atom:id", namespaces=_NS)):
+            if not arxiv_id(entry.findtext("atom:id", namespaces=_NS)):
                 continue
             if require_abstract and not entry.findtext("atom:summary", "", _NS).strip():
                 continue
@@ -162,10 +158,8 @@ def _title_entry(
     return None
 
 
-def lookup_title_id(
-    client: httpx.Client, title: str, title_key: str, *, screening: bool = False,
-) -> str | None:
-    entry = _title_entry(client, title, title_key, screening=screening)
+def lookup_title_id(client: httpx.Client, title: str, title_key: str) -> str | None:
+    entry = _title_entry(client, title, title_key)
     return arxiv_id(entry.findtext("atom:id", namespaces=_NS)) if entry is not None else None
 
 

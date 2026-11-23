@@ -1,4 +1,4 @@
-"""Read screening sections from PDF documents with LiteParse."""
+"""Select screening sections from paper Markdown converted from arXiv HTML or a PDF."""
 
 import html
 import re
@@ -6,14 +6,12 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 
-from liteparse import ParseError
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from rapidfuzz import fuzz
 
 from paperglean.extract.sections import ExtractionError, _CONCLUSION, _HEADING_JOIN, _extract_parts
 from paperglean.models import Extraction, ExtractionMethod
-from paperglean.papers.pdf import pdf_parser
 
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": True}).enable("table")
@@ -226,14 +224,12 @@ def markdown_parts(
             yield level, text if level else f"\n\n{text}\n\n"
 
 
-def parse_pdf(
-    document: bytes, paper_id: int, *, title: str = "", abstract: str = "", venue: str | None = None,
+def markdown_sections(
+    markdown: str, paper_id: int, method: ExtractionMethod, *,
+    title: str = "", abstract: str = "", venue: str | None = None,
 ) -> Extraction:
-    """Parse PDF bytes locally and select sections for screening."""
+    """Select the outline, introduction, and conclusion for screening."""
     try:
-        result = pdf_parser().parse(document)
-        markdown = "\n\n".join(page.markdown or "" for page in result.pages)
-        parts = markdown_parts(markdown, title=title, abstract=abstract, venue=venue)
-        return _extract_parts(paper_id, ExtractionMethod.PDF, parts)
-    except (ParseError, RecursionError) as exc:
-        raise ExtractionError(f"PDF parse error: {exc}") from exc
+        return _extract_parts(paper_id, method, markdown_parts(markdown, title=title, abstract=abstract, venue=venue))
+    except RecursionError as exc:
+        raise ExtractionError("Markdown is nested too deeply to parse") from exc

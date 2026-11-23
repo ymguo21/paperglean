@@ -1,4 +1,4 @@
-"""Fetch a paper's full text and render its figure pages."""
+"""Find a paper's full text for screening and deep reading, and render its figure pages."""
 
 import gzip
 import io
@@ -7,7 +7,8 @@ import re
 import shutil
 import tarfile
 import tempfile
-from functools import partial
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -16,7 +17,7 @@ from liteparse import ParseError
 from paperglean.config import Settings
 from paperglean.models import SourceRecord
 from paperglean.papers import arxiv, pubmed, s2
-from paperglean.papers.download import ExtractionError, download_bytes, download_pdf, fetch_html
+from paperglean.papers.download import ExtractionError, TransientPDFError, download_bytes, download_pdf, fetch_html
 from paperglean.papers.errors import SourceError, source_errors
 from paperglean.papers.html import html_markdown
 from paperglean.papers.pdf import figure_index, page_markdown, pdf_parser, render_figures
@@ -80,32 +81,107 @@ def _pmc_pdf(client: httpx.Client, record: SourceRecord, settings: Settings) -> 
     raise ExtractionError("; ".join(problems) or "no open-access PDF or package")
 
 
-def _s2_pdf(client: httpx.Client, record: SourceRecord, settings: Settings) -> bytes:
+def _s2_url(record: SourceRecord, settings: Settings) -> str | None:
+    if url := record.raw.get("s2_pdf"):
+        return url
+    if record.s2_id:
+        return None
     key = settings.env.get("S2_API_KEY")
-    url = record.raw.get("s2_pdf")
-    if not url and not record.s2_id:
-        if identifier := s2.record_id(record):
-            match = s2.lookup(identifier, key)
+    if identifier := s2.record_id(record):
+        match = s2.lookup(identifier, key)
+    else:
+        match = s2.lookup_title(record.title, key, for_seed=False)
+    return match.raw.get("s2_pdf") if match else None
+
+
+@dataclass(frozen=True)
+class Document:
+    """One readable version of a paper; PDF versions keep their bytes and parsed pages."""
+
+    source: str
+    markdown: str
+    pdf: bytes = b""
+    pages: tuple = ()
+
+
+def http_client(settings: Settings) -> httpx.Client:
+    """Open a client that observes the shared arXiv and NCBI rate limits."""
+    interval = settings.arxiv["request_interval_seconds"]
+    hooks = arxiv_request_hooks(interval)["request"] + ncbi_request_hooks(settings.env.get("NCBI_API_KEY"))["request"]
+    return httpx.Client(
+        headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True, event_hooks={"request": hooks},
+    )
+
+
+def find_arxiv_id(client: httpx.Client, record: SourceRecord, failures: dict[str, Exception]) -> str | None:
+    """Return the record's arXiv ID or an exact title match, recording a miss as an arXiv HTML failure."""
+    try:
+        with source_errors("arXiv"):
+            identifier = record.arxiv_id or arxiv.lookup_title_id(client, record.title, normalize_title(record.title))
+    except SourceError as exc:
+        failures["arxiv_html"] = exc
+        return None
+    if not identifier:
+        failures["arxiv_html"] = ExtractionError("no exact arXiv title match")
+    return identifier
+
+
+def documents(
+    client: httpx.Client, record: SourceRecord, identifier: str | None, settings: Settings,
+    failures: dict[str, Exception],
+) -> Iterator[Document]:
+    """Yield readable versions in preference order, recording each failed step in failures.
+
+    Order: arXiv HTML, then PDFs from arXiv, the venue listing (`raw["venue_pdf"]`), OpenReview,
+    PubMed Central, and Semantic Scholar. A URL already tried is skipped.
+    """
+    if identifier:
+        try:
+            with source_errors("arXiv HTML"):
+                html = fetch_html(client, identifier)
+            markdown = html_markdown(html)
+        except (ExtractionError, SourceError) as exc:
+            failures["arxiv_html"] = exc
         else:
-            match = s2.lookup_title(record.title, key, for_seed=False)
-        url = match.raw.get("s2_pdf") if match else None
-    if not url:
-        raise ExtractionError("no openAccessPdf URL")
-    return download_pdf(client, url, settings.pdf)
+            yield Document("arxiv_html", markdown)
+
+    tried = set()
+
+    def download(url: str | None, missing: str) -> bytes | None:
+        if not url:
+            raise ExtractionError(missing)
+        if url in tried:
+            return None
+        tried.add(url)
+        return download_pdf(client, url, settings.pdf)
+
+    openreview = record.openreview_id and f"https://openreview.net/pdf?id={record.openreview_id}"
+    steps = (
+        ("arxiv_pdf", lambda: download(identifier and f"https://arxiv.org/pdf/{identifier}", "no arXiv ID found")),
+        ("venue_pdf", lambda: download(record.raw.get("venue_pdf"), "no venue PDF URL")),
+        ("openreview_pdf", lambda: download(openreview, "no OpenReview ID")),
+        ("pmc_pdf", lambda: _pmc_pdf(client, record, settings)),
+        ("s2_pdf", lambda: download(_s2_url(record, settings), "no openAccessPdf URL")),
+    )
+    parser = pdf_parser()
+    for step, attempt in steps:
+        try:
+            if (document := attempt()) is None:
+                continue
+            pages = tuple(parser.parse(document).pages)
+            if not any(page.markdown and page.markdown.strip() for page in pages):
+                raise ExtractionError("PDF contains no text")
+        except _PDF_FAILURES as exc:
+            failures[step] = exc
+            continue
+        yield Document(step, page_markdown(pages), document, pages)
 
 
-def _openreview_pdf(client: httpx.Client, record: SourceRecord, settings: Settings) -> bytes:
-    if not record.openreview_id:
-        raise ExtractionError("no OpenReview ID")
-    url = f"https://openreview.net/pdf?id={record.openreview_id}"
-    if record.source == "openreview" and record.pdf_url and httpx.URL(record.pdf_url).host == "openreview.net":
-        url = record.pdf_url
-    return download_pdf(client, url, settings.pdf)
-
-
-def _arxiv_lookup(client: httpx.Client, record: SourceRecord) -> str | None:
-    with source_errors("arXiv"):
-        return record.arxiv_id or arxiv.lookup_title_id(client, record.title, normalize_title(record.title))
+def is_transient(failure: Exception) -> bool:
+    """Whether a failed step may succeed on a later day."""
+    if isinstance(failure, SourceError):
+        return failure.status is not None and (failure.status == 429 or failure.status >= 500)
+    return isinstance(failure, TransientPDFError)
 
 
 def _default_directory(record: SourceRecord, identifier: str | None) -> Path:
@@ -158,58 +234,24 @@ def fetch(
     record: SourceRecord, metadata: dict, settings: Settings, out: Path | None, *,
     metadata_failures: dict[str, str] | None = None,
 ) -> Path:
-    parser = pdf_parser()
-    failures = {}
-    markdown = ""
-    text_source = figure_source = None
-    document, pages = b"", []
-    arxiv_interval = settings.arxiv["request_interval_seconds"]
-    key = settings.env.get("NCBI_API_KEY")
-    hooks = {"request": [*arxiv_request_hooks(arxiv_interval)["request"], *ncbi_request_hooks(key)["request"]]}
-    with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True, event_hooks=hooks) as client:
-        identifier = None
-        try:
-            identifier = _arxiv_lookup(client, record)
-            if not identifier:
-                raise ExtractionError("no exact arXiv title match")
-            if not record.arxiv_id:
-                metadata["ids"]["arxiv"] = identifier
-            with source_errors("arXiv HTML"):
-                html = fetch_html(client, identifier)
-            markdown = html_markdown(html)
-            text_source = "arxiv_html"
-        except (ExtractionError, SourceError) as exc:
-            failures["arxiv_html"] = str(exc)
-
-        pdf_steps = [
-            ("arxiv_pdf", partial(download_pdf, client, f"https://arxiv.org/pdf/{identifier}", settings.pdf)
-             if identifier else None),
-            ("openreview_pdf", partial(_openreview_pdf, client, record, settings)),
-            ("pmc_pdf", partial(_pmc_pdf, client, record, settings)),
-            ("s2_pdf", partial(_s2_pdf, client, record, settings)),
-        ]
-        for step, download in pdf_steps:
-            try:
-                if download is None:
-                    raise ExtractionError("no arXiv ID found")
-                candidate = download()
-                parsed = parser.parse(candidate).pages
-                if not any(page.markdown and page.markdown.strip() for page in parsed):
-                    raise ExtractionError("PDF contains no text")
-                document, pages = candidate, parsed
-                if not markdown:
-                    markdown = page_markdown(pages)
-                    text_source = step
-                figure_source = step
+    """Save the first readable text, plus figure pages from the first usable PDF."""
+    failures: dict[str, Exception] = {}
+    text = figures = None
+    with http_client(settings) as client:
+        identifier = find_arxiv_id(client, record, failures)
+        if identifier and not record.arxiv_id:
+            metadata["ids"]["arxiv"] = identifier
+        for document in documents(client, record, identifier, settings, failures):
+            text = text or document
+            if document.pdf:
+                figures = document
                 break
-            except _PDF_FAILURES as exc:
-                failures[step] = str(exc)
-    if not markdown:
+    if text is None:
         details = "; ".join(f"{step}: {reason}" for step, reason in failures.items())
         raise ExtractionError(f"No full text found. {details}")
     directory = out or _default_directory(record, identifier)
-    _write_output(directory, markdown, {
-        **metadata, "text_source": text_source, "figure_source": figure_source,
-        "failures": {**(metadata_failures or {}), **failures},
-    }, parser, document, pages)
+    _write_output(directory, text.markdown, {
+        **metadata, "text_source": text.source, "figure_source": figures and figures.source,
+        "failures": {**(metadata_failures or {}), **{step: str(reason) for step, reason in failures.items()}},
+    }, pdf_parser(), figures.pdf if figures else b"", figures.pages if figures else [])
     return directory.resolve()

@@ -300,8 +300,8 @@ def test_card_uses_pool_identifiers_without_adding_any_record(remote, capsys):
             DROP TABLE screenings;
             DROP TABLE papers;
             CREATE TABLE screenings (paper_id, run_date, card_no);
-            CREATE TABLE papers (id, arxiv_id, doi, openreview_id, title);
-            INSERT INTO papers VALUES (1, '1706.03762', '10.1234/cached', NULL, 'Example');
+            CREATE TABLE papers (id, arxiv_id, doi, openreview_id, title, pdf_url);
+            INSERT INTO papers VALUES (1, '1706.03762', '10.1234/cached', NULL, 'Example', NULL);
             INSERT INTO screenings VALUES (1, '2024-03-04', 2);
         """)
     before = target.read_bytes()
@@ -311,6 +311,29 @@ def test_card_uses_pool_identifiers_without_adding_any_record(remote, capsys):
     record = json.loads(capsys.readouterr().out)
     assert record["ids"]["doi"] == "10.1234/cached"
     assert target.read_bytes() == before
+
+
+def test_card_fetch_uses_venue_pdf_from_pool(remote, capsys, tmp_path):
+    with Database(user_paths().db) as db:
+        db.conn.executescript("""
+            DROP TABLE screenings;
+            DROP TABLE papers;
+            CREATE TABLE screenings (paper_id, run_date, card_no);
+            CREATE TABLE papers (id, arxiv_id, doi, openreview_id, title, pdf_url);
+            INSERT INTO papers VALUES (1, NULL, '10.1234/jmlr', NULL, 'Test paper abc',
+                                       'https://jmlr.test/paper.pdf');
+            INSERT INTO screenings VALUES (1, '2024-03-04', 1);
+        """)
+    get(remote, f"{s2.GRAPH}/paper/DOI:10.1234%2Fjmlr").respond(json=paper("abc"))
+    remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None])
+    get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
+    venue = get(remote, "https://jmlr.test/paper.pdf").respond(content=make_pdf())
+    target = tmp_path / "output"
+    assert main(["paper", "fetch", "2024-03-04/1", "--out", str(target)]) == 0
+    meta = json.loads((target / "meta.json").read_text())
+    assert meta["text_source"] == meta["figure_source"] == "venue_pdf"
+    assert venue.call_count == 1
+    assert capsys.readouterr().out.strip() == str(target.resolve())
 
 
 def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, monkeypatch):

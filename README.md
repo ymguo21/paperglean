@@ -22,9 +22,11 @@ full-paper Q&A conversation.
    your taste from your seed papers and, over time, your past ratings. A
    companion **Explore** path sparks discovery beyond your usual topics. You can
    tune or turn off either path in your profile.
-3. **Screen with lightweight section parsing.** The **Section Extractor** parses
-   the outline, introduction, and conclusion directly from arXiv HTML or
-   PDF—reading past the abstract without full-document overhead. The **LLM
+3. **Screen with lightweight section parsing.** The **Section Extractor** finds
+   the full text the same way deep reading does (arXiv HTML, then a PDF from
+   arXiv, the venue, OpenReview, PubMed Central, or Semantic Scholar) and keeps
+   only the outline, introduction, and conclusion—reading past the abstract
+   without full-document overhead. The **LLM
    Screener** then distills a plain-language **gist** and **Problem / Idea /
    Contribution** breakdown, giving a **1–5 quality score** with a rationale
    guided by the contribution type and your preferences (major soundness
