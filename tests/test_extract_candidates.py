@@ -9,11 +9,21 @@ import respx
 
 from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import load_settings
-from paperglean.extract.sections import extract_candidates
+from paperglean.extract.sections import extract_paper
 from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, Queue, SourceRecord, Status
 from paperglean.papers import rate as arxiv_rate
 from paperglean.papers.arxiv import API_URL, ArxivAdapter
+from paperglean.papers.fulltext import http_client
 from paperglean.store.db import Database
+
+
+def extract_candidates(db, settings, candidates):
+    with http_client(settings) as client:
+        results = {
+            candidate.paper_id: extract_paper(db, client, settings, candidate.paper_id)
+            for candidate in candidates
+        }
+    return {paper_id: result for paper_id, result in results.items() if result is not None}
 
 
 HTML = b"""

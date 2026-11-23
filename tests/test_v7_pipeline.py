@@ -76,7 +76,7 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
     second_user = user_paths("bob")
     record = _record("Shared paper")
     monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda db, *_: db.upsert_paper(record))
-    monkeypatch.setattr("paperglean.daily.extract_candidates", lambda *_: {})
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
 
     class NoProviderCalls:
         def embed(self, texts):
@@ -105,14 +105,13 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
     settings = replace(settings, try_factor=1)
     selections = []
 
-    def extract(db, _settings, candidates):
-        selections.append([candidate.paper_id for candidate in candidates])
-        if len(selections) == 1:
-            db.set_status(candidates[0].paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
-        return {}
+    def extract(db, _client, _settings, paper_id):
+        if not selections:
+            db.set_status(paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
+        selections.append(paper_id)
 
     monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
         db.upsert_paper(_record("First paper"))
@@ -120,8 +119,8 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
         first = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         second = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
 
-    assert len(selections[0]) == 2
-    assert selections[1] == selections[0][1:]
+    assert len(selections) == 3
+    assert selections[2] == selections[1] != selections[0]
     for stats in (first, second):
         queue = stats["queues"]["interest.arxiv"]
         assert queue["extract_failed"] == 2
@@ -135,10 +134,8 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
     quality = output["quality"]
 
-    def extract(db, settings, candidates):
-        return {candidate.paper_id: Extraction(paper_id=candidate.paper_id,
-                                                method=ExtractionMethod.HTML, intro="Intro")
-                for candidate in candidates}
+    def extract(_db, _client, _settings, paper_id):
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
     def screen(paper, _extraction, _profile, _settings):
         calls.append(paper.id)
@@ -150,7 +147,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
                          tokens_in=100, tokens_cached=25, tokens_out=10)
 
     monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
@@ -206,11 +203,12 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     quality = output["quality"]
     screened = []
+    extracted = []
 
-    def extract(_db, _settings, candidates):
-        return {candidate.paper_id: Extraction(paper_id=candidate.paper_id, method=ExtractionMethod.HTML,
-                                               outline=("Intro",), intro="Intro", conclusion="Conclusion")
-                for candidate in candidates}
+    def extract(_db, _client, _settings, paper_id):
+        extracted.append(paper_id)
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML,
+                          outline=("Intro",), intro="Intro", conclusion="Conclusion")
 
     def screen(paper, _extraction, _profile, _settings):
         screened.append(paper.id)
@@ -219,7 +217,7 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
                          tokens_in=50, tokens_cached=10, tokens_out=10)
 
     monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
@@ -228,6 +226,7 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         db.upsert_paper(_record("Journal paper", Bucket.JOURNAL))
         daily_stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert len(read_cards(db, profile, DAY)["cards"]) == 2
+        assert len(extracted) == daily_stats["queues"]["interest.arxiv"]["candidates"] == 2
         write_feedback(db, f"{DAY}/1", read=True, interest=5)
         extra_stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
         assert extra_stats is not None
@@ -266,15 +265,14 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
     )
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
 
-    def extract(_db, _settings, candidates):
-        return {candidate.paper_id: Extraction(paper_id=candidate.paper_id, method=ExtractionMethod.HTML)
-                for candidate in candidates}
+    def extract(_db, _client, _settings, paper_id):
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
     def screen(paper, _extraction, _profile, _settings):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
 
     monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_candidates", extract)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(":memory:") as db:

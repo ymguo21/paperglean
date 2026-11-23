@@ -12,7 +12,7 @@ from paperglean.config import Settings
 from paperglean.decide import decide
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
-from paperglean.extract.sections import extract_candidates
+from paperglean.extract.sections import extract_paper
 from paperglean.gate import resolve_profile_seeds, score_pool, train_gate
 from paperglean.models import Candidate, Queue, Screening, SourceRecord, Status
 from paperglean.paths import user_paths
@@ -20,6 +20,7 @@ from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import select_candidates
 from paperglean.sources.ingest import collect_arxiv
+from paperglean.papers.fulltext import http_client
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
 
@@ -148,40 +149,36 @@ def _run(
                 if entry["cards"] >= entry["quota"]:
                     remaining[queue] = 0
         candidates = select_candidates(db, settings, profile, scores, run_date, remaining=remaining)
-        for candidate in candidates:
-            stats["queues"][candidate.queue]["candidates"] += 1
-        checkpoint()
-        extracted = extract_candidates(db, settings, candidates)
-        for candidate in candidates:
-            entry = stats["queues"][candidate.queue]
-            if candidate.paper_id in extracted:
-                entry["extracted"] += 1
-            else:
-                entry["extract_failed"] += 1
+        # Candidates are spares in screening order: fetch full text only while a queue still needs cards.
+        with http_client(settings) as http:
+            for candidate in candidates:
+                entry = stats["queues"][candidate.queue]
+                if entry["cards"] >= targets[candidate.queue]:
+                    continue
+                entry["candidates"] += 1
+                extraction = extract_paper(db, http, settings, candidate.paper_id)
                 paper = db.get_paper(candidate.paper_id)
-                if paper is not None and paper.status == Status.EXTRACT_FAILED:
-                    entry["permanent_extract_failed"] += 1
-        checkpoint()
-
-        for candidate in candidates:
-            entry = stats["queues"][candidate.queue]
-            if entry["cards"] >= targets[candidate.queue] or candidate.paper_id not in extracted:
-                continue
-            paper = db.get_paper(candidate.paper_id)
-            try:
-                screening = screen_paper(paper, extracted[paper.id], profile, settings)
-            except ScreeningError as exc:
-                _count_usage(stats, exc)
-                entry["screen_failed"] += 1
-                with db.transaction():
-                    db.set_status(paper.id, Status.SCREEN_FAILED, str(exc))
+                if extraction is None:
+                    entry["extract_failed"] += 1
+                    if paper is not None and paper.status == Status.EXTRACT_FAILED:
+                        entry["permanent_extract_failed"] += 1
                     checkpoint()
-                continue
-            with db.transaction():
-                _count_usage(stats, screening)
-                _record_screening(db, candidate, screening, profile.tau_q)
-                _refresh_screening_counts(db, stats)
-                checkpoint()
+                    continue
+                entry["extracted"] += 1
+                try:
+                    screening = screen_paper(paper, extraction, profile, settings)
+                except ScreeningError as exc:
+                    _count_usage(stats, exc)
+                    entry["screen_failed"] += 1
+                    with db.transaction():
+                        db.set_status(paper.id, Status.SCREEN_FAILED, str(exc))
+                        checkpoint()
+                    continue
+                with db.transaction():
+                    _count_usage(stats, screening)
+                    _record_screening(db, candidate, screening, profile.tau_q)
+                    _refresh_screening_counts(db, stats)
+                    checkpoint()
         with db.transaction():
             assign_card_numbers(db, run_date)
             db.finish_run(run_id, stats=stats)

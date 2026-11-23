@@ -1,17 +1,17 @@
-"""Extract and cache paper sections for the day's candidates."""
+"""Extract and cache paper sections for screening."""
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import fields
 from sqlite3 import Row
 
 import httpx
 
 from paperglean.config import Settings
-from paperglean.models import Candidate, Extraction, ExtractionMethod, Paper, PaperMetadata, SourceRecord, Status
+from paperglean.models import Extraction, ExtractionMethod, Paper, PaperMetadata, SourceRecord, Status
 from paperglean.papers.download import ExtractionError
-from paperglean.papers.fulltext import documents, find_arxiv_id, http_client, is_transient
+from paperglean.papers.fulltext import documents, find_arxiv_id, is_transient
 from paperglean.papers.refs import arxiv_id
 from paperglean.store.db import Database
 
@@ -149,27 +149,18 @@ def _extract(client: httpx.Client, paper: Paper, settings: Settings) -> Extracti
     )
 
 
-def extract_candidates(
-    db: Database, settings: Settings, candidates: Sequence[Candidate],
-) -> dict[int, Extraction]:
-    """Cache usable sections and permanent failures, and return usable sections."""
-    results: dict[int, Extraction] = {}
-    with http_client(settings) as client:
-        for paper_id in dict.fromkeys(candidate.paper_id for candidate in candidates):
-            row = db.conn.execute(
-                "SELECT * FROM extractions WHERE paper_id = ?", (paper_id,)
-            ).fetchone()
-            if row:
-                cached = _cached(row)
-                if cached.intro and not cached.error:
-                    results[paper_id] = cached
-                continue
-            paper = db.get_paper(paper_id)
-            if paper is None or paper.status != Status.EMBEDDED:
-                continue
-            if (record := _extract(client, paper, settings)) is None:
-                continue
-            saved = _save(db, record)
-            if not saved.error:
-                results[paper_id] = saved
-    return results
+def extract_paper(
+    db: Database, client: httpx.Client, settings: Settings, paper_id: int,
+) -> Extraction | None:
+    """Return usable sections, caching them and permanent failures; None when unusable."""
+    row = db.conn.execute("SELECT * FROM extractions WHERE paper_id = ?", (paper_id,)).fetchone()
+    if row:
+        cached = _cached(row)
+        return cached if cached.intro and not cached.error else None
+    paper = db.get_paper(paper_id)
+    if paper is None or paper.status != Status.EMBEDDED:
+        return None
+    if (record := _extract(client, paper, settings)) is None:
+        return None
+    saved = _save(db, record)
+    return None if saved.error else saved
