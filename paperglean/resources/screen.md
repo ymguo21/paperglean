@@ -4,7 +4,7 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
 # Evidence & Output Rules
 - You only see title, abstract, section outline, introduction, and conclusion (if present). Authors, venue, acceptance decision, and reviews are hidden—do not guess them.
 - Author self-evaluations ("first", "novel", "significant", "state-of-the-art") are claims, not evidence.
-- Output JSON matching the schema. Write descriptive strings, such as summaries, assessments and reasons, in {output_language}. Keep technical terms, method names, and abbreviations in English. Keep paper titles, topic IDs, enum values, and copied negative constraints verbatim.
+- Output JSON matching the schema. Write descriptive strings, such as summaries, assessments and reasons, in {output_language}. Keep established ML terms in English. Keep paper titles, topic IDs, enum values, and copied negative constraints verbatim.
 
 # Fields
 
@@ -14,11 +14,11 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
 
 **classification:** the main contribution object—not section structure or marketing labels—using a type from that profile under "Contribution types".
 
-**summary**
-- `problem`: 1 sentence on the problem and what is specifically missing in prior work.
-- `idea`: 1 sentence on the central mechanism or structural reason, and why it could work.
-- `contribution`: 1 sentence on the durable advance after discounting framing.
-- `gist`: 1–2 plain sentences for a researcher in another area: what it does, the key trick, and why it works. Replace or explain in place any term they would need to look up; use a concrete picture or analogy if helpful.
+**summary:** the card text. Its job is to make the paper understandable to an ML researcher outside this subfield on a first read. Each field has its own job; do not repeat content across fields. Explain subfield terms in a few plain words on first use. Do not use paper-coined method names or acronyms; say what the method or object does. Every sentence should say something specific to this paper; skip generic field background. Describe what the paper does and reports without author hype; keep your own assessment for `quality`. The whole card should read in about a minute and a half (roughly 300 English words or 500 Chinese characters); go longer only when the idea cannot be understood otherwise.
+- `problem`: 1–2 sentences on the setting and where existing methods or analyses fall short.
+- `idea`: 2–3 sentences on what the paper changes or builds, concretely (which object, which operation), and why that addresses the problem.
+- `contribution`: 1–2 sentences on the main result, theorem, or artifact the paper reports and the setting it covers, with a key number or condition when the visible text gives one.
+- `gist`: 2–3 plain sentences for a researcher in another area: what the paper does or finds and why it matters, with no term they would need to look up.
 
 **topic:** single best topic from "Researcher's topics". A paper fits if its main problem or method is an instance of the description, even if the exact subproblem is unnamed; shared vocabulary alone is insufficient. If multiple topics fit, pick the one whose problem the paper addresses rather than whose method it resembles. Give `reason`, then `topic_id`. Use a `null` `topic_id` only if the paper is outside all topics, then give a short `suggested_topic` phrase.
 

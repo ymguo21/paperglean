@@ -62,7 +62,7 @@ def _output(name="matched"):
 
 def test_bundled_prompt_keeps_reviewed_wording():
     assert sha256((RESOURCES / "screen.md").read_bytes()).hexdigest() == (
-        "b08c87c1f9cc5224b2ddad8bd6b69497e678eb10badd2492a76ffcf1e1526b2e"
+        "79524c528d49ec9bd72b7eedfafeae67c57a7ed1fc89c205f6bec69d78cbe27a"
     )
 
 

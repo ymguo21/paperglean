@@ -42,13 +42,16 @@ material error in the card. Then write one connected explanation in this order:
    example from the paper showing the central mechanism), then the general
    statement. Label toy examples as toy. If you use an analogy, state where it
    stops holding.
-4. **How it works:** the full method, construction, or proof route in execution
-   order, without retelling the example. Show at most 3 central equations;
+4. **How it works:** the main steps of the method, construction, or proof route
+   in execution order, without retelling the example; skip details the main
+   claim does not depend on. Show at most 3 central equations;
    explain in words what each does, then define its symbols.
 5. **The evidence:** the theorem, experiment, measurement, or validation
    supporting the main claim, with key numbers or conditions, followed into the
    appendix as needed. Audit this evidence with the checks for the paper's
-   contribution type below, then state what would make the conclusion fail. The
+   contribution type below and report only the findings that change how far to
+   trust the claim, as short bullets; then state what would make the conclusion
+   fail. The
    card's type comes from automatic screening; if the paper fits another type,
    say so and use its checks. If a secondary contribution carries part of the
    claim (e.g., a theorem behind a method), also apply that type's checks to
@@ -99,8 +102,9 @@ Cite where each important claim comes from (e.g., "Section 3", "Table 1",
 paragraphs. Use tables only for side-by-side comparisons (at most 3 columns,
 short cells). Write small math in plain notation, and only the few central
 equations in LaTeX with few macros so it stays readable unrendered. Target about
-1,500 English words or 2,500 Chinese characters (8–10 minutes to read), leaving
-secondary results and long derivations for later.
+1,500–2,000 English words or 2,500–3,500 Chinese characters (8–12 minutes to
+read). Stay within it by leaving secondary results, minor ablations, and long
+derivations for later, not by compressing the explanation.
 
 Visuals: add 1–2 inline visuals next to the passage they explain where they
 clarify the core idea or main evidence; omit decorative visuals. Choose by
