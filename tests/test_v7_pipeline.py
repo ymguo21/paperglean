@@ -194,6 +194,40 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         assert read_cards(db, profile, DAY)["cards"][0]["feedback"]["note"] == "Too routine"
 
 
+def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatch, tmp_path):
+    settings, profile = inputs
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+    quality = output["quality"]
+
+    def extract(_db, _client, _settings, paper_id):
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
+
+    def screen(paper, _extraction, _profile, _settings):
+        score = 2 if paper.title == "Paper 0" else 4
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
+                         output={**output, "quality": {**quality, "score": score}})
+
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    with Database(tmp_path / "db.sqlite") as db:
+        for number in range(3):
+            db.upsert_paper(_record(f"Paper {number}"))
+        stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
+        rejected = db.find_paper_by_title("Paper 0")
+        row = db.conn.execute(
+            "SELECT passed, reject_reason, card_no FROM screenings WHERE paper_id = ?", (rejected.id,)
+        ).fetchone()
+        cards = read_cards(db, profile, DAY)["cards"]
+
+    queue = stats["queues"]["interest.arxiv"]
+    assert (queue["screened"], queue["rejected_low_quality"], queue["cards"]) == (3, 1, 2)
+    assert tuple(row) == (0, "low_quality", None)
+    assert rejected.status == Status.REJECTED
+    assert [card["ref"] for card in cards] == [f"{DAY}/1", f"{DAY}/2"]
+    assert rejected.id not in {card["paper_id"] for card in cards}
+
+
 def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
     profile = replace(

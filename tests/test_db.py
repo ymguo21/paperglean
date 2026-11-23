@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import date
 
@@ -114,6 +115,28 @@ def test_six_tables_and_wal(tmp_path):
         }
         assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert db.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+
+
+@pytest.mark.parametrize(("passed", "card_no", "allowed"), [
+    (0, None, True), (1, None, True), (1, 1, True), (0, 1, False), (1, 0, False),
+])
+def test_only_passed_screenings_can_have_a_card_number(db, preprint, passed, card_no, allowed):
+    paper_id = db.upsert_paper(preprint)
+
+    def insert():
+        db.conn.execute(
+            """
+            INSERT INTO screenings (paper_id, run_date, path, queue, llm_model, profile_hash,
+                                    output_json, quality, passed, card_no)
+            VALUES (?, '2026-11-23', 'interest', 'interest.arxiv', 'm', 'h', '{}', 3, ?, ?)
+            """, (paper_id, passed, card_no),
+        )
+
+    if allowed:
+        insert()
+    else:
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            insert()
 
 
 def test_new_sources_keep_rejected_papers_out_of_pool(db, preprint, conference):

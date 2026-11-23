@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     suggested_topic TEXT,
     passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
     reject_reason TEXT CHECK (reject_reason IN ('negative', 'low_quality')),
-    card_no INTEGER CHECK (card_no > 0 AND passed = 1),
+    card_no INTEGER CHECK (card_no IS NULL OR (card_no > 0 AND passed = 1)),
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
