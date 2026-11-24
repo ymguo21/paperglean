@@ -93,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except OpenReviewAuthError as error:
             print(error, file=sys.stderr)
             return 1
-        print(f"OpenReview login complete. Cached session expires {expiry:%Y-%m-%d %H:%M UTC}.")
+        print(f"OpenReview login complete. Cached access token expires {expiry:%Y-%m-%d %H:%M UTC}.")
         return 0
     from paperglean.config import load_settings
     from paperglean.profile import load_profile

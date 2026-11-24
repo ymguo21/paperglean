@@ -805,6 +805,7 @@ function renderSummary() {
 
   const run = summary.pool.last_run;
   statusBadge.classList.remove("ok", "warn", "error");
+  statusBadge.title = run?.arxiv_error ?? "";
   if (!run) {
     lastRunEl.textContent = "No daily run yet";
     statusLabel.textContent = "Idle";
@@ -812,8 +813,8 @@ function renderSummary() {
     const when = run.finished_at ? timestamp.format(new Date(run.finished_at)) : formatDate(run.date);
     lastRunEl.textContent = run.job === "extra" ? `${when} · extra` : when;
     if (run.status === "succeeded") {
-      statusBadge.classList.add("ok");
-      statusLabel.textContent = "Healthy";
+      statusBadge.classList.add(run.arxiv_error ? "warn" : "ok");
+      statusLabel.textContent = run.arxiv_error ? "arXiv fetch failed" : "Healthy";
     } else if (run.status === "running" || run.status === "pending") {
       statusBadge.classList.add("warn");
       statusLabel.textContent = run.status;

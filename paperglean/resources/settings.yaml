@@ -1,6 +1,3 @@
-arxiv:
-  request_interval_seconds: 3
-
 journals:
   backfill_years: 3
   jmlr: {}

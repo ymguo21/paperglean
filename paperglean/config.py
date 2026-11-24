@@ -39,7 +39,6 @@ class PDFSettings:
 
 @dataclass(frozen=True, kw_only=True)
 class Settings:
-    arxiv: dict[str, Any]
     journals: dict[str, Any]
     decision_overrides: dict[str, dict[str, DecisionType]]
     try_factor: int
@@ -229,10 +228,6 @@ def load_settings(
     _, raw = _read_yaml(path)
     if not shared_only:
         raw = _merge_settings(raw, _user_overrides(paths or user_paths()))
-    arxiv = _mapping(raw.get("arxiv"), "arxiv")
-    _number(arxiv.get("request_interval_seconds"), "arxiv.request_interval_seconds")
-    if arxiv["request_interval_seconds"] < 3:
-        raise ConfigError("arxiv.request_interval_seconds must be at least 3")
     journals = _mapping(raw.get("journals"), "journals")
     _integer(journals.get("backfill_years"), "journals.backfill_years", 0)
     _mapping(journals.get("jmlr"), "journals.jmlr")
@@ -275,7 +270,6 @@ def load_settings(
     if model := env.get(llm_model, "").strip():
         llm["model"] = model
     return Settings(
-        arxiv=arxiv,
         journals=journals,
         decision_overrides=_decision_overrides(raw.get("decision_overrides", {})),
         try_factor=_integer(raw.get("try_factor"), "try_factor", 1),

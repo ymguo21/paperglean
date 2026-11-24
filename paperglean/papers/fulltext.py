@@ -16,13 +16,14 @@ from liteparse import ParseError
 
 from paperglean.config import Settings
 from paperglean.models import SourceRecord
-from paperglean.papers import arxiv, pubmed, s2
+from paperglean.papers import arxiv, openreview, pubmed, s2
 from paperglean.papers.download import ExtractionError, TransientPDFError, download_bytes, download_pdf, fetch_html
-from paperglean.papers.errors import SourceError, source_errors
+from paperglean.papers.errors import SourceError, retryable_status, source_errors
 from paperglean.papers.html import html_markdown
 from paperglean.papers.pdf import figure_index, page_markdown, pdf_parser, render_figures
-from paperglean.papers.rate import USER_AGENT, arxiv_request_hooks, ncbi_request_hooks
+from paperglean.papers.rate import PacingError, source_client
 from paperglean.paths import lock_directory
+from paperglean.sources.openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from paperglean.store.db import normalize_title
 
 _PDF_FAILURES = (ExtractionError, SourceError, ParseError, RecursionError)
@@ -57,17 +58,21 @@ def _pmc_pdf(client: httpx.Client, record: SourceRecord, settings: Settings) -> 
     identifier = pubmed.pmcid(record, key)
     if not identifier:
         raise ExtractionError("no PMCID found")
-    problems = []
+    problems: list[Exception] = []
     try:
         if url := pubmed.oa_bucket_pdf(identifier, key):
             return download_pdf(client, url, settings.pdf)
+    except PacingError:
+        raise
     except (SourceError, ExtractionError) as exc:
-        problems.append(str(exc))
+        problems.append(exc)
     try:
         links = pubmed.oa_links(identifier, key)
+    except PacingError:
+        raise
     except SourceError as exc:
         links = {}
-        problems.append(str(exc))
+        problems.append(exc)
     for kind in ("pdf", "tgz"):
         if not (url := links.get(kind)):
             continue
@@ -77,8 +82,9 @@ def _pmc_pdf(client: httpx.Client, record: SourceRecord, settings: Settings) -> 
             package = download_bytes(client, url, settings.pdf, pdf=False)
             return _pdf_from_tgz(package, settings.pdf.max_bytes)
         except ExtractionError as exc:
-            problems.append(f"{kind}: {exc}")
-    raise ExtractionError("; ".join(problems) or "no open-access PDF or package")
+            problems.append(exc)
+    error = TransientPDFError if any(map(is_transient, problems)) else ExtractionError
+    raise error("; ".join(map(str, problems)) or "no open-access PDF or package")
 
 
 def _s2_url(record: SourceRecord, settings: Settings) -> str | None:
@@ -105,12 +111,8 @@ class Document:
 
 
 def http_client(settings: Settings) -> httpx.Client:
-    """Open a client that observes the shared arXiv and NCBI rate limits."""
-    interval = settings.arxiv["request_interval_seconds"]
-    hooks = arxiv_request_hooks(interval)["request"] + ncbi_request_hooks(settings.env.get("NCBI_API_KEY"))["request"]
-    return httpx.Client(
-        headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True, event_hooks={"request": hooks},
-    )
+    """Open a client that observes the shared paper source rate limits."""
+    return source_client(timeout=60, follow_redirects=True, ncbi_api_key=settings.env.get("NCBI_API_KEY"))
 
 
 def find_arxiv_id(client: httpx.Client, record: SourceRecord, failures: dict[str, Exception]) -> str | None:
@@ -132,8 +134,9 @@ def documents(
 ) -> Iterator[Document]:
     """Yield readable versions in preference order, recording each failed step in failures.
 
-    Order: arXiv HTML, then PDFs from arXiv, the venue listing (`raw["venue_pdf"]`), OpenReview,
-    PubMed Central, and Semantic Scholar. A URL already tried is skipped.
+    Order: arXiv HTML, then PDFs from arXiv, the venue listing (`raw["venue_pdf"]`),
+    the authenticated OpenReview API, PubMed Central, and Semantic Scholar.
+    Skip OpenReview website links from the venue listing and URLs already tried.
     """
     if identifier:
         try:
@@ -147,19 +150,44 @@ def documents(
 
     tried = set()
 
-    def download(url: str | None, missing: str) -> bytes | None:
+    def download(url: str | None, missing: str, *, headers: dict[str, str] | None = None) -> bytes | None:
         if not url:
             raise ExtractionError(missing)
         if url in tried:
             return None
         tried.add(url)
-        return download_pdf(client, url, settings.pdf)
+        return download_pdf(client, url, settings.pdf, headers=headers)
 
-    openreview = record.openreview_id and f"https://openreview.net/pdf?id={record.openreview_id}"
+    def venue_pdf() -> bytes | None:
+        url = record.raw.get("venue_pdf")
+        try:
+            if url and httpx.URL(url).host in {"openreview.net", "www.openreview.net"}:
+                return None
+        except httpx.InvalidURL as exc:
+            raise ExtractionError(type(exc).__name__) from exc
+        return download(url, "no venue PDF URL")
+
+    def openreview_pdf() -> bytes | None:
+        if not record.openreview_id:
+            raise ExtractionError("no OpenReview ID")
+        try:
+            url, headers = openreview.pdf_request(record.openreview_id)
+        except OpenReviewAuthError as exc:
+            message = str(exc)
+            if LOGIN_COMMAND not in message:
+                message = f"{message} {LOGIN_COMMAND}"
+            raise TransientPDFError(message) from exc
+        try:
+            return download(url, "no OpenReview ID", headers=headers)
+        except ExtractionError as exc:
+            if exc.status in {401, 403}:
+                raise TransientPDFError(f"OpenReview rejected the PDF request ({exc}). {LOGIN_COMMAND}") from exc
+            raise
+
     steps = (
         ("arxiv_pdf", lambda: download(identifier and f"https://arxiv.org/pdf/{identifier}", "no arXiv ID found")),
-        ("venue_pdf", lambda: download(record.raw.get("venue_pdf"), "no venue PDF URL")),
-        ("openreview_pdf", lambda: download(openreview, "no OpenReview ID")),
+        ("venue_pdf", venue_pdf),
+        ("openreview_pdf", openreview_pdf),
         ("pmc_pdf", lambda: _pmc_pdf(client, record, settings)),
         ("s2_pdf", lambda: download(_s2_url(record, settings), "no openAccessPdf URL")),
     )
@@ -179,8 +207,10 @@ def documents(
 
 def is_transient(failure: Exception) -> bool:
     """Whether a failed step may succeed on a later day."""
+    if isinstance(failure, PacingError):
+        return True
     if isinstance(failure, SourceError):
-        return failure.status is not None and (failure.status == 429 or failure.status >= 500)
+        return retryable_status(failure.status)
     return isinstance(failure, TransientPDFError)
 
 

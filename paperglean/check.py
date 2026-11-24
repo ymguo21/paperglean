@@ -12,6 +12,7 @@ from paperglean.profile import load_profile
 from paperglean.schedule import schedule_action
 from paperglean.screen.llm import create_llm_client
 from paperglean.sources.openreview import OpenReviewAdapter
+from paperglean.sources.openreview_auth import OpenReviewAuthError, session_status
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
 
@@ -36,8 +37,15 @@ def _embedding(settings: Settings) -> str:
 
 
 def _openreview() -> str:
-    next(OpenReviewAdapter("iclr-2026").fetch(limit=1), None)
-    return "Cached session accepted"
+    try:
+        next(OpenReviewAdapter("iclr-2026").fetch(limit=1), None)
+    except RuntimeError as error:
+        try:
+            detail = session_status()
+        except OpenReviewAuthError:
+            raise error from None
+        raise OpenReviewAuthError(f"{error} {detail}.") from None
+    return f"Cached session accepted, {session_status()}"
 
 
 def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) -> bool:
@@ -100,7 +108,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report("Seeds", True, "No active topics")
     else:
         resolver = partial(
-            resolve_seed, request_interval_seconds=settings.arxiv["request_interval_seconds"],
+            resolve_seed,
             s2_api_key=settings.env.get("S2_API_KEY"), ncbi_api_key=settings.env.get("NCBI_API_KEY"), seed=True,
         )
         try:

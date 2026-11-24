@@ -1,6 +1,5 @@
 """Access Semantic Scholar's graph and recommendations APIs."""
 
-import time
 from dataclasses import replace
 from datetime import date
 from urllib.parse import quote
@@ -9,7 +8,7 @@ import httpx
 
 from paperglean.models import Bucket, SourceRecord
 from paperglean.papers.errors import source_errors
-from paperglean.papers.rate import USER_AGENT, s2_request_hooks
+from paperglean.papers.rate import api_get, source_client
 from paperglean.papers.refs import Ref, unversioned
 from paperglean.store.db import normalize_title
 
@@ -17,8 +16,6 @@ S2_BASE = "https://api.semanticscholar.org"
 GRAPH = f"{S2_BASE}/graph/v1"
 RECOMMENDATIONS = f"{S2_BASE}/recommendations/v1"
 FIELDS = "paperId,title,abstract,authors,year,publicationDate,externalIds,venue,url,openAccessPdf,citationCount"
-S2_RETRIES = 3
-S2_RETRY_SECONDS = 5
 _PREFIXES = {"arxiv": "ARXIV", "doi": "DOI", "pmid": "PMID"}
 
 
@@ -40,18 +37,18 @@ def record_id(record: SourceRecord) -> str | None:
 
 
 def _request(method: str, url: str, api_key: str | None, *, missing_ok: bool = False, **kwargs):
-    headers = {"User-Agent": USER_AGENT, **({"x-api-key": api_key} if api_key else {})}
-    with source_errors("Semantic Scholar", key_hint=not api_key), httpx.Client(
-        headers=headers, timeout=30, event_hooks=s2_request_hooks(),
-    ) as client:
-        for attempt in range(S2_RETRIES + 1):
-            response = client.request(method, url, **kwargs)
-            if response.status_code != 429 or attempt == S2_RETRIES:
-                break
-            time.sleep(S2_RETRY_SECONDS)
-        if missing_ok and response.status_code == 404:
-            return None
-        response.raise_for_status()
+    headers = {"x-api-key": api_key} if api_key else {}
+    with source_errors("Semantic Scholar", key_hint=not api_key), source_client(headers=headers, timeout=30) as client:
+        try:
+            if method == "GET":
+                response = api_get(client, url, **kwargs)
+            else:
+                response = client.request(method, url, **kwargs)
+                response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if missing_ok and exc.response.status_code == 404:
+                return None
+            raise
         return response.json()
 
 

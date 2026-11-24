@@ -56,7 +56,7 @@ You can run PaperGlean's paper commands alongside your own search and fetch tool
 | `user/shared/.env` | Shared credentials and provider overrides (user-edited) |
 | `user/shared/openreview_token.json` | Shared OpenReview token cache |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
-| `user/shared/{arxiv,s2,ncbi}.lock` | Shared rate-limit locks and timestamps for arXiv, Semantic Scholar, and NCBI |
+| `user/shared/{arxiv_api,arxiv_web,s2,ncbi,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
 | `user/<user_id>/profile.yaml` | Topics, seeds, schedule, categories, quotas, and preferences |

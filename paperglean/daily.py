@@ -2,7 +2,9 @@
 
 import fcntl
 import json
+import logging
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date
 from functools import partial
 from pathlib import Path
@@ -15,17 +17,20 @@ from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
 from paperglean.gate import resolve_profile_seeds, score_pool, train_gate
 from paperglean.models import Candidate, Queue, Screening, SourceRecord, Status
-from paperglean.paths import user_paths
+from paperglean.paths import shared_paths, user_paths
 from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import select_candidates
 from paperglean.sources.ingest import collect_arxiv
+from paperglean.sources.openreview_auth import OpenReviewAuthError, cached_token
+from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import http_client
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
 
 _COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "screen_failed",
              "rejected_negative", "rejected_low_quality", "cards", "permanent_extract_failed")
+_log = logging.getLogger(__name__)
 
 
 def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau_q: int) -> None:
@@ -127,7 +132,15 @@ def _run(
     run_id = db.start_run("extra" if extra else "daily")
     try:
         checkpoint()
-        collect_arxiv(db, settings, profile, run_date, stats["arxiv"])
+        if shared_paths().openreview_token.is_file():
+            with suppress(OpenReviewAuthError):
+                cached_token()
+        try:
+            collect_arxiv(db, settings, profile, run_date, stats["arxiv"])
+        except SourceError as exc:
+            stats["arxiv"]["error"] = str(exc)
+            _log.warning("arXiv collection failed: %s", exc)
+        checkpoint()
         seeds = resolve_profile_seeds(db, profile, seed_resolver)
         stats["embedded"], stats["embedding_cache_hits"] = embed_pending(db, settings, client)
         stats["embedding_retries"] = getattr(client, "retry_count", 0)
@@ -195,7 +208,7 @@ def run_daily(
 ) -> dict | None:
     if seed_resolver is None:
         seed_resolver = partial(
-            resolve_seed, request_interval_seconds=settings.arxiv["request_interval_seconds"],
+            resolve_seed,
             s2_api_key=settings.env.get("S2_API_KEY"), ncbi_api_key=settings.env.get("NCBI_API_KEY"), seed=True,
         )
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir

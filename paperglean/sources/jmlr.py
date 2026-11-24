@@ -11,7 +11,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.rate import arxiv_request_hooks
+from paperglean.papers.rate import source_client
 
 BASE_URL = "https://jmlr.org"
 RSS_URL = f"{BASE_URL}/jmlr.xml"
@@ -125,9 +125,6 @@ def _archive(
 
 
 class JmlrAdapter:
-    def __init__(self, *, request_interval_seconds: float = 3):
-        self.request_interval = request_interval_seconds
-
     def fetch(
         self, *, since: date | None = None, limit: int | None = None
     ) -> Iterator[SourceRecord]:
@@ -135,10 +132,7 @@ class JmlrAdapter:
             return
         years = set()
         seen = set()
-        with httpx.Client(
-            headers={"User-Agent": "paperglean/0.1"}, follow_redirects=True, timeout=30,
-            event_hooks=arxiv_request_hooks(self.request_interval),
-        ) as client:
+        with source_client(follow_redirects=True, timeout=30) as client:
             for record in _current(client, since, years):
                 if record.source_id not in seen:
                     seen.add(record.source_id)

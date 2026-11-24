@@ -2,7 +2,6 @@ import io
 import json
 import shutil
 import tarfile
-from functools import partial
 from pathlib import Path
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -14,12 +13,15 @@ import respx
 from fixtures.extract.make_pdf import make_pdf
 from paperglean import check, daily
 from paperglean.cli import main
+from paperglean.config import load_settings
+from paperglean.models import Bucket, SourceRecord
 from paperglean.papers import arxiv, openreview, pubmed, rate, resolve, s2
 from paperglean.papers.download import ExtractionError
-from paperglean.papers.fulltext import _pdf_from_tgz
+from paperglean.papers.fulltext import _pdf_from_tgz, documents, http_client, is_transient
 from paperglean.papers.html import html_markdown
 from paperglean.papers.refs import Ref, parse_ref
 from paperglean.paths import REPO_ROOT, shared_paths, user_paths
+from paperglean.sources.openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from paperglean.store.db import Database
 
 ATOM = Path(__file__).with_name("fixtures").joinpath("sources/arxiv.xml").read_bytes()
@@ -45,8 +47,7 @@ OPENREVIEW_NOTE = {
 
 
 @pytest.fixture
-def remote(monkeypatch):
-    monkeypatch.setattr(rate, "_wait", lambda *_args, **_kwargs: None)
+def remote():
     with respx.mock(assert_all_called=False) as router:
         yield router
 
@@ -146,7 +147,7 @@ def test_pubmed_search_has_full_abstract_and_one_batch(remote, capsys, monkeypat
     )
     for route in (search, detail):
         request = route.calls.last.request
-        assert request.headers["user-agent"] == "paperglean/0.1"
+        assert request.headers["user-agent"] == rate.USER_AGENT
         assert request.url.params["tool"] == "paperglean" and request.url.params["api_key"] == "offline-example"
         assert "email" not in request.url.params
     assert json.loads(batch.calls.last.request.content) == {"ids": ["DOI:10.1234/pmid", "PMID:123"]}
@@ -185,13 +186,11 @@ def test_similar_preserves_source_order_and_sends_both_ref_groups(remote, capsys
     assert "Test paper first" == json.loads(capsys.readouterr().out)["results"][0]["title"]
 
 
-def test_s2_retries_three_times_and_reports_status_without_credentials(remote, capsys, monkeypatch):
-    waits = []
-    monkeypatch.setattr(s2, "time", SimpleNamespace(sleep=waits.append))
+def test_s2_retries_twice_and_reports_status_without_credentials(remote, capsys, source_clock):
     route = get(remote, f"{s2.GRAPH}/paper/search").respond(429)
     assert main(["paper", "search", "s2", "signal"]) == 1
     output = capsys.readouterr()
-    assert waits == [5, 5, 5] and route.call_count == 4
+    assert source_clock.waits == [60, 60] and route.call_count == 3
     assert len(output.err.splitlines()) == 1 and "HTTP 429" in output.err and "S2_API_KEY" in output.err
     assert output.out == ""
 
@@ -346,36 +345,6 @@ def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, mon
     assert "Select a PaperGlean user" in capsys.readouterr().err
 
 
-def test_service_locks_space_requests_independently(monkeypatch):
-    now = 10.0
-    delays = []
-
-    def sleep(delay):
-        nonlocal now
-        now += delay
-        delays.append(delay)
-
-    monkeypatch.setattr(rate, "time", SimpleNamespace(time=lambda: now, sleep=sleep))
-    paths = shared_paths()
-    for lock, factory, url, interval in (
-        ("arxiv.lock", partial(rate.arxiv_request_hooks, 2), arxiv.API_URL, 3.0),
-        ("s2.lock", rate.s2_request_hooks, s2.GRAPH, 1.0),
-        ("ncbi.lock", partial(rate.ncbi_request_hooks, None), pubmed.EUTILS, 0.34),
-        ("ncbi.lock", partial(rate.ncbi_request_hooks, "abc"), pubmed.OA_SERVICE, 0.1),
-    ):
-        path = paths.directory / lock
-        path.unlink(missing_ok=True)
-        hook, = factory()["request"]
-        hook(httpx.Request("GET", url))
-        assert float(path.read_text()) == now
-        hook(httpx.Request("GET", "https://irrelevant.example/"))
-        hook(httpx.Request("GET", url))
-        assert delays[-1] == pytest.approx(interval)
-        assert float(path.read_text()) == now
-    assert len(delays) == 4
-    assert sorted(path.name for path in paths.directory.glob("*.lock")) == ["arxiv.lock", "ncbi.lock", "s2.lock"]
-
-
 def _package(document):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
@@ -512,20 +481,68 @@ def test_fetch_pmc_oa_bucket_before_legacy_service(remote, capsys, tmp_path):
     assert capsys.readouterr().out.strip() == str(target.resolve())
 
 
-def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path):
+def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(openreview, "cached_token", lambda **_kwargs: "offline-example")
     get(remote, f"{openreview.API_URL}/notes", id="forum01", details="replies").respond(403)
     get(remote, f"{openreview.API_URL}/notes").respond(json={"notes": [OPENREVIEW_NOTE]})
-    get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
-    pdf = get(remote, "https://openreview.net/pdf", id="forum01").respond(content=make_pdf())
+    arxiv_search = get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
+    pdf = remote.get(f"{openreview.API_URL}/pdf?id=forum01").respond(
+        302, headers={"Location": "https://files.example.test/forum01.pdf"},
+    )
+    redirected = remote.get("https://files.example.test/forum01.pdf").respond(content=make_pdf())
     target = tmp_path / "output"
     assert main(["paper", "fetch", "openreview:forum01", "--out", str(target)]) == 0
     meta = json.loads((target / "meta.json").read_text())
-    assert meta["text_source"] == "openreview_pdf"
-    assert meta["failures"]["openreview_rating"] == (
-        "OpenReview: HTTP 403. Run `paperglean openreview-login` for authenticated access"
-    )
-    assert pdf.call_count == 1 and remote.calls.last.request.url.host == "openreview.net"
+    assert meta["text_source"] == meta["figure_source"] == "openreview_pdf"
+    assert meta["failures"]["openreview_rating"] == "OpenReview: HTTP 403"
+    assert pdf.call_count == redirected.call_count == 1
+    assert pdf.calls.last.request.headers["authorization"] == "Bearer offline-example"
+    assert pdf.calls.last.request.headers["accept-encoding"] == "identity"
+    assert "authorization" not in arxiv_search.calls.last.request.headers
+    assert "authorization" not in redirected.calls.last.request.headers
+    assert remote.calls.last.request.url.host == "files.example.test"
     assert capsys.readouterr().out.strip() == str(target.resolve())
+
+
+@pytest.mark.parametrize(("status", "venue_url"), [
+    (None, "https://openreview.net/pdf?id=forum01"),
+    (401, "https://openreview.net/pdf/hash.pdf"),
+    (403, "https://www.openreview.net/pdf/hash.pdf"),
+])
+def test_openreview_pdf_auth_failure_is_transient(remote, monkeypatch, status, venue_url):
+    def token():
+        if status is None:
+            raise OpenReviewAuthError("Missing token")
+        return "offline-example"
+
+    monkeypatch.setattr(openreview, "cached_token", token)
+    api_pdf = remote.get(f"{openreview.API_URL}/pdf?id=forum01").respond(status or 403)
+    venue_pdf = remote.get(venue_url).respond(403)
+    mirror_url = "https://mirror.test/forum01.pdf"
+    mirror = remote.get(mirror_url).respond(content=make_pdf())
+    record = SourceRecord(
+        source="openreview", source_id="forum01", openreview_id="forum01", bucket=Bucket.CONFERENCE,
+        title="OpenReview paper", abstract="", authors=(), paper_date=None,
+        url="https://openreview.net/forum?id=forum01", raw={"venue_pdf": venue_url, "s2_pdf": mirror_url},
+    )
+    settings = load_settings()
+    failures = {}
+    with http_client(settings) as client:
+        result = list(documents(client, record, None, settings, failures))
+
+    assert [document.source for document in result] == ["s2_pdf"]
+    assert "venue_pdf" not in failures
+    assert not venue_pdf.called
+    failure = failures["openreview_pdf"]
+    assert is_transient(failure)
+    assert LOGIN_COMMAND in str(failure)
+    if status is None:
+        assert not api_pdf.called
+    else:
+        assert f"HTTP {status}" in str(failure)
+        assert api_pdf.call_count == 1
+        assert api_pdf.calls.last.request.headers["authorization"] == "Bearer offline-example"
+    assert "authorization" not in mirror.calls.last.request.headers
 
 
 def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys, tmp_path):

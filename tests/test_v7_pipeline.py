@@ -17,11 +17,13 @@ from paperglean.daily import run_daily
 from paperglean.feedback import write_feedback
 from paperglean.gate import explore_auc, gate_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
-from paperglean.paths import RESOURCES, user_paths
+from paperglean.papers.errors import SourceError
+from paperglean.paths import RESOURCES, shared_paths, user_paths
 from paperglean.profile import Schedule, load_profile
 from paperglean.review import quality_review, status_report
 from paperglean.schedule import render_units
-from paperglean.sources.ingest import ingest, ingest_list
+from paperglean.sources.ingest import collect_arxiv, ingest, ingest_list
+from paperglean.sources.openreview_auth import OpenReviewAuthError
 from paperglean.store.db import Database
 from paperglean.summary import read_summary
 
@@ -63,6 +65,27 @@ def test_daily_requires_a_model_before_starting_a_run(inputs, monkeypatch, tmp_p
         assert db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize(("cache_exists", "auth_error"), [(False, False), (True, False), (True, True)])
+def test_daily_checks_openreview_session_before_collecting_arxiv(inputs, monkeypatch, tmp_path, cache_exists, auth_error):
+    settings, profile = inputs
+    calls = []
+    if cache_exists:
+        shared_paths().openreview_token.touch()
+
+    def cached_token():
+        calls.append("openreview")
+        if auth_error:
+            raise OpenReviewAuthError("Session expired")
+        return "offline-session"
+
+    monkeypatch.setattr("paperglean.daily.cached_token", cached_token)
+    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: calls.append("arxiv"))
+    with Database(":memory:") as db:
+        run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
+        assert db.last_successful_run("daily") is not None
+    assert calls == (["openreview", "arxiv"] if cache_exists else ["arxiv"])
+
+
 def _record(title, bucket=Bucket.ARXIV, *, era=DAY, **metadata):
     return SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=era,
                         url="https://example.test/paper", bucket=bucket, source="fixture",
@@ -98,6 +121,64 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
         assert (second["embedded"], second["embedding_cache_hits"]) == (papers, papers)
         saved_stats = json.loads(second_db.last_successful_run("daily")["stats_json"])
         assert saved_stats["embedding_cache_hits"] == papers
+
+
+def test_daily_continues_and_revisits_the_arxiv_window_after_a_partial_fetch(inputs, monkeypatch, tmp_path, caplog):
+    settings, profile = inputs
+    requested = {}
+    failure_day = DAY + timedelta(days=2)
+    next_day = DAY + timedelta(days=3)
+    record = _record("Paper saved before arXiv failure")
+
+    class Adapter:
+        def __init__(self, categories, *, until):
+            self.until = until
+
+        def fetch(self, *, since):
+            requested[self.until] = since
+            if self.until == failure_day:
+                yield record
+                raise SourceError("arXiv", "incomplete results page", 503)
+
+    monkeypatch.setattr("paperglean.sources.ingest.ArxivAdapter", Adapter)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+
+    gate_dir = tmp_path / "gate"
+    with Database(":memory:") as db:
+        start = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        partial = run_daily(db, settings, profile, Embeddings(), failure_day, gate_dir=gate_dir)
+        error = "arXiv: incomplete results page"
+        assert start["arxiv"]["completed"]
+        assert partial["arxiv"]["error"] == error
+        assert partial["arxiv"]["added"] == 1
+        assert partial["embedded"] == 1
+        assert db.find_paper_by_title(record.title).status == Status.EMBEDDED
+        assert db.last_successful_run("daily")["status"] == "succeeded"
+        persisted = json.loads(db.last_successful_run("daily")["stats_json"])
+        assert persisted["arxiv"]["error"] == error
+        assert status_report(db, failure_day, gate_dir)["recent_runs"][0]["arxiv_error"] == error
+        assert error in caplog.text
+
+        run_daily(db, settings, profile, Embeddings(), next_day, gate_dir=gate_dir)
+
+    assert requested[next_day] == requested[failure_day] == DAY - timedelta(days=1)
+
+
+def test_arxiv_preserves_the_first_window_until_a_fetch_completes(inputs, monkeypatch):
+    settings, profile = inputs
+    monkeypatch.setattr("paperglean.sources.ingest.ArxivAdapter.fetch", lambda *args, **kwargs: ())
+    next_day = DAY + timedelta(days=3)
+    with Database(":memory:") as db:
+        run_id = db.start_run("daily")
+        first = {}
+        collect_arxiv(db, settings, profile, DAY, first)
+        assert first["since"] == "2026-11-19"
+        db.finish_run(run_id, stats={
+            "run_date": DAY.isoformat(), "arxiv": {"since": first["since"], "error": "arXiv API unavailable"},
+        })
+        stats = {}
+        collect_arxiv(db, settings, profile, next_day, stats)
+    assert stats["since"] == first["since"]
 
 
 def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monkeypatch, tmp_path):
@@ -358,9 +439,8 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
                        decision_raw="Unusual", decision_type=DecisionType.UNTIERED)]
 
     class Adapter:
-        def __init__(self, year, *, request_interval_seconds):
+        def __init__(self, year):
             assert year == 2025
-            assert request_interval_seconds == settings.arxiv["request_interval_seconds"]
 
         def fetch(self, *, since, limit):
             assert since is None
@@ -419,9 +499,6 @@ def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch)
     dates = []
 
     class Adapter:
-        def __init__(self, *, request_interval_seconds):
-            assert request_interval_seconds == settings.arxiv["request_interval_seconds"]
-
         def fetch(self, *, since, limit):
             dates.append(since)
             return iter(())

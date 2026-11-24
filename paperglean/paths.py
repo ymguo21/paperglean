@@ -30,10 +30,6 @@ class SharedPaths:
     def embeddings(self) -> Path:
         return self.directory / "embeddings.sqlite3"
 
-    @property
-    def arxiv_lock(self) -> Path:
-        return self.directory / "arxiv.lock"
-
 
 @dataclass(frozen=True)
 class UserPaths:

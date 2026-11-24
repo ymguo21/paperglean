@@ -83,11 +83,10 @@ def run(args: argparse.Namespace) -> int:
     negatives = [parse_ref(value) for value in args.negative] if action == "similar" else []
     ref = parse_ref(args.ref) if hasattr(args, "ref") else None
     settings = _settings(args.user, [ref] if ref else positives + negatives)
-    interval = settings.arxiv["request_interval_seconds"]
     s2_key = settings.env.get("S2_API_KEY")
     ncbi_key = settings.env.get("NCBI_API_KEY")
     resolve_ref = partial(
-        resolve.resolve, request_interval_seconds=interval, s2_api_key=s2_key,
+        resolve.resolve, s2_api_key=s2_key,
         ncbi_api_key=ncbi_key, user=args.user,
     )
 
@@ -141,7 +140,7 @@ def run(args: argparse.Namespace) -> int:
         if not args.keywords.strip():
             raise ValueError("Pass at least one keyword")
         search = {
-            "arxiv": lambda: arxiv.search(args.keywords, args.since, interval),
+            "arxiv": lambda: arxiv.search(args.keywords, args.since),
             "openreview": lambda: openreview.search(args.keywords),
             "s2": lambda: s2.search(args.keywords, args.since, s2_key),
             "pubmed": lambda: pubmed.search(args.keywords, args.since, ncbi_key),

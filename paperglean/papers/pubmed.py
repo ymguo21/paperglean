@@ -9,7 +9,7 @@ import httpx
 
 from paperglean.models import Bucket, SourceRecord
 from paperglean.papers.errors import SourceError, source_errors
-from paperglean.papers.rate import USER_AGENT, ncbi_request_hooks
+from paperglean.papers.rate import api_get, source_client
 from paperglean.store.db import normalize_title
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -26,28 +26,25 @@ def _params(api_key: str | None) -> dict:
 
 
 def _client(api_key: str | None) -> httpx.Client:
-    return httpx.Client(
-        headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True,
-        event_hooks=ncbi_request_hooks(api_key),
-    )
+    return source_client(timeout=20, follow_redirects=True, ncbi_api_key=api_key)
 
 
 def _results(client: httpx.Client, api_key: str | None, **params) -> list[str]:
-    response = client.get(
+    response = api_get(
+        client,
         f"{EUTILS}/esearch.fcgi", params={"db": "pubmed", "retmode": "json", **params, **_params(api_key)},
     )
-    response.raise_for_status()
     return response.json()["esearchresult"]["idlist"]
 
 
 def _articles(client: httpx.Client, api_key: str | None, ids: list[str]) -> list[ElementTree.Element]:
     if not ids:
         return []
-    response = client.get(
+    response = api_get(
+        client,
         f"{EUTILS}/efetch.fcgi",
         params={"db": "pubmed", "id": ",".join(ids), "retmode": "xml", **_params(api_key)},
     )
-    response.raise_for_status()
     return ElementTree.fromstring(response.content).findall("PubmedArticle")
 
 
@@ -153,10 +150,9 @@ def pmcid(record: SourceRecord, api_key: str | None) -> str | None:
     if not value:
         return None
     with source_errors("PMC ID converter"), _client(api_key) as client:
-        response = client.get(ID_CONVERTER, params={
+        response = api_get(client, ID_CONVERTER, params={
             "ids": value, "idtype": "pmid" if record.pmid else "doi", "format": "json", **_params(api_key),
         })
-        response.raise_for_status()
         for item in response.json().get("records", []):
             if (identifier := item.get("pmcid")) and _PMC_ID.fullmatch(identifier):
                 return identifier
@@ -165,8 +161,7 @@ def pmcid(record: SourceRecord, api_key: str | None) -> str | None:
 
 def oa_links(identifier: str, api_key: str | None) -> dict[str, str]:
     with source_errors("PMC OA"), _client(api_key) as client:
-        response = client.get(OA_SERVICE, params={"id": identifier, **_params(api_key)})
-        response.raise_for_status()
+        response = api_get(client, OA_SERVICE, params={"id": identifier, **_params(api_key)})
         root = ElementTree.fromstring(response.content)
         if (error := root.find("error")) is not None:
             code = error.get("code")

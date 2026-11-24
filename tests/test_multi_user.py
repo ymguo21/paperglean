@@ -1,11 +1,9 @@
 import json
-import time
 from multiprocessing import get_context
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import httpx
 import pytest
 
 from paperglean.cli import main
@@ -112,29 +110,33 @@ def test_schedule_actions_only_touch_selected_users_units(system, isolated_home,
         assert bob_unit.with_suffix(".service").exists()
 
 
-def _request_arxiv(start, ready, finished, interval):
+def _request_arxiv(start, ready, finished, shared_clock):
     timestamps = []
 
     def clock():
-        timestamp = time.time()
+        timestamp = shared_clock.value
         timestamps.append(timestamp)
         return timestamp
 
-    arxiv_rate.time = SimpleNamespace(time=clock, sleep=time.sleep)
+    def sleep(delay):
+        with shared_clock.get_lock():
+            shared_clock.value += delay
+
+    arxiv_rate.time = SimpleNamespace(time=clock, sleep=sleep)
     ready.put(True)
     if not start.wait(timeout=10):
         raise RuntimeError("Timed out waiting for both arXiv requests")
-    arxiv_rate._wait(httpx.Request("GET", "https://export.arxiv.org/api/query"), interval=interval)
+    arxiv_rate.pace_request("https://export.arxiv.org/api/query")
     finished.put(timestamps[-1])
 
 
 def test_arxiv_limiter_serializes_two_processes():
     context = get_context("spawn")
     start = context.Event()
-    interval = 0.25
+    shared_clock = context.Value("d", 100)
     ready, finished = context.Queue(), context.Queue()
     processes = [
-        context.Process(target=_request_arxiv, args=(start, ready, finished, interval))
+        context.Process(target=_request_arxiv, args=(start, ready, finished, shared_clock))
         for _ in range(2)
     ]
     try:
@@ -143,8 +145,8 @@ def test_arxiv_limiter_serializes_two_processes():
         assert ready.get(timeout=10) and ready.get(timeout=10)
         start.set()
         first, second = sorted([finished.get(timeout=10), finished.get(timeout=10)])
-        assert second - first >= interval - 0.005
-        assert float(shared_paths().arxiv_lock.read_text()) == second
+        assert second - first == 5
+        assert float((shared_paths().directory / "arxiv_api.lock").read_text()) == second + 5
         for process in processes:
             process.join(timeout=5)
             assert process.exitcode == 0

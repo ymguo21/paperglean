@@ -48,7 +48,7 @@ def read_summary(
         last_run = conn.execute(
             """
             SELECT COALESCE(json_extract(stats_json, '$.run_date'), substr(started_at, 1, 10)) AS date,
-                   job, status, finished_at
+                   job, status, finished_at, json_extract(stats_json, '$.arxiv.error') AS arxiv_error
             FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC LIMIT 1
             """
         ).fetchone()

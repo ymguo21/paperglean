@@ -77,6 +77,6 @@ Review trained gates via `paperglean gate-status` and `user/<user_id>/data/gate/
 
 ## 8. Constraints
 
-- PaperGlean commands share rate limits for arXiv (>=3 s), Semantic Scholar (1/s), and NCBI. For your own queries, keep arXiv >=3 s apart and Semantic Scholar <=1/s.
+- PaperGlean commands share pacing and cooldowns across processes for arXiv, Semantic Scholar, NCBI, OpenReview, and journal and proceedings hosts. For your own queries, space arXiv API requests at least 5 seconds apart, arxiv.org page requests at least 20 seconds apart, and Semantic Scholar requests at least 1.5 seconds apart.
 - Use only topic-related search terms; never include the user's name, email, or other personal info.
 - Research multiple topics sequentially if needed, then cross-check all topics for overlap.

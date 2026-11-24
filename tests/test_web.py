@@ -219,7 +219,11 @@ def test_summary(server, cards_db, monkeypatch):
         db.conn.execute("UPDATE feedback SET updated_at = '2026-11-14T12:00:00Z' WHERE paper_id = 1")
         db.conn.execute("UPDATE feedback SET updated_at = '2026-11-15T12:00:00Z' WHERE paper_id IN (2, 3)")
         db.conn.execute("UPDATE papers SET status = 'embedded', seed_only = (id = 2) WHERE id IN (1, 2)")
-        db.conn.execute("UPDATE runs SET finished_at = '2026-11-22T12:00:00Z' WHERE id = 3")
+        db.conn.execute("""
+            UPDATE runs SET finished_at = '2026-11-22T12:00:00Z',
+                stats_json = json_set(stats_json, '$.arxiv.error', 'arXiv: HTTP 503')
+            WHERE id = 3
+        """)
         db.finish_run(db.start_run("ingest:fixture"))
     status, _, body = request(server, "GET", "/api/summary")
     assert status == 200
@@ -238,6 +242,7 @@ def test_summary(server, cards_db, monkeypatch):
         "preferences": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]},
         "pool": {"papers": 1, "last_run": {
             "date": str(EARLIER - timedelta(days=1)), "job": "daily", "status": "succeeded", "finished_at": "2026-11-22T12:00:00Z",
+            "arxiv_error": "arXiv: HTTP 503",
         }},
     }
 

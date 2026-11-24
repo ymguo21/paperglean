@@ -60,13 +60,17 @@ ID, endpoint defaults, and an embedding model.
 | `LLM_MODEL` | Required. Model ID from your LLM provider |
 | `LLM_BASE_URL` | Responses API base URL for your LLM provider. Defaults to the OpenAI API |
 | `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey) |
-| `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account, needed to ingest OpenReview conferences |
+| `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account for conference ingest and PDF downloads during screening and deep reading |
 | `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperglean paper` and seed title resolution |
 | `NCBI_API_KEY` | Optional. Raises the [NCBI](https://www.ncbi.nlm.nih.gov/books/NBK25497/) request limit for PubMed and PMC tools |
 
 Then open your coding agent in the repository and say **"Set up PaperGlean."**
 The agent checks your setup, researches seed papers and builds your research
 profile with you, runs the first batch, and installs the daily schedule.
+
+After an interactive OpenReview login, PaperGlean refreshes the access token
+automatically while OpenReview accepts the cached refresh token. `paperglean
+check` reports the cached expiry times and tells you when to sign in again.
 
 ## Working with your agent
 
@@ -101,7 +105,7 @@ the local files.
   including the web port, seed proposals, `archive/` for deep-read notes, and
   `data/` for the database, gate reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
-  cache, the embedding cache, and rate locks for arXiv, Semantic Scholar, and NCBI.
+  cache, the embedding cache, and shared pacing locks for paper sources.
 
 Select a user with `--user <user_id>` or set `PAPERGLEAN_USER`. The option takes
 precedence, and PaperGlean selects the only user automatically when neither is

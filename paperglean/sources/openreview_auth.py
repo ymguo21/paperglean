@@ -1,4 +1,4 @@
-"""Interactive OpenReview login and unattended access-token reuse."""
+"""Interactive OpenReview login and unattended session refresh."""
 
 import base64
 import getpass
@@ -18,12 +18,13 @@ from typing import Any
 
 import httpx
 
-from paperglean.paths import shared_paths
+from paperglean.papers.rate import PacingError, source_client
+from paperglean.paths import lock_directory, shared_paths
 
 API_URL = "https://api2.openreview.net"
 LOGIN_COMMAND = "Run `paperglean openreview-login` in a terminal."
-_LOGIN_LIFETIME = 7 * 24 * 60 * 60
-_REFRESH_WINDOW = 2 * 24 * 60 * 60
+_REFRESH_COOKIE = "openreview.refreshToken"
+_LEGACY_REFRESH_WINDOW = 2 * 60 * 60
 _CODE_PROMPTS = {
     "totp": "OpenReview authenticator code: ",
     "emailOtp": "OpenReview code sent by email: ",
@@ -43,6 +44,7 @@ class OpenReviewCodeRequired(OpenReviewAuthError):
 class _Token:
     value: str = field(repr=False)
     expires_at: int
+    issued_at: int | None
 
     @classmethod
     def parse(cls, value: Any) -> "_Token":
@@ -54,19 +56,37 @@ class _Token:
             expires_at = claims["exp"]
             if type(expires_at) is not int:
                 raise ValueError
+            issued_at = claims.get("iat")
         except (ValueError, TypeError, KeyError):
             raise OpenReviewAuthError("OpenReview returned an invalid session token.") from None
-        return cls(value, expires_at)
+        return cls(value, expires_at, issued_at if type(issued_at) is int and issued_at < expires_at else None)
+
+    def needs_refresh(self) -> bool:
+        """Refresh in the second half of the token lifetime, or the last two hours without iat."""
+        window = _LEGACY_REFRESH_WINDOW if self.issued_at is None else (self.expires_at - self.issued_at) / 2
+        return self.expires_at - time.time() <= window
 
 
-def _save_token(path: Path, token: _Token) -> None:
+@dataclass(frozen=True)
+class _Session:
+    access: _Token
+    refresh_token: str | None = field(default=None, repr=False)
+
+
+_failed_refreshes: dict[Path, _Session] = {}
+_unchanged_refreshes: dict[Path, _Session] = {}
+
+
+def _save_session(path: Path, session: _Session) -> None:
     temporary = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"token": session.access.value}
+        if session.refresh_token:
+            payload["refreshToken"] = session.refresh_token
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".openreview-", delete=False) as stream:
             temporary = Path(stream.name)
             os.fchmod(stream.fileno(), 0o600)
-            json.dump({"token": token.value}, stream)
+            json.dump(payload, stream)
         temporary.replace(path)
     except OSError:
         raise OpenReviewAuthError("Could not save the OpenReview token cache.") from None
@@ -77,15 +97,15 @@ def _save_token(path: Path, token: _Token) -> None:
 
 def _post(
     client: httpx.Client, endpoint: str, action: str, **kwargs: Any
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], httpx.Cookies]:
     try:
         response = client.post(endpoint, **kwargs)
+    except PacingError as exc:
+        raise OpenReviewAuthError(str(exc)) from None
     except httpx.RequestError:
         raise OpenReviewAuthError(f"Could not reach OpenReview to {action}.") from None
     if not response.is_success:
         status = response.status_code
-        if endpoint == "/refreshToken" and status in (401, 403):
-            raise OpenReviewAuthError(f"OpenReview rejected the cached token. {LOGIN_COMMAND}")
         if endpoint == "/login" and status == 403:
             raise OpenReviewAuthError("OpenReview refused API login (HTTP 403).")
         raise OpenReviewAuthError(f"OpenReview could not {action} (HTTP {status}).")
@@ -95,14 +115,14 @@ def _post(
         raise OpenReviewAuthError(f"OpenReview returned an invalid response while trying to {action}.") from None
     if not isinstance(payload, dict):
         raise OpenReviewAuthError(f"OpenReview returned an invalid response while trying to {action}.")
-    return payload
+    return payload, response.cookies
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(base_url=API_URL, timeout=30, headers={"User-Agent": "paperglean/0.1"})
+    return source_client(base_url=API_URL, timeout=30)
 
 
-def _verify(client: httpx.Client, pending: dict[str, Any]) -> dict[str, Any]:
+def _verify(client: httpx.Client, pending: dict[str, Any]) -> tuple[dict[str, Any], httpx.Cookies]:
     methods = pending.get("mfaMethods") or ()
     preferred = pending.get("preferredMethod")
     method = next((option for option in (preferred, *_CODE_PROMPTS) if option in _CODE_PROMPTS and option in methods), None)
@@ -127,8 +147,18 @@ def _verify(client: httpx.Client, pending: dict[str, Any]) -> dict[str, Any]:
     return _post(client, "/mfa/verify", "verify the code", json={**challenge, "code": code})
 
 
+def _response_session(
+    payload: dict[str, Any], cookies: httpx.Cookies, previous_refresh: str | None = None
+) -> _Session:
+    access = _Token.parse(payload.get("token"))
+    if access.expires_at <= time.time():
+        raise OpenReviewAuthError("OpenReview returned an expired session token.")
+    refresh_token = cookies.get(_REFRESH_COOKIE) or payload.get("refreshToken")
+    return _Session(access, refresh_token if isinstance(refresh_token, str) and refresh_token else previous_refresh)
+
+
 def login_and_cache(env: Mapping[str, str], path: Path | None = None) -> datetime:
-    """Log in using configured credentials and return the cached token's expiry."""
+    """Log in using configured credentials and return the access token's expiry."""
     username = env.get("OPENREVIEW_USERNAME")
     password = env.get("OPENREVIEW_PASSWORD")
     if not username or not password:
@@ -136,50 +166,106 @@ def login_and_cache(env: Mapping[str, str], path: Path | None = None) -> datetim
             "Set OPENREVIEW_USERNAME and OPENREVIEW_PASSWORD in the user .env file or the environment."
         )
     with _client() as client:
-        result = _post(client, "/login", "sign in", json={
-            "id": username, "password": password, "expiresIn": _LOGIN_LIFETIME,
-        })
+        result, cookies = _post(client, "/login", "sign in", json={"id": username, "password": password})
         if result.get("mfaPending"):
-            result = _verify(client, result)
-    token = _Token.parse(result.get("token"))
-    if token.expires_at <= time.time():
-        raise OpenReviewAuthError("OpenReview returned an expired session token.")
-    _save_token(path or shared_paths().openreview_token, token)
-    return datetime.fromtimestamp(token.expires_at, timezone.utc)
-
-
-def cached_token(path: Path | None = None, *, refresh: bool = True) -> str:
-    """Read a valid cached token and refresh it when it is near expiry."""
+            result, cookies = _verify(client, result)
+    session = _response_session(result, cookies)
     path = path or shared_paths().openreview_token
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_directory(path.parent):
+            _save_session(path, session)
+    except OSError:
+        raise OpenReviewAuthError("Could not save the OpenReview token cache.") from None
+    return datetime.fromtimestamp(session.access.expires_at, timezone.utc)
+
+
+def _read_session(path: Path) -> _Session:
     try:
         with path.open() as stream:
             if S_IMODE(os.fstat(stream.fileno()).st_mode) != 0o600:
                 raise OpenReviewAuthError(f"The OpenReview token cache must have mode 600. {LOGIN_COMMAND}")
-            token = _Token.parse(json.load(stream)["token"])
+            payload = json.load(stream)
+            if not isinstance(payload, dict):
+                raise ValueError
+            token = payload["token"]
+            refresh_token = payload.get("refreshToken")
+            if refresh_token is not None and (not isinstance(refresh_token, str) or not refresh_token):
+                raise ValueError
     except FileNotFoundError:
         raise OpenReviewAuthError(f"The OpenReview token cache is missing. {LOGIN_COMMAND}") from None
     except (ValueError, TypeError, KeyError, OSError):
         raise OpenReviewAuthError(f"Could not read the OpenReview token cache. {LOGIN_COMMAND}") from None
-    except OpenReviewAuthError as error:
-        if str(error).endswith(LOGIN_COMMAND):
-            raise
+    try:
+        return _Session(_Token.parse(token), refresh_token)
+    except OpenReviewAuthError:
         raise OpenReviewAuthError(f"The OpenReview token cache is invalid. {LOGIN_COMMAND}") from None
-    remaining = token.expires_at - time.time()
-    if remaining <= 0:
-        raise OpenReviewAuthError(f"The OpenReview token has expired. {LOGIN_COMMAND}")
-    if not refresh or remaining > _REFRESH_WINDOW:
-        return token.value
-    with _client() as client:
-        client.cookies.set("openreview.accessToken", token.value)
-        try:
-            response = _post(client, "/refreshToken", "refresh the session")
-            replacement = _Token.parse(response.get("token"))
-        except OpenReviewAuthError as error:
-            if str(error).endswith(LOGIN_COMMAND):
-                raise
-            _log.warning("OpenReview token refresh failed. Using the current token until it expires.")
-            return token.value
-    if replacement.expires_at <= token.expires_at:
-        return token.value
-    _save_token(path, replacement)
-    return replacement.value
+
+
+def session_status(path: Path | None = None) -> str:
+    """Report cached token expiry times without making an API request."""
+    session = _read_session(path or shared_paths().openreview_token)
+    access_expiry = datetime.fromtimestamp(session.access.expires_at, timezone.utc)
+    details = f"access token expires {access_expiry:%Y-%m-%d %H:%M UTC}"
+    if not session.refresh_token:
+        return f"no refresh token cached, {details}"
+    try:
+        refresh_expiry = datetime.fromtimestamp(_Token.parse(session.refresh_token).expires_at, timezone.utc)
+    except (OpenReviewAuthError, OverflowError, OSError, ValueError):
+        return f"refresh token cached with unknown expiry, {details}"
+    return f"refresh token cached, expires {refresh_expiry:%Y-%m-%d %H:%M UTC}, {details}"
+
+
+def _valid_access(session: _Session) -> str:
+    if session.access.expires_at <= time.time():
+        raise OpenReviewAuthError(f"The OpenReview access token has expired. {LOGIN_COMMAND}")
+    return session.access.value
+
+
+def _refresh_failed(path: Path, session: _Session, reason: str) -> str:
+    if _failed_refreshes.get(path) != session:
+        _failed_refreshes[path] = session
+        _log.warning("OpenReview token refresh failed. %s %s", reason, LOGIN_COMMAND)
+    return _valid_access(session)
+
+
+def _refresh_access(path: Path, session: _Session) -> str:
+    if _failed_refreshes.get(path) == session:
+        return _valid_access(session)
+    if _unchanged_refreshes.get(path) == session and session.access.expires_at > time.time():
+        return session.access.value
+    refresh_token = session.refresh_token
+    if not refresh_token:
+        return _refresh_failed(path, session, "No OpenReview refresh token is cached.")
+    try:
+        with _client() as client:
+            client.cookies.set(_REFRESH_COOKIE, refresh_token)
+            result, cookies = _post(client, "/refreshToken", "refresh the session")
+        updated = _response_session(result, cookies, refresh_token)
+        _save_session(path, updated)
+    except OpenReviewAuthError as error:
+        return _refresh_failed(path, session, str(error))
+    _failed_refreshes.pop(path, None)
+    if updated.access.expires_at <= session.access.expires_at:
+        _unchanged_refreshes[path] = updated
+    else:
+        _unchanged_refreshes.pop(path, None)
+    return updated.access.value
+
+
+def cached_token(path: Path | None = None, *, refresh: bool = True) -> str:
+    """Read a usable access token, refreshing it when due."""
+    path = path or shared_paths().openreview_token
+    session = _read_session(path)
+    if not refresh or _failed_refreshes.get(path) == session:
+        return _valid_access(session)
+    if not session.access.needs_refresh():
+        return session.access.value
+    try:
+        with lock_directory(path.parent):
+            session = _read_session(path)
+            if not session.access.needs_refresh():
+                return session.access.value
+            return _refresh_access(path, session)
+    except OSError:
+        return _refresh_failed(path, session, "Could not lock the OpenReview token cache.")

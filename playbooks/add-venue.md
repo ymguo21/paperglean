@@ -23,7 +23,7 @@
 
    Rerun the ingest, compare distributions, and report which labels were corrected and confirmed.
 4. On failure, run `paperglean check`.
-   - Expired/missing OpenReview token: ask the user to run `paperglean openreview-login` in their own terminal and enter the 2FA code, then rerun the ingest after confirmation.
+   - PaperGlean can renew an expired OpenReview access token with a valid cached refresh token. If `check` asks for a new login, have the user run `paperglean openreview-login` in their own terminal and enter the 2FA code, then rerun the ingest after confirmation.
    - Embedding error: resolve the provider issue and confirm retry output before reporting papers are in the pool.
 5. For an unsupported venue, inspect its public metadata and authoritative accepted-paper or journal listing, then implement an adapter following [`paperglean/sources/base.py`](../paperglean/sources/base.py) and the closest existing adapter:
    - Yield normalized records, preserve raw decision labels where present, and support `--limit` and date filtering where applicable.

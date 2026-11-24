@@ -1,4 +1,22 @@
+from types import SimpleNamespace
+
 import pytest
+
+from paperglean.papers import rate
+
+
+@pytest.fixture(autouse=True)
+def source_clock(monkeypatch, request):
+    if request.node.get_closest_marker("live"):
+        return
+    clock = SimpleNamespace(now=100.0, waits=[])
+
+    def sleep(delay):
+        clock.waits.append(delay)
+        clock.now += delay
+
+    monkeypatch.setattr(rate, "time", SimpleNamespace(time=lambda: clock.now, sleep=sleep))
+    return clock
 
 
 @pytest.fixture(autouse=True)

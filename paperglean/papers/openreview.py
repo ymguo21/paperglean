@@ -1,15 +1,15 @@
-"""Search public OpenReview forums and retrieve paper metadata."""
+"""Search OpenReview forums and retrieve paper metadata and PDFs."""
 
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
-from urllib.parse import urljoin
+from urllib.parse import urlencode, urljoin
 
 import httpx
 
 from paperglean.models import Bucket, SourceRecord
 from paperglean.papers.errors import SourceError, source_errors
-from paperglean.papers.rate import USER_AGENT
+from paperglean.papers.rate import retry_api_get, source_client
 from paperglean.papers.refs import arxiv_id
 from paperglean.sources.openreview import BASE_URL, _rating_mean, _value
 from paperglean.sources.openreview_auth import API_URL, OpenReviewAuthError, cached_token
@@ -20,21 +20,34 @@ _VENUE_ID = re.compile(r"^([A-Za-z]+)[^/]*/([0-9]{4})(?:/|$)")
 
 def _notes(endpoint: str, params: dict) -> list[dict]:
     try:
-        token = cached_token(refresh=False)
+        token = cached_token()
     except OpenReviewAuthError:
         token = None
-    with source_errors("OpenReview"), httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT}) as client:
+    with source_errors("OpenReview"), source_client(timeout=20) as client:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-        response = client.get(f"{API_URL}/notes{endpoint}", params=params, headers=headers)
-        if response.status_code in {401, 403}:
-            if not token:
-                status = response.status_code
-                raise SourceError(
-                    "OpenReview", f"HTTP {status}. Run `paperglean openreview-login` for authenticated access", status,
-                )
-            response = client.get(f"{API_URL}/notes{endpoint}", params=params)
-        response.raise_for_status()
-        return response.json().get("notes", [])
+        url = f"{API_URL}/notes{endpoint}"
+
+        def get():
+            response = client.get(url, params=params, headers=headers)
+            if response.status_code in {401, 403}:
+                if headers:
+                    headers.clear()
+                    response = client.get(url, params=params)
+                elif not token:
+                    status = response.status_code
+                    raise SourceError(
+                        "OpenReview", f"HTTP {status}. Run `paperglean openreview-login` for authenticated access", status,
+                    )
+            response.raise_for_status()
+            return response
+
+        return retry_api_get(get).json().get("notes", [])
+
+
+def pdf_request(identifier: str) -> tuple[str, dict[str, str]]:
+    """Return the API URL and authentication headers for a paper's PDF."""
+    token = cached_token()
+    return f"{API_URL}/pdf?{urlencode({'id': identifier})}", {"Authorization": f"Bearer {token}"}
 
 
 def _record(note: dict) -> SourceRecord:

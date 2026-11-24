@@ -23,7 +23,6 @@ def test_load_settings_and_credentials(monkeypatch):
     assert settings.env["EMBED_API_KEY"] == "fake-from-file"
     assert settings.env["LLM_API_KEY"] == "fake-process-value"
     assert "fake-process-value" not in repr(settings)
-    assert settings.arxiv["request_interval_seconds"] == 3
     assert settings.journals["backfill_years"] == 3
     assert settings.decision_overrides == {}
     assert settings.llm["model"] == "offline-llm"
@@ -77,10 +76,14 @@ def test_reject_invalid_user_override():
         load_settings()
 
 
+def test_removed_arxiv_setting_is_ignored():
+    user_paths().user_settings.write_text("arxiv:\n  request_interval_seconds: 1\n")
+    assert not hasattr(load_settings(), "arxiv")
+
+
 @pytest.mark.parametrize(
     ("section", "key", "value"),
     [
-        ("arxiv", "request_interval_seconds", 1),
         ("pdf", "timeout_seconds", 0),
         ("pdf", "max_bytes", False),
         ("gate", "C", 0),

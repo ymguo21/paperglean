@@ -1,6 +1,5 @@
 """Collect arXiv for daily and embed on-demand venue and journal additions."""
 
-import json
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
@@ -50,21 +49,40 @@ def collect(db: Database, records: Iterable[SourceRecord], stats: dict) -> set[i
 def collect_arxiv(
     db: Database, settings: Settings, profile: Profile, run_date: date, stats: dict,
 ) -> None:
-    previous = db.last_successful_run("daily")
-    first_day = run_date - timedelta(days=settings.arxiv_window_days)
-    if previous and (previous_date := json.loads(previous["stats_json"]).get("run_date")):
-        first_day = max(first_day, date.fromisoformat(previous_date) - timedelta(days=1))
+    previous = db.conn.execute(
+        """
+        SELECT json_extract(stats_json, '$.run_date') AS run_date
+        FROM runs WHERE job IN ('daily', 'extra') AND run_date <= ?
+        AND (
+            json_extract(stats_json, '$.arxiv.completed') = 1
+            OR (status = 'succeeded' AND json_extract(stats_json, '$.arxiv.error') IS NULL)
+        )
+        ORDER BY id DESC LIMIT 1
+        """, (run_date.isoformat(),),
+    ).fetchone()
+    oldest_day = run_date - timedelta(days=settings.arxiv_window_days)
+    if previous:
+        first_day = max(oldest_day, date.fromisoformat(previous["run_date"]) - timedelta(days=1))
     else:
         first_day = run_date - timedelta(days=1)
         while first_day.weekday() >= 4:
             first_day -= timedelta(days=1)
-    adapter = ArxivAdapter(
-        profile.arxiv_categories, until=run_date,
-        request_interval_seconds=settings.arxiv["request_interval_seconds"],
-    )
-    collect(db, adapter.fetch(since=first_day), stats)
-    stats.pop("decision_types")
-    stats.pop("decision_raw")
+        interrupted_since = db.conn.execute(
+            """
+            SELECT MIN(json_extract(stats_json, '$.arxiv.since')) FROM runs
+            WHERE job IN ('daily', 'extra') AND json_extract(stats_json, '$.run_date') <= ?
+            """, (run_date.isoformat(),),
+        ).fetchone()[0]
+        if interrupted_since:
+            first_day = max(oldest_day, min(first_day, date.fromisoformat(interrupted_since)))
+    stats["since"] = first_day.isoformat()
+    adapter = ArxivAdapter(profile.arxiv_categories, until=run_date)
+    try:
+        collect(db, adapter.fetch(since=first_day), stats)
+    finally:
+        stats.pop("decision_types", None)
+        stats.pop("decision_raw", None)
+    stats["completed"] = True
 
 
 def _backfill_start(today: date, years: int) -> date:
@@ -75,10 +93,10 @@ def _backfill_start(today: date, years: int) -> date:
         return today.replace(year=target_year, day=28)
 
 
-def _latest_edition(family: str, interval: float, today: date) -> int:
+def _latest_edition(family: str, today: date) -> int:
     """Return the newest year with accepted papers at the conference's source."""
     if family == "colt":
-        return latest_colt_year(request_interval_seconds=interval)
+        return latest_colt_year()
     for year in range(today.year + 1, today.year - SUPPORTED_EDITIONS, -1):
         if next(OpenReviewAdapter(f"{family}-{year}").fetch(limit=1), None) is not None:
             return year
@@ -91,12 +109,11 @@ def ingest(
     db: Database, settings: Settings, client: EmbeddingClient, kind: str, source_id: str,
     *, today: date, year: int | None = None, since: date | None = None, limit: int | None = None,
 ) -> dict[str, Any]:
-    interval = settings.arxiv["request_interval_seconds"]
     if kind == "venue":
         if source_id not in CONFERENCES:
             raise ValueError(f"Venue must be one of {', '.join(CONFERENCES)}")
         family, name = source_id, CONFERENCES[source_id]
-        latest = _latest_edition(family, interval, today)
+        latest = _latest_edition(family, today)
         year = latest if year is None else year
         if not latest - SUPPORTED_EDITIONS < year <= latest:
             raise ValueError(
@@ -106,17 +123,15 @@ def ingest(
         source_id = f"{family}-{year}"
         overrides = settings.decision_overrides.get(source_id, {})
         if family == "colt":
-            adapter = ColtAdapter(year, request_interval_seconds=interval)
+            adapter = ColtAdapter(year)
         else:
             adapter = OpenReviewAdapter(source_id, overrides)
     elif kind == "journal":
         if source_id == "jmlr":
-            adapter = JmlrAdapter(request_interval_seconds=interval)
+            adapter = JmlrAdapter()
         elif source_id == "natmi":
             journal = settings.journals["natmi"]
-            adapter = NatmiAdapter(
-                journal["article_types"], issn=journal["issn"], request_interval_seconds=interval,
-            )
+            adapter = NatmiAdapter(journal["article_types"], issn=journal["issn"])
         else:
             raise ValueError(f"Unknown journal {source_id!r}")
         if since is None:

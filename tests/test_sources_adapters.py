@@ -10,7 +10,7 @@ import respx
 
 from paperglean.config import load_settings
 from paperglean.models import DecisionType
-from paperglean.papers import arxiv, rate as arxiv_rate, s2
+from paperglean.papers import arxiv
 from paperglean.papers.resolve import resolve
 from paperglean.sources import colt, jmlr, natmi, openreview
 
@@ -20,18 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "sources"
 
 
 @pytest.fixture
-def arxiv_feed(monkeypatch):
-    clock = [0]
-    waits = []
-
-    def sleep(delay):
-        waits.append(delay)
-        clock[0] += delay
-
-    monkeypatch.setattr(arxiv_rate, "time", type("Clock", (), {
-        "time": staticmethod(lambda: clock[0]),
-        "sleep": staticmethod(sleep),
-    }))
+def arxiv_feed(source_clock):
     feed = (FIXTURES / "arxiv.xml").read_text()
 
     def reply(request):
@@ -42,7 +31,7 @@ def arxiv_feed(monkeypatch):
 
     with respx.mock:
         route = respx.get(url__startswith=arxiv.API_URL).mock(side_effect=reply)
-        yield route, waits
+        yield route, source_clock.waits
 
 
 def test_arxiv_collects_cross_lists_and_uses_first_submission_date(arxiv_feed):
@@ -60,7 +49,7 @@ def test_arxiv_collects_cross_lists_and_uses_first_submission_date(arxiv_feed):
     adapter = arxiv.ArxivAdapter(include_cross_list=False, until=date(2017, 6, 19))
     records = list(adapter.fetch(since=date(2017, 6, 12)))
     assert [record.source_id for record in records] == ["1706.03999"]
-    assert waits == [3]
+    assert waits == [5]
 
 
 def _no_title_matches():
@@ -84,7 +73,7 @@ def test_seed_lookup_requires_exact_normalized_title_or_id(arxiv_feed):
     assert resolve_seed("arxiv:1706.03333") is None
     assert resolve_seed("doi:10.1234/sample") is None
     assert route.calls[0].request.url.params["id_list"] == "1706.03762v7"
-    assert waits == [3, 3, 3]
+    assert waits == [5, 5, 5]
 
 
 def test_seed_title_tries_arxiv_before_other_sources(arxiv_feed):
@@ -117,7 +106,7 @@ def test_seed_title_falls_back_to_openreview(arxiv_feed):
     assert not pubmed.called
 
 
-def test_seed_title_falls_back_to_semantic_scholar_with_key(arxiv_feed, monkeypatch):
+def test_seed_title_falls_back_to_semantic_scholar_with_key(arxiv_feed, source_clock):
     arxiv_feed[0].side_effect = httpx.ConnectError("Unavailable")
     respx.get(url__startswith="https://api2.openreview.net/notes/search").respond(500)
     respx.get(url__startswith="https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").respond(
@@ -131,12 +120,9 @@ def test_seed_title_falls_back_to_semantic_scholar_with_key(arxiv_feed, monkeypa
             "externalIds": {"DOI": "10.1/x"}, "venue": "Some Journal",
         }]},
     )]
-    sleeps = []
-    monkeypatch.setattr(s2, "time", type("Clock", (), {"sleep": staticmethod(sleeps.append)}))
-
     record = resolve_seed("title: Sample paper", s2_api_key="secret")
 
-    assert route.call_count == 2 and sleeps == [s2.S2_RETRY_SECONDS]
+    assert route.call_count == 2 and source_clock.waits == [60, 60, 60]
     assert route.calls[0].request.headers["x-api-key"] == "secret"
     assert route.calls[0].request.url.params["query"] == "Sample paper"
     assert record.source == "semantic_scholar"

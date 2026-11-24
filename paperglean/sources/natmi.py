@@ -9,7 +9,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.rate import arxiv_request_hooks
+from paperglean.papers.rate import source_client
 
 BASE_URL = "https://www.nature.com"
 ARTICLES_URL = f"{BASE_URL}/natmachintell/articles"
@@ -19,17 +19,12 @@ RSS_URL = f"{BASE_URL}/natmachintell.rss"
 class NatmiAdapter:
     def __init__(
         self, article_types: Sequence[str] = ("Article",), *, issn: str | None = None,
-        request_interval_seconds: float = 3,
     ):
         self.article_types = {article_type.casefold() for article_type in article_types}
         self.issn = issn
-        self.request_interval = request_interval_seconds
 
     def _client(self) -> httpx.Client:
-        return httpx.Client(
-            headers={"User-Agent": "paperglean/0.1"}, follow_redirects=True, timeout=30,
-            event_hooks=arxiv_request_hooks(self.request_interval),
-        )
+        return source_client(follow_redirects=True, timeout=30)
 
     def fetch(
         self, *, since: date | None = None, limit: int | None = None

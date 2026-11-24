@@ -18,6 +18,6 @@ Add `--user <user_id>` to repair one user.
 | Script | Repairs |
 |---|---|
 | `fix_screenings_check.py` | Rebuilds the `screenings` table in older databases. Their card-number constraint also blocked rejected screenings, which aborted every daily run that rejected a paper. |
-| `clear_extract_failures.py` | Clears extraction failures cached by the old screening fetch logic, so the next daily run retries those papers. |
+| `clear_extract_failures.py` | Clears cached extraction failures, including HTTP 403 errors from anonymous OpenReview PDF downloads, so the next daily run retries those papers. |
 
 Remove a script once every machine has run it.

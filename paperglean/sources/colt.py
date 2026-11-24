@@ -10,17 +10,14 @@ import yaml
 from bs4 import BeautifulSoup
 
 from paperglean.models import Bucket, DecisionType, SourceRecord
-from paperglean.papers.rate import arxiv_request_hooks
+from paperglean.papers.rate import source_client
 
 CATALOG_URL = "https://proceedings.mlr.press/"
 _VOLUME = re.compile(r"\b(?:COLT|Conference on Learning Theory)\s+([0-9]{4})\b", re.I)
 
 
-def _client(request_interval_seconds: float) -> httpx.Client:
-    return httpx.Client(
-        headers={"User-Agent": "paperglean/0.1"}, follow_redirects=True, timeout=30,
-        event_hooks=arxiv_request_hooks(request_interval_seconds),
-    )
+def _client() -> httpx.Client:
+    return source_client(follow_redirects=True, timeout=30)
 
 
 def _volumes(client: httpx.Client) -> dict[int, str]:
@@ -33,8 +30,8 @@ def _volumes(client: httpx.Client) -> dict[int, str]:
     return volumes
 
 
-def latest_colt_year(*, request_interval_seconds: float = 3) -> int:
-    with _client(request_interval_seconds) as client:
+def latest_colt_year() -> int:
+    with _client() as client:
         volumes = _volumes(client)
     if not volumes:
         raise ValueError("PMLR lists no COLT volumes")
@@ -42,16 +39,15 @@ def latest_colt_year(*, request_interval_seconds: float = 3) -> int:
 
 
 class ColtAdapter:
-    def __init__(self, year: int, *, request_interval_seconds: float = 3):
+    def __init__(self, year: int):
         self.year = year
-        self.request_interval = request_interval_seconds
 
     def fetch(
         self, *, since: date | None = None, limit: int | None = None
     ) -> Iterator[SourceRecord]:
         if limit == 0:
             return
-        with _client(self.request_interval) as client:
+        with _client() as client:
             volume = _volumes(client).get(self.year)
             if volume is None:
                 raise ValueError(f"PMLR has no published COLT {self.year} volume")

@@ -1,7 +1,5 @@
 import json
-from dataclasses import replace
 from datetime import date
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,9 +9,10 @@ from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import load_settings
 from paperglean.extract.sections import extract_paper
 from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, Queue, SourceRecord, Status
-from paperglean.papers import rate as arxiv_rate
+from paperglean.papers import openreview
 from paperglean.papers.arxiv import API_URL, ArxivAdapter
 from paperglean.papers.fulltext import http_client
+from paperglean.sources.openreview_auth import OpenReviewAuthError
 from paperglean.store.db import Database
 
 
@@ -66,8 +65,7 @@ S2_MATCH = "https://api.semanticscholar.org/graph/v1/paper/search/match"
 
 
 @pytest.fixture
-def mock_arxiv(monkeypatch):
-    monkeypatch.setattr(arxiv_rate, "_wait", lambda *_args, **_kwargs: None)
+def mock_arxiv():
     with respx.mock(assert_all_mocked=True) as router:
         yield router
 
@@ -179,9 +177,43 @@ def test_retryable_pdf_errors_leave_paper_eligible(mock_arxiv, error):
     assert pdf.call_count == 2
 
 
+def test_openreview_screening_retries_after_login(mock_arxiv, monkeypatch):
+    def missing_token():
+        raise OpenReviewAuthError("Missing token")
+
+    monkeypatch.setattr(openreview, "cached_token", missing_token)
+    mock_arxiv.get(API_URL).respond(200, content=b'<feed xmlns="http://www.w3.org/2005/Atom"/>')
+    mock_arxiv.get(S2_MATCH).respond(404)
+    pdf = mock_arxiv.get(f"{openreview.API_URL}/pdf?id=forum01").respond(
+        200, headers={"Content-Type": "application/pdf"}, content=make_pdf(),
+    )
+    settings = load_settings()
+    with Database(":memory:") as db, http_client(settings) as client:
+        paper_id = db.upsert_paper(SourceRecord(
+            source="openreview", source_id="forum01", openreview_id="forum01", bucket=Bucket.CONFERENCE,
+            title="A Synthetic Paper", abstract="Metadata abstract.", authors=(), paper_date=date(2024, 12, 1),
+            url="https://openreview.net/forum?id=forum01", pdf_url="https://openreview.net/pdf/hash.pdf",
+        ))
+        db.set_status(paper_id, Status.EMBEDDED)
+
+        assert extract_paper(db, client, settings, paper_id) is None
+        assert db.get_paper(paper_id).status == Status.EMBEDDED
+        assert not db.conn.execute("SELECT 1 FROM extractions WHERE paper_id = ?", (paper_id,)).fetchone()
+        assert not pdf.called
+
+        monkeypatch.setattr(openreview, "cached_token", lambda: "offline-example")
+        result = extract_paper(db, client, settings, paper_id)
+        assert result.method == ExtractionMethod.PDF
+        assert result.intro == "This opening explains why we measure the signal."
+        assert extract_paper(db, client, settings, paper_id) == result
+
+    assert pdf.call_count == 1
+    assert pdf.calls.last.request.headers["authorization"] == "Bearer offline-example"
+
+
 def test_pdf_http_client_error_is_cached(mock_arxiv):
     mock_arxiv.get("https://arxiv.org/html/2412.00001").respond(404)
-    pdf = mock_arxiv.get("https://arxiv.org/pdf/2412.00001").respond(403)
+    pdf = mock_arxiv.get("https://arxiv.org/pdf/2412.00001").respond(404)
     mock_arxiv.get(f"{S2_ARXIV}2412.00001").respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "Restricted paper", 1, identifier="2412.00001")
@@ -189,7 +221,7 @@ def test_pdf_http_client_error_is_cached(mock_arxiv):
         assert extract_candidates(db, settings, [candidate]) == {}
         assert extract_candidates(db, settings, [candidate]) == {}
         assert db.get_paper(candidate.paper_id).status == Status.EXTRACT_FAILED
-        assert "arxiv_pdf: HTTP 403" in db.conn.execute("SELECT error FROM extractions").fetchone()[0]
+        assert "arxiv_pdf: HTTP 404" in db.conn.execute("SELECT error FROM extractions").fetchone()[0]
     assert pdf.call_count == 1
 
 
@@ -210,26 +242,16 @@ def test_title_without_exact_match_and_no_pdf_fails(mock_arxiv):
     )
 
 
-@pytest.mark.parametrize(("interval", "expected"), [(1, 3), (5, 5)])
-def test_arxiv_api_and_extraction_share_a_rate_limiter(monkeypatch, interval, expected):
-    elapsed = 37.0
-    delays = []
+def test_arxiv_api_and_web_requests_use_separate_schedules(source_clock):
     requests = []
-
-    def sleep(duration):
-        nonlocal elapsed
-        delays.append(duration)
-        elapsed += duration
 
     def reply(status, **kwargs):
         def respond(request):
-            requests.append((request.url.host, elapsed))
+            requests.append((request.url.host, source_clock.now))
             return httpx.Response(status, **kwargs)
         return respond
 
-    monkeypatch.setattr(arxiv_rate, "time", SimpleNamespace(time=lambda: elapsed, sleep=sleep))
     settings = load_settings()
-    settings = replace(settings, arxiv={**settings.arxiv, "request_interval_seconds": interval})
     publisher_pdf = "https://example.test/1.pdf"
     arxiv_pdf = "https://www.arxiv.org/pdf/2412.00001"
     with respx.mock as router, Database(":memory:") as db:
@@ -241,19 +263,19 @@ def test_arxiv_api_and_extraction_share_a_rate_limiter(monkeypatch, interval, ex
         router.get(publisher_pdf).mock(side_effect=reply(302, headers={"Location": arxiv_pdf}))
         router.get(arxiv_pdf).mock(side_effect=reply(200, content=make_pdf()))
 
-        assert list(ArxivAdapter(request_interval_seconds=interval).fetch(limit=1)) == []
+        assert list(ArxivAdapter().fetch(limit=1)) == []
         candidate = make_candidate(
             db, "A Synthetic Paper", 1, identifier="2412.00001", pdf_url=publisher_pdf,
         )
         assert extract_candidates(db, settings, [candidate])[candidate.paper_id].method == ExtractionMethod.PDF
 
-    assert delays == [expected] * 3
+    assert source_clock.waits == [20, 20]
     assert requests == [
-        ("export.arxiv.org", 37),
-        ("arxiv.org", 37 + expected),
-        ("arxiv.org", 37 + 2 * expected),
-        ("example.test", 37 + 2 * expected),
-        ("www.arxiv.org", 37 + 3 * expected),
+        ("export.arxiv.org", 100),
+        ("arxiv.org", 100),
+        ("arxiv.org", 120),
+        ("example.test", 120),
+        ("www.arxiv.org", 140),
     ]
 
 

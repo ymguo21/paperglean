@@ -12,6 +12,10 @@ class SourceError(RuntimeError):
         self.status = status
 
 
+def retryable_status(status: int | None) -> bool:
+    return status is not None and (status == 429 or 500 <= status < 600)
+
+
 @contextmanager
 def source_errors(source: str, *, key_hint: bool = False):
     try:

@@ -23,7 +23,7 @@ def _first(*lookups, seed: bool = False) -> SourceRecord | None:
 
 
 def resolve(
-    ref: Ref | str, *, request_interval_seconds: float = 3, s2_api_key: str | None = None,
+    ref: Ref | str, *, s2_api_key: str | None = None,
     ncbi_api_key: str | None = None, user: str | None = None, seed: bool = False,
 ) -> SourceRecord | None:
     """Resolve a paper. Seed callers retain title fallback and accept only profile ref kinds."""
@@ -39,10 +39,7 @@ def resolve(
         return None
     if kind == "card":
         target, ids, venue_pdf = card_refs(ref, user)
-        record = resolve(
-            target, request_interval_seconds=request_interval_seconds, s2_api_key=s2_api_key,
-            ncbi_api_key=ncbi_api_key,
-        )
+        record = resolve(target, s2_api_key=s2_api_key, ncbi_api_key=ncbi_api_key)
         if record:
             return replace(
                 record, arxiv_id=record.arxiv_id or ids.get("arxiv"), doi=record.doi or ids.get("doi"),
@@ -51,7 +48,7 @@ def resolve(
             )
         return None
 
-    adapter = arxiv.ArxivAdapter(request_interval_seconds=request_interval_seconds)
+    adapter = arxiv.ArxivAdapter()
     if kind == "arxiv":
         with source_errors("arXiv"):
             return adapter.lookup_id(value)

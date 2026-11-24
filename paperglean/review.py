@@ -136,6 +136,8 @@ def status_report(
     for row in db.conn.execute("SELECT * FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC"):
         data = json.loads(row["stats_json"] or "{}")
         run = {key: row[key] for key in ("id", "job", "status", "started_at", "finished_at", "error")}
+        if arxiv_error := data.get("arxiv", {}).get("error"):
+            run["arxiv_error"] = arxiv_error
         day = data.get("run_date", row["started_at"][:10])
         run.update(run_date=day, elapsed_s=None)
         if row["finished_at"]:

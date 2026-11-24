@@ -2,15 +2,15 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
-from math import isfinite
 from random import uniform
 from time import monotonic, sleep
 from typing import Protocol
 
 import httpx
 import numpy as np
+
+from paperglean.papers.rate import USER_AGENT
+from paperglean.retry import retry_after
 
 BATCH_SIZE = 32
 _ATTEMPTS = 4
@@ -43,19 +43,6 @@ def normalize_vectors(values: object, count: int, dimensions: int) -> np.ndarray
     return (vectors / norms).astype(np.float32)
 
 
-def _retry_after(value: str) -> float:
-    if not value:
-        return 0.0
-    try:
-        seconds = float(value)
-    except ValueError:
-        try:
-            seconds = (parsedate_to_datetime(value).astimezone(UTC) - datetime.now(UTC)).total_seconds()
-        except (TypeError, ValueError, OverflowError):
-            return 0.0
-    return max(0.0, seconds) if isfinite(seconds) else 0.0
-
-
 def post_json(
     http: httpx.Client, url: str, *, headers: dict[str, str], payload: dict,
     before_retry: Callable[[], None] | None = None,
@@ -78,7 +65,7 @@ def post_json(
                 error = EmbeddingError(f"Embedding request failed (HTTP {status})")
             if status not in {408, 429} and not 500 <= status < 600:
                 raise error
-            requested_delay = _retry_after(response.headers.get("Retry-After", ""))
+            requested_delay = retry_after(response.headers.get("Retry-After")) or 0.0
         if attempt + 1 == _ATTEMPTS or requested_delay > _LONGEST_WAIT:
             raise error
         if before_retry is not None:
@@ -107,7 +94,7 @@ class HttpEmbeddingClient(ABC):
         if not texts:
             return np.empty((0, self.dimensions), dtype=np.float32)
         batches = []
-        with httpx.Client(timeout=60.0, headers={"User-Agent": "paperglean/0.1"}) as http:
+        with httpx.Client(timeout=60.0, headers={"User-Agent": USER_AGENT}) as http:
             for start in range(0, len(texts), BATCH_SIZE):
                 batch = texts[start:start + BATCH_SIZE]
                 if (delay := self._next_batch - monotonic()) > 0:

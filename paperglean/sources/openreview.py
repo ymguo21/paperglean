@@ -10,8 +10,11 @@ from urllib.parse import urljoin
 
 import openreview
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from paperglean.models import Bucket, DecisionType, SourceRecord
+from paperglean.papers.rate import MAX_RETRIES, USER_AGENT, pace_request, record_cooldown
 from paperglean.sources.openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token
 
 BASE_URL = "https://openreview.net"
@@ -19,6 +22,45 @@ _NAMES = {"iclr": "ICLR", "icml": "ICML", "neurips": "NeurIPS"}
 _RATING = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
 _RATING_FIELDS = ("rating", "recommendation", "overall_rating", "overall_assessment", "score")
 _REVIEW_INVITATIONS = {"review", "official_review", "official review"}
+
+
+class _PacedRetry(Retry):
+    def is_retry(self, method, status_code, has_retry_after=False):
+        return super().is_retry(method, status_code)
+
+    def sleep(self, response=None):
+        if response is not None:
+            record_cooldown(API_URL, response.status, response.headers)
+        pace_request(API_URL)
+
+
+class _PacedAdapter(HTTPAdapter):
+    def send(self, request, **kwargs):
+        pace_request(request.url)
+        response = super().send(request, **kwargs)
+        record_cooldown(request.url, response.status_code, response.headers)
+        return response
+
+
+class _VenueClient(openreview.api.OpenReviewClient):
+    def __init__(self, token: str):
+        super().__init__(baseurl=API_URL, token=token)
+        self._pace_session()
+
+    def _pace_session(self):
+        api_prefix = f"{API_URL}/"
+        if isinstance(self.session.get_adapter(api_prefix), _PacedAdapter):
+            return
+        self.user_agent = self.headers["User-Agent"] = USER_AGENT
+        self.session.mount(api_prefix, _PacedAdapter(max_retries=_PacedRetry(
+            total=MAX_RETRIES, connect=0, read=0, other=0,
+            allowed_methods={"GET"}, status_forcelist={429, 500, 502, 503, 504},
+            raise_on_status=False, respect_retry_after_header=True,
+        )))
+
+    def get_profile(self, *args, **kwargs):
+        self._pace_session()
+        return super().get_profile(*args, **kwargs)
 
 
 def _value(content: Mapping[str, Any], field: str, default: Any = None) -> Any:
@@ -83,7 +125,7 @@ class OpenReviewAdapter:
     @property
     def client(self) -> openreview.api.OpenReviewClient:
         if self._client is None:
-            self._client = openreview.api.OpenReviewClient(baseurl=API_URL, token=cached_token())
+            self._client = _VenueClient(cached_token())
         return self._client
 
     def _record(self, note: openreview.api.Note) -> SourceRecord | None:
