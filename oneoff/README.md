@@ -5,8 +5,8 @@ once, and each reports only, without writing, until you pass `--apply`. Run them
 repository root after pulling, once per machine that holds PaperGlean data:
 
 ```sh
-uv run python oneoff/fix_screenings_check.py            # dry run
-uv run python oneoff/fix_screenings_check.py --apply
+uv run python oneoff/venue_quotas.py                   # dry run
+uv run python oneoff/venue_quotas.py --apply
 uv run python oneoff/clear_extract_failures.py          # dry run
 uv run python oneoff/clear_extract_failures.py --apply
 uv run paperglean daily
@@ -17,7 +17,11 @@ Add `--user <user_id>` to repair one user.
 
 | Script | Repairs |
 |---|---|
-| `fix_screenings_check.py` | Rebuilds the `screenings` table in older databases. Their card-number constraint also blocked rejected screenings, which aborted every daily run that rejected a paper. |
+| `venue_quotas.py` | Rebuilds `screenings` for per-venue queues and backfills the selecting topic from `gate_topic_id` for Interest. Preserves `interest.arxiv` and any queue whose venue cannot be inferred. Also repairs the card-number constraint for rejected screenings. |
 | `clear_extract_failures.py` | Clears cached extraction failures, including HTTP 403 errors from anonymous OpenReview PDF downloads, so the next daily run retries those papers. |
+
+`venue_quotas.py` leaves run statistics unchanged. Set `quotas.interest`, `quotas.explore`,
+and any topic overrides using the venue IDs in [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml)
+before running `paperglean daily`.
 
 Remove a script once every machine has run it.

@@ -153,7 +153,6 @@ def status_report(
             daily_queues.setdefault(day, {
                 queue: {"cards": item["cards"], "quota": item["quota"], "filled": item["cards"] >= item["quota"]}
                 for queue, item in data.get("queues", {}).items()
-                if item["enabled"] and (profile is None or profile.paths[queue.split(".", 1)[0]])
             })
         for key in tokens:
             tokens[key] += data.get("llm", {}).get(key, 0)

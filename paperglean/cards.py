@@ -36,13 +36,7 @@ def assign_card_numbers(db: Database, run_date: date) -> None:
             """
             SELECT paper_id FROM screenings WHERE run_date = ? AND passed = 1 AND card_no IS NULL
             ORDER BY path DESC, CASE WHEN path = 'interest' THEN quality END DESC,
-                     CASE queue
-                         WHEN 'interest.arxiv' THEN 1
-                         WHEN 'interest.journal' THEN 2
-                         WHEN 'interest.conference' THEN 3
-                         WHEN 'explore.journal' THEN 4
-                         WHEN 'explore.conference' THEN 5
-                     END, queue_pos, paper_id
+                     (queue = 'interest.arxiv') DESC, queue, queue_pos, paper_id
             """,
             (day,),
         ).fetchall()

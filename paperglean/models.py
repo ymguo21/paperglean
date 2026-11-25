@@ -34,14 +34,6 @@ class Path(StrEnum):
     EXPLORE = "explore"
 
 
-class Queue(StrEnum):
-    INTEREST_ARXIV = "interest.arxiv"
-    INTEREST_JOURNAL = "interest.journal"
-    INTEREST_CONFERENCE = "interest.conference"
-    EXPLORE_JOURNAL = "explore.journal"
-    EXPLORE_CONFERENCE = "explore.conference"
-
-
 class ExtractionMethod(StrEnum):
     HTML = "html"
     HTML_BY_TITLE = "html_by_title"
@@ -102,7 +94,8 @@ class Candidate:
     paper_id: int
     run_date: date
     path: Path
-    queue: Queue
+    queue: str
+    queue_topic: str | None
     queue_pos: int
     gate_score: float | None
     topic_scores: dict[str, float]

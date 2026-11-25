@@ -21,7 +21,8 @@ full-paper Q&A conversation.
 2. **Curate for taste and discovery.** Each active **Interest** topic learns
    your taste from your seed papers and, over time, your past ratings. A
    companion **Explore** path sparks discovery beyond your usual topics. You can
-   tune or turn off either path in your profile.
+   set per-venue quotas for each Interest topic and for Explore, or turn off
+   either path in your profile.
 3. **Screen with lightweight section parsing.** The **Section Extractor** finds
    the full text the same way deep reading does (arXiv HTML, then a PDF from
    arXiv, the venue, OpenReview, PubMed Central, or Semantic Scholar) and keeps

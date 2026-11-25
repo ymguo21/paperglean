@@ -52,9 +52,9 @@ def cards_db():
             db.conn.execute(
                 """
                 INSERT INTO screenings
-                  (paper_id, run_date, path, queue, gate_score, llm_model, profile_hash, output_json,
+                  (paper_id, run_date, path, queue, queue_topic, gate_score, llm_model, profile_hash, output_json,
                    quality, topic_id, suggested_topic, passed, card_no)
-                VALUES (?, ?, 'interest', 'interest.arxiv', 0.75, 'fixture', ?, ?, 4, ?, 'Topic', 1, ?)
+                VALUES (?, ?, 'interest', 'interest.arxiv', 't_icl', 0.75, 'fixture', ?, ?, 4, ?, 'Topic', 1, ?)
                 """,
                 (db.find_paper_by_title(title).id, run_date.isoformat(), profile.hash, output, topic_id, card_no),
             )

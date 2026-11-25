@@ -2,6 +2,9 @@ version: 1
 updated_at: 2026-11-21
 updated_by: agent
 output_language: en
+quotas:
+  interest: { arxiv: 3, iclr: 1, neurips: 1, jmlr: 1 }
+  explore: { iclr: 2, neurips: 2, jmlr: 1 }
 topics:
   - id: t_icl
     name: In-Context Learning
@@ -12,7 +15,6 @@ topics:
       - arxiv:2601.98763
       - title: "Fake Seed: In-Context Induction"
       - "title: Fake Seed for Prompt Examples"
-    weight: 1.25
     active: true
     gate:
       C: 0.2

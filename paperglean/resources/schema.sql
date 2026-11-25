@@ -47,10 +47,8 @@ CREATE TABLE IF NOT EXISTS screenings (
     paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
     run_date TEXT NOT NULL,
     path TEXT NOT NULL CHECK (path IN ('interest', 'explore')),
-    queue TEXT NOT NULL CHECK (queue IN (
-        'interest.arxiv', 'interest.journal', 'interest.conference',
-        'explore.journal', 'explore.conference'
-    )),
+    queue TEXT NOT NULL,
+    queue_topic TEXT,
     queue_pos INTEGER NOT NULL DEFAULT 1,
     gate_score REAL CHECK (gate_score BETWEEN 0 AND 1),
     gate_topic_id TEXT,
@@ -67,6 +65,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
+    CHECK (queue GLOB path || '.?*'),
     UNIQUE (run_date, card_no)
 );
 

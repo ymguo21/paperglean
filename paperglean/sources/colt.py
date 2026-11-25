@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.rate import source_client
+from paperglean.venues import VENUES
 
 CATALOG_URL = "https://proceedings.mlr.press/"
 _VOLUME = re.compile(r"\b(?:COLT|Conference on Learning Theory)\s+([0-9]{4})\b", re.I)
@@ -76,7 +77,7 @@ class ColtAdapter:
                 url=entry["URL"],
                 pdf_url=entry.get("PDF"),
                 doi=entry.get("DOI"),
-                venue="COLT",
+                venue=VENUES["colt"].name,
                 venue_year=self.year,
                 decision_type=DecisionType.UNTIERED,
                 raw={"volume": entry["volume"], "publication_date": paper_date.isoformat()},

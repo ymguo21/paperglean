@@ -1,5 +1,8 @@
 version: 1
 output_language: en
+quotas:
+  interest: { arxiv: 1, jmlr: 1 }
+  explore: { jmlr: 1 }
 topics:
   - id: t_alpha
     name: Topic Alpha

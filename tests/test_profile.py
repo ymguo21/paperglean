@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -21,7 +22,7 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
     profile = load_profile(FIXTURE, gate_defaults)
     topic, = profile.active_topics
     assert topic.id == "t_icl"
-    assert topic.weight == 1.25
+    assert topic.quota is None
     assert topic.seeds[0] == "arxiv:2601.98761"
     assert topic.seeds[3] == "title: Fake Seed: In-Context Induction"
     assert topic.gate.C == 0.2
@@ -33,7 +34,7 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
     assert profile.hash == sha256(FIXTURE.read_bytes()).hexdigest()
 
 
-def test_example_template_includes_seeds_and_new_settings(gate_defaults):
+def test_example_template_includes_seeds_and_venue_quotas(gate_defaults):
     example_dir = REPO_ROOT / "user" / "alice.example"
     example = example_dir / "profile.yaml"
     profile = load_profile(example, gate_defaults)
@@ -43,8 +44,9 @@ def test_example_template_includes_seeds_and_new_settings(gate_defaults):
     assert profile.schedule.timezone == "America/Los_Angeles"
     assert profile.arxiv_categories == ("cs.LG", "cs.AI", "stat.ML")
     assert profile.paths == {"interest": True, "explore": True}
-    assert sum(profile.quotas["interest"].values()) == 20
-    assert sum(profile.quotas["explore"].values()) == 10
+    assert profile.quotas["interest"] == {"arxiv": 3, "iclr": 1, "neurips": 1, "jmlr": 1}
+    assert profile.quotas["explore"] == {"iclr": 2, "neurips": 2, "jmlr": 1}
+    assert profile.topic_quota(profile.active_topics[1]) == {"arxiv": 1, "natmi": 3}
     assert profile.tau_q == 3
     assert load_web_port(UserPaths(REPO_ROOT / "user", "alice.example")) == 58371
     assert (REPO_ROOT / "user" / "shared" / ".env.example").is_file()
@@ -82,21 +84,57 @@ def test_explore_only_can_omit_topics(tmp_path, gate_defaults, topics):
     assert profile.active_topics == ()
 
 
-def test_only_enabled_quotas_count_toward_validation(tmp_path, gate_defaults):
+@pytest.mark.parametrize("path", ["interest", "explore"])
+def test_each_enabled_path_requires_a_positive_quota(tmp_path, gate_defaults, path):
     raw = yaml.safe_load(FIXTURE.read_text())
-    raw["paths"] = {"interest": False}
-    raw["quotas"] = {
-        "interest": {"arxiv": 5, "journal": 5, "conference": 10},
-        "explore": {"journal": 0, "conference": 0},
-    }
+    raw["quotas"][path] = {"jmlr": 0}
+    if path == "interest":
+        raw["topics"][1]["quota"] = {"arxiv": 2}
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
-    with pytest.raises(ConfigError, match="enabled paths.*positive quota"):
+    with pytest.raises(ConfigError, match=f"{path} path requires at least one positive quota"):
         load_profile(profile_file, gate_defaults)
 
-    raw["quotas"]["explore"]["conference"] = 1
+
+@pytest.mark.parametrize("quota", [{"arxiv": 1, "natmi": 3}, {}])
+def test_topic_quota_replaces_default_mapping(tmp_path, gate_defaults, quota):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw["topics"][0]["quota"] = quota
+    raw["topics"].append({**raw["topics"][0], "id": "t_default"})
+    del raw["topics"][-1]["quota"]
+    profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
-    assert load_profile(profile_file, gate_defaults).quotas == raw["quotas"]
+    profile = load_profile(profile_file, gate_defaults)
+    explicit, inherited = profile.active_topics
+    assert profile.topic_quota(explicit) == quota
+    assert profile.topic_quota(explicit).get("iclr", 0) == 0
+    assert profile.topic_quota(inherited) == raw["quotas"]["interest"]
+    updated = replace(profile, quotas={**profile.quotas, "interest": {"colt": 2}})
+    assert updated.topic_quota(inherited) == {"colt": 2}
+    assert updated.topic_quota(explicit) == quota
+
+
+def test_topic_quota_can_supply_all_interest_capacity(tmp_path, gate_defaults):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw["paths"] = {"explore": False}
+    raw.pop("quotas")
+    raw["topics"][0]["quota"] = {"arxiv": 2}
+    profile_file = tmp_path / "profile.yaml"
+    profile_file.write_text(yaml.safe_dump(raw))
+    profile = load_profile(profile_file, gate_defaults)
+    assert profile.quotas == {"interest": {}, "explore": {}}
+    assert profile.topic_quota(profile.active_topics[0]) == {"arxiv": 2}
+
+
+@pytest.mark.parametrize(("path", "quota"), [("interest", {"unknown": 2}), ("explore", ["jmlr"])])
+def test_disabled_path_quotas_are_validated(tmp_path, gate_defaults, path, quota):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw["paths"] = {path: False}
+    raw["quotas"][path] = quota
+    profile_file = tmp_path / "profile.yaml"
+    profile_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match=rf"quotas\.{path}"):
+        load_profile(profile_file, gate_defaults)
 
 
 @pytest.mark.parametrize(
@@ -104,6 +142,9 @@ def test_only_enabled_quotas_count_toward_validation(tmp_path, gate_defaults):
     [
         (1, {"id": "t_icl"}, "Duplicate topic id"),
         (0, {"gate": {"C": -1}}, r"t_icl\.gate\.C"),
+        (0, {"quota": None}, r"t_icl\.quota must be a mapping"),
+        (1, {"quota": {"unknown": 1}}, r"Invalid venue ID in t_inactive\.quota"),
+        (1, {"quota": {"jmlr": False}}, r"t_inactive\.quota\.jmlr must be an integer"),
     ],
 )
 def test_reject_invalid_topics(tmp_path, gate_defaults, topic_index, patch, message):
@@ -133,6 +174,8 @@ def test_profile_hash_changes_with_raw_bytes(tmp_path, gate_defaults):
     ("paths", {"interest": 1}),
     ("paths", {"unrelated": True}),
     ("quotas", {"explore": {"arxiv": 1}}),
+    ("quotas", {"interest": {"unknown": 1}}),
+    ("quotas", {"discovery": {"jmlr": 1}}),
     ("tau_q", True),
 ])
 def test_reject_invalid_personal_settings(tmp_path, gate_defaults, field, value):

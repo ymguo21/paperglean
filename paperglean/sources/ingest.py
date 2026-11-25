@@ -9,7 +9,7 @@ from typing import Any
 from paperglean.config import CONFERENCES, Settings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
-from paperglean.models import DecisionType, SourceRecord, Status
+from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.profile import Profile
 from paperglean.papers.arxiv import ArxivAdapter
 from paperglean.sources.colt import ColtAdapter, latest_colt_year
@@ -17,6 +17,7 @@ from paperglean.sources.jmlr import JmlrAdapter
 from paperglean.sources.natmi import NatmiAdapter
 from paperglean.sources.openreview import OpenReviewAdapter
 from paperglean.store.db import Database, normalize_title
+from paperglean.venues import venue_id_for
 
 SUPPORTED_EDITIONS = 5
 
@@ -172,14 +173,16 @@ def ingest(
 
 def ingest_list(db: Database) -> list[dict[str, Any]]:
     counts = Counter()
-    for row in db.conn.execute("SELECT venue, venue_year FROM papers WHERE bucket != 'arxiv' AND NOT seed_only"):
-        venue = row["venue"]
-        if venue == "Nature Machine Intelligence":
-            counts["natmi"] += 1
-        elif venue == "JMLR":
-            counts["jmlr"] += 1
-        elif venue and row["venue_year"]:
-            counts[f"{venue.lower()}-{row['venue_year']}"] += 1
+    for bucket, name, year in db.conn.execute(
+        "SELECT bucket, venue, venue_year FROM papers WHERE bucket != 'arxiv' AND NOT seed_only"
+    ):
+        venue = venue_id_for(bucket, name)
+        if venue is None:
+            continue
+        if bucket == Bucket.JOURNAL:
+            counts[venue] += 1
+        elif year:
+            counts[f"{venue}-{year}"] += 1
     return [
         {"id": row["job"].removeprefix("ingest:"),
          "papers": counts[row["job"].removeprefix("ingest:")],

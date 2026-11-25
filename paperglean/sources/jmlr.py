@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from paperglean.models import Bucket, SourceRecord
 from paperglean.papers.rate import source_client
+from paperglean.venues import VENUES
 
 BASE_URL = "https://jmlr.org"
 RSS_URL = f"{BASE_URL}/jmlr.xml"
@@ -54,7 +55,7 @@ def _record(
         paper_date=_paper_date(published),
         url=url,
         pdf_url=pdf_url or None,
-        venue="JMLR",
+        venue=VENUES["jmlr"].name,
         raw={"publication_date": published},
     )
 

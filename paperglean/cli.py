@@ -7,7 +7,9 @@ from collections.abc import Sequence
 from datetime import date
 
 from paperglean.config import CONFERENCES
+from paperglean.models import Bucket
 from paperglean.paths import REPO_ROOT, UserPaths, user_paths
+from paperglean.venues import VENUES
 
 
 def _date_arg(value: str) -> date:
@@ -51,7 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     venue.add_argument("--year", type=int, help="Edition year (default: newest; the latest five are supported)")
     venue.add_argument("--limit", type=_limit)
     journal = sources.add_parser("journal")
-    journal.add_argument("id", choices=("jmlr", "natmi"))
+    journal.add_argument("id", choices=tuple(key for key, venue in VENUES.items() if venue.bucket == Bucket.JOURNAL))
     journal.add_argument("--since", type=_date_arg)
     journal.add_argument("--limit", type=_limit)
     sources.add_parser("list")

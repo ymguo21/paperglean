@@ -15,7 +15,6 @@ from paperglean.config import (
     _gate_settings,
     _integer,
     _mapping,
-    _number,
     _quotas,
     _read_yaml,
     _strings,
@@ -33,7 +32,7 @@ class Topic:
     name: str
     description: str
     seeds: tuple[str, ...]
-    weight: float
+    quota: dict[str, int] | None
     active: bool
     gate: GateSettings
 
@@ -69,6 +68,9 @@ class Profile:
     @property
     def active_topics(self) -> tuple[Topic, ...]:
         return tuple(topic for topic in self.topics if topic.active)
+
+    def topic_quota(self, topic: Topic) -> dict[str, int]:
+        return self.quotas["interest"] if topic.quota is None else topic.quota
 
 
 OUTPUT_LANGUAGES = {"en": "English", "zh": "Simplified Chinese"}
@@ -143,7 +145,7 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
                     entry.get("seeds", []), f"{topic_id}.seeds",
                     required=active and paths["interest"],
                 ),
-                weight=_number(entry.get("weight", 1.0), f"{topic_id}.weight", allow_zero=True),
+                quota=_quotas(entry["quota"], f"{topic_id}.quota") if "quota" in entry else None,
                 active=active,
                 gate=_gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults),
             )
@@ -170,17 +172,10 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         not re.fullmatch(r"[a-z][a-z-]*(?:\.[A-Z]{2})?", category) for category in categories
     ):
         raise ConfigError("arxiv_categories must contain distinct arXiv category codes")
-    defaults = {
-        "interest": {"arxiv": 5, "journal": 5, "conference": 10},
-        "explore": {"journal": 5, "conference": 5},
-    }
-    quota_data = _mapping(raw.get("quotas", defaults), "quotas")
-    if quota_data.keys() != defaults.keys():
-        raise ConfigError("quotas must define interest and explore")
-    quotas = {path: _quotas(quota_data[path], f"quotas.{path}", tuple(defaults[path])) for path in defaults}
-    if not any(quota for path, buckets in quotas.items() if paths[path] for quota in buckets.values()):
-        raise ConfigError("The enabled paths must have at least one positive quota")
-    return Profile(
+    quota_data = _mapping(raw.get("quotas", {}), "quotas")
+    if quota_data.keys() - set(ReadingPath):
+        raise ConfigError("quotas may only define interest and explore")
+    profile = Profile(
         version=_integer(raw.get("version", 1), "version", 1),
         updated_at=_date(updated_at, "updated_at") if updated_at is not None else None,
         updated_by=updated_by,
@@ -188,7 +183,10 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         schedule=Schedule(daily_at=daily_at, timezone=timezone),
         arxiv_categories=categories,
         paths=paths,
-        quotas=quotas,
+        quotas={
+            path.value: _quotas(quota_data.get(path, {}), f"quotas.{path}", explore=path == ReadingPath.EXPLORE)
+            for path in ReadingPath
+        },
         tau_q=_integer(raw.get("tau_q", 3), "tau_q", 1, 5),
         topics=tuple(topics),
         negative_constraints=_strings(raw.get("negative_constraints"), "negative_constraints"),
@@ -198,3 +196,8 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         ),
         hash=sha256(content).hexdigest(),
     )
+    if paths["interest"] and not any(any(profile.topic_quota(topic).values()) for topic in profile.active_topics):
+        raise ConfigError("The interest path requires at least one positive quota across active topics")
+    if paths["explore"] and not any(profile.quotas["explore"].values()):
+        raise ConfigError("The explore path requires at least one positive quota")
+    return profile

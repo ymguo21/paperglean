@@ -16,11 +16,11 @@ from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
 from paperglean.gate import resolve_profile_seeds, score_pool, train_gate
-from paperglean.models import Candidate, Queue, Screening, SourceRecord, Status
+from paperglean.models import Candidate, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
 from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
-from paperglean.select import select_candidates
+from paperglean.select import quota_queues, select_candidates, slot_key
 from paperglean.sources.ingest import collect_arxiv
 from paperglean.sources.openreview_auth import OpenReviewAuthError, cached_token
 from paperglean.papers.errors import SourceError
@@ -40,14 +40,14 @@ def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau
     db.conn.execute(
         """
         INSERT INTO screenings (
-            paper_id, run_date, path, queue, queue_pos, gate_score, gate_topic_id,
+            paper_id, run_date, path, queue, queue_topic, queue_pos, gate_score, gate_topic_id,
             llm_model, profile_hash, output_json, quality, score_capped, topic_id,
             suggested_topic, passed, reject_reason, tokens_in, tokens_cached, tokens_out
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             candidate.paper_id, candidate.run_date.isoformat(), candidate.path, candidate.queue,
-            candidate.queue_pos, candidate.gate_score, best_topic, screen.llm_model,
+            candidate.queue_topic, candidate.queue_pos, candidate.gate_score, best_topic, screen.llm_model,
             screen.profile_hash, json.dumps(screen.output, ensure_ascii=False), decision.quality,
             decision.score_capped, decision.topic_id, decision.suggested_topic,
             decision.passed, decision.reject_reason, screen.tokens_in, screen.tokens_cached,
@@ -71,15 +71,18 @@ def _count_usage(stats: dict, outcome: Screening | ScreeningError) -> None:
 def _refresh_screening_counts(db: Database, stats: dict) -> None:
     rows = db.conn.execute(
         """
-        SELECT queue, COUNT(*) AS screened, SUM(passed) AS cards,
+        SELECT queue, queue_topic, COUNT(*) AS screened, SUM(passed) AS cards,
                SUM(reject_reason IS 'negative') AS rejected_negative,
                SUM(reject_reason IS 'low_quality') AS rejected_low_quality
-        FROM screenings WHERE run_date = ? GROUP BY queue
+        FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
         """, (stats["run_date"],),
     )
     for row in rows:
-        queue = stats["queues"][row["queue"]]
-        queue.update({key: row[key] for key in ("screened", "cards", "rejected_negative", "rejected_low_quality")})
+        slot = slot_key(row["queue"], row["queue_topic"])
+        if slot in stats["queues"]:
+            stats["queues"][slot].update({
+                key: row[key] for key in ("screened", "cards", "rejected_negative", "rejected_low_quality")
+            })
 
 
 def _run(
@@ -90,17 +93,17 @@ def _run(
     day = run_date.isoformat()
     prior_runs = db.conn.execute(
         """
-        SELECT id, status, stats_json FROM runs WHERE job = 'daily'
+        SELECT id, job, status, stats_json FROM runs WHERE job IN ('daily', 'extra')
         AND json_extract(stats_json, '$.run_date') = ? ORDER BY id
         """, (day,),
     ).fetchall()
-    has_daily_success = any(row["status"] == "succeeded" for row in prior_runs)
+    has_daily_success = any(row["job"] == "daily" and row["status"] == "succeeded" for row in prior_runs)
     if not force and not extra and has_daily_success:
         return None
     # An extra round only makes sense after today's daily run; before that it is the daily run.
     extra = extra and has_daily_success
     settings.require_llm_model()
-    previous = json.loads(prior_runs[-1]["stats_json"]) if prior_runs else {}
+    prior_queues = json.loads(prior_runs[-1]["stats_json"])["queues"] if prior_runs else {}
     stats = {
         "run_date": day,
         "arxiv": {},
@@ -110,24 +113,22 @@ def _run(
         "queues": {},
         "llm": {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0},
     }
-    for queue in Queue:
-        path, bucket = queue.split(".")
-        counters = {key: 0 for key in _COUNTERS}
-        prior_queue = previous.get("queues", {}).get(queue, {})
-        counters.update({
-            key: prior_queue.get(key, 0) for key in ("permanent_extract_failed", "screen_failed")
-        })
-        counters["extract_failed"] = counters["permanent_extract_failed"]
-        stats["queues"][queue] = {
-            **counters, "quota": profile.quotas[path][bucket], "enabled": profile.paths[path],
-        }
+    for _, _, queue, quotas in quota_queues(profile):
+        for topic, quota in quotas.items():
+            slot = slot_key(queue, topic)
+            counters = {key: 0 for key in _COUNTERS}
+            if slot in prior_queues:
+                for key in ("permanent_extract_failed", "screen_failed"):
+                    counters[key] = prior_queues[slot][key]
+            counters["extract_failed"] = counters["permanent_extract_failed"]
+            stats["queues"][slot] = {**counters, "quota": quota}
 
     def checkpoint() -> None:
         db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?", (json.dumps(stats), run_id))
 
     if not extra:
         for row in prior_runs:
-            if row["status"] == "running":
+            if row["job"] == "daily" and row["status"] == "running":
                 db.finish_run(row["id"], stats=json.loads(row["stats_json"]), error="Interrupted daily run")
     run_id = db.start_run("extra" if extra else "daily")
     try:
@@ -149,24 +150,23 @@ def _run(
         _refresh_screening_counts(db, stats)
         remaining = {}
         targets = {}
-        for queue, entry in stats["queues"].items():
-            if not entry["enabled"]:
-                continue
+        for slot, entry in stats["queues"].items():
             if extra:
-                targets[queue] = entry["cards"] + entry["quota"]
-                remaining[queue] = entry["quota"] * settings.try_factor
+                targets[slot] = entry["cards"] + entry["quota"]
+                remaining[slot] = entry["quota"] * settings.try_factor
             else:
-                targets[queue] = entry["quota"]
+                targets[slot] = entry["quota"]
                 used = entry["screened"] + entry["screen_failed"] + entry["extract_failed"]
-                remaining[queue] = max(0, entry["quota"] * settings.try_factor - used)
-                if entry["cards"] >= entry["quota"]:
-                    remaining[queue] = 0
+                remaining[slot] = max(0, entry["quota"] * settings.try_factor - used)
+                if entry["cards"] >= targets[slot]:
+                    remaining[slot] = 0
         candidates = select_candidates(db, settings, profile, scores, run_date, remaining=remaining)
-        # Candidates are spares in screening order: fetch full text only while a queue still needs cards.
+        # Candidates are spares in screening order: fetch full text only while a slot still needs cards.
         with http_client(settings) as http:
             for candidate in candidates:
-                entry = stats["queues"][candidate.queue]
-                if entry["cards"] >= targets[candidate.queue]:
+                slot = slot_key(candidate.queue, candidate.queue_topic)
+                entry = stats["queues"][slot]
+                if entry["cards"] >= targets[slot]:
                     continue
                 entry["candidates"] += 1
                 extraction = extract_paper(db, http, settings, candidate.paper_id)

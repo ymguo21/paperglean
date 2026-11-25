@@ -3,10 +3,13 @@ from datetime import date
 import pytest
 
 from paperglean.decide import decide
-from paperglean.models import Candidate, Path, Queue, Screening
+from paperglean.models import Candidate, Path, Screening
 
 
-@pytest.mark.parametrize("path,queue", [(Path.INTEREST, Queue.INTEREST_ARXIV), (Path.EXPLORE, Queue.EXPLORE_JOURNAL)])
+@pytest.mark.parametrize(("path", "queue", "queue_topic"), [
+    (Path.INTEREST, "interest.arxiv", "t_icl"),
+    (Path.EXPLORE, "explore.jmlr", None),
+])
 @pytest.mark.parametrize(
     "score,soundness,negative,threshold,expected_quality,reason,capped",
     [
@@ -18,9 +21,11 @@ from paperglean.models import Candidate, Path, Queue, Screening
         (5, "no_concerns", True, 3, 5, "negative", False),
     ],
 )
-def test_both_paths_apply_the_same_rules(path, queue, score, soundness, negative, threshold, expected_quality, reason, capped):
+def test_both_paths_apply_the_same_rules(
+    path, queue, queue_topic, score, soundness, negative, threshold, expected_quality, reason, capped,
+):
     candidate = Candidate(
-        paper_id=1, run_date=date(2026, 11, 21), path=path, queue=queue,
+        paper_id=1, run_date=date(2026, 11, 21), path=path, queue=queue, queue_topic=queue_topic,
         queue_pos=1, gate_score=0.0, topic_scores={}, gate_model_version="test",
     )
     screening = Screening(

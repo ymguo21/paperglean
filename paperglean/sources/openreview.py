@@ -16,9 +16,10 @@ from urllib3.util.retry import Retry
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.rate import MAX_RETRIES, USER_AGENT, pace_request, record_cooldown
 from paperglean.sources.openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token
+from paperglean.venues import VENUES
 
 BASE_URL = "https://openreview.net"
-_NAMES = {"iclr": "ICLR", "icml": "ICML", "neurips": "NeurIPS"}
+_NAMES = {key: venue.name for key, venue in VENUES.items() if venue.source == "openreview"}
 _RATING = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
 _RATING_FIELDS = ("rating", "recommendation", "overall_rating", "overall_assessment", "score")
 _REVIEW_INVITATIONS = {"review", "official_review", "official review"}

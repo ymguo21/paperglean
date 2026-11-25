@@ -1,4 +1,4 @@
-"""Verify credentials, providers, profile seeds and scheduler registration."""
+"""Verify credentials, providers, venue availability, profile seeds and scheduler registration."""
 
 from collections.abc import Callable
 from functools import partial
@@ -7,14 +7,17 @@ from pathlib import Path
 from paperglean.config import Settings
 from paperglean.embed import create_embedding_client
 from paperglean.gate import prepare_seeds, seed_shortfalls
+from paperglean.models import Bucket
 from paperglean.paths import UserPaths
 from paperglean.profile import load_profile
 from paperglean.schedule import schedule_action
 from paperglean.screen.llm import create_llm_client
+from paperglean.select import quota_queues
 from paperglean.sources.openreview import OpenReviewAdapter
 from paperglean.sources.openreview_auth import OpenReviewAuthError, session_status
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
+from paperglean.venues import VENUES, venue_id_for
 
 
 def _llm(settings: Settings) -> str:
@@ -101,6 +104,19 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report("Paths", True, ", ".join(
             f"{path} {'on' if enabled else 'off'}" for path, enabled in profile.paths.items()
         ))
+        configured = {venue for _, venue, _, _ in quota_queues(profile)} - {"arxiv"}
+        if configured:
+            imported = {
+                venue_id_for(bucket, name) for bucket, name in db.conn.execute(
+                    "SELECT DISTINCT bucket, venue FROM papers WHERE bucket != 'arxiv' AND seed_only = 0"
+                )
+            }
+            missing = configured - imported
+            for venue, details in VENUES.items():
+                if venue in missing:
+                    kind = "venue" if details.bucket == Bucket.CONFERENCE else "journal"
+                    report(f"Venue {venue}", False, f"No imported papers. Run `paperglean ingest {kind} {venue}`.",
+                           warning=True)
 
     if profile is None or (profile.active_topics and not embedding_ok):
         report("Seeds", False, "requires a valid profile and embedding endpoint")

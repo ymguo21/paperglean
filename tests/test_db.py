@@ -6,6 +6,7 @@ from datetime import date
 import numpy as np
 import pytest
 
+from paperglean.cards import assign_card_numbers
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.store.db import (
     Database,
@@ -126,9 +127,9 @@ def test_only_passed_screenings_can_have_a_card_number(db, preprint, passed, car
     def insert():
         db.conn.execute(
             """
-            INSERT INTO screenings (paper_id, run_date, path, queue, llm_model, profile_hash,
+            INSERT INTO screenings (paper_id, run_date, path, queue, queue_topic, llm_model, profile_hash,
                                     output_json, quality, passed, card_no)
-            VALUES (?, '2026-11-23', 'interest', 'interest.arxiv', 'm', 'h', '{}', 3, ?, ?)
+            VALUES (?, '2026-11-23', 'interest', 'interest.arxiv', 't_icl', 'm', 'h', '{}', 3, ?, ?)
             """, (paper_id, passed, card_no),
         )
 
@@ -137,6 +138,33 @@ def test_only_passed_screenings_can_have_a_card_number(db, preprint, passed, car
     else:
         with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
             insert()
+
+
+def test_card_numbers_follow_path_quality_venue_and_queue_position(db, preprint):
+    day = date(2026, 11, 23)
+    for paper_id, path, queue, position, quality in (
+        (1, "explore", "explore.jmlr", 1, 5),
+        (2, "interest", "interest.jmlr", 1, 4),
+        (3, "interest", "interest.iclr", 2, 4),
+        (4, "interest", "interest.arxiv", 1, 3),
+        (5, "interest", "interest.iclr", 1, 4),
+        (6, "interest", "interest.arxiv", 1, 4),
+        (7, "explore", "explore.iclr", 1, 3),
+        (8, "interest", "interest.iclr", 2, 4),
+    ):
+        db.upsert_paper(replace(preprint, arxiv_id=None, title=f"Paper {paper_id}", source_id=str(paper_id)))
+        db.set_status(paper_id, Status.EMBEDDED)
+        db.conn.execute("""
+            INSERT INTO screenings (paper_id, run_date, path, queue, queue_topic, queue_pos,
+                                    llm_model, profile_hash, output_json, quality, passed)
+            VALUES (?, ?, ?, ?, ?, ?, 'm', 'h', '{}', ?, 1)
+        """, (paper_id, day.isoformat(), path, queue, "t_icl" if path == "interest" else None, position, quality))
+
+    assign_card_numbers(db, day)
+
+    assert [row[0] for row in db.conn.execute("SELECT paper_id FROM screenings ORDER BY card_no")] == [
+        6, 5, 3, 8, 2, 4, 7, 1,
+    ]
 
 
 def test_new_sources_keep_rejected_papers_out_of_pool(db, preprint, conference):

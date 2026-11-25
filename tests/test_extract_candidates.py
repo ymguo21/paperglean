@@ -8,7 +8,7 @@ import respx
 from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import load_settings
 from paperglean.extract.sections import extract_paper
-from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, Queue, SourceRecord, Status
+from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, SourceRecord, Status
 from paperglean.papers import openreview
 from paperglean.papers.arxiv import API_URL, ArxivAdapter
 from paperglean.papers.fulltext import http_client
@@ -55,7 +55,7 @@ def make_candidate(db, title, slot, *, identifier=None, pdf_url=None):
     db.set_status(paper_id, Status.EMBEDDED)
     return Candidate(
         paper_id=paper_id, run_date=date(2024, 12, 1), path=Path.INTEREST,
-        queue=Queue.INTEREST_ARXIV if identifier else Queue.INTEREST_JOURNAL,
+        queue="interest.arxiv" if identifier else "interest.jmlr", queue_topic="t_icl",
         queue_pos=slot, gate_score=0.8, topic_scores={}, gate_model_version="test",
     )
 

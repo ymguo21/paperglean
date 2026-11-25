@@ -13,10 +13,12 @@ from typing import Any
 import yaml
 from dotenv import dotenv_values
 
-from paperglean.models import DecisionType
+from paperglean.models import Bucket, DecisionType
 from paperglean.paths import RESOURCES, UserPaths, shared_paths, user_paths
+from paperglean.venues import VENUES
 
-CONFERENCES = {"iclr": "ICLR", "icml": "ICML", "neurips": "NeurIPS", "colt": "COLT"}
+CONFERENCES = {key: venue.name for key, venue in VENUES.items() if venue.bucket == Bucket.CONFERENCE}
+
 
 class ConfigError(ValueError):
     """A configuration file is missing, malformed, or invalid."""
@@ -150,11 +152,12 @@ def _gate_settings(
     )
 
 
-def _quotas(value: Any, name: str, buckets: tuple[str, ...]) -> dict[str, int]:
+def _quotas(value: Any, name: str, *, explore: bool = False) -> dict[str, int]:
     raw = _mapping(value, name)
-    if raw.keys() != set(buckets):
-        raise ConfigError(f"{name} must define {', '.join(buckets)}")
-    return {bucket: _integer(raw[bucket], f"{name}.{bucket}", 0) for bucket in buckets}
+    for venue in raw:
+        if venue not in VENUES or (explore and venue == "arxiv"):
+            raise ConfigError(f"Invalid venue ID in {name}: {venue!r}")
+    return {venue: _integer(quota, f"{name}.{venue}", 0) for venue, quota in raw.items()}
 
 
 def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:

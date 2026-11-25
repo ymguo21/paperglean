@@ -8,9 +8,9 @@ arxiv_categories: [cs.LG, cs.AI, stat.ML]
 paths:
   interest: true
   explore: true
-quotas:
-  interest: { arxiv: 5, journal: 5, conference: 10 }
-  explore: { journal: 5, conference: 5 }
+quotas:                          # venue IDs: arxiv iclr icml neurips colt jmlr natmi
+  interest: { arxiv: 3, iclr: 1, neurips: 1, jmlr: 1 }   # per active topic
+  explore: { iclr: 2, neurips: 2, jmlr: 1 }              # per venue; arxiv not allowed
 tau_q: 3
 
 topics:
@@ -28,6 +28,7 @@ topics:
       - title: "Prior Forgetting and In-Context Overfitting"
   - id: t_sc_perturbation
     name: "Single-Cell Perturbation Prediction"
+    quota: { arxiv: 1, natmi: 3 }  # Replaces the Interest defaults. Unlisted venues have zero quota.
     description: |
       Predicting cellular responses to genetic or chemical perturbations from
       single-cell data, including generalization to unseen perturbations, cell

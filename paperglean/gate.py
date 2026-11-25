@@ -35,7 +35,6 @@ class GateTrainingError(ValueError):
 
 @dataclass(frozen=True)
 class _TopicModel:
-    weight: float
     coefficients: np.ndarray
     intercept: float
 
@@ -56,7 +55,7 @@ class _Feedback:
     paper_id: int
     interest: int | None
     llm_topic: str | None
-    best_gate_topic: str | None
+    negative_topic: str | None
 
 
 @dataclass(frozen=True)
@@ -101,13 +100,13 @@ def _seed_paper(
 def _feedback(db: Database) -> list[_Feedback]:
     rows = db.conn.execute(
         """
-        SELECT f.paper_id, f.interest, s.topic_id, s.gate_topic_id
+        SELECT f.paper_id, f.interest, s.topic_id, COALESCE(s.queue_topic, s.gate_topic_id) AS negative_topic
         FROM feedback f
         JOIN screenings s ON s.paper_id = f.paper_id
         ORDER BY f.paper_id
         """
     )
-    return [_Feedback(row["paper_id"], row["interest"], row["topic_id"], row["gate_topic_id"])
+    return [_Feedback(row["paper_id"], row["interest"], row["topic_id"], row["negative_topic"])
             for row in rows]
 
 
@@ -117,10 +116,10 @@ def _fit(
     labels = [example.label for example in examples]
     matrix = np.stack([vectors[example.paper_id] for example in examples])
     if len(set(labels)) == 1:
-        return _TopicModel(topic.weight, np.zeros(matrix.shape[1]), 0.0)
+        return _TopicModel(np.zeros(matrix.shape[1]), 0.0)
     model = LogisticRegression(C=topic.gate.C, max_iter=1000)
     model.fit(matrix, labels, sample_weight=[example.weight for example in examples])
-    return _TopicModel(topic.weight, model.coef_[0], float(model.intercept_[0]))
+    return _TopicModel(model.coef_[0], float(model.intercept_[0]))
 
 
 def _explicit_auc(
@@ -171,7 +170,7 @@ def _train_topic(
         if entry.interest in gate.w_pos and entry.llm_topic == topic.id:
             positives.append(_Example(entry.paper_id, 1, gate.w_pos[entry.interest]))
             positive_records.append(record)
-        if entry.interest in gate.w_neg and entry.best_gate_topic == topic.id:
+        if entry.interest in gate.w_neg and entry.negative_topic == topic.id:
             explicit_negatives.append(_Example(entry.paper_id, 0, gate.w_neg[entry.interest]))
             negative_records.append(record)
     positive_weight = sum(example.weight for example in seed_examples + positives)
@@ -354,7 +353,6 @@ def train_gate(
             "embedding_model": model_name,
             "topics": {
                 topic_id: {
-                    "weight": model.weight,
                     "coefficients": model.coefficients.tolist(),
                     "intercept": model.intercept,
                 }
@@ -400,7 +398,7 @@ def score_pool(
         return []
     vectors = np.stack([decode_vector(row["vector"], row["dim"]) for row in rows])
     topic_scores = {
-        topic_id: model.weight * model.probabilities(vectors)
+        topic_id: model.probabilities(vectors)
         for topic_id, model in models.topics.items()
     }
     scores = []
@@ -408,7 +406,7 @@ def score_pool(
         per_topic = {topic_id: float(values[index]) for topic_id, values in topic_scores.items()}
         scores.append(PoolScore(
             paper_id=row["id"],
-            gate_score=min(1.0, max(per_topic.values())),
+            gate_score=max(per_topic.values()),
             topic_scores=per_topic,
             gate_model_version=models.model_version,
         ))

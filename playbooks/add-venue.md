@@ -27,8 +27,9 @@
    - Embedding error: resolve the provider issue and confirm retry output before reporting papers are in the pool.
 5. For an unsupported venue, inspect its public metadata and authoritative accepted-paper or journal listing, then implement an adapter following [`paperglean/sources/base.py`](../paperglean/sources/base.py) and the closest existing adapter:
    - Yield normalized records, preserve raw decision labels where present, and support `--limit` and date filtering where applicable.
-   - Register it under `ingest venue` or `ingest journal`. For a conference, add its ID to `CONFERENCES` in `paperglean/config.py`, which the CLI and `decision_overrides` validation read. An OpenReview conference also needs its display name in `_NAMES` in `paperglean/sources/openreview.py`; any other source needs a way to find its newest edition in `_latest_edition` in `paperglean/sources/ingest.py`.
+   - Register its ID, bucket, display name, and source in [`paperglean/venues.py`](../paperglean/venues.py). Wire the adapter into [`paperglean/sources/ingest.py`](../paperglean/sources/ingest.py), including edition discovery for conferences if the source needs it.
    - Add offline fixture tests covering record parsing, accepted-paper filtering and decision mapping (where applicable), limits, and a representative failure.
    - Run `uv run pytest` on the new tests before trying a small ingest with `--limit N`.
 
 Report the new-paper count and any source or embedding issues. Ingest adds papers to the pool for later `paperglean daily` screening.
+Ask whether to add the venue to `quotas.explore`, to the `quotas.interest` defaults, or to specific topics' `quota` mappings. If a topic inherits defaults and needs its own mapping, include every venue that should have a positive quota for that topic. Show the proposed profile diff and get confirmation before writing.
