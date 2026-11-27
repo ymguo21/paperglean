@@ -185,7 +185,9 @@ and review the diff.
 
 1. Write the stage as a function in `paperglean/daily.py` that takes the `DailyRun` and the
    values it needs, and returns what later stages need. Keep pure logic (no database or network)
-   in `paperglean/pipeline/` so it can be tested alone.
+   in `paperglean/pipeline/` so it can be tested alone. Read and write the database through
+   `Database` methods; any SQL the stage needs goes in `paperglean/store/` (see
+   [Where queries live](database.md#where-queries-live)).
 2. If it records statistics, add a typed field to `RunStats` (or `QueueStats`) and emit it in
    `to_json()` after the existing keys. Readers of older runs must cope with the key missing.
 3. Call it from `_run` at its place in the order. If its work should survive a crash, call

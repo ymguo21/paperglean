@@ -56,6 +56,19 @@ class RunQueries(StoreBase):
             """, (run_date.isoformat(),),
         ).fetchone() is not None
 
+    def runs_of_day(self, run_date: date) -> list[dict[str, Any]]:
+        """The daily and extra runs recorded for a run date, oldest first: id, job, status and stats_json."""
+        return [dict(row) for row in self.conn.execute(
+            """
+            SELECT id, job, status, stats_json FROM runs WHERE job IN ('daily', 'extra')
+            AND json_extract(stats_json, '$.run_date') = ? ORDER BY id
+            """, (run_date.isoformat(),),
+        ).fetchall()]
+
+    def set_run_stats(self, run_id: int, stats_json: str) -> None:
+        """Replace a run's stored statistics, already encoded as JSON."""
+        self.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?", (stats_json, run_id))
+
     def daily_runs(self) -> list[dict[str, Any]]:
         """Every daily and extra run, newest first, with every runs column."""
         return [dict(row) for row in self.conn.execute(

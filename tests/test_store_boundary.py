@@ -10,9 +10,6 @@ SCANNED = ("paperglean", "oneoff")
 STORE = "paperglean/store/"
 # Paths (files, or directories ending in "/") that may still run SQL themselves, with the reason.
 EXCEPTIONS = {
-    "paperglean/daily.py": "daily run, moved in a follow-up",
-    "paperglean/daily/": "daily run, moved in a follow-up",
-    "paperglean/pipeline/": "daily run, moved in a follow-up",
     "oneoff/": "repair scripts copy the SQL they need, so they keep working against the shapes they repair",
 }
 _EXECUTE = {"execute", "executemany", "executescript"}
@@ -79,8 +76,7 @@ def test_the_guard_recognizes_sql(source, expected):
 
 def test_exceptions_cover_only_what_they_name():
     assert _exempt("paperglean/store/papers.py")
-    assert _exempt("paperglean/daily.py")
-    assert _exempt("paperglean/pipeline/stages.py")
     assert _exempt("oneoff/venue_quotas.py")
-    assert not _exempt("paperglean/daily_extra.py")
+    assert not _exempt("paperglean/daily.py")
+    assert not _exempt("paperglean/pipeline/state.py")
     assert not _exempt("paperglean/discovery.py")
