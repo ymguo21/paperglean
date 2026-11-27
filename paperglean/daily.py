@@ -8,12 +8,13 @@ what each stage reads and writes and where progress is checkpointed.
 import fcntl
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
@@ -25,7 +26,7 @@ from paperglean.extract.sections import extract_paper
 from paperglean.gate import GateModels, resolve_profile_seeds, score_pool, train_gate
 from paperglean.models import Candidate, Paper, PoolScore, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
-from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
+from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
 from paperglean.pipeline.state import RunStats
 from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
@@ -87,6 +88,15 @@ class DailyRun:
         self.db.set_run_stats(self.run_id, stats_json)
 
 
+def _carried_queues(row: dict[str, Any]) -> Mapping[str, Mapping[str, Any]]:
+    """The queue counters an earlier run of the day stored, or none when they are missing or malformed."""
+    queues = carried_queues(json.loads(row["stats_json"]))
+    if queues is None:
+        _log.warning("Run %d stored no usable queue counters; nothing carries over from it", row["id"])
+        return {}
+    return queues
+
+
 # The stages, in the order `_run` calls them.
 
 def open_run(
@@ -105,7 +115,7 @@ def open_run(
     # An extra round only makes sense after today's daily run; before that it is the daily run.
     extra = extra and has_daily_success
     settings.require_llm_model()
-    prior_queues = json.loads(prior_runs[-1]["stats_json"])["queues"] if prior_runs else {}
+    prior_queues = _carried_queues(prior_runs[-1]) if prior_runs else {}
     stats = RunStats.start(day, settings.feeds, open_queues(profile, prior_queues))
     # The run lock is held, so any other running daily or extra row belongs to a process that died.
     for row in db.running_daily_runs():

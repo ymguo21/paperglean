@@ -82,6 +82,8 @@ names.
 - Each slot's counters start from the profile's quotas. `screen_failed` and
   `permanent_extract_failed` carry over from the same slot in the day's previous run (daily or
   extra, whatever its status), and `extract_failed` starts at the carried permanent failures.
+  When that run stored no `queues` entry, or one whose slots lack integer `screen_failed` and
+  `permanent_extract_failed` counts, nothing carries over and one warning names the run id.
 - The LLM model setting is checked before any row is written.
 
 ### Queue targets and try budgets

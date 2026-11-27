@@ -173,6 +173,25 @@ def test_opening_a_run_closes_every_interrupted_daily_and_extra_run(inputs, forc
         assert all(row["stats_json"] == stored[row["id"]] and row["finished_at"] for row in rows)
 
 
+@pytest.mark.parametrize("queues", [
+    None, [], {SLOT: None}, {SLOT: {"permanent_extract_failed": 1}},
+    {SLOT: {"screen_failed": "2", "permanent_extract_failed": 1}},
+])
+def test_a_previous_run_without_usable_queue_counters_carries_nothing_over(inputs, caplog, queues):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        _running(db, "daily", {"run_date": DAY.isoformat(), "queues": {
+            SLOT: QueueStats(quota=2, screen_failed=1, permanent_extract_failed=1).to_json(),
+        }})
+        stats = {"run_date": DAY.isoformat()} if queues is None else {"run_date": DAY.isoformat(), "queues": queues}
+        broken = _running(db, "daily", stats)
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+    # Only the day's latest run carries over, so the valid counters of the earlier one are not used either.
+    assert run.stats.queues == {SLOT: QueueStats(quota=2)}
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert warnings == [f"Run {broken} stored no usable queue counters; nothing carries over from it"]
+
+
 def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2):
     """Run `screen_candidates` over papers named `titles`; `outcomes` maps a title to its screening result."""
     settings, profile = inputs

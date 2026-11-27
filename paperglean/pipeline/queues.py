@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from paperglean.pipeline.state import QueueStats
+from paperglean.pipeline.state import CARRIED_COUNTERS, QueueStats
 from paperglean.profile import Profile
 from paperglean.select import quota_queues, slot_key
 
@@ -19,6 +19,20 @@ def open_queues(profile: Profile, prior: Mapping[str, Mapping[str, Any]]) -> dic
         for topic, quota in quotas.items():
             slot = slot_key(queue, topic)
             queues[slot] = QueueStats.open(quota, prior.get(slot))
+    return queues
+
+
+def carried_queues(stats: Any) -> dict[str, Mapping[str, Any]] | None:
+    """The `queues` entry of an earlier run's statistics, or None when it is missing or malformed.
+
+    Each slot must hold integer `screen_failed` and `permanent_extract_failed` counts, the ones a run carries over.
+    """
+    queues = stats.get("queues") if isinstance(stats, dict) else None
+    if not isinstance(queues, dict):
+        return None
+    for entry in queues.values():
+        if not isinstance(entry, dict) or any(type(entry.get(key)) is not int for key in CARRIED_COUNTERS):
+            return None
     return queues
 
 
