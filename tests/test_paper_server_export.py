@@ -108,3 +108,35 @@ def test_reexport_keeps_settings_and_state_and_refuses_foreign_directories(tmp_p
     with pytest.raises(ValueError, match="not empty"):
         export(foreign, lock=False)
     assert (foreign / "README.md").read_text() == "mine"
+
+
+def test_exported_server_lists_a_search_source_plugin(exported, tmp_path):
+    target, _ = exported
+    home = tmp_path / "server"
+    (home / "plugins").mkdir(parents=True)
+    (home / "plugins" / "catalog.py").write_text(
+        "from paper_server.search_sources import search_source\n\n"
+        "@search_source('catalog', description='A Catalogue (books)', hosts={'catalog.example.org': 1.0})\n"
+        "def catalog(ctx):\n"
+        "    return []\n"
+    )
+    (home / ".env").write_text("PAPER_SEARCH_SOURCES=catalog,s2\n")
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[1]);"
+        "from pathlib import Path;"
+        "from paper_server import standalone;"
+        "import anyio;"
+        "home = Path(sys.argv[2]); standalone._configure(home);"
+        "print(standalone.load_server_plugins(home));"
+        "server = standalone._server(home);"
+        "tool = next(t for t in anyio.run(server.list_tools) if t.name == 'search');"
+        "print(tool.input_schema['properties']['source']['enum'], tool.input_schema['properties']['source']['default']);"
+        "print('Sources: catalog = A Catalogue (books); s2 = Semantic Scholar (broad). The default is catalog.'"
+        " in server.instructions);"
+        "print('card reference' in server.instructions)"  # the standalone server has no cards
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(target), str(home)], capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split("\n")[:4] == ["[]", "['catalog', 's2'] catalog", "True", "False"]

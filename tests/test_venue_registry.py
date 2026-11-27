@@ -34,7 +34,7 @@ class Embeddings:
 
 def _settings(**changes):
     settings = load_settings()
-    return replace(settings, embedding={**settings.embedding, "dimensions": 2}, **changes)
+    return replace(settings, embedding=replace(settings.embedding, dimensions=2), **changes)
 
 
 def _user_settings(text: str) -> None:
@@ -74,7 +74,7 @@ def test_builtins_keep_their_order_and_new_venues_follow_in_registration_order()
     (_spec("jmlr", "Other"), "already registered"),
     (_spec("jmlr2", "JMLR"), "already used by jmlr"),
     (_spec("conf", bucket=Bucket.CONFERENCE), "needs an editions function"),
-    (_spec("feed", bucket=Bucket.ARXIV), "Only the built-in arxiv"),
+    (_spec("feed", "arXiv", bucket=Bucket.FEED), "already used by arxiv"),
     (_spec("nofetch", fetch=None), "needs a fetch function"),
     (_spec("slow", hosts={"slow.example": 0}), "positive interval"),
 ])
@@ -409,7 +409,7 @@ def test_broken_plugin_is_reported_by_check_while_others_work(monkeypatch, capsy
         assert not check.run_check(db, load_settings(), paths, REPO_ROOT)
     output = capsys.readouterr().out
     assert f"FAIL Plugin {directory / 'a_broken.py'} — RuntimeError: boom" in output
-    assert "PASS Venues — goodj (journal, good.py)" in output
+    assert f"PASS Plugin {directory / 'good.py'} — registered venue goodj (journal)" in output
     assert "WARN Venue goodj — No imported papers. Run `paperglean ingest journal goodj`." in output
 
 

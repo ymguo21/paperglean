@@ -1,0 +1,592 @@
+{
+ "returned": [
+  {
+   "run_date": "2026-11-21",
+   "feeds": {
+    "arxiv": {
+     "since": "2026-11-19",
+     "fetched": 8,
+     "added": 8,
+     "completed": true
+    }
+   },
+   "embedded": 17,
+   "embedding_cache_hits": 0,
+   "embedding_retries": 0,
+   "queues": {
+    "interest.arxiv/t_icl": {
+     "candidates": 2,
+     "extracted": 2,
+     "extract_failed": 0,
+     "screened": 2,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 2,
+     "permanent_extract_failed": 0,
+     "quota": 2
+    },
+    "explore.jmlr": {
+     "candidates": 1,
+     "extracted": 1,
+     "extract_failed": 0,
+     "screened": 1,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 1,
+     "permanent_extract_failed": 0,
+     "quota": 1
+    }
+   },
+   "discovery": {
+    "map": {
+     "status": "too_small",
+     "papers": 17,
+     "minimum": 300
+    },
+    "labels": {
+     "labeled": 0,
+     "failed": 0
+    }
+   },
+   "llm": {
+    "calls": 3,
+    "tokens_in": 150,
+    "tokens_cached": 30,
+    "tokens_out": 30
+   },
+   "llm_first_call": {
+    "tokens_in": 40,
+    "tokens_cached": 10,
+    "tokens_out": 8
+   }
+  },
+  {
+   "run_date": "2026-11-21",
+   "feeds": {
+    "arxiv": {
+     "since": "2026-11-20",
+     "fetched": 8,
+     "added": 0,
+     "completed": true
+    }
+   },
+   "embedded": 0,
+   "embedding_cache_hits": 0,
+   "embedding_retries": 0,
+   "queues": {
+    "interest.arxiv/t_icl": {
+     "candidates": 2,
+     "extracted": 2,
+     "extract_failed": 0,
+     "screened": 4,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 4,
+     "permanent_extract_failed": 0,
+     "quota": 2
+    },
+    "explore.jmlr": {
+     "candidates": 1,
+     "extracted": 1,
+     "extract_failed": 0,
+     "screened": 2,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 2,
+     "permanent_extract_failed": 0,
+     "quota": 1
+    }
+   },
+   "discovery": {
+    "map": {
+     "status": "too_small",
+     "papers": 17,
+     "minimum": 300
+    },
+    "labels": {
+     "labeled": 0,
+     "failed": 0
+    }
+   },
+   "llm": {
+    "calls": 3,
+    "tokens_in": 150,
+    "tokens_cached": 30,
+    "tokens_out": 30
+   },
+   "llm_first_call": {
+    "tokens_in": 40,
+    "tokens_cached": 10,
+    "tokens_out": 8
+   }
+  },
+  {
+   "run_date": "2026-11-21",
+   "feeds": {
+    "arxiv": {
+     "since": "2026-11-20",
+     "fetched": 8,
+     "added": 0,
+     "completed": true
+    }
+   },
+   "embedded": 0,
+   "embedding_cache_hits": 0,
+   "embedding_retries": 0,
+   "queues": {
+    "interest.arxiv/t_icl": {
+     "candidates": 2,
+     "extracted": 2,
+     "extract_failed": 0,
+     "screened": 6,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 6,
+     "permanent_extract_failed": 0,
+     "quota": 2
+    },
+    "explore.jmlr": {
+     "candidates": 1,
+     "extracted": 1,
+     "extract_failed": 0,
+     "screened": 3,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 3,
+     "permanent_extract_failed": 0,
+     "quota": 1
+    }
+   },
+   "discovery": {
+    "map": {
+     "status": "too_small",
+     "papers": 17,
+     "minimum": 300
+    },
+    "labels": {
+     "labeled": 0,
+     "failed": 0
+    }
+   },
+   "llm": {
+    "calls": 3,
+    "tokens_in": 150,
+    "tokens_cached": 30,
+    "tokens_out": 30
+   },
+   "llm_first_call": {
+    "tokens_in": 40,
+    "tokens_cached": 10,
+    "tokens_out": 8
+   }
+  },
+  {
+   "run_date": "2026-11-21",
+   "feeds": {
+    "arxiv": {
+     "since": "2026-11-20",
+     "fetched": 8,
+     "added": 0,
+     "completed": true
+    }
+   },
+   "embedded": 0,
+   "embedding_cache_hits": 0,
+   "embedding_retries": 0,
+   "queues": {
+    "interest.arxiv/t_icl": {
+     "candidates": 0,
+     "extracted": 0,
+     "extract_failed": 0,
+     "screened": 6,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 6,
+     "permanent_extract_failed": 0,
+     "quota": 2
+    },
+    "explore.jmlr": {
+     "candidates": 0,
+     "extracted": 0,
+     "extract_failed": 0,
+     "screened": 3,
+     "screen_failed": 0,
+     "rejected_negative": 0,
+     "rejected_low_quality": 0,
+     "cards": 3,
+     "permanent_extract_failed": 0,
+     "quota": 1
+    }
+   },
+   "discovery": {
+    "map": {
+     "status": "too_small",
+     "papers": 17,
+     "minimum": 300
+    },
+    "labels": {
+     "labeled": 0,
+     "failed": 0
+    }
+   },
+   "llm": {
+    "calls": 0,
+    "tokens_in": 0,
+    "tokens_cached": 0,
+    "tokens_out": 0
+   }
+  }
+ ],
+ "runs": [
+  {
+   "id": 1,
+   "job": "daily",
+   "status": "succeeded",
+   "error": null,
+   "stats_json": "{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 17, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 1, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 1, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}"
+  },
+  {
+   "id": 2,
+   "job": "extra",
+   "status": "succeeded",
+   "error": null,
+   "stats_json": "{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 4, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 4, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}"
+  },
+  {
+   "id": 3,
+   "job": "extra",
+   "status": "succeeded",
+   "error": null,
+   "stats_json": "{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 6, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 6, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 3, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 3, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}"
+  },
+  {
+   "id": 4,
+   "job": "daily",
+   "status": "succeeded",
+   "error": null,
+   "stats_json": "{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 6, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 6, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 3, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 3, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}"
+  }
+ ],
+ "run_writes": [
+  "INSERT INTO runs (job, started_at, status) VALUES ('daily', '2026-11-21T08:00:00+00:00', 'running') RETURNING id",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 1",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 1",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 17, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 1",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 17, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 1, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 1, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 1, \"tokens_in\": 50, \"tokens_cached\": 10, \"tokens_out\": 10}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 1",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 17, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 2, \"tokens_in\": 100, \"tokens_cached\": 20, \"tokens_out\": 20}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 1",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 17, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 1, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 1, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 1",
+  "UPDATE runs SET finished_at = '2026-11-21T08:00:00+00:00', status = 'succeeded', stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-19\", \"fetched\": 8, \"added\": 8, \"completed\": true}}, \"embedded\": 17, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 1, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 1, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}', error = NULL WHERE id = 1 AND status = 'running'",
+  "INSERT INTO runs (job, started_at, status) VALUES ('extra', '2026-11-21T08:00:00+00:00', 'running') RETURNING id",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 2",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 2",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 2",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 3, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 3, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 1, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 1, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 1, \"tokens_in\": 50, \"tokens_cached\": 10, \"tokens_out\": 10}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 2",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 4, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 4, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 1, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 1, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 2, \"tokens_in\": 100, \"tokens_cached\": 20, \"tokens_out\": 20}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 2",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 4, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 4, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 2",
+  "UPDATE runs SET finished_at = '2026-11-21T08:00:00+00:00', status = 'succeeded', stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 4, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 4, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}', error = NULL WHERE id = 2 AND status = 'running'",
+  "INSERT INTO runs (job, started_at, status) VALUES ('extra', '2026-11-21T08:00:00+00:00', 'running') RETURNING id",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 3",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 3",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 3",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 5, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 5, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 1, \"tokens_in\": 50, \"tokens_cached\": 10, \"tokens_out\": 10}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 3",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 6, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 6, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 2, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 2, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 2, \"tokens_in\": 100, \"tokens_cached\": 20, \"tokens_out\": 20}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 3",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 6, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 6, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 3, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 3, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}' WHERE id = 3",
+  "UPDATE runs SET finished_at = '2026-11-21T08:00:00+00:00', status = 'succeeded', stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 2, \"extracted\": 2, \"extract_failed\": 0, \"screened\": 6, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 6, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 1, \"extracted\": 1, \"extract_failed\": 0, \"screened\": 3, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 3, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 3, \"tokens_in\": 150, \"tokens_cached\": 30, \"tokens_out\": 30}, \"llm_first_call\": {\"tokens_in\": 40, \"tokens_cached\": 10, \"tokens_out\": 8}}', error = NULL WHERE id = 3 AND status = 'running'",
+  "INSERT INTO runs (job, started_at, status) VALUES ('daily', '2026-11-21T08:00:00+00:00', 'running') RETURNING id",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 4",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 4",
+  "UPDATE runs SET stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 0, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 0, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}' WHERE id = 4",
+  "UPDATE runs SET finished_at = '2026-11-21T08:00:00+00:00', status = 'succeeded', stats_json = '{\"run_date\": \"2026-11-21\", \"feeds\": {\"arxiv\": {\"since\": \"2026-11-20\", \"fetched\": 8, \"added\": 0, \"completed\": true}}, \"embedded\": 0, \"embedding_cache_hits\": 0, \"embedding_retries\": 0, \"queues\": {\"interest.arxiv/t_icl\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 6, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 6, \"permanent_extract_failed\": 0, \"quota\": 2}, \"explore.jmlr\": {\"candidates\": 0, \"extracted\": 0, \"extract_failed\": 0, \"screened\": 3, \"screen_failed\": 0, \"rejected_negative\": 0, \"rejected_low_quality\": 0, \"cards\": 3, \"permanent_extract_failed\": 0, \"quota\": 1}}, \"discovery\": {\"map\": {\"status\": \"too_small\", \"papers\": 17, \"minimum\": 300}, \"labels\": {\"labeled\": 0, \"failed\": 0}}, \"llm\": {\"calls\": 0, \"tokens_in\": 0, \"tokens_cached\": 0, \"tokens_out\": 0}}', error = NULL WHERE id = 4 AND status = 'running'"
+ ],
+ "screenings": [
+  {
+   "paper_id": 1,
+   "run_date": "2026-11-21",
+   "path": "explore",
+   "queue": "explore.jmlr",
+   "queue_topic": null,
+   "queue_pos": 1,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 3,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"random\", \"venue\": \"jmlr\", \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": null}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 2,
+   "run_date": "2026-11-21",
+   "path": "explore",
+   "queue": "explore.jmlr",
+   "queue_topic": null,
+   "queue_pos": 1,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 6,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"random\", \"venue\": \"jmlr\", \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": null}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 3,
+   "run_date": "2026-11-21",
+   "path": "explore",
+   "queue": "explore.jmlr",
+   "queue_topic": null,
+   "queue_pos": 1,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 9,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"random\", \"venue\": \"jmlr\", \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": null}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 5,
+   "run_date": "2026-11-21",
+   "path": "interest",
+   "queue": "interest.arxiv",
+   "queue_topic": "t_icl",
+   "queue_pos": 1,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 1,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"interest\", \"venue\": \"arxiv\", \"pool\": 8, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": 1}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 6,
+   "run_date": "2026-11-21",
+   "path": "interest",
+   "queue": "interest.arxiv",
+   "queue_topic": "t_icl",
+   "queue_pos": 2,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 2,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"interest\", \"venue\": \"arxiv\", \"pool\": 8, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": 2}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 7,
+   "run_date": "2026-11-21",
+   "path": "interest",
+   "queue": "interest.arxiv",
+   "queue_topic": "t_icl",
+   "queue_pos": 1,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 4,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"interest\", \"venue\": \"arxiv\", \"pool\": 6, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": 1}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 8,
+   "run_date": "2026-11-21",
+   "path": "interest",
+   "queue": "interest.arxiv",
+   "queue_topic": "t_icl",
+   "queue_pos": 2,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 5,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"interest\", \"venue\": \"arxiv\", \"pool\": 6, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": 2}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 9,
+   "run_date": "2026-11-21",
+   "path": "interest",
+   "queue": "interest.arxiv",
+   "queue_topic": "t_icl",
+   "queue_pos": 1,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 7,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"interest\", \"venue\": \"arxiv\", \"pool\": 4, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": 1}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  },
+  {
+   "paper_id": 10,
+   "run_date": "2026-11-21",
+   "path": "interest",
+   "queue": "interest.arxiv",
+   "queue_topic": "t_icl",
+   "queue_pos": 2,
+   "gate_score": 0.5,
+   "gate_topic_id": "t_icl",
+   "quality": 4,
+   "topic_id": "t_icl",
+   "passed": 1,
+   "reject_reason": null,
+   "card_no": 8,
+   "tokens_in": 50,
+   "tokens_cached": 10,
+   "tokens_out": 10,
+   "selection_json": "{\"method\": \"interest\", \"venue\": \"arxiv\", \"pool\": 4, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.5, \"rank\": 2}], \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 13, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 14, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 15, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+  }
+ ],
+ "papers": [
+  {
+   "id": 1,
+   "title": "Journal paper 0",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 2,
+   "title": "Journal paper 1",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 3,
+   "title": "Journal paper 2",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 4,
+   "title": "Journal paper 3",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 5,
+   "title": "Feed paper 0",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 6,
+   "title": "Feed paper 1",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 7,
+   "title": "Feed paper 2",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 8,
+   "title": "Feed paper 3",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 9,
+   "title": "Feed paper 4",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 10,
+   "title": "Feed paper 5",
+   "status": "carded",
+   "status_detail": null
+  },
+  {
+   "id": 11,
+   "title": "Feed paper 6",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 12,
+   "title": "Feed paper 7",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 13,
+   "title": "2601.98761",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 14,
+   "title": "2601.98762",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 15,
+   "title": "2601.98763",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 16,
+   "title": "Fake Seed: In-Context Induction",
+   "status": "embedded",
+   "status_detail": null
+  },
+  {
+   "id": 17,
+   "title": "Fake Seed for Prompt Examples",
+   "status": "embedded",
+   "status_detail": null
+  }
+ ],
+ "logs": [
+  [
+   "paperglean.daily",
+   "WARNING",
+   "Today's quotas are already filled, so this forced run screens nothing new; run `paperglean daily --extra` to add another round."
+  ]
+ ]
+}

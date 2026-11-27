@@ -9,8 +9,7 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
 # Fields
 
 **profile:** choose by the contribution being evaluated (venue and keywords are only clues).
-- `ml`: general method, theorem, empirical finding, or reusable ML artifact.
-- `ai4science`: the scientific object and its evidence chain are central.
+{profile choices}
 
 **classification:** the main contribution object—not section structure or marketing labels—using a type from that profile under "Contribution types".
 
@@ -36,7 +35,7 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
 - `soundness`: plausibility check, not an evidence audit. Missing evidence from unseen sections is not a weakness. Flag only visible issues:
   - central claim exceeds what the described approach or results can show;
   - assumptions or settings are clearly unrealistic for the stated goal;
-  - (`ai4science`) discovery, mechanism, or causality claimed from prediction, attribution, or correlation alone, or scientific generalization claimed from random splits or in-silico tests alone.
+{profile soundness checks}
   Rate `major_concerns` only when the central claim is visibly unsupported or contradicted by the text.
 - `presentation`: whether the claim, setting, and contribution are understandable.
 - `reason`: overall judgment—state the contribution, base score, every "Scoring" adjustment applied, and your uncertainty.
@@ -65,31 +64,7 @@ Final score meaning (value of the work, not acceptance likelihood):
 # Contribution types
 Guides `originality` and `significance` ratings; does not set the score alone.
 
-## ml
-Calibrate so score 4 = solid contribution at a top ML venue.
-- **Theory:** formal result, bound, impossibility claim, or proof technique.
-  - `originality` high: new lens, proof technique, or substantive learning result; minor bound variants are low.
-  - `significance` high: helps explain real learning phenomena; elegant but artificial or conceptually thin results are low.
-- **Method:** model, algorithm, objective, or training/inference procedure.
-  - `originality` high: meaningful design change from closest method with a stated mechanism for why it works; routine variants are at most medium.
-  - `significance` high: useful beyond the evaluated benchmarks.
-- **Empirical analysis:** systematic measurement or explanatory finding.
-  - `originality` and `significance` high only if the finding materially deepens understanding or reveals a principle.
-- **Infrastructure:** dataset, benchmark, system, or evaluation resource.
-  - `significance` high only with durable, broad downstream value, or if it reveals why methods work or fail.
-
-## ai4science
-Calibrate so score 4 = strong work, close to a top journal. Weigh scientific question importance and scientific value at least as much as model novelty.
-- **Computational method:** reusable way to model, predict, generate, simulate, optimize, or interpret scientific systems.
-  - `originality` and `significance` high when a meaningful scientific target meets a principled ML contribution.
-  - Architecture changes without stronger scientific value are at most medium on both.
-- **Scientific discovery:** relationship, mechanism, law, or explanation.
-  - `significance` high for an important new scientific insight.
-  - Discovery claimed from prediction, attribution, correlation, or embeddings alone is a hypothesis (soundness concern).
-- **Scientific resource:** dataset, atlas, model, database, tool, simulator, or benchmark.
-  - `significance` high only with durable, broad downstream scientific use.
-- **Evaluation study:** systematic comparison, audit, measurement, or robustness finding.
-  - `significance` high only if conclusions change interpretation or practice; larger comparison tables are not enough.
+{contribution types}
 
 # Researcher's quality preferences
 Apply only in step 3 of "Scoring".

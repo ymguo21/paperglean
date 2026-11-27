@@ -1,0 +1,125 @@
+# Changelog
+
+All notable changes to PaperGlean are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Plugins can be installed as Python packages through the `paperglean.plugins` entry-point group
+  (`paper_server.plugins` for the exported paper-server), in addition to files in
+  `user/shared/plugins/`.
+- Plugins declare the environment variables they need with `env=` and read them from `ctx.env`;
+  `paperglean check` lists every plugin with its origin and what it registered, and warns about
+  declared variables that are not set.
+- `paperglean.plugin.API_VERSION` (1) and a compatibility promise for the plugin API, guarded by a
+  contract test.
+- `paperglean.testing`: run venues, feeds, fetchers and search sources offline with canned HTTP
+  responses.
+- Daily feeds as a plugin kind (`@feed`), with arXiv as the built-in feed; the `feeds` setting
+  (default `[arxiv]`) chooses which feeds the daily run collects, and
+  `paperglean ingest feed <id> [--since] [--limit] [--dry-run]` tries or backfills one.
+- Search sources as plugins (`@search_source`) for `paperglean paper search` and the paper-server
+  `search` tool. `search.sources` in settings (paper-server: `PAPER_SEARCH_SOURCES`) chooses which
+  are offered, the first being the default, as `fulltext.order` does for full-text fetchers.
+- OpenAlex as a built-in search source (`openalex`), `openalex:<W id>` refs and openalex.org URLs,
+  and OpenAlex as a fallback when resolving `doi:` and `title:` refs.
+- Embedding providers as plugins (`@embedding_provider`), `embedding.dimensions`, per-provider
+  `embedding.options`, and keyless OpenAI-compatible servers through `EMBED_BASE_URL`.
+- An LLM backend registry (`llm.backend`, `llm.options.<backend>`, `@llm_backend`). The built-in
+  backend is the OpenAI Responses API; an OpenAI-compatible Chat Completions backend ships as an
+  example plugin.
+- Screening rubrics and contribution profiles (`screening.rubric`, `screening.profiles`,
+  `register_rubric`, `register_profile`).
+- Example plugins for every extension point under `paperglean/resources/plugins/`, and guides in
+  `docs/plugins.md`, `docs/embedding-providers.md`, `docs/llm-backends.md` and `docs/rubrics.md`.
+- Versioned database schema migrations: a database carries a schema version and upgrades
+  automatically when opened; an upgrade that has to rebuild tables first saves a
+  `paperglean.sqlite3.v<N>.bak` backup, and PaperGlean refuses to open a database written by a
+  newer version. See `docs/development/database.md`.
+- Support for Python 3.13 and 3.14 alongside 3.12.
+- Continuous integration on Linux and macOS for every supported Python version, running Ruff and
+  the offline test suite.
+- Contributor guide, security policy, issue and pull-request templates, and this changelog.
+- Package metadata (project URLs, keywords and classifiers).
+
+### Changed
+
+- AI4Science is no longer part of the built-in screening prompt, which now targets machine
+  learning. To keep screening AI4Science papers as before, copy
+  `paperglean/resources/plugins/ai4science.py` to `user/shared/plugins/` and add
+  `screening: {profiles: [ai4science]}` to your settings; the prompt and schema are then identical
+  to the previous ones. Stored screenings are unaffected.
+- Daily run statistics record each feed under `feeds.<id>`; arXiv's former top-level `arxiv` entry
+  is now `feeds.arxiv`, and older runs are still read. `paperglean status` and the card page report
+  `feed_errors`.
+- `arxiv_window_days` applies to every feed. `quotas.explore` rejects feeds with an explicit
+  message, and `sources.arxiv` is rejected in favour of `arxiv_categories`.
+- `paperglean check` tests the LLM endpoint with a structured call through the configured backend,
+  and replaces the `Venues` line with one line per plugin.
+- `paperglean paper search` validates its source against `search.sources`; an unknown or disabled
+  source is reported with the enabled ones and how to enable it.
+- The paper-server MCP instructions and tool descriptions are generated from the configured search
+  sources and full-text chain, describe every parameter, and say how to page through full text;
+  `fetch`'s `via` is a list of registered fetcher names.
+- Unknown keys under `embedding` in `settings.yaml` are rejected instead of ignored.
+- `oneoff/venue_quotas.py` only renames generic journal and conference queues; the `screenings`
+  rebuild and card-number repair it used to do are automatic.
+- `paperglean daily --force` on a day whose quotas are already filled says so and points to
+  `--extra`; it still screens nothing new.
+- `quality-review --json` adds `agreement.by_profile`, and `cards.schema.json` accepts any
+  non-empty classification.
+- `paperglean check` warns about keys in `settings.yaml` that PaperGlean ignores (unknown
+  top-level keys, and unknown keys under `llm`, `llm.reasoning` and `web`), naming the key and the
+  known keys. Such files still load.
+- "contains unknown parameters" messages list several unknown keys in sorted order.
+- Card references in the paper tools open the database read-only and refuse a database written by
+  a newer PaperGlean with the usual upgrade message.
+- For developers: the daily run is split into named stages with typed run statistics
+  (`docs/development/pipeline.md`; stored statistics are unchanged); all SQL lives in a query
+  layer under `paperglean/store/`, and a test keeps it there; settings sections are declared by
+  the code that uses them, and `settings.embedding`, `settings.llm` and `settings.screening` are
+  typed objects (`docs/development/settings.md`).
+
+### Removed
+
+- PubMed from core: the `pubmed` search source, `pmid:` refs and PubMed URLs, NCBI pacing and
+  `NCBI_API_KEY` (ignored if left in `.env`). PubMed search ships as the optional plugin
+  `paperglean/resources/plugins/pubmed_search.py`; list `pubmed` in `search.sources` to use it.
+
+### Fixed
+
+- A daily or extra run that was killed is closed as interrupted the next time any run starts;
+  before, a killed `--extra` round stayed `running` forever.
+- A same-day run whose stored statistics lack usable queue counters no longer stops the next daily
+  run with a `KeyError`.
+- Changing the embedding provider, model, dimensions or Gemini `task_type` no longer mixes vectors
+  or carries research-map clusters across models; `paperglean check` and the daily run report how
+  many papers will be re-embedded.
+- A plugin that fails to import no longer leaves behind what it registered before the error.
+- The card server loads plugins before reading settings, so settings that name a plugin venue or
+  fetcher no longer stop it from starting.
+
+## [0.1.0]
+
+First public version.
+
+### Added
+
+- Daily arXiv ingest into a local per-user SQLite paper pool, with on-request ingest of accepted
+  papers from ICLR, ICML, NeurIPS and COLT (latest five editions) and from JMLR and Nature Machine
+  Intelligence.
+- Interest topics trained from seed papers and ratings, an Explore queue drawn from a weekly
+  research map, and per-venue quotas for both.
+- Screening from the outline, introduction and conclusion of the full text, with an LLM gist,
+  Problem / Idea / Contribution breakdown and a 1–5 quality score.
+- A local card page with Read, Interest, Quality, notes and Deep read marks, explanations of each
+  recommendation, and extra rounds on demand.
+- Deep-reading conversations with a coding agent and Markdown archives of them.
+- Paper tools (`paperglean paper search|show|citations|references|similar|fetch`) over arXiv,
+  OpenReview, Semantic Scholar and PubMed, exportable as a standalone MCP server.
+- Venue and full-text fetcher plugins loaded from `user/shared/plugins/`.
+- Multiple users per installation and daily scheduling with systemd or launchd.

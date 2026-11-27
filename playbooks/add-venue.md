@@ -1,6 +1,6 @@
-# Add a conference or journal
+# Add a conference, journal or daily feed
 
-1. Map the user's request to a registered venue. Built-ins: `iclr`, `icml`, `neurips` (OpenReview), `colt` (PMLR), `jmlr`, `natmi`; `paperglean check` lists venues added by plugins. Each conference supports its latest five editions: the newest year with accepted papers and the four before it. `--year` picks the edition; omitted, the newest. Ask for date range or sample size when relevant.
+1. Map the user's request to a registered venue. Built-ins: `iclr`, `icml`, `neurips` (OpenReview), `colt` (PMLR), `jmlr`, `natmi`, and the daily feed `arxiv`; `paperglean check` lists venues and feeds that plugin files and installed plugin packages add. If the user wants new papers from a source every day (another preprint server, a stream of new submissions), follow [Add a daily feed](#add-a-daily-feed) instead. Each conference supports its latest five editions: the newest year with accepted papers and the four before it. `--year` picks the edition; omitted, the newest. Ask for date range or sample size when relevant.
 
    | User request | Command |
    |---|---|
@@ -37,8 +37,27 @@
      ```
 
      `openreview_venue` takes the venue id template from the venue's OpenReview URL (default `{name}.cc/{year}/Conference`); `pmlr_venue` matches PMLR volume titles with a regex (optional `decision`, default `untiered`); `crossref_journal` lists a journal's works by ISSN (optional `types`) and skips works whose Crossref record has no abstract, so check `skipped_no_abstract` in the output: if most are skipped, write a full plugin instead.
-   - **A full Python plugin** when no family fits. Copy [`paperglean/resources/plugins/example_journal.py`](../paperglean/resources/plugins/example_journal.py) into `user/shared/plugins/<id>.py` and adapt it; the API and a conference example are in [`paperglean/plugin.py`](../paperglean/plugin.py). Yield `Record(...)` with title, abstract, authors, date, URL, and the PDF URL when the listing has one (the `venue_pdf` fetcher then uses it), keep raw decision labels in `decision_raw`, use `ctx.client`, and list every requested host in `hosts` so it is paced. Plugin-specific options go under `sources.<id>` in settings.
-   - After either: run `paperglean check` (it reports plugin import errors and lists added venues), then `--dry-run` and compare titles, dates and decisions against the source before a `--limit N` trial and the full ingest. Built-in changes to PaperGlean itself still need offline fixture tests and `uv run python -m pytest`.
+   - **A full Python plugin** when no family fits. Copy [`paperglean/resources/plugins/example_journal.py`](../paperglean/resources/plugins/example_journal.py) into `user/shared/plugins/<id>.py` and adapt it; the API and a conference example are in [`paperglean/plugin.py`](../paperglean/plugin.py), and the author's guide is [docs/plugins.md](../docs/plugins.md). Yield `Record(...)` with title, abstract, authors, date, URL, and the PDF URL when the listing has one (the `venue_pdf` fetcher then uses it), keep raw decision labels in `decision_raw`, use `ctx.client`, and list every requested host in `hosts` so it is paced. Plugin-specific options go under `sources.<id>` in settings. If the source needs an API key, declare it with `env=("NAME",)` on `@journal` or `@conference` and read it from `ctx.env`; ask the user to add it to `user/shared/.env` themselves (name the variable; never read, print or edit that file). Test it offline with `paperglean.testing` (`plugin_scope`, `run_venue`, canned responses).
+   - **An installed package** when someone already publishes the venue as a PaperGlean plugin (entry-point group `paperglean.plugins`). A plugin runs with the user's privileges, so confirm the user trusts it, then run `uv pip install <package>` from the PaperGlean checkout. A plain `uv sync` removes it again; reinstall afterwards or use `uv sync --inexact`.
+   - After any of these: run `paperglean check`. It lists each plugin with its origin and what it registered, fails on a plugin that does not import, and warns about a declared variable that is unset. Then run `--dry-run` and compare titles, dates and decisions against the source before a `--limit N` trial and the full ingest. Built-in changes to PaperGlean itself still need offline fixture tests and `uv run python -m pytest`.
 
 Report the new-paper count and any source or embedding issues. Ingest adds papers to the pool for later `paperglean daily` screening.
 Ask whether to add the venue to `quotas.explore`, to the `quotas.interest` defaults, or to specific topics' `quota` mappings. If a topic inherits defaults and needs its own mapping, include every venue that should have a positive quota for that topic. Show the proposed profile diff and get confirmation before writing.
+
+## Add a daily feed
+
+A feed is collected by every `paperglean daily` run, like arXiv, rather than ingested on request. Its papers stay eligible for `arxiv_window_days` after publication, fill Interest quotas only (feeds have no Explore queue), and then age out.
+
+1. Find or write the feed. A feed plugin uses `@feed` from `paperglean.plugin`; copy [`paperglean/resources/plugins/example_feed.py`](../paperglean/resources/plugins/example_feed.py) into `user/shared/plugins/<id>.py` and adapt it (author's guide: [docs/plugins.md](../docs/plugins.md#feeds)). `fetch(ctx)` yields `Record(...)`s published from `ctx.since` to `ctx.today` through `ctx.client`, with every host in `hosts`. Test it offline with `paperglean.testing.run_feed`. For an installed package, confirm the user trusts it before `uv pip install`.
+2. Run `paperglean check`, then `paperglean ingest feed <id> --dry-run` and compare titles and dates against the source. `--since YYYY-MM-DD --limit N` adds a trial or backfill to the pool (default start: `arxiv_window_days` ago) without changing the daily run's progress; `paperglean ingest feed arxiv --dry-run` previews arXiv with the profile's `arxiv_categories`.
+3. Propose the settings and profile changes together, show the diffs and get confirmation before writing:
+
+   ```yaml
+   # user/<user_id>/settings.yaml
+   feeds: [arxiv, <id>]          # keep arxiv unless the user drops it; [] collects no feed
+   sources:
+     <id>: {...}                 # the feed's options, if it has any
+   ```
+
+   Add `<id>` to `quotas.interest` (or to topics' `quota` mappings). Never to `quotas.explore`, which rejects feeds. `paperglean check` warns when a quota names a feed that `feeds` does not enable, and when an enabled feed has no Interest quota.
+4. After the next daily run, check `paperglean status`: a feed that failed is named with its error under `feed_errors` in `recent_runs`, while the run and the other feeds go on, and the next run retries it from the same date. On failure, run `paperglean check`.

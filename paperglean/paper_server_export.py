@@ -27,6 +27,7 @@ DISTRIBUTIONS = {
     "lxml": "lxml",
     "mcp": "mcp",
     "mcp_types": "mcp",
+    "pydantic": "pydantic",
 }
 _TEMPLATES = {
     "deployment-guide.md": "AGENTS.md",

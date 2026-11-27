@@ -1,27 +1,20 @@
-"""Screen extracted papers with the configured language model."""
+"""Screen extracted papers with the configured language model and rubric."""
 
-import json
 import logging
-import re
 from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
-from openai import APIConnectionError, APIError, APIStatusError, OpenAI
 
 from paperglean.config import Settings
+from paperglean.llm import LLMError, LLMOutputError, LLMRequest, Usage, open_llm
 from paperglean.models import Extraction, Paper, Screening
-from paperglean.paths import RESOURCES
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
+from paperglean.screen import rubrics
+from paperglean.screen.rubrics import ActiveRubric
 
 
 logger = logging.getLogger(__name__)
-_PROMPT_PATH = RESOURCES / "screen.md"
-_SCHEMA = json.loads((RESOURCES / "screen.schema.json").read_text(encoding="utf-8"))
-_VALIDATOR = Draft202012Validator(_SCHEMA)
-_CLASSIFICATIONS = {
-    "ml": {"Theory", "Method", "Empirical analysis", "Infrastructure"},
-    "ai4science": {"Computational method", "Scientific discovery", "Scientific resource", "Evaluation study"},
-}
+SCHEMA_NAME = "paper_screening"
 
 
 class ScreeningError(RuntimeError):
@@ -39,20 +32,20 @@ class ScreeningError(RuntimeError):
         self.first_usage = first_usage
 
 
-def create_llm_client(settings: Settings) -> OpenAI:
-    key_name = settings.llm["api_key_env"]
-    if not (api_key := settings.env.get(key_name)):
-        raise ScreeningError(f"Missing {key_name}")
-    base_url = settings.env.get(settings.llm["base_url_env"]) or None
-    return OpenAI(api_key=api_key, base_url=base_url, max_retries=0, timeout=180)
-
-
 def _single_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _instructions(profile: Profile) -> str:
-    replacements = {
+def active_rubric(settings: Settings) -> ActiveRubric:
+    """The rubric and contribution profiles selected under `screening` in settings."""
+    screening = getattr(settings, "screening", None)
+    if screening is None:
+        return rubrics.select(rubrics.DEFAULT, ())
+    return rubrics.select(screening.rubric, screening.profiles)
+
+
+def _instructions(profile: Profile, active: ActiveRubric) -> str:
+    return active.render({
         "output_language": OUTPUT_LANGUAGES[profile.output_language],
         "topics: id, name, description for each active topic": "\n".join(
             f"- {topic.id} | {_single_line(topic.name)} | {_single_line(topic.description)}"
@@ -67,9 +60,7 @@ def _instructions(profile: Profile) -> str:
         "quality_preferences.avoid, one bullet per line": "\n".join(
             f"- {_single_line(preference)}" for preference in profile.quality_preferences.avoid
         ) or "(none)",
-    }
-    template = _PROMPT_PATH.read_text(encoding="utf-8")
-    return re.sub(r"\{([^{}]+)\}", lambda match: replacements[match[1]], template)
+    })
 
 
 def _paper_input(paper: Paper, extraction: Extraction) -> str:
@@ -92,9 +83,11 @@ def _paper_input(paper: Paper, extraction: Extraction) -> str:
     ))
 
 
-def _validate_output(output: dict[str, Any], paper: Paper, profile: Profile) -> bool:
-    _VALIDATOR.validate(output)
-    if output["classification"] not in _CLASSIFICATIONS[output["profile"]]:
+def _validate_output(
+    output: dict[str, Any], paper: Paper, profile: Profile, active: ActiveRubric, validator: Draft202012Validator,
+) -> bool:
+    validator.validate(output)
+    if output["classification"] not in active.types[output["profile"]]:
         raise ValueError("classification does not match profile")
     if set(map(_single_line, output["negative_hits"])).difference(map(_single_line, profile.negative_constraints)):
         raise ValueError("negative_hits contains an unknown constraint")
@@ -107,19 +100,14 @@ def _validate_output(output: dict[str, Any], paper: Paper, profile: Profile) -> 
     elif topic["topic_id"] not in {entry.id for entry in profile.active_topics}:
         raise ValueError("topic_id is not an active topic")
 
+    if active.rubric.validate is not None:
+        active.rubric.validate(output, paper, profile)
     quality = output["quality"]
     score_capped = quality["soundness"]["rating"] == "major_concerns" and quality["score"] > 2
     if score_capped:
         logger.warning("Capped paper %d quality at 2 for major concerns.", paper.id)
         quality["score"] = 2
     return score_capped
-
-
-def _transient(exc: Exception) -> bool:
-    """Connection failures, timeouts, rate limits, and server errors say nothing about the paper."""
-    if isinstance(exc, APIConnectionError):
-        return True
-    return isinstance(exc, APIStatusError) and (exc.status_code == 429 or exc.status_code >= 500)
 
 
 def screen_paper(
@@ -130,57 +118,56 @@ def screen_paper(
     if extraction.paper_id != paper.id or extraction.error or not extraction.intro:
         raise ScreeningError(f"Paper {paper.id} has no successful introduction extraction")
     try:
-        instructions = _instructions(profile)
-    except (OSError, KeyError) as exc:
+        active = active_rubric(settings)
+        instructions = _instructions(profile, active)
+        schema = active.schema()
+    except (OSError, KeyError, ValueError) as exc:
         raise ScreeningError(f"Cannot load screening instructions: {exc}") from exc
 
     model = settings.require_llm_model()
-    effort = settings.llm["reasoning"]["effort"]
-    attempts = 1 + settings.llm["invalid_output_retries"]
+    attempts = 1 + settings.llm.invalid_output_retries
     if max_calls is not None:
         attempts = min(attempts, max_calls)
-    paper_input = _paper_input(paper, extraction)
-    tokens_in = tokens_cached = tokens_out = 0
+    request = LLMRequest(
+        name=SCHEMA_NAME, instructions=instructions, input=_paper_input(paper, extraction), schema=schema,
+        effort=settings.llm.reasoning.effort,
+    )
+    validator = Draft202012Validator(schema)
+    used = Usage()
     first_usage = (0, 0, 0)
-    with create_llm_client(settings) as client:
+    try:
+        session = open_llm(settings)
+    except LLMError as exc:
+        raise ScreeningError(str(exc), transient=exc.transient) from None
+    with session:
         for attempt in range(attempts):
             try:
-                response = client.responses.create(
-                    model=model,
-                    input=[
-                        {"role": "developer", "content": instructions},
-                        {"role": "user", "content": paper_input},
-                    ],
-                    text={"format": {
-                        "type": "json_schema", "name": "paper_screening", "strict": True, "schema": _SCHEMA,
-                    }},
-                    reasoning={"effort": effort},
-                    store=False,
-                )
-                if (usage := response.usage) is not None:
-                    tokens_in += usage.input_tokens
-                    if usage.input_tokens_details is not None:
-                        tokens_cached += usage.input_tokens_details.cached_tokens
-                    tokens_out += usage.output_tokens
-                    if attempt == 0:
-                        first_usage = (tokens_in, tokens_cached, tokens_out)
-                if response.status != "completed":
-                    raise ValueError(f"response status is {response.status}")
-                output = json.loads(response.output_text)
-                score_capped = _validate_output(output, paper, profile)
-            except (APIError, ValueError, ValidationError) as exc:
-                detail = type(exc).__name__
+                try:
+                    result = session.complete(request)
+                except LLMError as exc:
+                    used += exc.usage
+                    raise
+                used += result.usage
+                output = result.output
+                score_capped = _validate_output(output, paper, profile, active, validator)
+            except (LLMError, ValueError, ValidationError) as exc:
+                if attempt == 0:
+                    first_usage = _tokens(used)
+                detail = str(exc) if isinstance(exc, LLMError) else type(exc).__name__
                 status = getattr(exc, "status_code", None)
                 if status is not None:
                     detail += f" (HTTP {status})"
-                if isinstance(exc, APIError) or attempt + 1 == attempts:
+                request_failed = isinstance(exc, LLMError) and not isinstance(exc, LLMOutputError)
+                if request_failed or attempt + 1 == attempts:
                     raise ScreeningError(
-                        f"Paper {paper.id} screening failed: {detail}", calls=attempt + 1,
-                        tokens=(tokens_in, tokens_cached, tokens_out),
-                        first_usage=first_usage, transient=_transient(exc),
+                        f"Paper {paper.id} screening failed: {detail}", calls=attempt + 1, tokens=_tokens(used),
+                        first_usage=first_usage, transient=isinstance(exc, LLMError) and exc.transient,
                     ) from None
                 logger.warning("Retrying invalid screening output for paper %d (%s)", paper.id, detail)
             else:
+                if attempt == 0:
+                    first_usage = _tokens(used)
+                tokens_in, tokens_cached, tokens_out = _tokens(used)
                 return Screening(
                     paper_id=paper.id, llm_model=model, profile_hash=profile.hash,
                     output=output, score_capped=score_capped, calls=attempt + 1,
@@ -188,3 +175,7 @@ def screen_paper(
                     first_usage=first_usage,
                 )
     raise AssertionError("Screening requires at least one attempt")
+
+
+def _tokens(usage: Usage) -> tuple[int, int, int]:
+    return usage.input_tokens, usage.cached_tokens, usage.output_tokens

@@ -8,7 +8,7 @@ from pathlib import Path
 from paperglean.paper_tools import paper_service
 from paperglean.papers.listing import print_record, print_results, record_dict
 from paperglean.papers.refs import ACCEPTED_REFS, parse_ref
-from paperglean.papers.service import SORTS, SOURCES
+from paperglean.papers.service import SORTS
 
 _ACTIONS = {
     "search": "Search one source for papers by keywords",
@@ -39,7 +39,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         command = actions.add_parser(name, help=help_text, description=help_text)
         command.add_argument("--json", action="store_true", help="Print JSON")
         if name == "search":
-            command.add_argument("source", choices=SOURCES)
+            command.add_argument("source", metavar="SOURCE",
+                                 help="A source listed in search.sources in settings.yaml "
+                                      "(`paperglean check` shows the list)")
             command.add_argument("keywords", help="Plain keywords, quoted as one shell argument")
         elif name == "similar":
             command.add_argument("refs", metavar="REF", nargs="+", help="Positive paper references")

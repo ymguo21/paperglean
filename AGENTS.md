@@ -1,6 +1,6 @@
 # PaperGlean agent guide
 
-PaperGlean maintains a local per-user paper pool from arXiv (fetched daily), conferences, and journals (ingested on request). The daily run ranks papers by research interest, adds an exploration queue, and screens candidates for quality. You open the local card page and summarize cards in chat; the user reads cards and enters feedback on the page.
+PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by default), conferences, and journals (ingested on request). The daily run ranks papers by research interest, adds an exploration queue, and screens candidates for quality. You open the local card page and summarize cards in chat; the user reads cards and enters feedback on the page.
 
 ## Playbooks
 
@@ -9,7 +9,7 @@ PaperGlean maintains a local per-user paper pool from arXiv (fetched daily), con
 | "Set up PaperGlean" | [Setup](playbooks/setup.md), then [Create a profile](playbooks/create-profile.md) |
 | "Build my research profile" | [Create a profile](playbooks/create-profile.md) |
 | "Find seed papers for this topic" | [Seed research](playbooks/seed-research.md) |
-| "Add ICLR 2026" / "Refresh JMLR" / "Support AISTATS" | [Add a venue](playbooks/add-venue.md) |
+| "Add ICLR 2026" / "Refresh JMLR" / "Support AISTATS" / "Add another daily feed" | [Add a venue](playbooks/add-venue.md) |
 | "Fetch PDFs from another source" / "Change the full-text order" | [Add or reorder full-text sources](playbooks/add-fetcher.md) |
 | "Add, remove, or refine this topic" | [Manage topics](playbooks/topics.md) |
 | "Find emerging interests" / "What new interests am I showing?" | [Discover emerging interests](playbooks/discover.md) |
@@ -18,12 +18,18 @@ PaperGlean maintains a local per-user paper pool from arXiv (fetched daily), con
 | "Archive this" in a deep-read conversation | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
 | "Calibrate quality" | [Quality review](playbooks/quality-review.md) |
 | "What settings can I tune?" / "Adjust my quotas / quality bar" | [Explain or tune settings](playbooks/settings.md) |
+| "Use a local or different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |
+| "Use another LLM provider" | [Explain or tune settings](playbooks/settings.md), [LLM backends](docs/llm-backends.md) |
+| "Score AI4Science papers" / "Add scoring guidance for my field" | [Screening rubrics](docs/rubrics.md) |
+| "Write a plugin" / "Install this plugin" | [Writing plugins](docs/plugins.md) |
 
 ## Operating rules
 
 - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml` (including initial creation and any follow-up fix after a check).
-- Never print, echo, or edit `user/shared/.env`. Name any variables that need attention and ask the user to update the file locally.
+- Never print, echo, or edit `user/shared/.env`. Name any variables that need attention and ask the user to update the file locally. Plugins may declare variables of their own; `paperglean check` names any that are unset.
 - On any PaperGlean command failure, run `paperglean check` first and diagnose from its output (or from `check`'s own diagnostics if it fails).
+- Databases upgrade their schema automatically when opened. If a command says the database has a newer schema version than this PaperGlean supports, ask the user to update the checkout; never edit the database.
+- A plugin is arbitrary Python that runs with the user's privileges. Before copying or installing one the user did not write, tell them so and get confirmation.
 - The user must run `paperglean openreview-login` in their own terminal and enter the 2FA code there.
 - Invoke CLI commands with `uv run paperglean ...` from the repo root, or `uv run --project /path/to/paperglean paperglean ...` elsewhere.
 - Default data root is `user/`; use `PAPERGLEAN_HOME` when set. Templates stay in the repo's `user/` directory.
@@ -37,19 +43,19 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 
 | Need | Command |
 |---|---|
-| Keyword search in one source | `paperglean paper search <arxiv\|openreview\|s2\|pubmed> "<keywords>"` |
+| Keyword search in one source | `paperglean paper search <source> "<keywords>"` (built-in: `s2`, `arxiv`, `openreview`, `openalex`) |
 | Full record or seed verification | `paperglean paper show <ref>` |
 | Papers citing it / papers it cites | `paperglean paper citations <ref>` / `paperglean paper references <ref>` |
 | Papers similar to examples | `paperglean paper similar <ref>... [--not <ref>...]` |
 | Full text and figure pages | `paperglean paper fetch <ref> [--via <fetcher>...]` |
 
-- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openreview` for conference papers, including those under review; `pubmed` for biomedical journals; `arxiv` for preprints.
+- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints. `search.sources` in settings chooses which are offered and which is the default; plugins add more, such as the optional PubMed plugin `paperglean/resources/plugins/pubmed_search.py`. `paperglean check` prints the list.
 - Some OpenReview requests need the cached token. If a command says to run `paperglean openreview-login`, ask the user to run it.
 - Write queries as plain keywords; PaperGlean translates them for each source.
 - `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
-- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `pmid:<n>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
+- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `openalex:<W id>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
 - `fetch` prints a temporary directory with `paper.md` (full text), `figures/index.json`, and `figures/page-N.png` (rendered pages with figure captions). To read a figure, find its page in `figures/index.json` and view that PNG.
-- `fetch` tries the full-text fetchers in `fulltext.order` (settings) and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
+- `fetch` tries the full-text fetchers in `fulltext.order` (settings), as `search` offers the sources in `search.sources`, and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
 - Add `--json` to any paper command for structured output.
 
 ## Paths
@@ -59,9 +65,11 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/.env.example` | Shared credentials template |
 | `user/shared/.env` | Shared credentials and provider overrides (user-edited) |
 | `user/shared/openreview_token.json` | Shared OpenReview token cache |
-| `user/shared/plugins/*.py` | User venue and full-text fetcher plugins, loaded by every command (API: `paperglean/plugin.py`) |
+| `user/shared/plugins/*.py` | User plugins (venues, feeds, full-text fetchers, search sources, embedding providers, LLM backends, rubrics), loaded by every command before settings (API: `paperglean/plugin.py`; guide: `docs/plugins.md`) |
+| `paperglean.plugins` entry points | Plugins from installed packages, loaded after the plugin files |
+| `paperglean/resources/plugins/*.py` | Example plugins to copy, and the AI4Science contribution profile (`ai4science.py`) |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
-| `user/shared/{arxiv_api,arxiv_web,s2,ncbi,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
+| `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
 | `user/<user_id>/profile.yaml` | Topics, seeds, schedule, categories, quotas, and preferences |
@@ -69,9 +77,12 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) |
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
 | `user/<user_id>/data/` | Database, gate reports, and logs |
+| `user/<user_id>/data/paperglean.sqlite3.v<N>.bak` | Automatic backup taken before a schema upgrade that rewrites tables |
 | `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive` |
+| `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections) |
+| `paperglean/testing.py` | Helpers for testing plugins offline |
 
 ## CLI
 
@@ -80,11 +91,12 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean --user <user_id> <command>` | Agent / user | Select user (overrides `PAPERGLEAN_USER`) |
 | `paperglean user add <user_id>` | Agent / user | Create user directory and assign web port |
 | `paperglean user list` | Agent / user | List users, web ports, and profile presence |
-| `paperglean check` | Agent | Verify selected user, credentials, providers, profile, seeds, OpenReview login (a warning only), and scheduler |
-| `paperglean daily [--force \| --extra]` | Scheduler / agent | Ingest arXiv, train gate, screen candidates, emit cards (`--extra` appends another round today without affecting the daily schedule) |
+| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and scheduler |
+| `paperglean daily [--force \| --extra]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train gate, screen candidates, emit cards (`--extra` appends another round today without affecting the daily schedule) |
 | `paperglean ingest venue <id> [--year Y] [--limit N] [--dry-run]` | Agent | Ingest accepted papers from one edition of a conference (built-in: iclr, icml, neurips, colt; default newest; the latest five are supported). `--dry-run` previews records without touching the pool |
 | `paperglean ingest journal <id> [--since D] [--limit N] [--dry-run]` | Agent | Ingest journal papers (built-in: jmlr, natmi), optionally from date `D` |
-| `paperglean ingest list` | Agent | List ingested venues/journals, paper counts, and last ingest times |
+| `paperglean ingest feed <id> [--since D] [--limit N] [--dry-run]` | Agent | Try or backfill a daily feed outside the daily run (default: the recency window) |
+| `paperglean ingest list` | Agent | List ingested venues, journals and feeds, paper counts, and last ingest times |
 | `paperglean web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
 | `paperglean cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D] [--json]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
@@ -96,5 +108,5 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean discover [--json]` | Agent | List emerging interests from the research map, spread topics, and liked cards outside your topics |
 | `paperglean status` | Agent | Show recent runs, pool counts, and processing diagnostics |
 | `paperglean schedule install\|status\|remove` | Agent | Install, inspect, or remove the user's daily schedule |
-| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide |
+| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide; its search sources and full-text chain are set with `PAPER_SEARCH_SOURCES` and `PAPER_FETCH_ORDER` |
 | `paperglean openreview-login` | User | Sign in interactively with 2FA and cache shared OpenReview token |

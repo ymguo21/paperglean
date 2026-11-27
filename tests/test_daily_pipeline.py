@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from paperglean.cards import print_cards, read_cards
 from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
-from paperglean.daily import run_daily
+from paperglean.daily import FILLED_NOTICE, run_daily
 from paperglean.feedback import write_feedback
 from paperglean.gate import explore_auc, gate_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
@@ -22,7 +22,8 @@ from paperglean.paths import RESOURCES, shared_paths, user_paths
 from paperglean.profile import Schedule, load_profile
 from paperglean.review import quality_review, status_report
 from paperglean.schedule import render_units
-from paperglean.sources.ingest import collect_arxiv, ingest, ingest_list
+from paperglean.sources import registry
+from paperglean.sources.ingest import collect_feed, ingest, ingest_list
 from paperglean.papers.openreview_auth import OpenReviewAuthError
 from paperglean.store.db import Database
 from paperglean.summary import read_summary
@@ -40,7 +41,7 @@ class Embeddings:
 def inputs(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(
         loaded, topics=(loaded.active_topics[0],),
@@ -79,7 +80,7 @@ def test_daily_checks_openreview_session_before_collecting_arxiv(inputs, monkeyp
         return "offline-session"
 
     monkeypatch.setattr("paperglean.daily.cached_token", cached_token)
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: calls.append("arxiv"))
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: calls.append("arxiv"))
     with Database(":memory:") as db:
         run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
         assert db.last_successful_run("daily") is not None
@@ -98,7 +99,7 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
     (first_user.home / "bob").mkdir()
     second_user = user_paths("bob")
     record = _record("Shared paper")
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda db, *_: db.upsert_paper(record))
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda db, *_: db.upsert_paper(record))
     monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
 
     class NoProviderCalls:
@@ -109,7 +110,7 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
         first = run_daily(first_db, settings, profile, Embeddings(), DAY, gate_dir=first_user.gate_dir)
         assert second_db.find_paper_by_title(record.title) is None
         second = run_daily(second_db, settings, profile, NoProviderCalls(), DAY, gate_dir=second_user.gate_dir)
-        model = settings.embedding["model"]
+        model = settings.embedding.model
         first_paper = first_db.find_paper_by_title(record.title)
         second_paper = second_db.find_paper_by_title(record.title)
         np.testing.assert_array_equal(
@@ -134,13 +135,13 @@ def test_daily_continues_and_revisits_the_arxiv_window_after_a_partial_fetch(inp
         def __init__(self, categories, *, until):
             self.until = until
 
-        def fetch(self, *, since):
+        def fetch(self, *, since, limit=None):
             requested[self.until] = since
             if self.until == failure_day:
                 yield record
                 raise SourceError("arXiv", "incomplete results page", 503)
 
-    monkeypatch.setattr("paperglean.sources.ingest.ArxivAdapter", Adapter)
+    monkeypatch.setattr("paperglean.papers.arxiv.ArxivAdapter", Adapter)
     monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
 
     gate_dir = tmp_path / "gate"
@@ -148,14 +149,14 @@ def test_daily_continues_and_revisits_the_arxiv_window_after_a_partial_fetch(inp
         start = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         partial = run_daily(db, settings, profile, Embeddings(), failure_day, gate_dir=gate_dir)
         error = "arXiv: incomplete results page"
-        assert start["arxiv"]["completed"]
-        assert partial["arxiv"]["error"] == error
-        assert partial["arxiv"]["added"] == 1
+        assert start["feeds"]["arxiv"]["completed"]
+        assert partial["feeds"]["arxiv"]["error"] == error
+        assert partial["feeds"]["arxiv"]["added"] == 1
         assert partial["embedded"] == 1
         assert db.find_paper_by_title(record.title).status == Status.EMBEDDED
         assert db.last_successful_run("daily")["status"] == "succeeded"
         persisted = json.loads(db.last_successful_run("daily")["stats_json"])
-        assert persisted["arxiv"]["error"] == error
+        assert persisted["feeds"]["arxiv"]["error"] == error
         assert status_report(db, failure_day, gate_dir)["recent_runs"][0]["arxiv_error"] == error
         assert error in caplog.text
 
@@ -166,18 +167,18 @@ def test_daily_continues_and_revisits_the_arxiv_window_after_a_partial_fetch(inp
 
 def test_arxiv_preserves_the_first_window_until_a_fetch_completes(inputs, monkeypatch):
     settings, profile = inputs
-    monkeypatch.setattr("paperglean.sources.ingest.ArxivAdapter.fetch", lambda *args, **kwargs: ())
+    monkeypatch.setattr("paperglean.papers.arxiv.ArxivAdapter.fetch", lambda *args, **kwargs: ())
     next_day = DAY + timedelta(days=3)
     with Database(":memory:") as db:
         run_id = db.start_run("daily")
         first = {}
-        collect_arxiv(db, settings, profile, DAY, first)
+        collect_feed(db, settings, profile, registry.get("arxiv"), DAY, first)
         assert first["since"] == "2026-11-19"
         db.finish_run(run_id, stats={
             "run_date": DAY.isoformat(), "arxiv": {"since": first["since"], "error": "arXiv API unavailable"},
         })
         stats = {}
-        collect_arxiv(db, settings, profile, next_day, stats)
+        collect_feed(db, settings, profile, registry.get("arxiv"), next_day, stats)
     assert stats["since"] == first["since"]
 
 
@@ -191,7 +192,7 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
             db.set_status(paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
         selections.append(paper_id)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
@@ -227,7 +228,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
                          output={**output, "quality": {**quality, "score": score}},
                          tokens_in=100, tokens_cached=25, tokens_out=10)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
@@ -288,7 +289,7 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
                          output={**output, "quality": {**quality, "score": score}})
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     with Database(tmp_path / "db.sqlite") as db:
@@ -333,7 +334,7 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
                          output={**output, "quality": {**quality, "score": 4}},
                          tokens_in=50, tokens_cached=10, tokens_out=10)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
@@ -386,7 +387,7 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
     def screen(paper, _extraction, active_profile, _settings):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active_profile.hash, output=output)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     edited = replace(profile, quotas={**profile.quotas, "interest": {"jmlr": 1, **removed}})
@@ -435,7 +436,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
     def screen(paper, _extraction, _profile, _settings):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
@@ -465,9 +466,48 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
             assert "[— interest," in capsys.readouterr().out
 
 
+def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypatch, tmp_path, caplog):
+    settings, profile = inputs
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+
+    def extract(_db, _client, _settings, paper_id):
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
+
+    def screen(paper, _extraction, active, _settings):
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=output)
+
+    def notices():
+        found = [record for record in caplog.records if record.getMessage() == FILLED_NOTICE]
+        caplog.clear()
+        return len(found)
+
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    gate_dir = tmp_path / "gate"
+    raised = replace(profile, quotas={**profile.quotas, "interest": {"arxiv": 5}})
+    with Database(":memory:") as db:
+        for number in range(6):
+            db.upsert_paper(_record(f"Paper {number}"))
+        daily = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        assert notices() == 0
+        forced = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
+        assert notices() == 1
+        assert forced["queues"]["interest.arxiv/t_icl"]["candidates"] == 0
+        assert set(forced) <= set(daily)
+        stored = json.loads(db.last_successful_run("daily")["stats_json"])
+        assert stored == forced
+        # Neither an extra round nor a forced run with a slot still short of its quota says so.
+        run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
+        assert notices() == 0
+        topped_up = run_daily(db, settings, raised, Embeddings(), DAY, force=True, gate_dir=gate_dir)
+        assert notices() == 0
+        assert topped_up["queues"]["interest.arxiv/t_icl"]["candidates"] == 1
+
+
 def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     with Database(tmp_path / "db.sqlite") as db:
         stale = db.start_run("daily")
         db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?",

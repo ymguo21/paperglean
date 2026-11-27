@@ -123,6 +123,7 @@ def test_opening_an_older_database_adds_the_selection_column(tmp_path):
     path = tmp_path / "old.sqlite3"
     with Database(path) as db:
         db.conn.execute("ALTER TABLE screenings DROP COLUMN selection_json")
+        db.conn.execute("PRAGMA user_version = 0")
     with Database(path) as db, Database(path) as again:
         columns = [row["name"] for row in again.conn.execute("PRAGMA table_info(screenings)")]
         assert columns.count("selection_json") == 1

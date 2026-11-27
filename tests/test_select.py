@@ -171,11 +171,11 @@ def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
     settings = load_settings()
     settings = replace(
         settings,
-        embedding={**settings.embedding, "dimensions": 2},
+        embedding=replace(settings.embedding, dimensions=2),
     )
     profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(profile, paths={"interest": False, "explore": True}, topics=())
-    model_name = settings.embedding["model"]
+    model_name = settings.embedding.model
     with Database(":memory:") as db:
         expired = _add(db, "Eventually a conference paper", Bucket.ARXIV, 8, 0.5)
         boundary = _add(db, "Boundary arXiv date", Bucket.ARXIV, 7, 0.5)

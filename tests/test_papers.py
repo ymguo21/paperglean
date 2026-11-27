@@ -12,7 +12,7 @@ from paperglean import check, daily
 from paperglean.cli import main
 from paperglean.config import load_settings
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers import arxiv, openalex, openreview, pubmed, rate, resolve, s2
+from paperglean.papers import arxiv, openalex, openreview, rate, resolve, s2
 from paperglean.papers.fulltext import documents, http_client, is_transient
 from paperglean.papers.html import html_markdown
 from paperglean.papers.refs import Ref, parse_ref
@@ -22,16 +22,7 @@ from paperglean.store.db import Database
 
 ATOM = Path(__file__).with_name("fixtures").joinpath("sources/arxiv.xml").read_bytes()
 EMPTY_ATOM = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
-PUBMED_XML = b"""<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123</PMID>
-  <Article><ArticleTitle>PubMed <i>paper</i></ArticleTitle>
-  <Abstract><AbstractText>The complete first section.</AbstractText>
-  <AbstractText>Full second section.</AbstractText></Abstract>
-  <ArticleDate><Year>2024</Year><Month>03</Month><Day>05</Day></ArticleDate>
-  <Journal><Title>Testing Journal</Title></Journal>
-  <AuthorList><Author><ForeName>Example</ForeName><LastName>Author</LastName></Author></AuthorList>
-  </Article></MedlineCitation><PubmedData><ArticleIdList>
-  <ArticleId IdType="doi">10.1234/pmid</ArticleId>
-  </ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>"""
+OPENALEX_WORKS = json.loads(Path(__file__).with_name("fixtures").joinpath("sources/openalex-works.json").read_text())
 OPENREVIEW_NOTE = {
     "id": "forum01", "forum": "forum01", "pdate": 1715000000000,
     "content": {
@@ -68,8 +59,9 @@ def paper(identifier, year=2024, count=10):
     ("doi:10.1234/a/b", "doi", "10.1234/a/b"),
     ("https://openreview.net/forum?id=Ab0_c", "openreview", "Ab0_c"),
     ("openreview:Ab0_c", "openreview", "Ab0_c"),
-    ("https://pubmed.ncbi.nlm.nih.gov/126/", "pmid", "126"),
-    ("pmid:126", "pmid", "126"),
+    ("https://openalex.org/W2741809807", "openalex", "W2741809807"),
+    ("https://api.openalex.org/works/W2741809807", "openalex", "W2741809807"),
+    ("openalex:w2741809807", "openalex", "W2741809807"),
     ("https://www.semanticscholar.org/paper/a-title/abc123?foo=bar", "s2", "abc123"),
     ("s2:abc123", "s2", "abc123"),
     ('title:"Exact title"', "title", "Exact title"),
@@ -80,7 +72,10 @@ def test_single_ref_parser(raw, kind, value):
     assert parse_ref(raw) == Ref(kind, value)
 
 
-@pytest.mark.parametrize("ref", ["2212.07677", "https://example.org", "2024-02-30/1", "pmid:never", "title:"])
+@pytest.mark.parametrize("ref", [
+    "2212.07677", "https://example.org", "2024-02-30/1", "pmid:126", "https://pubmed.ncbi.nlm.nih.gov/126/",
+    "openalex:A123", "title:",
+])
 def test_unknown_refs_list_the_accepted_forms(ref):
     with pytest.raises(ValueError, match=r"Accepted forms: arxiv:.*title:.*YYYY-MM-DD/N"):
         parse_ref(ref)
@@ -128,25 +123,59 @@ def test_s2_search_pool_date_sort_and_complete_abstract(remote, capsys):
     assert (params["query"], params["year"], params["limit"]) == ("signal (test)", "2024-", "100")
 
 
-def test_pubmed_search_has_full_abstract_and_one_batch(remote, capsys, monkeypatch):
-    monkeypatch.setenv("NCBI_API_KEY", "offline-example")
-    search = get(remote, f"{pubmed.EUTILS}/esearch.fcgi").respond(json={"esearchresult": {"idlist": ["123"]}})
-    detail = get(remote, f"{pubmed.EUTILS}/efetch.fcgi").respond(content=PUBMED_XML)
-    batch = remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None, {"paperId": "abc", "citationCount": 0}])
-    assert main(["paper", "search", "pubmed", "signal (test)", "--since", "2024", "--json"]) == 0
-    record, = json.loads(capsys.readouterr().out)["results"]
-    assert record["abstract"] == "The complete first section. Full second section."
-    assert record["citation_count"] == 0 and record["date"] == "2024-03-05"
-    params = search.calls.last.request.url.params
-    assert (params["term"], params["mindate"], params["datetype"], params["sort"], params["retmax"]) == (
-        "signal (test)", "2024/01/01", "pdat", "relevance", "100",
-    )
-    for route in (search, detail):
-        request = route.calls.last.request
-        assert request.headers["user-agent"] == rate.USER_AGENT
-        assert request.url.params["tool"] == "paperglean" and request.url.params["api_key"] == "offline-example"
-        assert "email" not in request.url.params
-    assert json.loads(batch.calls.last.request.content) == {"ids": ["DOI:10.1234/pmid", "PMID:123"]}
+def test_openalex_search_rebuilds_abstracts_and_fills_ids(remote, capsys, monkeypatch):
+    monkeypatch.setenv("OPENALEX_API_KEY", "offline-example")
+    route = get(remote, openalex.WORKS).respond(json=OPENALEX_WORKS)
+    batch = remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None, None, None, {"paperId": "p", "citationCount": 3}])
+    assert main(["paper", "search", "openalex", "open access", "--since", "2018", "--json"]) == 0
+    first, preprint, undated = json.loads(capsys.readouterr().out)["results"]
+    assert first["abstract"] == "Despite growing interest in Open Access (OA), little Open Access"
+    assert first["ids"] == {"arxiv": None, "doi": "10.7717/peerj.4375", "openreview": None, "s2": None,
+                            "openalex": "W2741809807"}
+    assert (first["date"], first["venue"], first["authors"], first["url"], first["pdf_url"]) == (
+        "2018-02-13", "PeerJ", ["Heather Piwowar", "Stefanie Haustein"], "https://doi.org/10.7717/peerj.4375",
+        "https://peerj.com/articles/4375.pdf")
+    assert (preprint["ids"]["arxiv"], preprint["ids"]["doi"], preprint["abstract"]) == (
+        "2401.00001", "10.48550/arxiv.2401.00001", "")
+    assert (undated["ids"]["arxiv"], undated["ids"]["doi"], undated["year"], undated["date"], undated["url"]) == (
+        "2305.00002", None, 2023, None, "https://openalex.org/W4300000002")
+    assert undated["citation_count"] == 3
+    params = route.calls.last.request.url.params
+    assert (params["search"], params["filter"], params["per-page"], params["api_key"]) == (
+        "open access", "from_publication_date:2018-01-01", "100", "offline-example")
+    assert "abstract_inverted_index" in params["select"] and "mailto" not in params and "email" not in params
+    assert route.calls.last.request.headers["user-agent"] == rate.USER_AGENT
+    assert json.loads(batch.calls.last.request.content) == {"ids": [
+        "DOI:10.7717/peerj.4375", "ARXIV:2401.00001", "DOI:10.48550/arxiv.2401.00001", "ARXIV:2305.00002",
+    ]}
+
+
+def test_openalex_refs_and_dois_resolve_through_openalex(remote, capsys):
+    work = OPENALEX_WORKS["results"][2]
+    by_id = get(remote, f"{openalex.WORKS}/W4300000002").respond(json=work)
+    remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None])
+    assert main(["paper", "show", "https://openalex.org/W4300000002", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["title"], shown["ids"]["openalex"], shown["ids"]["arxiv"]) == (
+        "A work without a DOI", "W4300000002", "2305.00002")
+    assert "abstract_inverted_index" in by_id.calls.last.request.url.params["select"]
+
+    s2_doi = remote.get(url__regex=r"/graph/v1/paper/DOI:10\.7717").respond(404)
+    by_doi = get(remote, f"{openalex.WORKS}/doi:10.7717/peerj.4375").respond(json=OPENALEX_WORKS["results"][0])
+    assert main(["paper", "show", "doi:10.7717/peerj.4375", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ids"]["openalex"] == "W2741809807"
+    assert s2_doi.called and by_doi.called
+
+
+def test_pubmed_is_no_longer_a_source_or_ref(capsys, monkeypatch):
+    monkeypatch.setenv("NCBI_API_KEY", "left-over-key")
+    assert main(["paper", "search", "pubmed", "signal"]) == 1
+    assert capsys.readouterr().err.strip() == (
+        "paperglean: Unknown source pubmed; use one of s2, arxiv, openreview, openalex")
+    assert main(["paper", "show", "pmid:123"]) == 1
+    err = capsys.readouterr().err
+    assert "Invalid paper reference 'pmid:123'" in err and "openalex:<W id>" in err and "pmid" not in err.split(".", 1)[1]
+    assert "NCBI_API_KEY" not in load_settings().env
 
 
 def test_citation_batch_failure_has_single_notice_and_retains_order(remote, capsys):
@@ -174,10 +203,10 @@ def test_similar_preserves_source_order_and_sends_both_ref_groups(remote, capsys
     route = remote.post(f"{s2.RECOMMENDATIONS}/papers").respond(json={
         "recommendedPapers": [paper("old", 2023, 90), paper("first", 2024, 7), paper("second", 2025, 20)],
     })
-    assert main(["paper", "similar", "arxiv:2212.07677", "s2:xyz", "--not", "pmid:123",
+    assert main(["paper", "similar", "arxiv:2212.07677", "s2:xyz", "--not", "doi:10.1234/y",
                  "--not", "doi:10.1234/x", "--since", "2024", "--limit", "1", "--json"]) == 0
     assert json.loads(route.calls.last.request.content) == {
-        "positivePaperIds": ["ARXIV:2212.07677", "xyz"], "negativePaperIds": ["PMID:123", "DOI:10.1234/x"],
+        "positivePaperIds": ["ARXIV:2212.07677", "xyz"], "negativePaperIds": ["DOI:10.1234/y", "DOI:10.1234/x"],
     }
     assert "Test paper first" == json.loads(capsys.readouterr().out)["results"][0]["title"]
 

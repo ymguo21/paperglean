@@ -60,9 +60,9 @@ class SeedEmbedder:
 
 def test_train_gate_ranks_seed_clusters_and_records_feedback(tmp_path):
     defaults = load_settings()
-    settings = replace(defaults, embedding={**defaults.embedding, "dimensions": 2})
+    settings = replace(defaults, embedding=replace(defaults.embedding, dimensions=2))
     profile = load_profile(PROFILE_FILE, settings.gate)
-    model_name = settings.embedding["model"]
+    model_name = settings.embedding.model
     resolved_refs = []
 
     def resolve(ref):
@@ -176,15 +176,15 @@ def test_gate_rejects_aliases_for_same_seed_and_reports_missing_refs(tmp_path):
 
 def test_gate_scores_use_topic_probabilities(tmp_path):
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     profile = load_profile(PROFILE_FILE, settings.gate)
     beta = profile.topics[1]
     beta = replace(beta, gate=replace(beta.gate, n_background=0))
     profile = replace(profile, topics=(beta,))
     with Database(":memory:") as db:
         for index in range(1, 6):
-            _paper(db, f"Beta seed {index}", settings.embedding["model"], [-1, 0])
-        _paper(db, "Unrated candidate", settings.embedding["model"], [-1, 0])
+            _paper(db, f"Beta seed {index}", settings.embedding.model, [-1, 0])
+        _paper(db, "Unrated candidate", settings.embedding.model, [-1, 0])
         models = train_gate(db, settings, profile, SeedEmbedder(), lambda ref: None, tmp_path)
         scores = score_pool(db, settings, models, TODAY)
 
@@ -194,7 +194,7 @@ def test_gate_scores_use_topic_probabilities(tmp_path):
 
 def test_resolved_journal_seeds_are_positive_examples_and_never_candidates(tmp_path):
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     profile = load_profile(PROFILE_FILE, settings.gate)
     _, active = profile.topics
     inactive = replace(profile.topics[0], active=False, seeds=("title: Inactive seed",))
@@ -208,11 +208,11 @@ def test_resolved_journal_seeds_are_positive_examples_and_never_candidates(tmp_p
 
     with Database(":memory:") as db:
         for index in range(2, 6):
-            _paper(db, f"Beta seed {index}", settings.embedding["model"], [-1, 0])
-        inactive_id = _paper(db, "Inactive seed", settings.embedding["model"], [-1, 0])
+            _paper(db, f"Beta seed {index}", settings.embedding.model, [-1, 0])
+        inactive_id = _paper(db, "Inactive seed", settings.embedding.model, [-1, 0])
         seed = replace(_record("Beta seed 1"), bucket=Bucket.JOURNAL, source="jmlr", venue="JMLR")
         actual = db.upsert_paper(replace(seed, title="Real ingestion"))
-        db.save_embedding(actual, settings.embedding["model"], np.array([1.0, 0.0]))
+        db.save_embedding(actual, settings.embedding.model, np.array([1.0, 0.0]))
         db.set_status(actual, Status.EMBEDDED)
         db.finish_run(db.start_run("ingest:jmlr"))
         models = train_gate(db, settings, profile, SeedEmbedder(), resolve, tmp_path)

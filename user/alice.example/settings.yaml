@@ -3,3 +3,32 @@
 
 web:
   port: 58371
+
+# Embeddings: provider, model and vector size (keys and endpoints go in user/shared/.env).
+# Changing any of these re-embeds the pool over the next runs; see docs/embedding-providers.md.
+# embedding:
+#   provider: openai               # google (default), openai, or a plugin provider
+#   model: nomic-embed-text
+#   dimensions: 768
+#   options:
+#     openai: {send_dimensions: false}
+
+# Search sources `paperglean paper search` offers; the first is the default. Plugins add more, such as
+# the optional PubMed plugin (paperglean/resources/plugins/pubmed_search.py); list them here to use them.
+# search:
+#   sources: [s2, arxiv, openreview, openalex]
+
+# Daily feeds to collect (default: arXiv only). Plugins can add feeds; see docs/plugins.md.
+# feeds: [arxiv]
+
+# Screening: the rubric, and extra contribution profiles from plugins such as the bundled AI4Science
+# profile (paperglean/resources/plugins/ai4science.py). Changes apply to papers screened afterwards;
+# see docs/rubrics.md.
+# screening:
+#   rubric: ml
+#   profiles: [ai4science]
+
+# LLM protocol. The built-in backend is the OpenAI Responses API; plugins add others
+# (docs/llm-backends.md). The model, key and endpoint go in user/shared/.env.
+# llm:
+#   backend: openai_responses

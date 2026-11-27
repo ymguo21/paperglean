@@ -193,6 +193,32 @@ def test_openalex_sends_api_key_only_when_configured(remote):
     assert api.calls.last.request.url.params["api_key"] == "offline-key"
 
 
+def test_openalex_prefers_the_openalex_id_of_a_record_from_openalex_search(remote):
+    by_id = remote.get(f"{openalex.WORKS}/W4300000002").respond(200, json=work(OA_PDF))
+    by_doi = remote.get(url__regex=rf"^{openalex.WORKS}/doi:")
+    remote.get(OA_PDF).respond(200, content=make_pdf())
+    found, _ = run(record(doi="10.1234/abc", openalex_id="W4300000002"), order=["openalex_pdf"])
+    assert found[0].source == "openalex_pdf" and by_id.called and not by_doi.called
+
+
+def test_fetchers_have_descriptions_that_default_to_their_name():
+    assert fetchers.fetcher_description("arxiv_pdf") == "arXiv PDF"
+    assert fetchers.fetcher_description("openalex_pdf") == "open-access PDF found by OpenAlex"
+    register_fetcher("plain_pdf", lambda ctx: None)
+    register_fetcher("described_pdf", lambda ctx: None, description="  A   library's PDF ")
+    try:
+        assert fetchers.fetcher_description("plain_pdf") == "plain_pdf"
+        assert fetchers.fetcher_description("described_pdf") == "A library's PDF"
+        with pytest.raises(TypeError, match="needs a description string"):
+            register_fetcher("bad_pdf", lambda ctx: None, description=None)
+        with pytest.raises(ValueError, match="Unknown full-text fetcher 'nope'"):
+            fetchers.fetcher_description("nope")
+    finally:
+        unregister_fetcher("plain_pdf")
+        unregister_fetcher("described_pdf")
+    assert "described_pdf" not in fetchers._DESCRIPTIONS
+
+
 def test_openalex_uses_known_arxiv_doi_without_title_lookup(remote):
     lookup = remote.get(url__startswith=arxiv.API_URL).respond(200, content=ATOM)
     api = remote.get(f"{openalex.WORKS}/doi:10.48550/arXiv.2412.00001").respond(200, json=work(OA_PDF))

@@ -1,47 +1,20 @@
 """Record partial feedback on published cards."""
 
-import re
-import sqlite3
-from datetime import date
-
 from paperglean.store.db import Database, utc_now
+from paperglean.store.feedback import CardNotFound  # noqa: F401  (re-exported for callers)
+from paperglean.store.records import Feedback
 
 
-class CardNotFound(ValueError):
-    """No published card matches the reference."""
-
-
-UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
-_FEEDBACK_COLUMNS = "interest, quality, note, read, read_at, deep_marked_at, deep_done_at"
-
-
-def feedback_fields(row: sqlite3.Row | dict) -> dict:
+def feedback_fields(feedback: Feedback) -> dict:
     return {
-        "interest": row["interest"],
-        "quality": row["quality"],
-        "note": row["note"],
-        "read": bool(row["read"]),
-        "read_at": row["read_at"],
-        "deep_marked_at": row["deep_marked_at"],
-        "deep_done_at": row["deep_done_at"],
+        "interest": feedback.interest,
+        "quality": feedback.quality,
+        "note": feedback.note,
+        "read": feedback.read,
+        "read_at": feedback.read_at,
+        "deep_marked_at": feedback.deep_marked_at,
+        "deep_done_at": feedback.deep_done_at,
     }
-
-
-def _card_paper_id(conn: sqlite3.Connection, ref: str) -> int:
-    if re.fullmatch(r"[0-9]+", ref):
-        condition, params = "paper_id = ?", (int(ref),)
-    elif match := re.fullmatch(r"(\d{4}-\d{2}-\d{2})/([1-9][0-9]*)", ref):
-        condition, params = "run_date = ? AND card_no = ?", (date.fromisoformat(match[1]).isoformat(), int(match[2]))
-    else:
-        raise ValueError("Pass a paper id or a card reference in YYYY-MM-DD/number format")
-    if params[-1] > 2**63 - 1:
-        raise CardNotFound(f"No card matches {ref}")
-    row = conn.execute(
-        f"SELECT paper_id FROM screenings WHERE card_no IS NOT NULL AND {condition}", params
-    ).fetchone()
-    if row is None:
-        raise CardNotFound(f"No card matches {ref}")
-    return row["paper_id"]
 
 
 def write_feedback(
@@ -74,8 +47,8 @@ def write_feedback(
         raise ValueError("Cannot mark deep_done while clearing deep")
     if not updates and deep is None and deep_done is None:
         raise ValueError("Provide at least one feedback field")
-    with db.transaction(immediate=True) as conn:
-        paper_id = _card_paper_id(conn, ref)
+    with db.transaction(immediate=True):
+        paper_id = db.card_paper_id(ref)
         now = utc_now()
         if read is not None:
             updates["read_at"] = now if read else None
@@ -88,43 +61,22 @@ def write_feedback(
             updates["deep_done_at"] = now
         elif deep_done is False:
             updates["deep_done_at"] = None
-        replacements = {
-            key: f"excluded.{key}" for key in updates
-        }
+        # First marks keep their original time when set again.
+        keep_first = set()
         if read is True:
-            replacements["read_at"] = "COALESCE(feedback.read_at, excluded.read_at)"
+            keep_first.add("read_at")
         if deep is True or deep_done is True:
-            replacements["deep_marked_at"] = "COALESCE(feedback.deep_marked_at, excluded.deep_marked_at)"
+            keep_first.add("deep_marked_at")
         if deep_done is True:
-            replacements["deep_done_at"] = "COALESCE(feedback.deep_done_at, excluded.deep_done_at)"
-        if rated:
-            replacements["updated_at"] = "excluded.updated_at"
-        updates["updated_at"] = now
-        fields = ", ".join(updates)
-        placeholders = ", ".join("?" for _ in updates)
-        assignments = ", ".join(f"{key} = {value}" for key, value in replacements.items())
-        feedback = conn.execute(
-            f"""
-            INSERT INTO feedback (paper_id, {fields}) VALUES (?, {placeholders})
-            ON CONFLICT (paper_id) DO UPDATE SET {assignments}
-            RETURNING {_FEEDBACK_COLUMNS}
-            """,
-            (paper_id, *updates.values()),
-        ).fetchone()
+            keep_first.add("deep_done_at")
+        feedback = db.upsert_feedback(paper_id, updates, now=now, keep_first=keep_first, touch=rated)
     return feedback_fields(feedback)
 
 
 def mark_deep_done(db: Database, ref: str) -> dict:
-    with db.transaction(immediate=True) as conn:
-        paper_id = _card_paper_id(conn, ref)
-        feedback = conn.execute(
-            f"""
-            UPDATE feedback SET deep_done_at = ?
-            WHERE paper_id = ? AND deep_marked_at IS NOT NULL
-            RETURNING {_FEEDBACK_COLUMNS}
-            """,
-            (utc_now(), paper_id),
-        ).fetchone()
+    with db.transaction(immediate=True):
+        paper_id = db.card_paper_id(ref)
+        feedback = db.set_deep_done(paper_id, utc_now())
         if feedback is None:
             raise ValueError(f"Card {ref} is not marked for deep reading")
     return feedback_fields(feedback)

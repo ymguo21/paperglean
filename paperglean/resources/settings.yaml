@@ -1,5 +1,10 @@
+# Defaults for every user-tunable setting; a user's settings.yaml overrides any of them. Each top-level key
+# is a section declared by the code that uses it (docs/development/settings.md).
+
 ingest:
   journal_backfill_years: 3        # a journal's first ingest reaches back this many years
+
+feeds: [arxiv]                     # daily feeds every run collects (arXiv categories: arxiv_categories in profile.yaml)
 
 sources:                           # per-venue choices, by venue id
   natmi:
@@ -8,7 +13,7 @@ sources:                           # per-venue choices, by venue id
 decision_overrides: {}
 
 try_factor: 3
-arxiv_window_days: 7
+arxiv_window_days: 7               # days a feed paper (arXiv or another feed) stays eligible
 
 gate:
   C: 100
@@ -22,17 +27,39 @@ discovery:
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
   adjacent_share: 0.7              # share of Explore picks from clusters near your topics
 
+# Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
+# (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.
 embedding:
-  provider: google                 # google or openai; the key goes in .env as EMBED_API_KEY
+  provider: google                 # google, openai (any OpenAI-compatible server), or a plugin provider
   model: gemini-embedding-001      # EMBED_MODEL in .env overrides this
+  dimensions: 768                  # vector size requested from the provider
+  options:                         # per provider; only the selected provider's options are used
+    google:
+      task_type: CLASSIFICATION    # Gemini task type
+    openai:
+      send_dimensions: true        # false for servers or models that reject the `dimensions` field
+      extra_body: {}               # extra request fields some servers accept, e.g. {task: classification}
 
-llm:                               # the model itself is LLM_MODEL in .env
+# The model itself is LLM_MODEL in .env; keys and endpoints are LLM_API_KEY and LLM_BASE_URL (docs/llm-backends.md).
+llm:
+  backend: openai_responses        # the OpenAI Responses API (built-in), or a plugin backend
+  options: {}                      # per backend, e.g. {my_backend: {...}}; only the selected backend's are used
   reasoning: { effort: high }
   training_cutoff: null            # the model's training cutoff date, for quality-review
+
+# How papers are screened and scored (docs/rubrics.md). Changes apply to papers screened from then on.
+screening:
+  rubric: ml                       # the built-in machine-learning rubric, or a plugin rubric
+  profiles: []                     # extra contribution profiles from plugins, in prompt order, e.g. [ai4science]
 
 # Full-text sources to try, in order. A source left out of the list is never used.
 fulltext:
   order: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]
+
+# Sources `paperglean paper search` and paper-server's search tool offer; the first is the default.
+# A source left out of the list is refused.
+search:
+  sources: [s2, arxiv, openreview, openalex]
 
 web:
   port: 58371

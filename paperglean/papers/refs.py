@@ -12,13 +12,18 @@ _ARXIV_VERSION = re.compile(r"v[0-9]+$")
 _CARD = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})/[1-9][0-9]*")
 _DOI = re.compile(r"10\.[0-9]+/\S+")
 _ID = re.compile(r"[A-Za-z0-9_-]+")
-_PMID = re.compile(r"[0-9]+")
+_OPENALEX_ID = re.compile(r"[Ww][0-9]+")
 
-ACCEPTED_REFS = (
-    'arxiv:<id>, doi:<doi>, openreview:<forum id>, pmid:<id>, s2:<paper id>, '
-    'title:"Exact Title", a paper URL from arXiv, DOI, OpenReview, PubMed or '
-    'Semantic Scholar, or a card reference YYYY-MM-DD/N'
+_REFS = (
+    'arxiv:<id>, doi:<doi>, openreview:<forum id>, openalex:<W id>, s2:<paper id>, '
+    'title:"Exact Title", a paper URL from arXiv, DOI, OpenReview, OpenAlex or Semantic Scholar'
 )
+ACCEPTED_REFS = f"{_REFS}, or a card reference YYYY-MM-DD/N"
+
+
+def accepted_refs(*, cards: bool) -> str:
+    """The reference forms to tell a reader about; a host without cards leaves card references out."""
+    return ACCEPTED_REFS if cards else _REFS.replace(", a paper URL", ", or a paper URL")
 
 
 @dataclass(frozen=True)
@@ -58,8 +63,8 @@ def _url_ref(value: str) -> tuple[str, str]:
         return "doi", path
     if host in {"openreview.net", "www.openreview.net"} and prefix in {"forum", "pdf"}:
         return "openreview", parse_qs(parsed.query).get("id", [rest.removesuffix(".pdf")])[0]
-    if host == "pubmed.ncbi.nlm.nih.gov":
-        return "pmid", path
+    if host in {"openalex.org", "www.openalex.org", "api.openalex.org"}:
+        return "openalex", path.removeprefix("works/")
     if host in {"semanticscholar.org", "www.semanticscholar.org"} and prefix in {"paper", "reader"}:
         return "s2", rest.rsplit("/", 1)[-1]
     return "", ""
@@ -87,7 +92,7 @@ def parse_ref(ref: str) -> Ref:
             value = value[1:-1].strip()
         if value:
             return Ref(kind, value)
-    patterns = {"arxiv": _ARXIV_ID, "doi": _DOI, "openreview": _ID, "pmid": _PMID, "s2": _ID}
+    patterns = {"arxiv": _ARXIV_ID, "doi": _DOI, "openreview": _ID, "openalex": _OPENALEX_ID, "s2": _ID}
     if kind in patterns and patterns[kind].fullmatch(value):
-        return Ref(kind, value)
+        return Ref(kind, value.upper() if kind == "openalex" else value)
     raise ValueError(f"Invalid paper reference {ref!r}. Accepted forms: {ACCEPTED_REFS}")

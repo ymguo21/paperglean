@@ -37,23 +37,9 @@ def isolated_home(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def venue_registry():
-    """Undo venues, pacing services and plugin loads that a test registers."""
-    from paperglean.papers import plugins
+    """Undo venues, fetchers, pacing services and plugin loads that a test registers."""
     from paperglean.sources import registry
+    from paperglean.testing import plugin_scope
 
-    before = {spec.id: spec for spec in registry.venues()}
-    services = {name: value for name, value in rate.SERVICES.items()}
-    hosts = dict(rate._SERVICE_BY_HOST)
-    yield registry
-    for spec in registry.venues():
-        if before.get(spec.id) is not spec:
-            registry.unregister(spec.id)
-    for venue_id, spec in before.items():
-        if registry.get(venue_id) is None:
-            registry.register(spec)
-    rate.SERVICES.clear()
-    rate.SERVICES.update(services)
-    rate._SERVICE_BY_HOST.clear()
-    rate._SERVICE_BY_HOST.update(hosts)
-    registry._plugin_errors.clear()
-    plugins._loaded.clear()
+    with plugin_scope():
+        yield registry

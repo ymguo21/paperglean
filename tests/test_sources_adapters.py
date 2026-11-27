@@ -58,9 +58,7 @@ def test_arxiv_collects_cross_lists_and_uses_first_submission_date(arxiv_feed):
 
 def _no_title_matches():
     respx.get(url__startswith="https://api2.openreview.net/notes/search").respond(200, json={"notes": []})
-    respx.get(url__startswith="https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").respond(
-        200, json={"esearchresult": {"idlist": []}},
-    )
+    respx.get(url__startswith="https://api.openalex.org/works").respond(200, json={"results": []})
     return respx.get(url__startswith="https://api.semanticscholar.org/graph/v1/paper/search/match").respond(
         404, json={"error": "Title match not found"},
     )
@@ -81,7 +79,7 @@ def test_seed_lookup_requires_exact_normalized_title_or_id(arxiv_feed):
 
 
 def test_seed_title_tries_arxiv_before_other_sources(arxiv_feed):
-    others = respx.route(url__regex=r"https://(api2\.openreview|eutils\.ncbi|api\.semanticscholar)")
+    others = respx.route(url__regex=r"https://(api2\.openreview|api\.semanticscholar|api\.openalex)")
 
     assert resolve_seed("title: Attention is all you need").source == "arxiv"
     assert not others.called
@@ -97,7 +95,7 @@ def test_seed_title_falls_back_to_openreview(arxiv_feed):
             "pdf": {"value": "/pdf/abc.pdf"},
         }},
     ]})
-    pubmed = respx.get(url__startswith="https://eutils.ncbi.nlm.nih.gov/")
+    later = respx.route(url__regex=r"https://(api\.semanticscholar|api\.openalex)")
 
     record = resolve_seed("title: Prior forgetting and in-context overfitting")
 
@@ -107,15 +105,13 @@ def test_seed_title_falls_back_to_openreview(arxiv_feed):
     assert record.paper_date == date(2025, 9, 18)
     assert record.pdf_url == "https://openreview.net/pdf/abc.pdf"
     assert record.abstract == "An abstract."
-    assert not pubmed.called
+    assert not later.called
 
 
 def test_seed_title_falls_back_to_semantic_scholar_with_key(arxiv_feed, source_clock):
     arxiv_feed[0].side_effect = httpx.ConnectError("Unavailable")
     respx.get(url__startswith="https://api2.openreview.net/notes/search").respond(500)
-    respx.get(url__startswith="https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").respond(
-        200, json={"esearchresult": {"idlist": []}},
-    )
+    openalex = respx.get(url__startswith="https://api.openalex.org/works")
     route = respx.get(url__startswith="https://api.semanticscholar.org/graph/v1/paper/search/match")
     route.side_effect = [httpx.Response(429), httpx.Response(
         200, json={"data": [{
@@ -133,19 +129,37 @@ def test_seed_title_falls_back_to_semantic_scholar_with_key(arxiv_feed, source_c
     assert record.paper_date == date(2024, 1, 1)
     assert record.url == "https://doi.org/10.1/x"
     assert record.abstract == "A test abstract."
+    assert not openalex.called
 
 
 def test_seed_title_skips_semantic_scholar_match_without_abstract(arxiv_feed):
     respx.get(url__startswith="https://api2.openreview.net/notes/search").respond(200, json={"notes": []})
-    respx.get(url__startswith="https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").respond(
-        200, json={"esearchresult": {"idlist": []}},
-    )
+    respx.get(url__startswith="https://api.openalex.org/works").respond(200, json={"results": []})
     route = respx.get(url__startswith="https://api.semanticscholar.org/graph/v1/paper/search/match").respond(
         200, json={"data": [{"paperId": "s2id", "title": "Sample paper", "abstract": None, "year": 2024}]},
     )
 
     assert resolve_seed("title: Sample paper") is None
     assert "x-api-key" not in route.calls[0].request.headers
+
+
+def test_seed_title_falls_back_to_openalex_last(arxiv_feed):
+    _no_title_matches()
+    work = {
+        "id": "https://openalex.org/W77", "doi": "https://doi.org/10.1/oa", "title": "Sample paper.",
+        "publication_date": "2023-05-06", "publication_year": 2023, "abstract_inverted_index": {"An": [0], "abstract.": [1]},
+        "authorships": [{"author": {"display_name": "A. Author"}}], "primary_location": {"source": {"display_name": "J"}},
+    }
+    route = respx.get(url__startswith="https://api.openalex.org/works").respond(200, json={"results": [
+        {**work, "id": "https://openalex.org/W1", "title": "Sample paper", "abstract_inverted_index": None}, work,
+    ]})
+
+    record = resolve_seed("title: Sample paper", openalex_api_key="oa-key")
+
+    assert (record.source, record.openalex_id, record.doi, record.abstract) == ("openalex", "W77", "10.1/oa", "An abstract.")
+    assert record.paper_date == date(2023, 5, 6)
+    params = route.calls.last.request.url.params
+    assert (params["search"], params["api_key"]) == ("Sample paper", "oa-key") and "mailto" not in params
 
 
 @respx.mock

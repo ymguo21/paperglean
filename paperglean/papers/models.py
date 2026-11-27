@@ -10,6 +10,9 @@ class Bucket(StrEnum):
     ARXIV = "arxiv"
     JOURNAL = "journal"
     CONFERENCE = "conference"
+    # Every daily feed shares one bucket. arXiv was the only feed when papers were first stored, so the
+    # stored value stays "arxiv" for every feed; FEED is the same member, for code that means any feed.
+    FEED = "arxiv"
 
 
 class DecisionType(StrEnum):
@@ -44,7 +47,7 @@ class SourceRecord(PaperMetadata):
     source_id: str
     paper_date: date | None
     s2_id: str | None = None
-    pmid: str | None = None
+    openalex_id: str | None = None
     citation_count: int | None = None
     article_type: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)

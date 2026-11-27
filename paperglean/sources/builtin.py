@@ -1,5 +1,6 @@
 """The venues PaperGlean ships with, registered through the same API as plugins."""
 
+import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -10,6 +11,29 @@ from paperglean.sources.registry import IngestContext, VenueSpec
 
 NATMI_ISSN = "2522-5839"
 NATMI_DEFAULTS = {"article_types": ["Article"]}
+ARXIV_CATEGORY = re.compile(r"[a-z][a-z-]*(?:\.[A-Z]{2})?")
+
+
+def _arxiv(ctx: IngestContext) -> Iterator[SourceRecord]:
+    from paperglean.papers.arxiv import ArxivAdapter
+
+    return ArxivAdapter(ctx.options["categories"], until=ctx.today).fetch(since=ctx.since, limit=ctx.limit)
+
+
+def _arxiv_options(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """arXiv's only option, `categories`, comes from `arxiv_categories` in profile.yaml."""
+    from paperglean.papers.arxiv import DEFAULT_CATEGORIES
+
+    unknown = sorted(map(str, raw.keys() - {"categories"}))
+    if unknown:
+        raise ValueError(f"unknown options {', '.join(unknown)} (allowed: categories)")
+    categories = raw.get("categories", list(DEFAULT_CATEGORIES))
+    if (
+        not isinstance(categories, list | tuple) or not categories or len(set(categories)) != len(categories)
+        or not all(isinstance(code, str) and ARXIV_CATEGORY.fullmatch(code) for code in categories)
+    ):
+        raise ValueError("categories must contain distinct arXiv category codes")
+    return {"categories": tuple(categories)}
 
 
 def _jmlr(ctx: IngestContext) -> Iterator[SourceRecord]:
@@ -39,7 +63,7 @@ def _natmi_options(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def register_builtins() -> None:
     for spec in (
-        VenueSpec(id="arxiv", name="arXiv", bucket=Bucket.ARXIV, fetch=None),
+        VenueSpec(id="arxiv", name="arXiv", bucket=Bucket.FEED, fetch=_arxiv, options=_arxiv_options),
         openreview_venue("iclr", "ICLR"),
         openreview_venue("icml", "ICML"),
         openreview_venue("neurips", "NeurIPS"),

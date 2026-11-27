@@ -4,14 +4,18 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import numpy as np
 import pytest
 from jsonschema import Draft202012Validator
+from openai import APIConnectionError
 
 from paperglean.cards import print_cards, read_cards
 from paperglean.config import ConfigError, load_settings
 from paperglean.daily import run_daily
 from paperglean.discovery import (
+    _LABEL_INSTRUCTIONS,
+    _LABEL_SCHEMA,
     ExploreSelector,
     cluster_states,
     discover,
@@ -48,7 +52,7 @@ def _settings(papers_per_cluster=10):
     settings = load_settings()
     return replace(
         settings,
-        embedding={**settings.embedding, "dimensions": DIM},
+        embedding=replace(settings.embedding, dimensions=DIM),
         discovery=replace(settings.discovery, papers_per_cluster=papers_per_cluster),
     )
 
@@ -67,7 +71,7 @@ def _add(db, settings, title, vector, *, abstract="Abstract", tier=DecisionType.
         url="https://example.test/paper", source="fixture", source_id=title,
     ))
     db.set_status(paper_id, Status.EMBEDDED)
-    db.save_embedding(paper_id, settings.embedding["model"], np.asarray(vector))
+    db.save_embedding(paper_id, settings.embedding.model, np.asarray(vector))
     return paper_id
 
 
@@ -283,21 +287,29 @@ class FakeLLM:
     def __exit__(self, *_):
         return False
 
+    def close(self):
+        pass
+
     def create(self, **request):
         self.requests.append(request)
         label = next(self.labels)
         if isinstance(label, Exception):
             raise label
-        return SimpleNamespace(output_text=json.dumps({"label": label}), usage=None)
+        return SimpleNamespace(status="completed", output_text=json.dumps({"label": label}), usage=None)
+
+    def install(self, monkeypatch):
+        """Answer through the built-in Responses backend, so requests are the SDK calls it makes."""
+        monkeypatch.setattr("paperglean.llm.openai_responses.OpenAI", lambda **_: self)
+        return self
 
 
 def test_labels_name_clusters_once_and_tolerate_failures(mapped, monkeypatch):
     db, settings, profile, groups, _ = mapped
     first, second = sorted(_clusters_of(db, groups["b1"]) | _clusters_of(db, groups["b2"]))[:2]
-    client = FakeLLM(["  Protein   folding ", ValueError("bad output")])
+    client = FakeLLM(["  Protein   folding ", APIConnectionError(request=httpx.Request("POST", "https://x.test"))])
     monkeypatch.setenv("LLM_MODEL", "offline-model")
-    settings = replace(settings, llm={**settings.llm, "model": "offline-model"})
-    monkeypatch.setattr("paperglean.screen.llm.create_llm_client", lambda _settings: client)
+    settings = replace(settings, llm=replace(settings.llm, model="offline-model"), env={"LLM_API_KEY": "offline"})
+    client.install(monkeypatch)
 
     usage = label_clusters(db, settings, profile, [first, second, first])
     assert (usage["labeled"], usage["failed"], usage["calls"]) == (1, 1, 2)
@@ -305,13 +317,20 @@ def test_labels_name_clusters_once_and_tolerate_failures(mapped, monkeypatch):
     assert db.conn.execute("SELECT label FROM clusters WHERE id = ?", (second,)).fetchone()[0] is None
     content = client.requests[0]["input"][1]["content"]
     assert content.startswith("Keywords: ") and content.count("\n- ") == min(8, _size(db, first))
-    assert client.requests[0]["reasoning"] == {"effort": "low"}
+    assert client.requests[0] == {
+        "model": "offline-model",
+        "input": [{"role": "developer", "content": _LABEL_INSTRUCTIONS.format(language="English")},
+                  {"role": "user", "content": content}],
+        "text": {"format": {"type": "json_schema", "name": "cluster_label", "strict": True, "schema": _LABEL_SCHEMA}},
+        "reasoning": {"effort": "low"},
+        "store": False,
+    }
 
     assert label_clusters(db, settings, profile, [first]) == {
         "labeled": 0, "failed": 0, "calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0,
     }
     monkeypatch.undo()
-    no_key = label_clusters(db, settings, profile, [second])
+    no_key = label_clusters(db, replace(settings, env={}), profile, [second])
     assert no_key["failed"] == 1 and no_key["calls"] == 0
 
 
@@ -319,7 +338,7 @@ def test_evidence_uses_topic_seeds_and_rated_cards(mapped):
     db, settings, profile, groups, seeds = mapped
     disliked = groups["a1"][0]
     _card(db, disliked, card_no=1, interest=1)
-    evidence = Evidence(db, profile, settings.embedding["model"], DIM)
+    evidence = Evidence(db, profile, settings.embedding.model, DIM)
     target = groups["a1"][1]
     nearest = evidence.nearest(target, topic="t_alpha")
     assert len(nearest) == 3
@@ -394,7 +413,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
     def screen(paper, _extraction, _profile, _settings):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=OUTPUT)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr(
         "paperglean.daily.extract_paper",
         lambda _db, _client, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),
@@ -484,8 +503,8 @@ def test_discover_reports_emerging_spread_and_other_liked(mapped, monkeypatch):
     db.conn.execute("UPDATE clusters SET label = 'Perturbation response' WHERE id = ?", (far,))
 
     client = FakeLLM(["Graph property prediction", "Transformer circuits", "Protein folding"])
-    settings = replace(settings, llm={**settings.llm, "model": "offline-model"})
-    monkeypatch.setattr("paperglean.screen.llm.create_llm_client", lambda _settings: client)
+    settings = replace(settings, llm=replace(settings.llm, model="offline-model"), env={"LLM_API_KEY": "offline"})
+    client.install(monkeypatch)
     report = discover(db, settings, profile)
 
     entries = {item["cluster_id"]: item for item in report["emerging"]}
@@ -556,7 +575,7 @@ def test_provider_outages_leave_papers_eligible_and_fail_the_run(monkeypatch, tm
         calls.append(paper.id)
         raise ScreeningError(f"Paper {paper.id} screening failed: APIConnectionError", calls=1, transient=True)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr(
         "paperglean.daily.extract_paper",
         lambda _db, _client, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),

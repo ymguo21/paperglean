@@ -1,5 +1,7 @@
 # PaperGlean
 
+[![CI](https://github.com/ymguo21/paperglean/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ymguo21/paperglean/actions/workflows/ci.yml)
+
 **Turn the daily paper flood into calibrated reading cards and agent-guided deep reads.**
 
 PaperGlean is a 100% local, personal research feed operated by your coding agent.
@@ -15,7 +17,7 @@ full-paper Q&A conversation.
 ![How PaperGlean works](docs/how-it-works.jpg)
 
 1. **Collect into one local library.** Fresh arXiv preprints are pulled
-   automatically every day. Accepted conference papers (ICLR, NeurIPS, ICML,
+   automatically every day (plugins can add other daily feeds). Accepted conference papers (ICLR, NeurIPS, ICML,
    COLT) and journal articles (JMLR, Nature Machine Intelligence) join the same
    local SQLite pool under `user/<user_id>/data/` whenever you ask.
 2. **Curate for taste and discovery.** Each active **Interest** topic learns
@@ -46,11 +48,13 @@ full-paper Q&A conversation.
 
 ## Quick start
 
-You need Python 3.12, [uv](https://docs.astral.sh/uv/), an LLM provider that
-supports the OpenAI Responses API, and a Gemini API key for embeddings.
+You need Python 3.12 (3.13 and 3.14 also work), [uv](https://docs.astral.sh/uv/), an LLM provider that
+supports the OpenAI Responses API, and a Gemini API key for embeddings. Other LLM
+protocols and embedding providers, including local servers, are covered under
+[Extending PaperGlean](#extending-paperglean).
 
 ```sh
-git clone REPOSITORY_URL paperglean && cd paperglean
+git clone https://github.com/ymguo21/paperglean.git && cd paperglean
 uv sync
 cp user/shared/.env.example user/shared/.env
 uv run paperglean user add alice
@@ -65,11 +69,10 @@ ID, endpoint defaults, and an embedding model.
 | `LLM_API_KEY` | Key for your LLM provider |
 | `LLM_MODEL` | Required. Model ID from your LLM provider |
 | `LLM_BASE_URL` | Responses API base URL for your LLM provider. Defaults to the OpenAI API |
-| `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey) |
+| `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey). Not needed when `embedding.provider` is `openai` and `EMBED_BASE_URL` points at a local OpenAI-compatible server |
 | `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account for conference ingest and PDF downloads during screening and deep reading |
 | `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperglean paper` and seed title resolution |
-| `NCBI_API_KEY` | Optional. Raises the [NCBI](https://www.ncbi.nlm.nih.gov/books/NBK25497/) request limit for PubMed tools |
-| `OPENALEX_API_KEY` | Optional. [OpenAlex](https://openalex.org) API key used when looking up open-access PDFs |
+| `OPENALEX_API_KEY` | Optional. [OpenAlex](https://openalex.org) API key used for OpenAlex search and when looking up open-access PDFs |
 
 Then open your coding agent in the repository and say **"Set up PaperGlean."**
 The agent checks your setup, researches seed papers and builds your research
@@ -78,6 +81,13 @@ profile with you, runs the first batch, and installs the daily schedule.
 After an interactive OpenReview login, PaperGlean refreshes the access token
 automatically while OpenReview accepts the cached refresh token. `paperglean
 check` reports the cached expiry times and tells you when to sign in again.
+
+### Platform support
+
+PaperGlean runs on Linux and macOS. On Windows, use
+[WSL](https://learn.microsoft.com/windows/wsl/): PaperGlean relies on `fcntl` file locks, which
+Windows lacks, and schedules the daily run with a systemd user timer on Linux or a launchd agent
+on macOS. Under WSL, enable systemd before running `paperglean schedule install`.
 
 ## Working with your agent
 
@@ -132,12 +142,42 @@ the local files.
   `data/` for the database, gate reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, shared pacing locks for paper sources, and
-  `plugins/` for your own venue and full-text fetcher plugins.
+  `plugins/` for your own plugins.
 
 Select a user with `--user <user_id>` or set `PAPERGLEAN_USER`. The option takes
 precedence, and PaperGlean selects the only user automatically when neither is
 set. Users sharing one OS account can access each other's directories and data.
 See [AGENTS.md](AGENTS.md) for the CLI reference and playbook map.
+
+## Extending PaperGlean
+
+PaperGlean's sources and providers are registered extension points. A plugin is a Python file in
+`user/shared/plugins/`, or an installed package that advertises the `paperglean.plugins`
+entry-point group; [docs/plugins.md](docs/plugins.md) is the author's guide.
+
+| To add | Write | Guide |
+|---|---|---|
+| A conference or journal | A venue plugin, often two lines for OpenReview, PMLR or Crossref venues | [Plugins](docs/plugins.md) |
+| A source collected every day, like arXiv | A feed plugin | [Plugins](docs/plugins.md#feeds) |
+| Another place to find a paper's PDF or text | A full-text fetcher | [Plugins](docs/plugins.md) |
+| Another index for `paperglean paper search` | A search source; PubMed ships as the optional plugin `pubmed_search.py` | [Plugins](docs/plugins.md#search-sources) |
+| Another embedding service or a local model | An embedding provider, or the built-in `openai` provider with `EMBED_BASE_URL` | [Embedding providers](docs/embedding-providers.md) |
+| An LLM provider that does not speak the Responses API | An LLM backend | [LLM backends](docs/llm-backends.md) |
+| Scoring guidance for another field | A contribution profile or a whole rubric | [Screening rubrics](docs/rubrics.md) |
+
+Screening scores papers with a machine-learning rubric by default. An AI4Science profile ships as
+[`paperglean/resources/plugins/ai4science.py`](paperglean/resources/plugins/ai4science.py); copy it
+into `user/shared/plugins/` and add it to `screening.profiles` to use it.
+
+A plugin is ordinary Python that runs with your privileges and can read your credentials. Install
+only plugins whose code you have read or whose authors you trust. `paperglean check` lists every
+loaded plugin, what it registered, and any credential it declares that is not set.
+
+## Contributing
+
+Contributions are welcome, from venue plugins to playbooks and core features. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and where each kind of change
+goes, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 

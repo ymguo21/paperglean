@@ -7,6 +7,9 @@ retryable `SourceError` or `PacingError` when a later attempt may succeed.
 
 Register a fetcher with `@fetcher("name")` or `register_fetcher("name", func)`. Settings choose
 which registered fetchers run and in what order (`fetch_order`); unlisted fetchers stay off.
+`env=("NAME", ...)` declares the environment variables a fetcher reads from `ctx.env`; they are
+then loaded from the process environment or the `.env` file along with the built-in keys.
+`description` names the source for people and agents (the MCP `fetch` tool lists the chain by it).
 """
 
 import re
@@ -15,14 +18,14 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import arxiv, openalex, openreview, s2
+from . import arxiv, openalex, openreview, plugins, s2
 from .config import PaperSettings
 from .download import ExtractionError, TransientPDFError, download_pdf, fetch_html
 from .errors import SourceError, retryable_status, source_errors
 from .html import html_markdown
 from .models import SourceRecord
 from .openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
-from .rate import SERVICES, PacingError, register_service
+from .rate import PacingError, pace_hosts
 from .titles import normalize_title
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -42,6 +45,7 @@ class Document:
 
 Fetcher = Callable[["FetchContext"], "bytes | Document | None"]
 _REGISTRY: dict[str, Fetcher] = {}
+_DESCRIPTIONS: dict[str, str] = {}
 _UNSET = object()
 
 
@@ -96,51 +100,54 @@ class FetchContext:
         return download_pdf(self.client, url, self.settings.pdf, headers=headers)
 
 
-def _pace(name: str, hosts: Mapping[str, float]) -> None:
-    """Pace the hosts no service paces yet as one service `fetcher_<name>`, at the largest interval given.
-
-    Hosts PaperGlean already paces (arXiv, OpenReview, Semantic Scholar, ...) keep their shared schedule.
-    """
-    service = f"fetcher_{name}"
-    owned = {host for other, (known, _) in SERVICES.items() if other != service for host in known}
-    new, interval = [], 0.0
-    for host, seconds in hosts.items():
-        if not isinstance(host, str) or not host.strip():
-            raise ValueError(f"Fetcher {name} lists an invalid host {host!r}")
-        if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
-            raise ValueError(f"Fetcher {name} needs a positive interval for host {host}")
-        if host.lower() not in owned:
-            new.append(host.lower())
-            interval = max(interval, float(seconds))
-    if new:
-        register_service(service, new, interval)
-
-
-def register_fetcher(name: str, func: Fetcher, *, hosts: Mapping[str, float] | None = None) -> Fetcher:
+def register_fetcher(
+    name: str, func: Fetcher, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (),
+    description: str = "",
+) -> Fetcher:
     """Add a fetcher under a new lowercase name; settings refer to it by that name.
 
     `hosts` maps each host the fetcher requests to the minimum seconds between requests. Requests
     through `ctx.client` (and `ctx.download`) to a host nobody paces are not spaced out at all.
+    `env` names the environment variables the fetcher reads from `ctx.env`. `description` is a
+    short phrase naming where the text comes from, such as "arXiv PDF" (default: the name).
     """
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise ValueError(f"Invalid fetcher name {name!r}; use lowercase letters, digits and underscores")
     if name in _REGISTRY:
-        raise ValueError(f"A fetcher named {name!r} is already registered")
+        known = plugins.registration("fetcher", name)
+        raise ValueError(f"A fetcher named {name!r} is already registered "
+                         f"({plugins.describe(known.origin if known else plugins.BUILTIN)})")
     if not callable(func):
         raise TypeError(f"Fetcher {name!r} must be callable")
-    _pace(name, hosts or {})
+    if not isinstance(description, str):
+        raise TypeError(f"Fetcher {name!r} needs a description string")
+    declared = plugins.env_names(env, f"Fetcher {name}")
+    pace_hosts(f"fetcher_{name}", hosts or {}, f"Fetcher {name}")
     _REGISTRY[name] = func
+    _DESCRIPTIONS[name] = " ".join(description.split()) or name
+    origin = plugins.BUILTIN if getattr(func, "__module__", None) == __name__ else plugins.origin_for(func)
+    plugins.add("fetcher", name, origin=origin, env=declared, undo=lambda: unregister_fetcher(name))
     return func
 
 
-def fetcher(name: str, *, hosts: Mapping[str, float] | None = None) -> Callable[[Fetcher], Fetcher]:
+def fetcher(
+    name: str, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (), description: str = "",
+) -> Callable[[Fetcher], Fetcher]:
     """Decorator form of `register_fetcher`."""
-    return lambda func: register_fetcher(name, func, hosts=hosts)
+    return lambda func: register_fetcher(name, func, hosts=hosts, env=env, description=description)
 
 
 def unregister_fetcher(name: str) -> None:
     """Remove a registered fetcher (for tests and plugins that unload)."""
     del _REGISTRY[name]
+    _DESCRIPTIONS.pop(name, None)
+    plugins.remove("fetcher", name)
+
+
+def fetcher_description(name: str) -> str:
+    """The registered fetcher's description (its name when it gave none)."""
+    get_fetcher(name)
+    return _DESCRIPTIONS.get(name, name)
 
 
 def registered_fetchers() -> tuple[str, ...]:
@@ -194,7 +201,7 @@ def _host(url: str) -> str | None:
         return None
 
 
-@fetcher("arxiv_html")
+@fetcher("arxiv_html", description="arXiv HTML")
 def arxiv_html(ctx: FetchContext) -> Document:
     if not (identifier := ctx.arxiv_id()):
         raise ExtractionError("no exact arXiv title match")
@@ -203,13 +210,13 @@ def arxiv_html(ctx: FetchContext) -> Document:
     return Document("arxiv_html", html_markdown(html))
 
 
-@fetcher("arxiv_pdf")
+@fetcher("arxiv_pdf", description="arXiv PDF")
 def arxiv_pdf(ctx: FetchContext) -> bytes | None:
     identifier = ctx.arxiv_id()
     return ctx.download(identifier and f"https://arxiv.org/pdf/{identifier}", "no arXiv ID found")
 
 
-@fetcher("venue_pdf")
+@fetcher("venue_pdf", description="the venue's PDF")
 def venue_pdf(ctx: FetchContext) -> bytes | None:
     """The PDF link the venue listing gave (`raw["venue_pdf"]`); OpenReview links are left to openreview_pdf."""
     url = ctx.record.raw.get("venue_pdf")
@@ -221,7 +228,7 @@ def venue_pdf(ctx: FetchContext) -> bytes | None:
     return ctx.download(url, "no venue PDF URL")
 
 
-@fetcher("openreview_pdf")
+@fetcher("openreview_pdf", description="OpenReview PDF")
 def openreview_pdf(ctx: FetchContext) -> bytes | None:
     """The PDF from the authenticated OpenReview API."""
     if not ctx.record.openreview_id:
@@ -241,7 +248,7 @@ def openreview_pdf(ctx: FetchContext) -> bytes | None:
         raise
 
 
-@fetcher("openalex_pdf")
+@fetcher("openalex_pdf", description="open-access PDF found by OpenAlex")
 def openalex_pdf(ctx: FetchContext) -> bytes | None:
     """An open-access PDF location that OpenAlex lists for the work (by DOI, arXiv DOI, or exact title)."""
     work = openalex.find_work(ctx.client, ctx.record, ctx.env.get("OPENALEX_API_KEY"))
@@ -279,7 +286,7 @@ def _s2_url(ctx: FetchContext) -> str | None:
     return match.raw.get("s2_pdf") if match else None
 
 
-@fetcher("s2_pdf")
+@fetcher("s2_pdf", description="open-access PDF found by Semantic Scholar")
 def s2_pdf(ctx: FetchContext) -> bytes | None:
     """The open-access PDF link Semantic Scholar lists."""
     return ctx.download(_s2_url(ctx), "no openAccessPdf URL")

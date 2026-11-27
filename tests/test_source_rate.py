@@ -13,7 +13,7 @@ from urllib3 import HTTPResponse, HTTPSConnectionPool
 from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import load_settings
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers import arxiv, openalex, openreview as openreview_papers, pubmed, rate, s2
+from paperglean.papers import arxiv, openalex, openreview as openreview_papers, rate, s2
 from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import documents, http_client, is_transient
 from paperglean.paths import shared_paths
@@ -25,21 +25,19 @@ def schedule(service):
     return float((shared_paths().directory / f"{service}.lock").read_text())
 
 
-@pytest.mark.parametrize(("service", "first", "second", "key", "interval"), [
-    ("arxiv_api", arxiv.API_URL, arxiv.API_URL, None, 5),
-    ("arxiv_web", "https://arxiv.org/abs/1", "https://www.arxiv.org/pdf/1", None, 20),
-    ("s2", s2.GRAPH, s2.RECOMMENDATIONS, None, 1.5),
-    ("ncbi", f"{pubmed.EUTILS}/esearch.fcgi", f"{pubmed.EUTILS}/efetch.fcgi", None, 0.5),
-    ("ncbi", f"{pubmed.EUTILS}/esearch.fcgi", f"{pubmed.EUTILS}/efetch.fcgi", "offline-key", 0.15),
-    ("openalex", f"{openalex.WORKS}/doi:10.1/a", openalex.WORKS, None, 0.2),
-    ("openreview", f"{openreview.API_URL}/notes", f"{openreview.API_URL}/pdf", None, 1),
-    ("journals", jmlr.BASE_URL, pmlr.CATALOG_URL, None, 1),
-    ("journals", natmi.BASE_URL, "https://api.crossref.org/journals/1234-5678/works", None, 1),
+@pytest.mark.parametrize(("service", "first", "second", "interval"), [
+    ("arxiv_api", arxiv.API_URL, arxiv.API_URL, 5),
+    ("arxiv_web", "https://arxiv.org/abs/1", "https://www.arxiv.org/pdf/1", 20),
+    ("s2", s2.GRAPH, s2.RECOMMENDATIONS, 1.5),
+    ("openalex", f"{openalex.WORKS}/doi:10.1/a", openalex.WORKS, 0.2),
+    ("openreview", f"{openreview.API_URL}/notes", f"{openreview.API_URL}/pdf", 1),
+    ("journals", jmlr.BASE_URL, pmlr.CATALOG_URL, 1),
+    ("journals", natmi.BASE_URL, "https://api.crossref.org/journals/1234-5678/works", 1),
 ])
-def test_pacing_by_request_host(source_clock, service, first, second, key, interval):
+def test_pacing_by_request_host(source_clock, service, first, second, interval):
     first, second = str(httpx.URL(first)), str(httpx.URL(second))
     unknown = "https://publisher.example/file.pdf"
-    with respx.mock as router, rate.source_client(ncbi_api_key=key) as client:
+    with respx.mock as router, rate.source_client() as client:
         for url in {first, second, unknown}:
             router.get(url).respond(200)
         start = source_clock.now
