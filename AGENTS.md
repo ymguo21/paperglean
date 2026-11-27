@@ -32,6 +32,7 @@ PaperGlean maintains a local per-user paper pool from arXiv (fetched daily), con
 ## Paper tools
 
 You can run PaperGlean's paper commands alongside your own search and fetch tools whenever they help; they use the shared API keys, OpenReview token, and rate limits.
+In this repository, use these commands rather than a `papers` (paper-server) MCP server, even when one is registered: the commands share this checkout's cache, keys, and card references.
 
 | Need | Command |
 |---|---|
@@ -92,4 +93,5 @@ You can run PaperGlean's paper commands alongside your own search and fetch tool
 | `paperglean discover [--json]` | Agent | List emerging interests from the research map, spread topics, and liked cards outside your topics |
 | `paperglean status` | Agent | Show recent runs, pool counts, and processing diagnostics |
 | `paperglean schedule install\|status\|remove` | Agent | Install, inspect, or remove the user's daily schedule |
+| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide |
 | `paperglean openreview-login` | User | Sign in interactively with 2FA and cache shared OpenReview token |

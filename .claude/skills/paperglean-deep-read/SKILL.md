@@ -47,7 +47,8 @@ another, say so and use its checks.
 
 ## Layout
 
-Open with exactly these three lines:
+Start your reply with exactly these three lines, with no preamble; put any limit
+on what you could read in the Version line or the section it affects:
 
 ```markdown
 **Paper:** <title> · <venue> <year> · <full-text url>
@@ -62,22 +63,19 @@ Open with exactly these three lines:
 - Version line: the version you read (for arXiv, version number and date) and
   whether it is peer-reviewed, a preprint, or under review; append any material
   error in the card.
-- `<classification>`: one contribution type from the profile below; `<topic>`:
-  one value from the topic list below, or `Unknown`. Write `Unknown` for any
-  value you could not establish.
+- `<classification>`: one contribution type from the profile below.
+- `<topic>`: the research area the paper's main problem belongs to, named the
+  way surveys, workshops, and textbooks name it. Name the problem the paper
+  addresses, not the method it resembles or its own method name. Pick the level
+  that has its own surveys or workshops and gathers a steady stream of papers
+  (e.g., `In-Context Learning`, `Model Merging`, `Single-Cell Perturbation
+  Prediction`), in two to five English words, title case.
+- Write `Unknown` for any value you could not establish.
 
 Then use these headings, exactly once and in this order: `## Takeaway`,
 `## Background`, `## Core Idea`, `## How It Works`, `## Evidence`,
 `## What Is Established`, `## Where to Go Next`. The last line of
 `## What Is Established` is `**Score:** <1-5>/5 — <reason>`.
-
-Topics. ML: Learning Theory; Implicit Bias; Benign Overfitting; Loss Landscape;
-In-Context Learning; Parameter-Efficient Fine-Tuning; Reinforcement Learning
-from Human Feedback; Model Editing; Model Merging; ML Benchmarks. AI4Science:
-Single-Cell Batch Effect Correction; Single-Cell Trajectory Inference;
-Single-Cell Perturbation Prediction; Spatial Transcriptomics Deconvolution;
-Regulatory Sequence Modeling; Variant Effect Prediction; Genomic Sequence
-Design; Protein Function Prediction; Scientific Benchmarks. Fallback: Unknown.
 
 ## Explain
 
@@ -85,8 +83,9 @@ Design; Protein Function Prediction; Scientific Benchmarks. Fallback: Unknown.
    before any detail.
 2. **Background:** only the 2–4 ideas needed for the rest, each in a few plain
    sentences, ending with the gap the paper addresses.
-3. **Core Idea:** one small concrete case first (toy numbers or a named example
-   from the paper showing the central mechanism), then the general statement.
+3. **Core Idea:** always one small concrete case first (toy numbers or a named
+   example from the paper showing the central mechanism), then the general
+   statement.
    Label toy examples as toy. If you use an analogy, state where it stops
    holding.
 4. **How It Works:** first the setup and the assumptions the main claim depends
