@@ -26,12 +26,7 @@
           "decision": {"type": ["string", "null"]},
           "rating_mean": {"type": ["number", "null"]},
           "date": {"type": "string", "format": "date"},
-          "classification": {
-            "enum": [
-              "Theory", "Method", "Empirical analysis", "Infrastructure",
-              "Computational method", "Scientific discovery", "Scientific resource", "Evaluation study"
-            ]
-          },
+          "classification": {"type": "string", "minLength": 1},
           "topic_id": {"type": ["string", "null"]},
           "topic": {"type": "string"},
           "gist": {"type": "string"},

@@ -76,8 +76,32 @@ rows (`normalize_vectors` checks and normalises raw values). `options` validates
 one re-embeds the pool; `needs_api_key=False` allows running without `EMBED_API_KEY`. Raise
 `EmbeddingError` for failures and `EmbeddingRateLimitError` when the service keeps rate-limiting.
 
+An LLM backend performs PaperGlean's structured calls over another protocol. Register a factory by
+name and select it with `llm.backend` in settings (docs/llm-backends.md):
+
+    from paperglean.plugin import LLMContext, LLMError, LLMRequest, LLMResult, Usage, llm_backend
+
+    @llm_backend("my_llm", env=("MY_LLM_REGION",))
+    def create(ctx: LLMContext):                     # model, api_key, base_url, options, env
+        return MyClient(ctx)                         # complete(request) -> LLMResult; optional close()
+
+`complete` returns the parsed JSON object and its `Usage`, raises `LLMError(transient=True)` for
+outages (`LLMError.from_http` classifies httpx errors) and `LLMOutputError` for an unusable reply.
+
+A contribution profile adds a field's contribution types and scoring guidance to a rubric without
+copying its prompt; users enable it with `screening.profiles` (docs/rubrics.md):
+
+    from paperglean.plugin import ContributionProfile, ContributionType, register_profile
+
+    register_profile(ContributionProfile(
+        id="statistics", rubric="ml", choice="...", calibration="Calibrate so score 4 = ...",
+        types=(ContributionType("Methodology", "new estimator or test.", ("`originality` high: ...",)),),
+    ))
+
+`register_rubric(Rubric(...))` adds a whole rubric (template, output schema, own profiles).
+
 A plugin that needs its own credential declares it with `env=`, on `@fetcher`, `@journal`,
-`@conference`, `@embedding_provider` or `VenueSpec`:
+`@conference`, `@embedding_provider`, `@llm_backend` or `VenueSpec`:
 
     @fetcher("core_pdf", hosts={"api.example.org": 1.0}, env=("CORE_API_KEY",))
     def core_pdf(ctx):
@@ -99,10 +123,14 @@ from paperglean.embed.base import (
     EmbeddingClient, EmbeddingError, EmbeddingRateLimitError, HttpEmbeddingClient, normalize_vectors,
 )
 from paperglean.embed.registry import EmbeddingContext, embedding_provider
+from paperglean.llm.base import LLMError, LLMOutputError, LLMRequest, LLMResult, Usage
+from paperglean.llm.registry import LLMContext, llm_backend
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.download import ExtractionError, TransientPDFError
 from paperglean.papers import plugins as _plugins
 from paperglean.papers.fetchers import Document, FetchContext, fetcher
+from paperglean.screen import rubrics as _rubrics
+from paperglean.screen.rubrics import ContributionProfile, ContributionType, Rubric
 from paperglean.sources import registry
 from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue
 from paperglean.sources.registry import IngestContext, VenueSpec
@@ -113,6 +141,8 @@ __all__ = [
     "journal", "openreview_venue", "pmlr_venue", "register",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
+    "LLMContext", "LLMError", "LLMOutputError", "LLMRequest", "LLMResult", "Usage", "llm_backend",
+    "ContributionProfile", "ContributionType", "Rubric", "register_profile", "register_rubric",
 ]
 
 API_VERSION = 1
@@ -222,6 +252,20 @@ def register(spec: VenueSpec) -> VenueSpec:
     if spec.origin == "builtin":
         spec = replace(spec, origin=_origin())
     return registry.register(spec)
+
+
+def register_profile(profile: ContributionProfile) -> ContributionProfile:
+    """Add a contribution profile to the rubric it names, recording the calling plugin file as its origin."""
+    if profile.origin == "builtin":
+        profile = replace(profile, origin=_origin())
+    return _rubrics.register_profile(profile)
+
+
+def register_rubric(rubric: Rubric) -> Rubric:
+    """Register a whole rubric (template, output schema and own profiles), recording the calling plugin file."""
+    if rubric.origin == "builtin":
+        rubric = replace(rubric, origin=_origin())
+    return _rubrics.register_rubric(rubric)
 
 
 def _decorator(

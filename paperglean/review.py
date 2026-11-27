@@ -51,7 +51,10 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
         """
     ).fetchall()
     pairs, disagreements, new_topics, broad_topics = [], [], [], []
-    classifications, paths, reviews = defaultdict(list), defaultdict(list), defaultdict(list)
+    # Grouped by the stored profile and classification strings, so screenings from any rubric or profile, current
+    # or not, keep counting.
+    classifications, profiles = defaultdict(list), defaultdict(list)
+    paths, reviews = defaultdict(list), defaultdict(list)
     cutoff = settings.llm.get("training_cutoff")
     model = settings.llm.get("model")
     active_topics = {topic.id for topic in profile.active_topics}
@@ -70,6 +73,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
         pairs.append(pair)
         classification = output["classification"]
         classifications[classification].append(pair)
+        profiles[output["profile"]].append(pair)
         paths[row["path"]].append(pair)
         record = {
             "ref": f"{row['run_date']}/{row['card_no']}", "paper_id": row["paper_id"],
@@ -79,9 +83,10 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
         if abs(difference) >= 2:
             quality = output["quality"]
             disagreements.append({
-                **record, "classification": classification, "path": row["path"],
+                **record, "profile": output["profile"], "classification": classification, "path": row["path"],
                 "llm_quality": pair[0], "user_quality": pair[1], "difference": difference,
-                "dimensions": {name: quality[name] for name in _DIMENSIONS}, "reason": quality["reason"],
+                "dimensions": {name: quality[name] for name in _DIMENSIONS if name in quality},
+                "reason": quality["reason"],
             })
         if row["interest"] in (4, 5) and row["topic_id"] not in active_topics:
             new_topics.append({
@@ -118,6 +123,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     return {
         "agreement": {
             "overall": _agreement(pairs),
+            "by_profile": {key: _agreement(group) for key, group in sorted(profiles.items())},
             "by_classification": {key: _agreement(group) for key, group in sorted(classifications.items())},
             "by_path": {key: _agreement(group) for key, group in sorted(paths.items())},
         },

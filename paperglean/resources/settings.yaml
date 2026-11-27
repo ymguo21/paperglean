@@ -35,9 +35,17 @@ embedding:
       send_dimensions: true        # false for servers or models that reject the `dimensions` field
       extra_body: {}               # extra request fields some servers accept, e.g. {task: classification}
 
-llm:                               # the model itself is LLM_MODEL in .env
+# The model itself is LLM_MODEL in .env; keys and endpoints are LLM_API_KEY and LLM_BASE_URL (docs/llm-backends.md).
+llm:
+  backend: openai_responses        # the OpenAI Responses API (built-in), or a plugin backend
+  options: {}                      # per backend, e.g. {my_backend: {...}}; only the selected backend's are used
   reasoning: { effort: high }
   training_cutoff: null            # the model's training cutoff date, for quality-review
+
+# How papers are screened and scored (docs/rubrics.md). Changes apply to papers screened from then on.
+screening:
+  rubric: ml                       # the built-in machine-learning rubric, or a plugin rubric
+  profiles: []                     # extra contribution profiles from plugins, in prompt order, e.g. [ai4science]
 
 # Full-text sources to try, in order. A source left out of the list is never used.
 fulltext:

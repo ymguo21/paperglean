@@ -10,7 +10,6 @@ from random import Random
 from typing import Any
 
 import numpy as np
-from openai import APIError
 from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import AgglomerativeClustering, MiniBatchKMeans
 from sklearn.decomposition import PCA
@@ -426,17 +425,17 @@ def label_clusters(
     ] if (ids := sorted(set(cluster_ids))) else []
     if not pending:
         return usage
-    from paperglean.screen.llm import ScreeningError, create_llm_client
+    from paperglean.llm import LLMError, LLMRequest, open_llm
 
     try:
-        model = settings.require_llm_model()
-        client = create_llm_client(settings)
-    except (ConfigError, ScreeningError) as exc:
+        settings.require_llm_model()
+        session = open_llm(settings)
+    except (ConfigError, LLMError) as exc:
         logger.warning("Skipped cluster labels: %s", exc)
         usage["failed"] = len(pending)
         return usage
     instructions = _LABEL_INSTRUCTIONS.format(language=OUTPUT_LANGUAGES[profile.output_language])
-    with client:
+    with session:
         for cluster_id in pending:
             keywords = json.loads(db.conn.execute(
                 "SELECT keywords_json FROM clusters WHERE id = ?", (cluster_id,)
@@ -445,29 +444,31 @@ def label_clusters(
             content = "\n".join(("Keywords: " + ", ".join(keywords), "Titles:", *(f"- {title}" for title in titles)))
             try:
                 usage["calls"] += 1
-                response = client.responses.create(
-                    model=model,
-                    input=[{"role": "developer", "content": instructions}, {"role": "user", "content": content}],
-                    text={"format": {"type": "json_schema", "name": "cluster_label", "strict": True,
-                                     "schema": _LABEL_SCHEMA}},
-                    reasoning={"effort": "low"},
-                    store=False,
-                )
-                if (used := response.usage) is not None:
-                    usage["tokens_in"] += used.input_tokens
-                    usage["tokens_out"] += used.output_tokens
-                    if used.input_tokens_details is not None:
-                        usage["tokens_cached"] += used.input_tokens_details.cached_tokens
-                label = " ".join(json.loads(response.output_text)["label"].split())[:80]
+                try:
+                    result = session.complete(LLMRequest(
+                        name="cluster_label", instructions=instructions, input=content, schema=_LABEL_SCHEMA,
+                        effort="low",
+                    ))
+                except LLMError as exc:
+                    _add_usage(usage, exc.usage)
+                    raise
+                _add_usage(usage, result.usage)
+                label = " ".join(result.output["label"].split())[:80]
                 if not label:
                     raise ValueError("empty label")
-            except (APIError, ValueError, KeyError, TypeError) as exc:
+            except (LLMError, ValueError, KeyError, TypeError) as exc:
                 logger.warning("Could not label cluster %d: %s", cluster_id, type(exc).__name__)
                 usage["failed"] += 1
                 continue
             db.conn.execute("UPDATE clusters SET label = ? WHERE id = ?", (label, cluster_id))
             usage["labeled"] += 1
     return usage
+
+
+def _add_usage(usage: dict[str, int], used) -> None:
+    usage["tokens_in"] += used.input_tokens
+    usage["tokens_cached"] += used.cached_tokens
+    usage["tokens_out"] += used.output_tokens
 
 
 def card_cluster_ids(db: Database, run_date: date) -> list[int]:

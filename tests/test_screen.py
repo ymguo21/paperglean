@@ -15,10 +15,13 @@ from paperglean.config import load_settings
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Paper, Status
 from paperglean.paths import RESOURCES
 from paperglean.profile import load_profile
-from paperglean.screen.llm import ScreeningError, screen_paper
+from paperglean.screen import rubrics
+from paperglean.screen.llm import ScreeningError, _instructions, screen_paper
+from paperglean.testing import plugin_scope
 
 
 _FIXTURES = Path(__file__).parent / "fixtures"
+_AI4SCIENCE = RESOURCES / "plugins" / "ai4science.py"
 
 
 @pytest.fixture
@@ -40,10 +43,19 @@ def screen_input(monkeypatch):
 
 
 @pytest.fixture
+def ai4science(screen_input):
+    """The AI4Science plugin loaded and selected, as a user who enables it has it."""
+    paper, extraction, profile, settings = screen_input
+    with plugin_scope() as scope:
+        scope.load(_AI4SCIENCE)
+        yield paper, extraction, profile, replace(settings, screening={"rubric": "ml", "profiles": ("ai4science",)})
+
+
+@pytest.fixture
 def openai_client(monkeypatch):
     constructor = MagicMock()
-    monkeypatch.setattr("paperglean.screen.llm.OpenAI", constructor)
-    return constructor, constructor.return_value.__enter__.return_value.responses.create
+    monkeypatch.setattr("paperglean.llm.openai_responses.OpenAI", constructor)
+    return constructor, constructor.return_value.responses.create
 
 
 def _response(output, status="completed"):
@@ -62,12 +74,43 @@ def _output(name="matched"):
 
 def test_bundled_prompt_keeps_reviewed_wording():
     assert sha256((RESOURCES / "screen.md").read_bytes()).hexdigest() == (
-        "79524c528d49ec9bd72b7eedfafeae67c57a7ed1fc89c205f6bec69d78cbe27a"
+        "585ce65596d96fb3176289a79cd74f061eaa72a57a7a97b0c0bef6ac3a48b3bd"
     )
 
 
-def test_screen_schema_accepts_hand_written_fixtures_and_is_strict():
-    schema = json.loads((RESOURCES / "screen.schema.json").read_text())
+def test_ml_with_ai4science_plugin_sends_the_prompt_and_schema_of_before_rubrics(ai4science, openai_client):
+    """prompt_v1.md and schema_v1.json were rendered by the code before AI4Science became a plugin."""
+    paper, extraction, profile, settings = ai4science
+    _, create = openai_client
+    create.return_value = _response(_output("suggested"))
+    screen_paper(paper, extraction, profile, settings)
+    request = create.call_args.kwargs
+    assert request["input"][0]["content"] == (_FIXTURES / "screen" / "prompt_v1.md").read_text(encoding="utf-8")
+    snapshot = json.loads((_FIXTURES / "screen" / "schema_v1.json").read_text(encoding="utf-8"))
+    # Same keys in the same order, so the SDK serialises the same bytes.
+    assert json.dumps(request["text"]["format"]["schema"]) == json.dumps(snapshot)
+    assert request["text"]["format"]["name"] == "paper_screening"
+
+
+def test_ml_rubric_alone_offers_only_the_ml_profile(screen_input):
+    _, _, profile, settings = screen_input
+    active = rubrics.select("ml")
+    text = _instructions(profile, active)
+    before = (_FIXTURES / "screen" / "prompt_v1.md").read_text(encoding="utf-8")
+    section = before[before.index("\n\n## ai4science\n"):before.index("\n\n# Researcher's quality preferences")]
+    expected = before.replace(section, "")
+    for line in ("- `ai4science`: ", "  - (`ai4science`) "):
+        start = expected.index(line)
+        expected = expected[:start] + expected[expected.index("\n", start) + 1:]
+    assert text == expected
+    schema = active.schema()
+    assert schema["properties"]["profile"] == {"enum": ["ml"], "type": "string"}
+    assert schema["properties"]["classification"]["enum"] == ["Theory", "Method", "Empirical analysis", "Infrastructure"]
+    assert settings.screening == {"rubric": "ml", "profiles": ()}
+
+
+def test_screen_schema_accepts_hand_written_fixtures_and_is_strict(ai4science):
+    schema = rubrics.select("ml", ["ai4science"]).schema()
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema)
     validator.validate(_output())
@@ -94,6 +137,8 @@ def test_response_request_excludes_metadata_and_records_usage(screen_input, open
     constructor.assert_called_once_with(api_key="offline", base_url=None, max_retries=0, timeout=180)
     create.assert_called_once()
     request = create.call_args.kwargs
+    assert set(request) == {"model", "input", "text", "reasoning", "store"}
+    assert request["text"]["format"]["name"] == "paper_screening"
     assert request["model"] == "offline-model"
     assert request["reasoning"] == {"effort": "high"}
     assert request["store"] is False
@@ -149,7 +194,7 @@ def test_render_chinese_output_language(screen_input, openai_client):
     assert "and reasons, in Simplified Chinese." in developer
 
 
-def test_profile_mismatch_retries_and_repairs_suggestion_and_score(screen_input, openai_client, caplog):
+def test_profile_mismatch_retries_and_repairs_suggestion_and_score(ai4science, openai_client, caplog):
     _, create = openai_client
     wrong_profile = _output()
     wrong_profile["classification"] = "Scientific resource"
@@ -157,13 +202,13 @@ def test_profile_mismatch_retries_and_repairs_suggestion_and_score(screen_input,
     corrected["topic"]["suggested_topic"] = " "
     corrected["quality"]["soundness"]["rating"] = "major_concerns"
     create.side_effect = [_response(wrong_profile), _response(corrected)]
-    screening = screen_paper(*screen_input)
+    screening = screen_paper(*ai4science)
     assert create.call_count == 2
     assert screening.output["topic"]["suggested_topic"] == "Paired prompts"
     assert screening.output["quality"]["score"] == 2
     assert screening.score_capped
     assert (screening.tokens_in, screening.tokens_cached, screening.tokens_out) == (86, 24, 34)
-    assert "Retrying invalid screening output" in caplog.text
+    assert "Retrying invalid screening output for paper 1 (ValueError)" in caplog.text
     assert "Capped paper 1" in caplog.text
 
 

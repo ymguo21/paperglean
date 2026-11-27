@@ -11,8 +11,8 @@
         assert [record.title for record in run.records] == ["..."]
         assert run.stats == {"skipped_no_abstract": 1}
 
-Everything registered inside `plugin_scope` (venues, fetchers, embedding providers, pacing
-services, plugin modules)
+Everything registered inside `plugin_scope` (venues, fetchers, embedding providers, LLM backends,
+rubrics and contribution profiles, pacing services, plugin modules)
 is removed when the scope exits, so tests do not leak registrations into each other. The runners
 give the plugin a client that answers from `http` and never touches the network or sleeps for
 pacing; a request nothing matches fails the test with `UnexpectedRequest`.
@@ -40,10 +40,12 @@ from typing import Any
 import httpx
 
 from paperglean.embed import registry as embedding_registry
+from paperglean.llm import registry as llm_registry
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers import fetchers, plugins, rate
 from paperglean.papers.config import DEFAULT_PDF, PaperSettings, PDFSettings
 from paperglean.papers.fetchers import Document
+from paperglean.screen import rubrics
 from paperglean.sources import registry
 from paperglean.sources.registry import IngestContext
 
@@ -155,12 +157,14 @@ class PluginScope:
 
 @contextmanager
 def plugin_scope() -> Iterator[PluginScope]:
-    """Undo every venue, fetcher, embedding provider, pacing service and plugin load registered inside the block."""
+    """Undo every venue, fetcher, embedding provider, LLM backend, rubric, profile, pacing service and plugin load."""
     registry.venues()  # register the built-ins first, so they survive the scope
     embedding_registry.providers()
+    llm_registry.backends()
+    rubrics.rubrics()
     tables = (
         registry._specs, fetchers._REGISTRY, embedding_registry._providers, plugins._registrations, plugins._loaded,
-        rate._SERVICE_BY_HOST,
+        rate._SERVICE_BY_HOST, llm_registry._backends, rubrics._rubrics, rubrics._profiles,
     )
     saved = [dict(table) for table in tables]
     services = {name: (set(hosts), interval) for name, (hosts, interval) in rate.SERVICES.items()}
