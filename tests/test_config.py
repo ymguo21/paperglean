@@ -25,8 +25,9 @@ def test_load_settings_and_credentials(monkeypatch):
     assert "fake-process-value" not in repr(settings)
     assert settings.ingest.journal_backfill_years == 3
     assert settings.decision_overrides == {}
-    assert settings.llm["model"] == "offline-llm"
-    assert settings.embedding["model"] == "offline-embedding"
+    assert settings.llm.model == "offline-llm"
+    assert settings.embedding.model == "offline-embedding"
+    assert settings.embedding.space == "offline-embedding"
     assert settings.env["LLM_BASE_URL"] == "https://llm.example.test/v1"
     assert settings.env["EMBED_BASE_URL"] == "https://embed.example.test"
 
@@ -35,12 +36,13 @@ def test_load_bundled_settings_without_user_file():
     assert not user_paths().user_settings.exists()
     settings = load_settings()
     assert settings.gate.C == 100
-    assert settings.llm["reasoning"] == {"effort": "high"}
+    assert settings.llm.reasoning.effort == "high"
     assert settings.sources["natmi"]["article_types"] == ["Article"]
     assert settings.pdf.timeout_seconds == 30
     assert settings.pdf.max_bytes == 52_428_800
-    assert settings.embedding["dimensions"] == 768 and settings.embedding["api_key_env"] == "EMBED_API_KEY"
-    assert settings.llm["store"] is False and settings.llm["invalid_output_retries"] == 1
+    assert settings.embedding.dimensions == 768 and settings.embedding.api_key_env == "EMBED_API_KEY"
+    assert settings.llm.store is False and settings.llm.invalid_output_retries == 1
+    assert settings.warnings == ()
 
 
 def test_system_values_are_not_user_settings():
@@ -50,9 +52,18 @@ def test_system_values_are_not_user_settings():
         "pdf:\n  timeout_seconds: 1.5\n"
     )
     settings = load_settings()
-    assert settings.embedding["dimensions"] == 3 and settings.embedding["api_key_env"] == "EMBED_API_KEY"
-    assert settings.llm["store"] is False and settings.llm["invalid_output_retries"] == 1
+    assert settings.embedding.dimensions == 3 and settings.embedding.api_key_env == "EMBED_API_KEY"
+    assert settings.llm.store is False and settings.llm.invalid_output_retries == 1
     assert settings.pdf.timeout_seconds == 30
+    assert settings.warnings == (
+        "pdf is not a setting and is ignored (known top-level keys: arxiv_window_days, decision_overrides, "
+        "discovery, embedding, feeds, fulltext, gate, ingest, llm, screening, sources, try_factor, web)",
+        "llm.invalid_output_retries is not a setting and is ignored (known keys in llm: backend, options, reasoning, "
+        "training_cutoff) (the model, key and endpoint go in user/shared/.env as LLM_MODEL, LLM_API_KEY and "
+        "LLM_BASE_URL)",
+        "llm.store is not a setting and is ignored (known keys in llm: backend, options, reasoning, training_cutoff) "
+        "(the model, key and endpoint go in user/shared/.env as LLM_MODEL, LLM_API_KEY and LLM_BASE_URL)",
+    )
 
 
 def test_llm_model_comes_from_environment(monkeypatch):
@@ -66,7 +77,7 @@ def test_llm_model_comes_from_environment(monkeypatch):
     assert load_settings().require_llm_model() == "file-model"
     monkeypatch.setenv("LLM_MODEL", "process-model")
     assert load_settings().require_llm_model() == "process-model"
-    assert "model" not in load_settings(credentials=False).llm
+    assert load_settings(credentials=False).llm.model is None
 
 
 def test_deep_merge_user_settings():
@@ -80,7 +91,7 @@ def test_deep_merge_user_settings():
     assert settings.gate.C == 100
     assert settings.sources["natmi"]["article_types"] == ["Review"]
     assert settings.sources["natmi"] == {"article_types": ["Review"]}
-    assert settings.embedding["provider"] == "google" and settings.embedding["model"] == "other-embedding"
+    assert settings.embedding.provider == "google" and settings.embedding.model == "other-embedding"
 
 
 def test_reject_invalid_user_override():
@@ -91,7 +102,9 @@ def test_reject_invalid_user_override():
 
 def test_removed_arxiv_setting_is_ignored():
     user_paths().user_settings.write_text("arxiv:\n  request_interval_seconds: 1\n")
-    assert not hasattr(load_settings(), "arxiv")
+    settings = load_settings()
+    assert not hasattr(settings, "arxiv")
+    assert settings.warnings[0].startswith("arxiv is not a setting and is ignored (known top-level keys: ")
 
 
 @pytest.mark.parametrize(

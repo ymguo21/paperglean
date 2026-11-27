@@ -17,8 +17,9 @@ from threading import Lock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from paperglean.cards import local_date, read_card_dates, read_cards
-from paperglean.config import ConfigError, GateSettings, load_settings
+from paperglean.config import ConfigError, load_settings
 from paperglean.feedback import CardNotFound, write_feedback
+from paperglean.gate_settings import GateSettings
 from paperglean.paths import RESOURCES, UserPaths, user_paths
 from paperglean.profile import load_profile
 from paperglean.store.db import Database

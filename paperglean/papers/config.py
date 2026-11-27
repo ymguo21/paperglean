@@ -34,11 +34,12 @@ class PaperSettings:
     fetch_order: tuple[str, ...] = DEFAULT_FETCH_ORDER
 
 
-def load_env(path: Path | None) -> dict[str, str]:
-    """Read provider keys and the variables plugins declare from the environment, falling back to a .env file.
+def load_env(path: Path | None, *names: str) -> dict[str, str]:
+    """Read `names`, the paper tools' keys and the variables plugins declare, from the environment or a .env file.
 
-    Load plugins first, so their declared variables are included.
+    A variable set in the process environment wins over the same name in the file. Load plugins
+    first, so their declared variables are included.
     """
     dotenv = dotenv_values(path, interpolate=False) if path and path.is_file() else {}
-    keys = dict.fromkeys((*ENV_KEYS, *declared_env()))
+    keys = dict.fromkeys((*names, *ENV_KEYS, *declared_env()))
     return {key: value for key in keys if (value := os.getenv(key, dotenv.get(key)))}

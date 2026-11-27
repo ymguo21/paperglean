@@ -170,7 +170,7 @@ def test_my_backend(monkeypatch):
         respx.post("https://llm.example.org/v1/generate").respond(
             json={"status": "done", "json": {"reply": "OK"}, "tokens_in": 3, "tokens_out": 1})
         settings = load_settings(shared_only=True)      # bundled defaults, no user directory needed
-        settings = replace(settings, llm={**settings.llm, "backend": "my_llm"})
+        settings = replace(settings, llm=replace(settings.llm, backend="my_llm"))
         with open_llm(settings) as session:
             result = session.complete(LLMRequest(name="t", instructions="i", input="x", schema={}, effort="low"))
         assert result.output == {"reply": "OK"}

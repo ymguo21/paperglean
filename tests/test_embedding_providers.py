@@ -121,9 +121,9 @@ def test_existing_settings_keep_identical_requests_and_storage(monkeypatch):
     _user_settings("embedding:\n  provider: google\n  model: gemini-embedding-001\n")
     monkeypatch.setenv("EMBED_API_KEY", "test-key")
     settings = load_settings()
-    assert settings.embedding["dimensions"] == 768
-    assert settings.embedding["options"] == {"task_type": "CLASSIFICATION"}
-    assert settings.embedding["space"] == "gemini-embedding-001"
+    assert settings.embedding.dimensions == 768
+    assert settings.embedding.options == {"task_type": "CLASSIFICATION"}
+    assert settings.embedding.space == "gemini-embedding-001"
 
     client = create_embedding_client(settings)
     assert isinstance(client, GoogleEmbeddingClient)
@@ -141,7 +141,7 @@ def test_openai_settings_without_options_send_the_same_request(monkeypatch):
     _user_settings("embedding:\n  provider: openai\n  model: text-embedding-3-small\n")
     monkeypatch.setenv("EMBED_API_KEY", "test-key")
     settings = load_settings()
-    assert settings.embedding["space"] == "text-embedding-3-small"
+    assert settings.embedding.space == "text-embedding-3-small"
     with respx.mock:
         route = respx.post("https://api.openai.com/v1/embeddings").respond(
             json={"data": [{"index": 0, "embedding": [1.0] + [0.0] * 767}]}
@@ -189,7 +189,7 @@ def test_provider_options_and_dimensions_reach_the_client(monkeypatch):
     """)
     monkeypatch.setenv("EMBED_BASE_URL", "http://localhost:11434/v1")
     settings = load_settings()
-    assert settings.embedding["space"] == 'nomic-embed-text (extra_body={"truncate": true})'
+    assert settings.embedding.space == 'nomic-embed-text (extra_body={"truncate": true})'
     client = create_embedding_client(settings)
     assert isinstance(client, OpenAIEmbeddingClient)
     with respx.mock:
@@ -227,7 +227,7 @@ def test_example_plugin_registers_a_working_provider():
             tei: {prompt_name: classification}
     """)
     settings = load_settings()
-    assert settings.embedding["space"] == "tei:BAAI/bge-base-en-v1.5 (prompt_name=classification)"
+    assert settings.embedding.space == "tei:BAAI/bge-base-en-v1.5 (prompt_name=classification)"
     route = respx.post(TEI_URL).respond(json=[[3, 4, 0], [0, 0, 2]])
     vectors = create_embedding_client(settings).embed(["first", "second"])
     assert vectors.dtype == np.float32
@@ -306,7 +306,7 @@ def test_check_names_plugin_providers_and_optional_keys(monkeypatch, capsys):
 
 def test_check_reports_wrong_vector_size(monkeypatch):
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 3})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=3))
     monkeypatch.setattr(check, "create_embedding_client", lambda _: FixedClient(2))
     with pytest.raises(Exception, match=r"Expected one 3-dimensional vector, received shape \(1, 2\)"):
         check._embedding(settings)
@@ -317,11 +317,10 @@ def test_check_reports_wrong_vector_size(monkeypatch):
 
 def test_switch_reembeds_every_paper_and_never_mixes_spaces(caplog):
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
-    clustering = replace(settings, embedding={
-        **settings.embedding, "options": {"task_type": "CLUSTERING"},
-        "space": "gemini-embedding-001 (task_type=CLUSTERING)",
-    })
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
+    clustering = replace(settings, embedding=replace(
+        settings.embedding, options={"task_type": "CLUSTERING"}, space="gemini-embedding-001 (task_type=CLUSTERING)",
+    ))
     with Database(":memory:") as db:
         ids = [_paper(db, index) for index in range(3)]
         client = FixedClient(2)
@@ -343,7 +342,7 @@ def test_switch_reembeds_every_paper_and_never_mixes_spaces(caplog):
             # The shared cache holds the old vectors under the old label only, so the client is called.
             assert embed_pending(db, clustering, FixedClient(2, scale=-1)) == (3, 0)
         assert "Embedding settings changed: 3 of 3 papers" in caplog.text
-        np.testing.assert_allclose(db.get_embedding(ids[0], clustering.embedding["space"]), [-1, 0])
+        np.testing.assert_allclose(db.get_embedding(ids[0], clustering.embedding.space), [-1, 0])
         np.testing.assert_allclose(db.get_embedding(ids[0], "gemini-embedding-001"), [1, 0])
         assert db.get_paper(ids[2]).status == Status.REJECTED
         assert embedding_backlog(db, clustering)["reembed"] == 0

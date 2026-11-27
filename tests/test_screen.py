@@ -17,6 +17,7 @@ from paperglean.paths import RESOURCES
 from paperglean.profile import load_profile
 from paperglean.screen import rubrics
 from paperglean.screen.llm import ScreeningError, _instructions, screen_paper
+from paperglean.screen.settings import ScreeningSettings
 from paperglean.testing import plugin_scope
 
 
@@ -48,7 +49,8 @@ def ai4science(screen_input):
     paper, extraction, profile, settings = screen_input
     with plugin_scope() as scope:
         scope.load(_AI4SCIENCE)
-        yield paper, extraction, profile, replace(settings, screening={"rubric": "ml", "profiles": ("ai4science",)})
+        screening = ScreeningSettings(rubric="ml", profiles=("ai4science",))
+        yield paper, extraction, profile, replace(settings, screening=screening)
 
 
 @pytest.fixture
@@ -106,7 +108,7 @@ def test_ml_rubric_alone_offers_only_the_ml_profile(screen_input):
     schema = active.schema()
     assert schema["properties"]["profile"] == {"enum": ["ml"], "type": "string"}
     assert schema["properties"]["classification"]["enum"] == ["Theory", "Method", "Empirical analysis", "Infrastructure"]
-    assert settings.screening == {"rubric": "ml", "profiles": ()}
+    assert settings.screening == ScreeningSettings(rubric="ml", profiles=())
 
 
 def test_screen_schema_accepts_hand_written_fixtures_and_is_strict(ai4science):
@@ -236,7 +238,7 @@ def test_provider_outages_are_transient_and_paper_problems_are_not(screen_input,
     _, create = openai_client
     create.side_effect = error()
     paper, extraction, profile, settings = screen_input
-    settings = replace(settings, llm={**settings.llm, "invalid_output_retries": 0})
+    settings = replace(settings, llm=replace(settings.llm, invalid_output_retries=0))
     with pytest.raises(ScreeningError) as raised:
         screen_paper(paper, extraction, profile, settings)
     assert raised.value.transient is transient

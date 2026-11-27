@@ -12,6 +12,7 @@ import respx
 
 from paperglean.config import ConfigError, load_settings
 from paperglean.embed import create_embedding_client
+from paperglean.embed import registry as embedding_registry
 from paperglean.embed.base import BATCH_SIZE, EmbeddingError
 from paperglean.embed.google import GoogleEmbeddingClient
 from paperglean.embed.openai import OpenAIEmbeddingClient
@@ -68,11 +69,11 @@ def test_openai_factory_and_response_order():
     settings = load_settings()
     settings = replace(
         settings,
-        embedding={
-            "provider": "openai", "model": "text-embedding-3-small",
-            "dimensions": 2, "api_key_env": "TEST_EMBED_KEY",
-        },
-        env={"TEST_EMBED_KEY": "test-key"},
+        embedding=replace(
+            settings.embedding, provider="openai", model="text-embedding-3-small", dimensions=2,
+            options=embedding_registry.get("openai").validate_options({}),
+        ),
+        env={"EMBED_API_KEY": "test-key"},
     )
     route = respx.post(OPENAI_URL).respond(200, json={"data": [
         {"index": 1, "embedding": [0, 9]},
@@ -88,7 +89,7 @@ def test_openai_factory_and_response_order():
         "encoding_format": "float", "dimensions": 2,
     }
     assert route.calls[0].request.headers["authorization"] == "Bearer test-key"
-    with pytest.raises(ConfigError, match="TEST_EMBED_KEY"):
+    with pytest.raises(ConfigError, match="EMBED_API_KEY"):
         create_embedding_client(replace(settings, env={}))
 
 
@@ -108,7 +109,7 @@ def test_provider_rejects_zero_vector_and_does_not_retry_auth_failure():
 
 def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
 
     class Client:
         fail = True
@@ -127,7 +128,7 @@ def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
             paper_date=date(2026, 11, 21), bucket=Bucket.ARXIV,
             source="arxiv", source_id="2611.00001", url="https://example.org/paper",
         ))
-        model = settings.embedding["model"]
+        model = settings.embedding.model
         assert embed_pending(db, settings, client) == (0, 0)
         assert db.get_embedding(paper_id, model) is None
         assert db.get_paper(paper_id).status == Status.INGESTED
@@ -142,13 +143,13 @@ def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
         assert embed_pending(db, settings, client) == (0, 0)
 
         db.set_status(paper_id, Status.REJECTED)
-        new_settings = replace(settings, embedding={**settings.embedding, "model": "future-model",
-                                                    "space": "future-model"})
+        new_settings = replace(settings, embedding=replace(settings.embedding, model="future-model",
+                                                                       space="future-model"))
         assert embed_pending(db, new_settings, client) == (1, 0)
         np.testing.assert_array_equal(db.get_embedding(paper_id, "future-model"), vector)
 
         client.dimensions = 3
-        resized = replace(settings, embedding={**settings.embedding, "dimensions": 3})
+        resized = replace(settings, embedding=replace(settings.embedding, dimensions=3))
         assert embed_pending(db, resized, client) == (1, 0)
         resized_vector = db.get_embedding(paper_id, model)
         np.testing.assert_array_equal(resized_vector, [*vector, 0])
