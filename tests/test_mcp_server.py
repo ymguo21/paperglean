@@ -9,9 +9,9 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from paperglean.models import Bucket, SourceRecord  # noqa: E402
-from paperglean.papers.mcp_server import FetchCache, build_server  # noqa: E402
-from paperglean.papers.service import Listing  # noqa: E402
+from paperglean.models import Bucket, SourceRecord
+from paperglean.papers.mcp_server import FetchCache, build_server
+from paperglean.papers.service import Listing
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 

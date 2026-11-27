@@ -112,7 +112,7 @@ def _guarded(spec: VenueSpec, call):
         return call()
     try:
         return call()
-    except Exception as exc:  # noqa: BLE001  (plugins may raise anything)
+    except Exception as exc:  # plugins may raise anything
         raise RuntimeError(f"Venue {spec.id} (plugin {spec.origin}) failed: {type(exc).__name__}: {exc}") from exc
 
 
