@@ -13,6 +13,11 @@ web:
 #   options:
 #     openai: {send_dimensions: false}
 
+# Search sources `paperglean paper search` offers; the first is the default. Plugins add more, such as
+# the optional PubMed plugin (paperglean/resources/plugins/pubmed_search.py); list them here to use them.
+# search:
+#   sources: [s2, arxiv, openreview, openalex]
+
 # Daily feeds to collect (default: arXiv only). Plugins can add feeds; see docs/plugins.md.
 # feeds: [arxiv]
 

@@ -72,7 +72,7 @@ def fetch(ctx):
 Start from [`example_feed.py`](../paperglean/resources/plugins/example_feed.py) (a paged JSON listing with options), and test it with `run_feed` below.
 
 A fetcher returns PDF bytes, a text-only `Document`, or `None` to step aside, and raises `ExtractionError` when its source will never have the paper or `TransientPDFError` when a later day may succeed.
-Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only when the user lists its name in `fulltext.order`.
+Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only when the user lists its name in `fulltext.order`. Give it a short `description=` such as "the library's PDF": paper-server's `fetch` tool lists the configured chain by these descriptions (default: the name).
 
 A search source returns `SourceRecord`s for the keywords, most relevant first; see [Search sources](#search-sources).
 
@@ -84,7 +84,7 @@ Rules for every plugin:
 
 ## Search sources
 
-A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. It needs no settings: once its plugin loads, the name appears in `paperglean paper search --help`, in the MCP tool's `source` choices and in the server's instructions.
+A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. Like a fetcher, it is offered only when the user lists its name in `search.sources` (paper-server: `PAPER_SEARCH_SOURCES`); the first listed source is the default. Once listed, it appears in the MCP tool's `source` choices and in the server's instructions, and `paperglean check` shows the list. The built-in sources are `s2`, `arxiv`, `openreview` and `openalex`; PubMed ships as the optional plugin [`pubmed_search.py`](../paperglean/resources/plugins/pubmed_search.py).
 
 ```python
 from paperglean.plugin import SearchContext, search_source
@@ -97,18 +97,18 @@ def europepmc(ctx: SearchContext):
     })
     for item in response.raise_for_status().json()["resultList"]["result"]:
         yield ctx.record(title=item["title"], url=f"https://europepmc.org/article/{item['source']}/{item['id']}",
-                         source_id=item["id"], doi=item.get("doi"), pmid=item.get("pmid"),
+                         source_id=item["id"], doi=item.get("doi"),
                          abstract=item.get("abstractText", ""),
                          venue_year=int(item["pubYear"]) if item.get("pubYear") else None)
 ```
 
 - `ctx.keywords` holds the user's plain keywords; translate them into the index's query syntax.
 - Return or yield the index's best hits, most relevant first. PaperGlean reads at most `ctx.max_results` (100) of them, drops papers published before `ctx.since`, adds Semantic Scholar citation counts, sorts and keeps `--limit`, exactly as for the built-in sources. Passing `ctx.since` (a year, or `None`) to the index is optional, but it leaves room for more papers from those years among the hits.
-- `ctx.record(title=..., url=..., **fields)` builds a `SourceRecord` with this source's name; `source_id` defaults to the URL and any other `SourceRecord` field may be given. Fill in the identifiers the index knows (`doi`, `arxiv_id`, `pmid`, `openreview_id`): citation counts, `paper show` and `paper fetch` use them. Give `paper_date`, or `venue_year` when only the year is known; `--since` drops papers with neither.
-- `description` names the index and what it covers, like the built-in "PubMed (biomedicine)"; agents choose a source by it.
+- `ctx.record(title=..., url=..., **fields)` builds a `SourceRecord` with this source's name; `source_id` defaults to the URL and any other `SourceRecord` field may be given. Fill in the identifiers the index knows (`doi`, `arxiv_id`, `openreview_id`, `openalex_id`): citation counts, `paper show` and `paper fetch` use them, so a hit without one of them cannot be shown or fetched. Give `paper_date`, or `venue_year` when only the year is known; `--since` drops papers with neither.
+- `description` names the index and what it covers, like the built-in "arXiv (preprints)"; agents choose a source by it.
 - HTTP errors are reported as `europepmc: HTTP 503`, without the URL. Raise `SourceError("Europe PMC", "...")` for a failure the index reports in its response.
 
-Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key).
+Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key) or [`pubmed_search.py`](../paperglean/resources/plugins/pubmed_search.py) (a real two-step API). Test a source with `run_search` (below), which runs any registered source whether or not settings list it, then add its name to `search.sources`.
 `citations`, `references` and `similar` stay with Semantic Scholar, and `paper show` resolves refs through the built-in sources; a search source adds keyword search only.
 
 ## LLM backends and screening rubrics

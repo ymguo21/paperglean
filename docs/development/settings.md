@@ -17,6 +17,7 @@ registered section in turn; it knows no section's keys.
 | `discovery` | `paperglean/discovery_settings.py` | `DiscoverySettings` |
 | `try_factor`, `screening` | `paperglean/screen/settings.py` | `int`, `ScreeningSettings` |
 | `fulltext` (`fetch_order`) | `paperglean/fulltext_settings.py` | fetcher names |
+| `search` (`search_sources`) | `paperglean/search_settings.py` | search source names |
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
 
 `Settings` also carries `pdf` (PDF download limits, fixed in `paperglean/papers/config.py`), `env`

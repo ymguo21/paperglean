@@ -55,7 +55,7 @@ add the name to `fulltext.order` in settings (fetchers not listed there never ru
 
     from paperglean.plugin import ExtractionError, fetcher
 
-    @fetcher("my_library", hosts={"library.example.org": 1.0})
+    @fetcher("my_library", hosts={"library.example.org": 1.0}, description="My Library PDF")
     def my_library(ctx):                               # ctx: FetchContext
         if not ctx.record.doi:
             raise ExtractionError("no DOI")            # permanent miss for this paper
@@ -66,8 +66,9 @@ source will never have the paper and `TransientPDFError` when a later day may su
 `ctx.arxiv_id()` (a lazy arXiv lookup), `ctx.client` (paced) and `ctx.env` for provider keys.
 
 A search source finds papers by keywords for `paperglean paper search <name>` and the MCP
-`search` tool. Return the index's best hits, most relevant first; PaperGlean drops papers before
-`since`, adds citation counts, sorts and trims them as it does for the built-in sources:
+`search` tool once the user lists its name in `search.sources`. Return the index's best hits, most
+relevant first; PaperGlean drops papers before `since`, adds citation counts, sorts and trims them
+as it does for the built-in sources:
 
     from paperglean.plugin import SearchContext, search_source
 

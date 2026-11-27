@@ -34,14 +34,14 @@ Exclude:
 
 1. **Split facets:** break `description` into 2–4 facets (one sentence each).
 2. **Gather 15–25 candidates:**
-   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|openreview|arxiv`, plus `pubmed` for biomedical topics; `paperglean paper search --help` lists every registered source, including ones plugins add).
+   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|arxiv|openreview|openalex`; `paperglean check` lists the sources `search.sources` enables, including ones plugins add, such as the optional PubMed plugin for biomedical topics).
    - From 1–2 recognized landmark papers, inspect citing and similar papers (e.g., `paperglean paper citations <ref>`, `paperglean paper similar <ref>...`).
    - Add user-specified must-include papers directly.
 3. **Screen abstracts:** read each candidate's title and abstract; log facet, year, venue, citations, on-target status, and exclusion reason (if excluded).
 4. **Select 5–8 seeds** meeting all Section 3 criteria.
 5. **Verify identifiers** (never write IDs from memory): run `paperglean paper show` on each seed; it resolves refs exactly as `paperglean check` does.
    - With arXiv ID: `paperglean paper show arxiv:<id>` must return the intended title; record `arxiv:<id>`.
-   - Without arXiv ID: `paperglean paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, PubMed, then Semantic Scholar; requires an exact normalized-title match with an abstract).
+   - Without arXiv ID: `paperglean paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, Semantic Scholar, then OpenAlex; requires an exact normalized-title match with an abstract).
 6. **Write the proposal** (Section 5).
 
 ## 5. Proposal output
@@ -77,6 +77,6 @@ Review trained gates via `paperglean gate-status` and `user/<user_id>/data/gate/
 
 ## 8. Constraints
 
-- PaperGlean commands share pacing and cooldowns across processes for arXiv, Semantic Scholar, NCBI, OpenReview, and journal and proceedings hosts. For your own queries, space arXiv API requests at least 5 seconds apart, arxiv.org page requests at least 20 seconds apart, and Semantic Scholar requests at least 1.5 seconds apart.
+- PaperGlean commands share pacing and cooldowns across processes for arXiv, Semantic Scholar, OpenAlex, OpenReview, and journal and proceedings hosts. For your own queries, space arXiv API requests at least 5 seconds apart, arxiv.org page requests at least 20 seconds apart, and Semantic Scholar requests at least 1.5 seconds apart.
 - Use only topic-related search terms; never include the user's name, email, or other personal info.
 - Research multiple topics sequentially if needed, then cross-check all topics for overlap.
