@@ -45,6 +45,28 @@ add the name to `fulltext.order` in settings (fetchers not listed there never ru
 Return PDF bytes, a text-only `Document`, or None to step aside. Raise `ExtractionError` when the
 source will never have the paper and `TransientPDFError` when a later day may succeed. Use
 `ctx.arxiv_id()` (a lazy arXiv lookup), `ctx.client` (paced) and `ctx.env` for provider keys.
+
+An embedding provider turns titles and abstracts into vectors. Register a factory by name and
+select it with `embedding.provider` in settings (docs/embedding-providers.md):
+
+    from paperglean.plugin import EmbeddingContext, HttpEmbeddingClient, embedding_provider
+
+    class MyClient(HttpEmbeddingClient):
+        def embed_batch(self, http, texts):            # raw vectors in input order
+            response = self.post_json(http, "https://embed.example.org/v1/embed",
+                                      headers={"Authorization": f"Bearer {self.api_key}"},
+                                      payload={"model": self.model, "texts": list(texts)})
+            return response["vectors"]
+
+    @embedding_provider("my_service", options=validate, vector_options=("input_type",))
+    def create(ctx: EmbeddingContext):               # model, dimensions, api_key, base_url, options, env
+        return MyClient(model=ctx.model, dimensions=ctx.dimensions, api_key=ctx.api_key)
+
+`embed(texts)` returns a float32 array of shape `(len(texts), ctx.dimensions)` with unit-length
+rows (`normalize_vectors` checks and normalises raw values). `options` validates
+`embedding.options.<name>`; `vector_options` names options that change the vectors, so changing
+one re-embeds the pool; `needs_api_key=False` allows running without `EMBED_API_KEY`. Raise
+`EmbeddingError` for failures and `EmbeddingRateLimitError` when the service keeps rate-limiting.
 """
 
 import inspect
@@ -54,6 +76,10 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
+from paperglean.embed.base import (
+    EmbeddingClient, EmbeddingError, EmbeddingRateLimitError, HttpEmbeddingClient, normalize_vectors,
+)
+from paperglean.embed.registry import EmbeddingContext, embedding_provider
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.download import ExtractionError, TransientPDFError
 from paperglean.papers.fetchers import Document, FetchContext, fetcher
@@ -65,6 +91,8 @@ __all__ = [
     "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext", "Record",
     "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher", "journal",
     "openreview_venue", "pmlr_venue", "register",
+    "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
+    "embedding_provider", "normalize_vectors",
 ]
 
 

@@ -142,7 +142,8 @@ def test_embed_pending_retries_failed_papers_and_backfills_a_new_model():
         assert embed_pending(db, settings, client) == (0, 0)
 
         db.set_status(paper_id, Status.REJECTED)
-        new_settings = replace(settings, embedding={**settings.embedding, "model": "future-model"})
+        new_settings = replace(settings, embedding={**settings.embedding, "model": "future-model",
+                                                    "space": "future-model"})
         assert embed_pending(db, new_settings, client) == (1, 0)
         np.testing.assert_array_equal(db.get_embedding(paper_id, "future-model"), vector)
 

@@ -34,6 +34,7 @@ class EmbeddingClient(Protocol):
 
 
 def normalize_vectors(values: object, count: int, dimensions: int) -> np.ndarray:
+    """Check `count` finite vectors of size `dimensions` and return them as unit-length float32 rows."""
     vectors = np.asarray(values, dtype=np.float64)
     if vectors.shape != (count, dimensions) or not np.isfinite(vectors).all():
         raise EmbeddingError(f"Expected {count} finite embeddings of dimension {dimensions}")
@@ -75,16 +76,24 @@ def post_json(
 
 
 class HttpEmbeddingClient(ABC):
+    """Base for providers that call an HTTP API: batching, pacing, retries and normalisation.
+
+    Subclasses implement `embed_batch`, which sends at most `BATCH_SIZE` texts and returns
+    their raw vectors in input order, using `post_json` for requests. `post_json` retries
+    timeouts, HTTP 408, 429 and 5xx with backoff and Retry-After, and counts retries in
+    `retry_count` for the run statistics. `batch_interval` is the minimum seconds between batches.
+    """
+
     batch_interval = 1.0
 
-    def __init__(self, *, model: str, dimensions: int, api_key: str) -> None:
+    def __init__(self, *, model: str, dimensions: int, api_key: str | None = None) -> None:
         self.model = model
         self.dimensions = dimensions
         self.api_key = api_key
         self.retry_count = 0
         self._next_batch = 0.0
 
-    def _post_json(self, http: httpx.Client, url: str, *, headers: dict[str, str], payload: dict) -> dict:
+    def post_json(self, http: httpx.Client, url: str, *, headers: dict[str, str], payload: dict) -> dict:
         def count_retry() -> None:
             self.retry_count += 1
 
@@ -100,14 +109,14 @@ class HttpEmbeddingClient(ABC):
                 if (delay := self._next_batch - monotonic()) > 0:
                     sleep(delay)
                 try:
-                    values = self._embed_batch(http, batch)
+                    values = self.embed_batch(http, batch)
                     batches.append(normalize_vectors(values, len(batch), self.dimensions))
-                except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                except (KeyError, IndexError, TypeError, ValueError, OverflowError) as exc:
                     raise EmbeddingError("Invalid response from embedding provider") from exc
                 finally:
                     self._next_batch = monotonic() + self.batch_interval
         return np.concatenate(batches)
 
     @abstractmethod
-    def _embed_batch(self, http: httpx.Client, texts: Sequence[str]) -> list:
-        ...
+    def embed_batch(self, http: httpx.Client, texts: Sequence[str]) -> list:
+        """Return one raw vector per text, in input order."""

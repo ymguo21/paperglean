@@ -3,3 +3,12 @@
 
 web:
   port: 58371
+
+# Embeddings: provider, model and vector size (keys and endpoints go in user/shared/.env).
+# Changing any of these re-embeds the pool over the next runs; see docs/embedding-providers.md.
+# embedding:
+#   provider: openai               # google (default), openai, or a plugin provider
+#   model: nomic-embed-text
+#   dimensions: 768
+#   options:
+#     openai: {send_dimensions: false}

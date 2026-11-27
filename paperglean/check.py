@@ -4,8 +4,13 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from paperglean.config import Settings
-from paperglean.embed import create_embedding_client
+import numpy as np
+
+from paperglean.config import ConfigError, Settings
+from paperglean.embed import create_embedding_client, embedding_context
+from paperglean.embed import registry as embedding_registry
+from paperglean.embed.base import EmbeddingError, normalize_vectors
+from paperglean.embed.service import describe_backlog, embedding_backlog
 from paperglean.gate import prepare_seeds, seed_shortfalls
 from paperglean.paths import UserPaths
 from paperglean.profile import load_profile
@@ -33,9 +38,33 @@ def _llm(settings: Settings) -> str:
 
 
 def _embedding(settings: Settings) -> str:
-    client = create_embedding_client(settings)
-    vector = client.embed(["PaperGlean connectivity check"])
-    return f"Received a {vector.shape[1]}-dimensional vector"
+    try:
+        client = create_embedding_client(settings)
+    except ConfigError as exc:
+        raise EmbeddingError(str(exc)) from None
+    dimensions = settings.embedding["dimensions"]
+    vector = np.asarray(client.embed(["PaperGlean connectivity check"]))
+    if vector.shape != (1, dimensions):
+        raise EmbeddingError(
+            f"Expected one {dimensions}-dimensional vector, received shape {vector.shape}; set "
+            "embedding.dimensions to a size the model returns"
+        )
+    normalize_vectors(vector, 1, dimensions)
+    return f"Received a {dimensions}-dimensional vector"
+
+
+def _embedding_provider(settings: Settings) -> str:
+    """The configured provider and model, plus any providers that plugins added."""
+    config = settings.embedding
+    provider = embedding_registry.get(config["provider"])
+    origin = "built-in" if provider.origin == "builtin" else Path(provider.origin).name
+    detail = f"{provider.name} ({origin}), model {config['model']}, {config['dimensions']} dimensions"
+    if config["space"] != config["model"]:
+        detail += f", vectors stored as {config['space']}"
+    added = [item for item in embedding_registry.providers() if item.origin != "builtin"]
+    if added:
+        detail += "; plugin providers: " + ", ".join(f"{item.name} ({Path(item.origin).name})" for item in added)
+    return detail
 
 
 def _openreview() -> str:
@@ -104,19 +133,31 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     llm_key = settings.llm["api_key_env"]
     llm_model = settings.llm["model_env"]
     embed_key = settings.embedding["api_key_env"]
+    embed_provider, embed_context = embedding_context(settings)
+    embed_key_needed = embed_provider.requires_api_key(embed_context)
     llm_requirements = ((llm_key, llm_key in settings.env), (llm_model, "model" in settings.llm))
     for name, present in (*llm_requirements, (embed_key, embed_key in settings.env)):
+        if name == embed_key and not present and not embed_key_needed:
+            report(name, True, f"not set (optional for {embed_provider.name})")
+            continue
         report(name, present, "present" if present else "missing")
     missing_llm = [name for name, present in llm_requirements if not present]
     if missing_llm:
         report("LLM endpoint", False, f"requires {', '.join(missing_llm)}")
     else:
         run("LLM endpoint", lambda: _llm(settings), provider=True)
+    report("Embedding provider", True, _embedding_provider(settings))
     embedding_ok = False
-    if embed_key in settings.env:
+    if embed_key in settings.env or not embed_key_needed:
         embedding_ok = run("Embedding endpoint", lambda: _embedding(settings), provider=True)
     else:
         report("Embedding endpoint", False, f"requires {embed_key}")
+    backlog = embedding_backlog(db, settings)
+    if message := describe_backlog(backlog):
+        report("Embedding vectors", False, message, warning=True)
+    else:
+        report("Embedding vectors", True, f"{backlog['papers'] - backlog['missing']} of {backlog['papers']} papers "
+                                          f"embedded with {backlog['space']} @ {backlog['dimensions']}")
     profile = None
     try:
         profile = load_profile(paths.profile, settings.gate)

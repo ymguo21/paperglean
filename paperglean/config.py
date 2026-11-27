@@ -21,9 +21,8 @@ from paperglean.sources import registry
 
 # How PaperGlean talks to its providers. These are part of the software, not user settings:
 # credentials and model names live in user/shared/.env under the variable names given here.
+# Embedding providers, dimensions and provider options are user settings (`embedding` block).
 EMBEDDING_SYSTEM = {
-    "dimensions": 768,
-    "task_type": "CLASSIFICATION",          # Gemini embedding task type
     "api_key_env": "EMBED_API_KEY",
     "model_env": "EMBED_MODEL",             # overrides embedding.model when set
     "base_url_env": "EMBED_BASE_URL",       # unset: the provider's default endpoint
@@ -35,6 +34,9 @@ LLM_SYSTEM = {
     "store": False,                         # never ask the provider to keep requests
     "invalid_output_retries": 1,
 }
+
+
+MAX_EMBEDDING_DIMENSIONS = 16384
 
 
 class ConfigError(ValueError):
@@ -263,6 +265,53 @@ def _sources(value: Any) -> dict[str, Mapping[str, Any]]:
     return result
 
 
+def _embedding_settings(value: Any) -> dict[str, Any]:
+    """Validate the `embedding` block against the registered providers (plugins included)."""
+    from paperglean.embed import registry as providers
+
+    raw = _mapping(value, "embedding")
+    unknown = raw.keys() - {"provider", "model", "dimensions", "options"}
+    if unknown:
+        raise ConfigError(
+            f"embedding contains unknown parameters: {', '.join(map(str, unknown))} (keys and endpoints go in "
+            f"user/shared/.env as {EMBEDDING_SYSTEM['api_key_env']} and {EMBEDDING_SYSTEM['base_url_env']}; "
+            "provider options go under embedding.options.<provider>)"
+        )
+    name = raw.get("provider")
+    provider = providers.get(name)
+    if provider is None:
+        raise ConfigError(
+            f"embedding.provider must be one of {', '.join(providers.names())} (got {name!r})"
+            f"{registry.plugin_hint()}"
+        )
+    options = _mapping(raw.get("options") if raw.get("options") is not None else {}, "embedding.options")
+    validated = {}
+    for other in options:
+        if providers.get(other) is None:
+            raise ConfigError(
+                f"Unknown embedding provider in embedding.options: {other!r} (registered: "
+                f"{', '.join(providers.names())}){registry.plugin_hint()}"
+            )
+    for other in {*options, provider.name}:
+        try:
+            validated[other] = providers.get(other).validate_options(options.get(other))
+        except ValueError as exc:
+            raise ConfigError(f"embedding.options.{other}: {exc}") from None
+    return {
+        "provider": provider.name,
+        "model": _text(raw.get("model"), "embedding.model"),
+        "dimensions": _integer(raw.get("dimensions"), "embedding.dimensions", 1, MAX_EMBEDDING_DIMENSIONS),
+        "options": validated[provider.name],
+        **EMBEDDING_SYSTEM,
+    }
+
+
+def _embedding_space(embedding: dict[str, Any]) -> str:
+    from paperglean.embed import registry as providers
+
+    return providers.get(embedding["provider"]).space(embedding["model"], embedding["options"])
+
+
 def _environment(path: Path, *key_names: str) -> dict[str, str]:
     dotenv = dotenv_values(path, interpolate=False)
     keys = {*key_names, "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY"}
@@ -327,14 +376,7 @@ def load_settings(
     ingest = _ingest_settings(raw.get("ingest"))
     sources = _sources(raw.get("sources"))
 
-    user_embedding = _mapping(raw.get("embedding"), "embedding")
-    if user_embedding.get("provider") not in ("google", "openai"):
-        raise ConfigError("embedding.provider must be google or openai")
-    embedding = {
-        "provider": user_embedding["provider"],
-        "model": _text(user_embedding.get("model"), "embedding.model"),
-        **EMBEDDING_SYSTEM,
-    }
+    embedding = _embedding_settings(raw.get("embedding"))
     embedding_key, embedding_url, embedding_model = (
         EMBEDDING_SYSTEM["api_key_env"], EMBEDDING_SYSTEM["base_url_env"], EMBEDDING_SYSTEM["model_env"],
     )
@@ -357,6 +399,7 @@ def load_settings(
     )
     if env.get(embedding_model):
         embedding["model"] = env[embedding_model]
+    embedding["space"] = _embedding_space(embedding)
     if model := env.get(llm_model, "").strip():
         llm["model"] = model
     return Settings(
