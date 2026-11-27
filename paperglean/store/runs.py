@@ -65,6 +65,19 @@ class RunQueries(StoreBase):
             """, (run_date.isoformat(),),
         ).fetchall()]
 
+    def running_daily_runs(self) -> list[dict[str, Any]]:
+        """Daily and extra runs of any date still marked running, oldest first: id and job."""
+        return [dict(row) for row in self.conn.execute(
+            "SELECT id, job FROM runs WHERE job IN ('daily', 'extra') AND status = 'running' ORDER BY id"
+        )]
+
+    def close_interrupted_run(self, run_id: int, error: str) -> None:
+        """Mark a run whose process died as failed, keeping the statistics it last stored."""
+        self.conn.execute(
+            "UPDATE runs SET finished_at = ?, status = 'failed', error = ? WHERE id = ? AND status = 'running'",
+            (utc_now(), error, run_id),
+        )
+
     def set_run_stats(self, run_id: int, stats_json: str) -> None:
         """Replace a run's stored statistics, already encoded as JSON."""
         self.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?", (stats_json, run_id))

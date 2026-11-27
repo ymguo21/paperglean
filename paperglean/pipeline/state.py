@@ -9,6 +9,8 @@ QUEUE_COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "scre
                   "rejected_negative", "rejected_low_quality", "cards", "permanent_extract_failed")
 # Counters refreshed from today's screenings, so they include earlier runs of the same day.
 SCREENING_COUNTERS = ("screened", "cards", "rejected_negative", "rejected_low_quality")
+# Counters a run carries over from the day's previous run.
+CARRIED_COUNTERS = ("screen_failed", "permanent_extract_failed")
 USAGE_KEYS = ("calls", "tokens_in", "tokens_cached", "tokens_out")
 
 

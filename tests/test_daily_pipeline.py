@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from paperglean.cards import print_cards, read_cards
 from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
-from paperglean.daily import run_daily
+from paperglean.daily import FILLED_NOTICE, run_daily
 from paperglean.feedback import write_feedback
 from paperglean.gate import explore_auc, gate_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
@@ -464,6 +464,45 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
             assert all(row["gate_topic_id"] is None for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
             print_cards(cards["cards"])
             assert "[— interest," in capsys.readouterr().out
+
+
+def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypatch, tmp_path, caplog):
+    settings, profile = inputs
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+
+    def extract(_db, _client, _settings, paper_id):
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
+
+    def screen(paper, _extraction, active, _settings):
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=output)
+
+    def notices():
+        found = [record for record in caplog.records if record.getMessage() == FILLED_NOTICE]
+        caplog.clear()
+        return len(found)
+
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    gate_dir = tmp_path / "gate"
+    raised = replace(profile, quotas={**profile.quotas, "interest": {"arxiv": 5}})
+    with Database(":memory:") as db:
+        for number in range(6):
+            db.upsert_paper(_record(f"Paper {number}"))
+        daily = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        assert notices() == 0
+        forced = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
+        assert notices() == 1
+        assert forced["queues"]["interest.arxiv/t_icl"]["candidates"] == 0
+        assert set(forced) <= set(daily)
+        stored = json.loads(db.last_successful_run("daily")["stats_json"])
+        assert stored == forced
+        # Neither an extra round nor a forced run with a slot still short of its quota says so.
+        run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
+        assert notices() == 0
+        topped_up = run_daily(db, settings, raised, Embeddings(), DAY, force=True, gate_dir=gate_dir)
+        assert notices() == 0
+        assert topped_up["queues"]["interest.arxiv/t_icl"]["candidates"] == 1
 
 
 def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):

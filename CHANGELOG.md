@@ -62,6 +62,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Unknown keys under `embedding` in `settings.yaml` are rejected instead of ignored.
 - `oneoff/venue_quotas.py` only renames generic journal and conference queues; the `screenings`
   rebuild and card-number repair it used to do are automatic.
+- `paperglean daily --force` on a day whose quotas are already filled says so and points to
+  `--extra`; it still screens nothing new.
 - `quality-review --json` adds `agreement.by_profile`, and `cards.schema.json` accepts any
   non-empty classification.
 - `paperglean check` warns about keys in `settings.yaml` that PaperGlean ignores (unknown
@@ -78,6 +80,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A daily or extra run that was killed is closed as interrupted the next time any run starts;
+  before, a killed `--extra` round stayed `running` forever.
+- A same-day run whose stored statistics lack usable queue counters no longer stops the next daily
+  run with a `KeyError`.
 - Changing the embedding provider, model, dimensions or Gemini `task_type` no longer mixes vectors
   or carries research-map clusters across models; `paperglean check` and the daily run report how
   many papers will be re-embedded.

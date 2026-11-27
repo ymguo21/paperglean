@@ -118,27 +118,78 @@ def test_run_stats_keep_the_stored_key_order():
     assert call_first.to_json()["llm"] == {"calls": 1, "tokens_in": 5, "tokens_cached": 0, "tokens_out": 0}
 
 
+def _running(db, job, stats):
+    """A run row left running by a process that died after storing `stats`."""
+    run_id = db.start_run(job)
+    if stats is not None:
+        db.set_run_stats(run_id, json.dumps(stats))
+    return run_id
+
+
+def _runs(db):
+    return [tuple(row) for row in db.conn.execute("SELECT id, job, status, error FROM runs ORDER BY id")]
+
+
 def test_extra_round_before_the_daily_run_succeeds_opens_as_the_daily_run(inputs):
     settings, profile = inputs
     with Database(":memory:") as db:
-        stale = db.start_run("daily")
-        db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?",
-                        (json.dumps({"run_date": DAY.isoformat(), "queues": {}}), stale))
+        stale = _running(db, "daily", {"run_date": DAY.isoformat(), "queues": {}})
         run = open_run(db, settings, profile, DAY, force=False, extra=True)
         assert not run.extra
         db.finish_run(run.run_id, stats=run.stats.to_json())
         assert open_run(db, settings, profile, DAY, force=False, extra=False) is None
-        # Once the daily run succeeded, an extra round leaves a still-running daily row alone.
-        running = db.start_run("daily")
-        db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?",
-                        (json.dumps({"run_date": DAY.isoformat(), "queues": {}}), running))
-        extra = open_run(db, settings, profile, DAY, force=False, extra=True)
-        assert extra.extra
-        rows = db.conn.execute("SELECT id, job, status, error FROM runs ORDER BY id").fetchall()
-    assert [tuple(row) for row in rows] == [
-        (stale, "daily", "failed", "Interrupted daily run"), (run.run_id, "daily", "succeeded", None),
-        (running, "daily", "running", None), (extra.run_id, "extra", "running", None),
-    ]
+        assert _runs(db) == [
+            (stale, "daily", "failed", "Interrupted daily run"), (run.run_id, "daily", "succeeded", None),
+        ]
+
+
+@pytest.mark.parametrize(("force", "extra"), [(True, False), (False, True)])
+def test_opening_a_run_closes_every_interrupted_daily_and_extra_run(inputs, force, extra):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        daily = db.start_run("daily")
+        db.finish_run(daily, stats={"run_date": DAY.isoformat(), "queues": {}})
+        killed_extra = _running(db, "extra", {
+            "run_date": DAY.isoformat(), "feeds": {"arxiv": {"error": "arXiv: page — retry"}}, "queues": {},
+        })
+        killed_daily = _running(db, "daily", {"run_date": DAY.isoformat(), "queues": {}})
+        yesterday = _running(db, "daily", {"run_date": "2026-11-20", "queues": {}})
+        unrecorded = _running(db, "extra", None)
+        ingest = db.start_run("ingest:jmlr")
+        stored = {row["id"]: row["stats_json"] for row in db.conn.execute("SELECT id, stats_json FROM runs")}
+        run = open_run(db, settings, profile, DAY, force=force, extra=extra)
+        assert run.extra is extra
+        assert _runs(db) == [
+            (daily, "daily", "succeeded", None),
+            (killed_extra, "extra", "failed", "Interrupted extra round"),
+            (killed_daily, "daily", "failed", "Interrupted daily run"),
+            (yesterday, "daily", "failed", "Interrupted daily run"),
+            (unrecorded, "extra", "failed", "Interrupted extra round"),
+            (ingest, "ingest:jmlr", "running", None),
+            (run.run_id, "extra" if extra else "daily", "running", None),
+        ]
+        # Closing keeps each row's statistics exactly as its last checkpoint stored them.
+        rows = db.conn.execute("SELECT id, stats_json, finished_at FROM runs WHERE status = 'failed'").fetchall()
+        assert all(row["stats_json"] == stored[row["id"]] and row["finished_at"] for row in rows)
+
+
+@pytest.mark.parametrize("queues", [
+    None, [], {SLOT: None}, {SLOT: {"permanent_extract_failed": 1}},
+    {SLOT: {"screen_failed": "2", "permanent_extract_failed": 1}},
+])
+def test_a_previous_run_without_usable_queue_counters_carries_nothing_over(inputs, caplog, queues):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        _running(db, "daily", {"run_date": DAY.isoformat(), "queues": {
+            SLOT: QueueStats(quota=2, screen_failed=1, permanent_extract_failed=1).to_json(),
+        }})
+        stats = {"run_date": DAY.isoformat()} if queues is None else {"run_date": DAY.isoformat(), "queues": queues}
+        broken = _running(db, "daily", stats)
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+    # Only the day's latest run carries over, so the valid counters of the earlier one are not used either.
+    assert run.stats.queues == {SLOT: QueueStats(quota=2)}
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert warnings == [f"Run {broken} stored no usable queue counters; nothing carries over from it"]
 
 
 def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2):

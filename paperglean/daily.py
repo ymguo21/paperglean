@@ -8,12 +8,13 @@ what each stage reads and writes and where progress is checkpointed.
 import fcntl
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
@@ -25,7 +26,7 @@ from paperglean.extract.sections import extract_paper
 from paperglean.gate import GateModels, resolve_profile_seeds, score_pool, train_gate
 from paperglean.models import Candidate, Paper, PoolScore, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
-from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
+from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
 from paperglean.pipeline.state import RunStats
 from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
@@ -39,6 +40,12 @@ from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
 
 _log = logging.getLogger(__name__)
+# The error recorded on a run whose process died, by job.
+_INTERRUPTED = {"daily": "Interrupted daily run", "extra": "Interrupted extra round"}
+FILLED_NOTICE = (
+    "Today's quotas are already filled, so this forced run screens nothing new; "
+    "run `paperglean daily --extra` to add another round."
+)
 # Stop a run after this many consecutive provider outages rather than burning through the queue.
 MAX_TRANSIENT_FAILURES = 3
 # The profile's seed papers per topic and ref, as `resolve_profile_seeds` returns them.
@@ -78,11 +85,21 @@ class DailyRun:
     extra: bool
     stats: RunStats
     run_id: int
+    force: bool = False
 
     def checkpoint(self) -> None:
         """Store the statistics so far, so the run's row keeps what was done if the process dies."""
         stats_json = json.dumps(self.stats.to_json())
         self.db.set_run_stats(self.run_id, stats_json)
+
+
+def _carried_queues(row: dict[str, Any]) -> Mapping[str, Mapping[str, Any]]:
+    """The queue counters an earlier run of the day stored, or none when they are missing or malformed."""
+    queues = carried_queues(json.loads(row["stats_json"]))
+    if queues is None:
+        _log.warning("Run %d stored no usable queue counters; nothing carries over from it", row["id"])
+        return {}
+    return queues
 
 
 # The stages, in the order `_run` calls them.
@@ -92,8 +109,8 @@ def open_run(
 ) -> DailyRun | None:
     """Start today's daily run or extra round, or return None when today's daily run already succeeded.
 
-    An extra round before today's daily run succeeded runs as the daily run. A daily run closes the day's
-    interrupted daily runs, and every run carries failure counts over from the day's previous run.
+    An extra round before today's daily run succeeded runs as the daily run. Every run closes the daily and
+    extra runs left running by a process that died, and carries failure counts over from the day's previous run.
     """
     day = run_date.isoformat()
     prior_runs = db.runs_of_day(run_date)
@@ -103,14 +120,13 @@ def open_run(
     # An extra round only makes sense after today's daily run; before that it is the daily run.
     extra = extra and has_daily_success
     settings.require_llm_model()
-    prior_queues = json.loads(prior_runs[-1]["stats_json"])["queues"] if prior_runs else {}
+    prior_queues = _carried_queues(prior_runs[-1]) if prior_runs else {}
     stats = RunStats.start(day, settings.feeds, open_queues(profile, prior_queues))
-    if not extra:
-        for row in prior_runs:
-            if row["job"] == "daily" and row["status"] == "running":
-                db.finish_run(row["id"], stats=json.loads(row["stats_json"]), error="Interrupted daily run")
+    # The run lock is held, so any other running daily or extra row belongs to a process that died.
+    for row in db.running_daily_runs():
+        db.close_interrupted_run(row["id"], _INTERRUPTED[row["job"]])
     run_id = db.start_run("extra" if extra else "daily")
-    return DailyRun(db, settings, profile, run_date, extra, stats, run_id)
+    return DailyRun(db, settings, profile, run_date, extra, stats, run_id, force=force and not extra)
 
 
 def collect_feeds(run: DailyRun) -> None:
@@ -165,9 +181,17 @@ def update_research_map(run: DailyRun) -> None:
 
 
 def plan_round(run: DailyRun) -> QueuePlan:
-    """Count today's screenings per slot, then set each slot's card target and try budget."""
+    """Count today's screenings per slot, then set each slot's card target and try budget.
+
+    A forced daily run whose slots all have their cards already screens nothing new, so it says so once and
+    points to an extra round. In the CLI the warning shows on stderr and leaves stdout and the statistics alone.
+    """
     _refresh_screening_counts(run.db, run.stats)
-    return plan_queues(run.stats.queues, run.settings.try_factor, extra=run.extra)
+    plan = plan_queues(run.stats.queues, run.settings.try_factor, extra=run.extra)
+    queues = run.stats.queues
+    if run.force and queues and all(entry.cards >= plan.targets[slot] for slot, entry in queues.items()):
+        _log.warning(FILLED_NOTICE)
+    return plan
 
 
 def pick_candidates(run: DailyRun, scores: list[PoolScore], plan: QueuePlan) -> list[Candidate]:
