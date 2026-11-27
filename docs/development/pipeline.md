@@ -53,7 +53,7 @@ names.
 
 | # | Stage | Reads | Writes | Returns |
 |---|---|---|---|---|
-| 0 | `open_run` | `runs` rows of the run date | `runs`: closes the day's interrupted daily runs, inserts this run's row as `running`. Stats: `run_date`, `feeds` (empty), `queues` (opened) | `DailyRun`, or `None` when today's daily run already succeeded |
+| 0 | `open_run` | `runs` rows of the run date; `running` daily and extra rows | `runs`: closes interrupted daily and extra runs, inserts this run's row as `running`. Stats: `run_date`, `feeds` (empty), `queues` (opened) | `DailyRun`, or `None` when today's daily run already succeeded |
 | 1 | `collect_feeds` | OpenReview token cache; each feed in `settings.feeds`; `runs` (where each feed resumes) | `papers` (new feed papers). Stats: `feeds.<id>`, plus `feeds.<id>.error` when a feed fails | — |
 | 2 | `resolve_seeds` | Profile seeds; the seed resolver (Semantic Scholar, arXiv, PubMed) | `papers` (seed papers) | Seeds per topic and ref |
 | 3 | `embed_new_papers` | `papers` without a vector; the shared embedding cache | `embeddings`, `papers.status` (`embedded`), `user/shared/embeddings.sqlite3`. Stats: `embedded`, `embedding_cache_hits`, `embedding_retries` | — |
@@ -74,8 +74,11 @@ names.
   (the CLI prints "Daily already completed"). `--force` runs the daily pass again.
 - `--extra` is an extra round only once today's daily run has succeeded; before that it runs as
   the daily run (`job = 'daily'`).
-- A daily run (not an extra round) closes every `running` daily row of the same date as `failed`
-  with the error `Interrupted daily run`, keeping that row's last checkpointed statistics.
+- Every run (daily, forced or extra) closes every other `running` row of job `daily` or `extra`,
+  of any date, as `failed` with the error `Interrupted daily run` or `Interrupted extra round`. The
+  run lock guarantees no other daily or extra run of the user is alive, so such a row belongs to a
+  process that died. Closing sets `finished_at`, `status` and `error` and leaves `stats_json` as the
+  row's last checkpoint stored it. The rows are read for the carry-over below before they are closed.
 - Each slot's counters start from the profile's quotas. `screen_failed` and
   `permanent_extract_failed` carry over from the same slot in the day's previous run (daily or
   extra, whatever its status), and `extract_failed` starts at the carried permanent failures.
@@ -114,7 +117,8 @@ candidates per slot as spares.
 ## Checkpoints
 
 `DailyRun.checkpoint()` writes the current statistics to the run's `runs.stats_json`. A run that
-dies keeps every step checkpointed before it; the next daily run closes it with those statistics.
+dies keeps every step checkpointed before it; the next daily or extra run closes it and keeps those
+statistics.
 
 | When | Inside a transaction with |
 |---|---|
@@ -129,8 +133,8 @@ dies keeps every step checkpointed before it; the next daily run closes it with 
 | On any exception, including Ctrl-C (`finish_run`, status `failed`, `error` set) | — |
 
 Checkpoints store JSON with `ensure_ascii=True` and `finish_run` with `ensure_ascii=False`, so a
-non-ASCII feed error reads `—` in a checkpoint and `—` once the run finishes. Readers parse
-the JSON, so both are equivalent.
+non-ASCII feed error reads `\u2014` in a checkpoint and `—` once the run finishes; a run closed as
+interrupted keeps the checkpoint's form. Readers parse the JSON, so both are equivalent.
 
 `run_daily` holds an exclusive, non-blocking lock on `<data>/.daily.lock` around the run, so a
 second daily or extra run fails at once with "A daily run is already active".

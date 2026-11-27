@@ -119,6 +119,22 @@ def test_runs_report_completion_by_run_date(db):
     assert [run["id"] for run in db.daily_runs()] == [run_id]
 
 
+def test_closing_an_interrupted_run_keeps_its_statistics(db):
+    finished = db.start_run("extra")
+    db.finish_run(finished, stats={"run_date": "2026-11-21"})
+    interrupted = db.start_run("extra")
+    db.set_run_stats(interrupted, '{"run_date": "2026-11-21", "queues": {}}')
+    db.start_run("ingest:jmlr")
+    assert db.running_daily_runs() == [{"id": interrupted, "job": "extra"}]
+    db.close_interrupted_run(interrupted, "Interrupted extra round")
+    db.close_interrupted_run(finished, "Interrupted extra round")
+    assert db.running_daily_runs() == []
+    rows = {run["id"]: run for run in db.daily_runs()}
+    assert (rows[interrupted]["status"], rows[interrupted]["error"]) == ("failed", "Interrupted extra round")
+    assert rows[interrupted]["stats_json"] == '{"run_date": "2026-11-21", "queues": {}}'
+    assert (rows[finished]["status"], rows[finished]["error"]) == ("succeeded", None)
+
+
 def test_card_numbers_follow_the_screening_order(db):
     papers = [_paper(db, number) for number in range(1, 4)]
     for paper_id in papers:

@@ -39,6 +39,8 @@ from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
 
 _log = logging.getLogger(__name__)
+# The error recorded on a run whose process died, by job.
+_INTERRUPTED = {"daily": "Interrupted daily run", "extra": "Interrupted extra round"}
 # Stop a run after this many consecutive provider outages rather than burning through the queue.
 MAX_TRANSIENT_FAILURES = 3
 # The profile's seed papers per topic and ref, as `resolve_profile_seeds` returns them.
@@ -92,8 +94,8 @@ def open_run(
 ) -> DailyRun | None:
     """Start today's daily run or extra round, or return None when today's daily run already succeeded.
 
-    An extra round before today's daily run succeeded runs as the daily run. A daily run closes the day's
-    interrupted daily runs, and every run carries failure counts over from the day's previous run.
+    An extra round before today's daily run succeeded runs as the daily run. Every run closes the daily and
+    extra runs left running by a process that died, and carries failure counts over from the day's previous run.
     """
     day = run_date.isoformat()
     prior_runs = db.runs_of_day(run_date)
@@ -105,10 +107,9 @@ def open_run(
     settings.require_llm_model()
     prior_queues = json.loads(prior_runs[-1]["stats_json"])["queues"] if prior_runs else {}
     stats = RunStats.start(day, settings.feeds, open_queues(profile, prior_queues))
-    if not extra:
-        for row in prior_runs:
-            if row["job"] == "daily" and row["status"] == "running":
-                db.finish_run(row["id"], stats=json.loads(row["stats_json"]), error="Interrupted daily run")
+    # The run lock is held, so any other running daily or extra row belongs to a process that died.
+    for row in db.running_daily_runs():
+        db.close_interrupted_run(row["id"], _INTERRUPTED[row["job"]])
     run_id = db.start_run("extra" if extra else "daily")
     return DailyRun(db, settings, profile, run_date, extra, stats, run_id)
 
