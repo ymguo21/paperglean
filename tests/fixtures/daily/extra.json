@@ -582,5 +582,11 @@
    "status_detail": null
   }
  ],
- "logs": []
+ "logs": [
+  [
+   "paperglean.daily",
+   "WARNING",
+   "Today's quotas are already filled, so this forced run screens nothing new; run `paperglean daily --extra` to add another round."
+  ]
+ ]
 }

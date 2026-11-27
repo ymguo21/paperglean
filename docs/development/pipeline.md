@@ -99,6 +99,13 @@ of the day's screenings, then `plan_queues` sets, per slot:
 `pick_candidates` passes the remaining tries to `select_candidates`, which returns at most that many
 candidates per slot as spares.
 
+`--force` re-runs today's daily pass against the daily quotas, and `cards` counts the whole day.
+On a day whose queues are already filled it screens nothing new. `plan_round` then logs one
+warning (`FILLED_NOTICE`) that today's quotas are already filled and that `paperglean daily
+--extra` adds another round. The CLI configures no logging handler, so the warning appears on
+stderr, and a scheduled run writes it to `daily.err.log`. Stdout and the stored statistics are
+unchanged.
+
 ### The candidate loop
 
 `screen_candidates` walks the candidates in order:

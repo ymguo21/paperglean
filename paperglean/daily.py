@@ -42,6 +42,10 @@ from paperglean.store.db import Database
 _log = logging.getLogger(__name__)
 # The error recorded on a run whose process died, by job.
 _INTERRUPTED = {"daily": "Interrupted daily run", "extra": "Interrupted extra round"}
+FILLED_NOTICE = (
+    "Today's quotas are already filled, so this forced run screens nothing new; "
+    "run `paperglean daily --extra` to add another round."
+)
 # Stop a run after this many consecutive provider outages rather than burning through the queue.
 MAX_TRANSIENT_FAILURES = 3
 # The profile's seed papers per topic and ref, as `resolve_profile_seeds` returns them.
@@ -81,6 +85,7 @@ class DailyRun:
     extra: bool
     stats: RunStats
     run_id: int
+    force: bool = False
 
     def checkpoint(self) -> None:
         """Store the statistics so far, so the run's row keeps what was done if the process dies."""
@@ -121,7 +126,7 @@ def open_run(
     for row in db.running_daily_runs():
         db.close_interrupted_run(row["id"], _INTERRUPTED[row["job"]])
     run_id = db.start_run("extra" if extra else "daily")
-    return DailyRun(db, settings, profile, run_date, extra, stats, run_id)
+    return DailyRun(db, settings, profile, run_date, extra, stats, run_id, force=force and not extra)
 
 
 def collect_feeds(run: DailyRun) -> None:
@@ -176,9 +181,17 @@ def update_research_map(run: DailyRun) -> None:
 
 
 def plan_round(run: DailyRun) -> QueuePlan:
-    """Count today's screenings per slot, then set each slot's card target and try budget."""
+    """Count today's screenings per slot, then set each slot's card target and try budget.
+
+    A forced daily run whose slots all have their cards already screens nothing new, so it says so once and
+    points to an extra round. In the CLI the warning shows on stderr and leaves stdout and the statistics alone.
+    """
     _refresh_screening_counts(run.db, run.stats)
-    return plan_queues(run.stats.queues, run.settings.try_factor, extra=run.extra)
+    plan = plan_queues(run.stats.queues, run.settings.try_factor, extra=run.extra)
+    queues = run.stats.queues
+    if run.force and queues and all(entry.cards >= plan.targets[slot] for slot, entry in queues.items()):
+        _log.warning(FILLED_NOTICE)
+    return plan
 
 
 def pick_candidates(run: DailyRun, scores: list[PoolScore], plan: QueuePlan) -> list[Candidate]:
