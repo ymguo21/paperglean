@@ -3,7 +3,7 @@
 from dataclasses import replace
 from functools import partial
 
-from . import arxiv, openreview, pubmed, s2
+from . import arxiv, openalex, openreview, s2
 from .errors import SourceError, source_errors
 from .host import card_lookup
 from .models import SourceRecord
@@ -25,9 +25,13 @@ def _first(*lookups, seed: bool = False) -> SourceRecord | None:
 
 def resolve(
     ref: Ref | str, *, s2_api_key: str | None = None,
-    ncbi_api_key: str | None = None, user: str | None = None, seed: bool = False,
+    openalex_api_key: str | None = None, user: str | None = None, seed: bool = False,
 ) -> SourceRecord | None:
-    """Resolve a paper. Seed callers retain title fallback and accept only profile ref kinds."""
+    """Resolve a paper. Seed callers retain title fallback and accept only profile ref kinds.
+
+    A title is looked up in arXiv, OpenReview, Semantic Scholar and then OpenAlex; a DOI in
+    Semantic Scholar and then OpenAlex.
+    """
     if isinstance(ref, str):
         try:
             ref = parse_ref(ref)
@@ -43,7 +47,7 @@ def resolve(
         if lookup is None:
             raise ValueError("Card references are not available here; use an identifier, URL or title instead")
         target, ids, venue_pdf = lookup(ref, user)
-        record = resolve(target, s2_api_key=s2_api_key, ncbi_api_key=ncbi_api_key)
+        record = resolve(target, s2_api_key=s2_api_key, openalex_api_key=openalex_api_key)
         if record:
             return replace(
                 record, arxiv_id=record.arxiv_id or ids.get("arxiv"), doi=record.doi or ids.get("doi"),
@@ -64,17 +68,17 @@ def resolve(
         return _first(
             arxiv_title,
             partial(openreview.lookup_title, value),
-            partial(pubmed.lookup_title, value, ncbi_api_key),
             partial(s2.lookup_title, value, s2_api_key),
+            partial(openalex.lookup_title, value, openalex_api_key),
             seed=seed,
         )
     if kind == "doi":
         return _first(
             partial(s2.lookup, s2.graph_id(ref), s2_api_key),
-            partial(pubmed.lookup_doi, value, ncbi_api_key),
+            partial(openalex.lookup_doi, value, openalex_api_key),
         )
     if kind == "openreview":
         return openreview.lookup(value)
-    if kind == "pmid":
-        return pubmed.lookup(value, ncbi_api_key)
+    if kind == "openalex":
+        return openalex.lookup(value, openalex_api_key)
     return s2.lookup(value, s2_api_key)

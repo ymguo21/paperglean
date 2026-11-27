@@ -38,6 +38,7 @@ SECTION_MODULES = (
     "paperglean.discovery_settings",
     "paperglean.screen.settings",
     "paperglean.fulltext_settings",
+    "paperglean.search_settings",
     "paperglean.web_settings",
 )
 
@@ -71,6 +72,7 @@ class Settings:
     screening: "ScreeningSettings"  # selected rubric and extra contribution profiles
     pdf: PDFSettings
     fetch_order: tuple[str, ...]  # `fulltext.order`
+    search_sources: tuple[str, ...]  # `search.sources`
     web_port: int  # `web.port`
     env: Mapping[str, str] = field(repr=False)
     warnings: tuple[str, ...] = ()  # ignored keys in settings.yaml, reported by `paperglean check`

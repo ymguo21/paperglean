@@ -228,6 +228,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
             report(name, True, f"not set (optional for {settings.llm.backend})")
             continue
         report(name, present, "present" if present else "missing")
+    report("Search sources", True, f"{', '.join(settings.search_sources)} (default {settings.search_sources[0]})")
     report("LLM backend", True, _llm_backend(settings))
     report("Rubric", True, _rubric(settings))
     missing_llm = [name for name, present in llm_requirements if not present]
@@ -277,7 +278,8 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     else:
         resolver = partial(
             resolve_seed,
-            s2_api_key=settings.env.get("S2_API_KEY"), ncbi_api_key=settings.env.get("NCBI_API_KEY"), seed=True,
+            s2_api_key=settings.env.get("S2_API_KEY"), openalex_api_key=settings.env.get("OPENALEX_API_KEY"),
+            seed=True,
         )
         try:
             resolved = prepare_seeds(db, settings, profile, create_embedding_client(settings), resolver)

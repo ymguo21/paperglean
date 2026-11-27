@@ -127,7 +127,7 @@ def test_fetch_via_keeps_its_own_cached_copy(tmp_path):
 
     from mcp.server.mcpserver.exceptions import ToolError
 
-    with pytest.raises(ToolError, match="Unknown full-text fetcher 'nope'"):
+    with pytest.raises(ToolError, match=r"(?s)via.0.*Input should be 'arxiv_html'"):
         call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["nope"]})
     assert len(service.vias) == 2 and len(list(tmp_path.glob("arxiv-*/"))) == 2
 
@@ -171,39 +171,63 @@ def test_search_limit_is_bounded(setup):
 
 SEARCH_SCHEMA = {
     "query": {"title": "Query", "type": "string"},
-    "source": {"default": "s2", "enum": ["s2", "arxiv", "openreview", "pubmed"], "title": "Source", "type": "string"},
+    "source": {"default": "s2", "enum": ["s2", "arxiv", "openreview", "openalex"], "title": "Source", "type": "string"},
     "since": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None, "title": "Since"},
     "sort": {"default": "relevance", "enum": ["relevance", "date", "citations"], "title": "Sort", "type": "string"},
     "limit": {"default": 10, "title": "Limit", "type": "integer"},
 }
+FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"]
 
 
-def _search_tool(server):
-    return next(tool for tool in anyio.run(server.list_tools) if tool.name == "search")
+def _tool(server, name):
+    return next(tool for tool in anyio.run(server.list_tools) if tool.name == name)
 
 
-def test_search_schema_and_instructions_list_the_builtin_sources_as_before(setup):
+def test_default_settings_offer_the_default_sources_and_describe_the_default_chain(setup):
     _, server = setup
-    tool = _search_tool(server)
-    assert tool.input_schema["properties"] == SEARCH_SCHEMA and tool.input_schema["required"] == ["query"]
+    search, fetch = _tool(server, "search"), _tool(server, "fetch")
+    assert search.input_schema["properties"] == SEARCH_SCHEMA and search.input_schema["required"] == ["query"]
     assert ("- search finds papers by plain keywords in Semantic Scholar (broad), arXiv (preprints), OpenReview "
-            "(conference submissions, including under review) or PubMed (biomedicine).\n") in server.instructions
+            "(conference submissions, including under review) or OpenAlex (broad, all fields).\n") in server.instructions
+    assert ("trying arXiv HTML, arXiv PDF, the venue's PDF, OpenReview PDF, open-access PDF found by OpenAlex and "
+            "open-access PDF found by Semantic Scholar in that order.") in " ".join(server.instructions.split())
+    assert fetch.description.startswith(
+        "Read a paper's full text from the first source that has it, trying in order: arXiv HTML (arxiv_html), "
+        "arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF (openreview_pdf), open-access PDF "
+        "found by OpenAlex (openalex_pdf), open-access PDF found by Semantic Scholar (s2_pdf).\n")
+    via = fetch.input_schema["properties"]["via"]
+    assert via["anyOf"][0] == {"items": {"enum": FETCHERS, "type": "string"}, "type": "array"} and via["default"] is None
+    assert set(fetch.input_schema["properties"]) == {"ref", "offset", "max_chars", "pages", "refresh", "via"}
 
 
-def test_search_lists_and_reaches_a_plugin_source(tmp_path):
+def test_configured_sources_and_chain_shape_the_tools_including_plugins(tmp_path):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from paperglean.papers.config import PaperSettings
     from paperglean.paths import RESOURCES
     from paperglean.testing import plugin_scope
 
     service = FakeService()
     with plugin_scope() as scope:
         scope.load(RESOURCES / "plugins" / "example_search.py")
-        server = build_server(cache_root=tmp_path, service=service)
-    source = _search_tool(server).input_schema["properties"]["source"]
-    assert source["enum"] == ["s2", "arxiv", "openreview", "pubmed", "example_catalog"] and source["default"] == "s2"
-    assert "PubMed (biomedicine) or Example Catalog (a library catalogue)." in server.instructions
-    call(server, "search", {"query": "graph networks", "source": "example_catalog"})
-    assert service.searches == [("example_catalog", "graph networks", None, "relevance", 10)]
-    from mcp.server.mcpserver.exceptions import ToolError
+        scope.load(RESOURCES / "plugins" / "example_fetcher.py")
+        settings = PaperSettings(search_sources=("example_catalog", "arxiv"),
+                                 fetch_order=("example_library_pdf", "arxiv_pdf"))
+        server = build_server(cache_root=tmp_path, service=service, settings=settings)
+        search, fetch = _tool(server, "search"), _tool(server, "fetch")
+    source = search.input_schema["properties"]["source"]
+    assert source["enum"] == ["example_catalog", "arxiv"] and source["default"] == "example_catalog"
+    assert ("- search finds papers by plain keywords in Example Catalog (a library catalogue) or arXiv (preprints).\n"
+            in server.instructions)
+    assert "trying the example library's PDF and arXiv PDF in that order." in " ".join(server.instructions.split())
+    assert "Semantic Scholar (broad)" not in server.instructions and "OpenAlex (broad" not in server.instructions
+    assert fetch.description.startswith("Read a paper's full text from the first source that has it, trying in "
+                                        "order: the example library's PDF (example_library_pdf), arXiv PDF (arxiv_pdf).")
+    assert fetch.input_schema["properties"]["via"]["anyOf"][0]["items"]["enum"] == [*FETCHERS, "example_library_pdf"]
 
+    call(server, "search", {"query": "graph networks"})
+    call(server, "search", {"query": "graph networks", "source": "arxiv"})
+    assert service.searches == [("example_catalog", "graph networks", None, "relevance", 10),
+                                ("arxiv", "graph networks", None, "relevance", 10)]
     with pytest.raises(ToolError, match="source"):
-        call(server, "search", {"query": "x", "source": "bogus"})
+        call(server, "search", {"query": "x", "source": "s2"})

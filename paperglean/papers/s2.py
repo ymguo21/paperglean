@@ -16,7 +16,7 @@ S2_BASE = "https://api.semanticscholar.org"
 GRAPH = f"{S2_BASE}/graph/v1"
 RECOMMENDATIONS = f"{S2_BASE}/recommendations/v1"
 FIELDS = "paperId,title,abstract,authors,year,publicationDate,externalIds,venue,url,openAccessPdf,citationCount"
-_PREFIXES = {"arxiv": "ARXIV", "doi": "DOI", "pmid": "PMID"}
+_PREFIXES = {"arxiv": "ARXIV", "doi": "DOI"}
 
 
 def graph_id(ref: Ref) -> str | None:
@@ -31,7 +31,7 @@ def graph_id(ref: Ref) -> str | None:
 def record_id(record: SourceRecord) -> str | None:
     return record.s2_id or next((
         graph_id(Ref(kind, value)) for kind, value in (
-            ("arxiv", record.arxiv_id), ("doi", record.doi), ("pmid", record.pmid),
+            ("arxiv", record.arxiv_id), ("doi", record.doi),
         ) if value
     ), None)
 
@@ -71,7 +71,7 @@ def _record(item: dict, *, seed: bool = False) -> SourceRecord:
         title=item.get("title") or "", abstract=item.get("abstract") or "",
         authors=tuple(author["name"] for author in item.get("authors") or () if author.get("name")),
         paper_date=published, venue_year=int(year) if year else None,
-        arxiv_id=ids.get("ArXiv"), doi=doi, pmid=ids.get("PubMed"), s2_id=paper_id,
+        arxiv_id=ids.get("ArXiv"), doi=doi, s2_id=paper_id,
         venue=item.get("venue") or None, url=f"https://doi.org/{doi}" if doi else url, pdf_url=pdf,
         citation_count=item.get("citationCount"), raw={"s2_pdf": pdf},
     )
@@ -136,7 +136,7 @@ def similar(positive: list[str], negative: list[str], api_key: str | None) -> li
 def enrich(records: list[SourceRecord], api_key: str | None) -> list[SourceRecord]:
     by_record = [
         [graph_id(Ref(kind, value)) for kind, value in (
-            ("arxiv", record.arxiv_id), ("doi", record.doi), ("pmid", record.pmid),
+            ("arxiv", record.arxiv_id), ("doi", record.doi),
         ) if value] if not record.s2_id else []
         for record in records
     ]
@@ -161,7 +161,7 @@ def enrich(records: list[SourceRecord], api_key: str | None) -> list[SourceRecor
             pdf = _pdf(item)
             result.append(replace(
                 record, s2_id=item.get("paperId"), arxiv_id=record.arxiv_id or external.get("ArXiv"),
-                doi=record.doi or external.get("DOI"), pmid=record.pmid or external.get("PubMed"),
+                doi=record.doi or external.get("DOI"),
                 venue=record.venue or item.get("venue") or None,
                 citation_count=item.get("citationCount"), pdf_url=record.pdf_url or pdf,
                 raw={**record.raw, "s2_pdf": pdf},

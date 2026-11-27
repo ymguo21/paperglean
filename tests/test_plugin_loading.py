@@ -346,7 +346,7 @@ def test_paper_server_check_reports_plugins_and_key_presence_only(installed, tmp
 
     import paperglean.papers.mcp_server as mcp_server
 
-    monkeypatch.setattr(mcp_server, "build_server", lambda service: Broken())
+    monkeypatch.setattr(mcp_server, "build_server", lambda service, **_: Broken())
     try:
         standalone.load_server_plugins(home)
         assert standalone._check(home, SimpleNamespace(ref="arxiv:1706.03762")) == 1

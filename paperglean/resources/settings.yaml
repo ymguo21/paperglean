@@ -56,6 +56,11 @@ screening:
 fulltext:
   order: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]
 
+# Sources `paperglean paper search` and paper-server's search tool offer; the first is the default.
+# A source left out of the list is refused.
+search:
+  sources: [s2, arxiv, openreview, openalex]
+
 web:
   port: 58371
 

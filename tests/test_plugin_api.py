@@ -33,7 +33,7 @@ FUNCTIONS = {
                    "*default_decision=<DecisionType.UNTIERED: 'untiered'>", "*env=()"],
     "journal": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
     "feed": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
-    "fetcher": ["name", "*hosts=None", "*env=()"],
+    "fetcher": ["name", "*hosts=None", "*env=()", "*description=''"],
     "register": ["spec"],
     "search_source": ["name", "*description=''", "*hosts=None", "*env=()"],
     "crossref_journal": ["id", "name", "issn", "*types=('journal-article',)", "*origin='builtin'"],
@@ -84,7 +84,7 @@ CLASSES = {
     "SourceRecord": {
         "fields": ["title", "abstract", "authors", "paper_date", "bucket", "url", "pdf_url=", "arxiv_id=", "doi=",
                    "openreview_id=", "venue=", "venue_year=", "decision_raw=", "decision_type=", "rating_mean=",
-                   "source", "source_id", "s2_id=", "pmid=", "citation_count=", "article_type=", "raw="],
+                   "source", "source_id", "s2_id=", "openalex_id=", "citation_count=", "article_type=", "raw="],
         "members": {},
     },
 }

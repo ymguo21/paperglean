@@ -2,7 +2,8 @@
 
 `paperglean mcp export` copies this package as `paper_server`; this module is its command line.
 Settings come from `.env` in the server directory (PAPER_SERVER_HOME, default: the working
-directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try); plugins
+directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try) and
+PAPER_SEARCH_SOURCES (comma-separated search sources to offer, the default first); plugins
 (full-text fetchers and search sources) in `plugins/*.py` are imported at startup, then the modules
 installed distributions name in the `paper_server.plugins` entry-point group; variables those
 plugins declare (`env=`) are read from the environment or `.env` like the built-in keys; and state
@@ -18,7 +19,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from . import host
-from .config import DEFAULT_FETCH_ORDER, DEFAULT_PDF, PaperSettings, load_env
+from .config import DEFAULT_FETCH_ORDER, DEFAULT_PDF, DEFAULT_SEARCH_SOURCES, PaperSettings, load_env
 from .plugins import PluginError, declared_env, load_all, loaded_plugins
 
 LOGIN_COMMAND = "Run `paper-server openreview-login` in a terminal on the server."
@@ -35,7 +36,9 @@ def server_home() -> Path:
 def _configure(home: Path) -> None:
     state = home / "state"
     state.mkdir(parents=True, exist_ok=True)
-    host.configure(host.Host(state_dir=lambda: state, login_command=LOGIN_COMMAND))
+    host.configure(host.Host(
+        state_dir=lambda: state, login_command=LOGIN_COMMAND, search_setting="PAPER_SEARCH_SOURCES in .env",
+    ))
 
 
 def load_server_plugins(home: Path) -> list[PluginError]:
@@ -79,23 +82,38 @@ def fetch_order(home: Path) -> tuple[str, ...]:
         raise ValueError(f"PAPER_FETCH_ORDER: {exc}") from None
 
 
+def search_sources(home: Path) -> tuple[str, ...]:
+    """The search sources to offer, from PAPER_SEARCH_SOURCES (comma-separated), else the default list."""
+    from .search_sources import validate_sources
+
+    value = _option(home, "PAPER_SEARCH_SOURCES", "")
+    if not value.strip():
+        return DEFAULT_SEARCH_SOURCES
+    try:
+        return validate_sources([name.strip() for name in value.split(",")])
+    except ValueError as exc:
+        raise ValueError(f"PAPER_SEARCH_SOURCES: {exc}") from None
+
+
 def _settings(home: Path) -> PaperSettings:
-    return PaperSettings(pdf=DEFAULT_PDF, env=load_env(home / ".env"), fetch_order=fetch_order(home))
+    return PaperSettings(
+        pdf=DEFAULT_PDF, env=load_env(home / ".env"), fetch_order=fetch_order(home),
+        search_sources=search_sources(home),
+    )
 
 
-def _service(home: Path):
+def _server(home: Path):
+    from .mcp_server import build_server
     from .service import PaperService
 
     settings = _settings(home)
-    return PaperService(lambda refs: settings)
+    return build_server(PaperService(lambda refs: settings), settings=settings)
 
 
 def _serve(home: Path, args: argparse.Namespace) -> int:
     from mcp.server.transport_security import TransportSecuritySettings
 
-    from .mcp_server import build_server
-
-    server = build_server(_service(home))
+    server = _server(home)
     if args.stdio:
         server.run("stdio")
         return 0
@@ -121,22 +139,18 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     """Run the same tools a client calls: show, fetch one part, and read one figure page."""
     import anyio
 
-    from .mcp_server import build_server
-    from .search_sources import registered_sources
-
     errors = load_server_plugins(home)
     env = load_env(home / ".env")
     report = {
         "home": str(home),
-        "keys": {key: key in env for key in ("S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME",
-                                             *declared_env())},
+        "keys": {key: key in env for key in ("S2_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME", *declared_env())},
         "fetch_order": list(fetch_order(home)),
-        "search_sources": list(registered_sources()),
+        "search_sources": list(search_sources(home)),
         "plugins": _plugin_report(env),
         "plugin_errors": [str(error) for error in errors],
         "ref": args.ref,
     }
-    server = build_server(_service(home))
+    server = _server(home)
 
     def call(name: str, arguments: dict):
         return anyio.run(server.call_tool, name, arguments)
@@ -199,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"paper-server: plugin {error.source} failed to load: {error.message}", file=sys.stderr)
         try:
             fetch_order(home)
+            search_sources(home)
         except ValueError as error:
             print(f"paper-server: {error}", file=sys.stderr)
             return 2

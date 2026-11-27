@@ -57,7 +57,7 @@ def test_paper_tools_default_fetch_order_matches_the_bundled_settings():
 def test_sections_load_in_module_order_whatever_was_imported_first():
     assert [section.key for section in load_sections()] == [
         "ingest", "sources", "feeds", "decision_overrides", "arxiv_window_days", "embedding", "llm", "gate",
-        "discovery", "try_factor", "screening", "fulltext", "web",
+        "discovery", "try_factor", "screening", "fulltext", "search", "web",
     ]
     assert [section.load.__module__ for section in load_sections()][-1] == SECTION_MODULES[-1]
 
@@ -116,7 +116,7 @@ def test_ignored_keys_still_load_and_become_warnings():
     assert settings.llm.reasoning.effort == "low" and settings.llm.model is None and settings.web_port == 58372
     assert settings.warnings == (
         "typo_setting is not a setting and is ignored (known top-level keys: arxiv_window_days, decision_overrides, "
-        "discovery, embedding, feeds, fulltext, gate, ingest, llm, screening, sources, try_factor, web)",
+        "discovery, embedding, feeds, fulltext, gate, ingest, llm, screening, search, sources, try_factor, web)",
         f"llm.model is not a setting and is ignored (known keys in llm: backend, options, reasoning, training_cutoff)"
         f"{LLM_HINT}",
         "llm.reasoning.summary is not a setting and is ignored (known keys in llm.reasoning: effort)",
