@@ -12,7 +12,9 @@ import numpy as np
 
 from paperglean.models import Bucket, DecisionType, Paper, SourceRecord, Status
 from paperglean.papers.titles import normalize_title  # noqa: F401  (re-exported for callers)
-from paperglean.paths import RESOURCES, user_paths
+from paperglean.paths import user_paths
+from paperglean.store.migrations import migrate, schema_version
+from paperglean.store.migrations.database import DATABASE
 
 STATUS_TRANSITIONS = {
     Status.INGESTED: frozenset({Status.EMBEDDED}),
@@ -32,8 +34,6 @@ STATUS_TRANSITIONS = {
 
 _BUCKET_PRIORITY = {Bucket.ARXIV: 0, Bucket.JOURNAL: 1, Bucket.CONFERENCE: 2}
 _FLOAT16 = np.dtype("<f2")
-# Nullable TEXT columns that schema.sql declares but older databases lack.
-_ADDED_COLUMNS = (("screenings", "selection_json"),)
 
 
 class InvalidStatusTransition(ValueError):
@@ -76,36 +76,28 @@ def _paper(row: sqlite3.Row) -> Paper:
 
 
 class Database:
-    """Open and initialize a PaperGlean database with foreign keys enabled."""
+    """Open a PaperGlean database with foreign keys enabled, migrating it to the latest schema."""
 
     def __init__(self, path: Path | str | None = None):
         path = user_paths().db if path is None else path
-        if str(path) != ":memory:":
+        memory = str(path) == ":memory:"
+        if not memory:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(path, autocommit=True)
         self.conn.row_factory = sqlite3.Row
         try:
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.execute("PRAGMA busy_timeout = 5000")
+            # Migrate first: a database from a newer PaperGlean must be refused before any write.
+            migrate(self.conn, DATABASE, None if memory else Path(path))
             self.conn.execute("PRAGMA journal_mode = WAL")
-            self.conn.executescript((RESOURCES / "schema.sql").read_text(encoding="utf-8"))
-            self._add_missing_columns()
         except BaseException:
             self.conn.close()
             raise
 
-    def _add_missing_columns(self) -> None:
-        """Add nullable columns introduced after a database was created."""
-        for table, column in _ADDED_COLUMNS:
-            existing = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
-            if column in existing:
-                continue
-            try:
-                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
-            except sqlite3.OperationalError as exc:
-                # Another process may have added the column between the check and the change.
-                if "duplicate column" not in str(exc):
-                    raise
+    @property
+    def schema_version(self) -> int:
+        return schema_version(self.conn)
 
     def __enter__(self) -> "Database":
         return self
