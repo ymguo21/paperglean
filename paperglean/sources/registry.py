@@ -15,6 +15,7 @@ from paperglean.papers import plugins as _plugins
 from paperglean.papers.rate import SERVICES, register_service, source_client
 
 VENUE_ID = re.compile(r"[a-z][a-z0-9_]*")
+ENTRY_POINT_GROUP = "paperglean.plugins"  # installed distributions advertise plugin modules here
 SUPPORTED_EDITIONS = 5  # conference editions ingest accepts: the newest year and the four before it
 BUILTIN_ORDER = ("arxiv", "iclr", "icml", "neurips", "colt", "jmlr", "natmi")
 _EMPTY: Mapping[str, Any] = MappingProxyType({})
@@ -63,7 +64,10 @@ Fetch = Callable[[IngestContext], Iterator[SourceRecord]]
 
 @dataclass(frozen=True)
 class VenueSpec:
-    """One ingestable venue. `name` is stored as `papers.venue` and identifies its papers."""
+    """One ingestable venue. `name` is stored as `papers.venue` and identifies its papers.
+
+    `env` names the environment variables the venue reads from `ctx.env` besides PaperGlean's own keys.
+    """
 
     id: str
     name: str
@@ -73,6 +77,7 @@ class VenueSpec:
     hosts: Mapping[str, float] = field(default_factory=dict)
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None
     origin: str = "builtin"
+    env: tuple[str, ...] = ()
 
     @property
     def kind(self) -> str:
@@ -150,22 +155,25 @@ def register(spec: VenueSpec) -> VenueSpec:
     for other in _specs.values():
         if other.bucket == bucket and other.name == spec.name:
             raise ValueError(f"Venue name {spec.name!r} is already used by {other.id} ({_describe(other)})")
+    env = _plugins.env_names(spec.env, f"Venue {spec.id}")
     hosts, interval = _unpaced_hosts(spec)
     if hosts:
         register_service(f"venue_{spec.id}", hosts, interval)
-    spec = replace(spec, bucket=bucket, hosts=MappingProxyType(dict(spec.hosts)))
+    spec = replace(spec, bucket=bucket, hosts=MappingProxyType(dict(spec.hosts)), env=env)
     _specs[spec.id] = spec
+    _plugins.add("venue", spec.id, origin=spec.origin, env=env, undo=lambda: unregister(spec.id))
     return spec
 
 
 def unregister(venue_id: str) -> VenueSpec | None:
     """Remove a venue (its pacing service stays registered)."""
     _ensure_builtins()
+    _plugins.remove("venue", venue_id)
     return _specs.pop(venue_id, None)
 
 
 def _describe(spec: VenueSpec) -> str:
-    return "built-in" if spec.origin == "builtin" else f"plugin {spec.origin}"
+    return _plugins.describe(spec.origin)
 
 
 def _order(spec: VenueSpec) -> tuple[int, int]:
@@ -205,9 +213,17 @@ def id_for(bucket: str | None, name: str | None) -> str | None:
     return None
 
 
-def load_plugins(directory: Path) -> list[_plugins.PluginError]:
-    """Import venue plugins from a directory and remember any failures for `check`."""
-    errors = _plugins.load_plugins(directory)
+def load_plugins(directory: Path | None = None, *, entry_points: bool = True) -> list[_plugins.PluginError]:
+    """Import every plugin: files in `directory` (default: the shared plugin directory), then installed entry points.
+
+    Every command loads plugins through this function before it validates settings or profiles.
+    Failures are remembered for `check` and for unknown-id errors.
+    """
+    if directory is None:
+        from paperglean.paths import shared_paths
+
+        directory = shared_paths().plugins
+    errors = _plugins.load_all(directory, group=ENTRY_POINT_GROUP if entry_points else None)
     for error in errors:
         if error not in _plugin_errors:
             _plugin_errors.append(error)

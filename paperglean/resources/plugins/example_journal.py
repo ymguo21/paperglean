@@ -23,7 +23,9 @@ Rules for plugins:
 - Yield `Record(...)`. PaperGlean fills the source, bucket and venue name, drops records
   published before `ctx.since`, and stops at `ctx.limit`. Skip papers without an abstract, or
   count them with `ctx.count("skipped_no_abstract")` so they show up in the ingest stats.
-- Read settings from `ctx.options`, validated by `options`. Never print or log `ctx.env`.
+- Read settings from `ctx.options`, validated by `options`. A source that needs an API key declares
+  it with `env=("NAME",)` and reads it from `ctx.env`; never print or log `ctx.env`.
+- Test it offline with `paperglean.testing` (see `docs/plugins.md`).
 """
 
 from collections.abc import Iterator, Mapping

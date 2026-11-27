@@ -7,6 +7,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from .plugins import declared_env
+
 ENV_KEYS = ("OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY")
 DEFAULT_FETCH_ORDER = ("arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf")
 
@@ -33,6 +35,10 @@ class PaperSettings:
 
 
 def load_env(path: Path | None) -> dict[str, str]:
-    """Read provider keys from the environment, falling back to a .env file."""
+    """Read provider keys and the variables plugins declare from the environment, falling back to a .env file.
+
+    Load plugins first, so their declared variables are included.
+    """
     dotenv = dotenv_values(path, interpolate=False) if path and path.is_file() else {}
-    return {key: value for key in ENV_KEYS if (value := os.getenv(key, dotenv.get(key)))}
+    keys = dict.fromkeys((*ENV_KEYS, *declared_env()))
+    return {key: value for key in keys if (value := os.getenv(key, dotenv.get(key)))}

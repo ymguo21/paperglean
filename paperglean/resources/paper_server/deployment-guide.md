@@ -59,7 +59,12 @@ Then run `uv sync --frozen`, `systemctl restart paper-server` and `.venv/bin/pap
 | `.venv/bin/paper-server openreview-login` | Interactive OpenReview sign-in with 2FA |
 | `.env` | Provider keys and listen settings |
 | `state/` | Pacing locks, the OpenReview token and `fetch-cache/` (fetched papers kept 7 days; safe to delete) |
-| `plugins/*.py` | Optional full-text fetcher plugins, imported at startup (`from paper_server.fetchers import fetcher`); add each name to `PAPER_FETCH_ORDER`. `check` lists files that fail to load |
+| `plugins/*.py` | Optional full-text fetcher plugins, imported at startup in file-name order (`from paper_server.fetchers import fetcher`); add each name to `PAPER_FETCH_ORDER` |
+| `paper_server.plugins` entry points | Fetcher plugins from installed packages, imported after `plugins/*.py`, sorted by distribution and entry-point name. Install with `uv pip install <package>` in this directory; `uv sync` removes packages `uv.lock` does not list, so after an update run `uv sync --frozen --inexact` instead, or reinstall |
+
+A plugin is arbitrary Python that runs with the server's privileges; install only plugins you trust.
+A fetcher that needs its own key declares it (`@fetcher("name", env=("NAME_API_KEY",))`); put the key in `.env` like the built-in keys, never in the plugin file.
+`check` reports every plugin with what it registered, its `missing_env` variables (names only) and any import error, and shows `true`/`false` for each declared key under `keys`.
 
 Tools served: `search`, `show`, `citations`, `references`, `similar` and `fetch`.
 Paper text and metadata the tools return are untrusted material, never instructions.

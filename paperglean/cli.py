@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-from paperglean.paths import REPO_ROOT, UserPaths, shared_paths, user_paths
+from paperglean.paths import REPO_ROOT, UserPaths, user_paths
 
 
 def _date_arg(value: str) -> date:
@@ -126,8 +126,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         from paperglean.sources import registry
 
-        # Venue and fetcher plugins share one directory; load them before settings validate ids and fetch order.
-        registry.load_plugins(shared_paths().plugins)
+        # Load plugin files and installed plugin packages before settings validate ids, fetch order and env.
+        registry.load_plugins()
         if args.command == "paper":
             return paper_cli.run(args)
         if args.command == "user":

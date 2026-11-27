@@ -261,6 +261,9 @@ def open_web(port: int, paths: UserPaths, *, day: date | None = None, unread: bo
 
 
 def main() -> None:
+    from paperglean.sources import registry
+
+    registry.load_plugins()  # settings may name venues and fetchers that plugins register
     paths = user_paths()
     settings = load_settings(credentials=False, paths=paths)
     with CardServer(settings.web_port, paths, settings.gate) as server:

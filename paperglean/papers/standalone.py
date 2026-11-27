@@ -3,8 +3,10 @@
 `paperglean mcp export` copies this package as `paper_server`; this module is its command line.
 Settings come from `.env` in the server directory (PAPER_SERVER_HOME, default: the working
 directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try); fetcher
-plugins in `plugins/*.py` are imported at startup; and state (pacing locks, the OpenReview token,
-the fetch cache) lives in `state/`.
+plugins in `plugins/*.py` are imported at startup, then the modules installed distributions name
+in the `paper_server.plugins` entry-point group; variables those fetchers declare (`env=`) are read
+from the environment or `.env` like the built-in keys; and state (pacing locks, the OpenReview
+token, the fetch cache) lives in `state/`.
 """
 
 import argparse
@@ -17,12 +19,13 @@ from dotenv import dotenv_values
 
 from . import host
 from .config import DEFAULT_FETCH_ORDER, DEFAULT_PDF, PaperSettings, load_env
-from .plugins import PluginError, load_plugins
+from .plugins import PluginError, declared_env, load_all, loaded_plugins
 
 LOGIN_COMMAND = "Run `paper-server openreview-login` in a terminal on the server."
 LOCAL_HOSTS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
 CHECK_REF = "arxiv:1706.03762"  # a stable, openly available paper with figures
 PLUGIN_PACKAGE = "paper_server_plugins"
+ENTRY_POINT_GROUP = "paper_server.plugins"
 
 
 def server_home() -> Path:
@@ -36,8 +39,26 @@ def _configure(home: Path) -> None:
 
 
 def load_server_plugins(home: Path) -> list[PluginError]:
-    """Import fetcher plugins from `plugins/*.py` in the server directory; a broken file is skipped and reported."""
-    return load_plugins(home / "plugins", package=PLUGIN_PACKAGE)
+    """Import fetcher plugins from `plugins/*.py` in the server directory, then installed entry points.
+
+    A broken plugin is skipped and reported.
+    """
+    return load_all(home / "plugins", package=PLUGIN_PACKAGE, group=ENTRY_POINT_GROUP)
+
+
+def _plugin_report(env: dict[str, str]) -> list[dict]:
+    """Each loaded plugin with what it registered and the declared variables it lacks (names only)."""
+    report = []
+    for plugin in loaded_plugins():
+        entries = plugin.registrations()
+        declared = [name for entry in entries for name in entry.env]
+        report.append({
+            "origin": plugin.origin,
+            "registered": [f"{entry.kind} {entry.name}" for entry in entries],
+            "missing_env": sorted({name for name in declared if name not in env}),
+            **({"error": plugin.error} if plugin.error else {}),
+        })
+    return report
 
 
 def _option(home: Path, name: str, default: str) -> str:
@@ -102,12 +123,15 @@ def _check(home: Path, args: argparse.Namespace) -> int:
 
     from .mcp_server import build_server
 
+    errors = load_server_plugins(home)
     env = load_env(home / ".env")
     report = {
         "home": str(home),
-        "keys": {key: key in env for key in ("S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME")},
+        "keys": {key: key in env for key in ("S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME",
+                                             *declared_env())},
         "fetch_order": list(fetch_order(home)),
-        "plugin_errors": [str(error) for error in load_server_plugins(home)],
+        "plugins": _plugin_report(env),
+        "plugin_errors": [str(error) for error in errors],
         "ref": args.ref,
     }
     server = build_server(_service(home))
@@ -170,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in {"serve", "check"}:
         errors = load_server_plugins(home)
         for error in errors:
-            print(f"paper-server: plugin {error.path} failed to load: {error.message}", file=sys.stderr)
+            print(f"paper-server: plugin {error.source} failed to load: {error.message}", file=sys.stderr)
         try:
             fetch_order(home)
         except ValueError as error:
