@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from paperglean.settings import ConfigError, Section, integer, mapping, register, text
-from paperglean.settings.legacy import SubscriptReads
 from paperglean.sources.registry import plugin_hint
 
 API_KEY_ENV = "EMBED_API_KEY"
@@ -20,7 +19,7 @@ MAX_EMBEDDING_DIMENSIONS = 16384
 
 
 @dataclass(frozen=True, kw_only=True)
-class EmbeddingSettings(SubscriptReads):
+class EmbeddingSettings:
     provider: str
     model: str
     dimensions: int

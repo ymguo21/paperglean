@@ -125,9 +125,3 @@ plugin declares; a variable in the process environment wins over the file. The v
 fixed provider behaviour live with their areas: `API_KEY_ENV`, `MODEL_ENV` and `BASE_URL_ENV` in
 `paperglean/embed/settings.py` and `paperglean/llm/settings.py`, and `STORE` and
 `INVALID_OUTPUT_RETRIES` in the latter.
-
-## Dictionary-style reads (temporary)
-
-`EmbeddingSettings`, `LLMSettings` and `ScreeningSettings` still accept `settings.embedding["space"]`
-and `.get(...)` through `paperglean/settings/legacy.py`, until the remaining call sites read
-attributes. Write new code with attributes.

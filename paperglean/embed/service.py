@@ -37,10 +37,10 @@ def embed_papers(
     """Return the number of papers processed and the number of shared cache hits.
 
     Vectors are stored, and looked up in the shared cache, under the configured vector space
-    (`settings.embedding["space"]`), so vectors from different providers or options never mix.
+    (`settings.embedding.space`), so vectors from different providers or options never mix.
     """
     model = _space(settings)
-    dimensions = settings.embedding["dimensions"]
+    dimensions = settings.embedding.dimensions
     work = []
     count = 0
     with db.transaction():
@@ -93,7 +93,7 @@ def embed_papers(
 
 
 def _space(settings: Settings) -> str:
-    return settings.embedding["space"]
+    return settings.embedding.space
 
 
 def embedding_backlog(db: Database, settings: Settings) -> dict[str, Any]:
@@ -103,7 +103,7 @@ def embedding_backlog(db: Database, settings: Settings) -> dict[str, Any]:
     happens after a change of provider, model, dimensions or a vector-affecting option.
     `stored` maps each other "space @ dimensions" label found in the database to its paper count.
     """
-    space, dimensions = _space(settings), settings.embedding["dimensions"]
+    space, dimensions = _space(settings), settings.embedding.dimensions
     total = db.count_papers()
     missing = db.count_missing_embeddings(space, dimensions)
     reembed = db.count_reembeddings(space, dimensions)
@@ -128,7 +128,7 @@ def describe_backlog(backlog: dict[str, Any]) -> str | None:
 
 def embed_pending(db: Database, settings: Settings, client: EmbeddingClient) -> tuple[int, int]:
     """Backfill missing vectors and return the number processed and shared cache hits."""
-    space, dimensions = _space(settings), settings.embedding["dimensions"]
+    space, dimensions = _space(settings), settings.embedding.dimensions
     if message := describe_backlog(embedding_backlog(db, settings)):
         logger.warning("Embedding settings changed: %s", message)
     ids = db.pending_embedding_ids(space, dimensions)

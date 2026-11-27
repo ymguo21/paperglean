@@ -6,12 +6,11 @@ Rubrics and contribution profiles come from `paperglean.screen.rubrics`, so plug
 from dataclasses import dataclass
 
 from paperglean.settings import ConfigError, Section, integer, register, strings
-from paperglean.settings.legacy import SubscriptReads
 from paperglean.sources.registry import plugin_hint
 
 
 @dataclass(frozen=True, kw_only=True)
-class ScreeningSettings(SubscriptReads):
+class ScreeningSettings:
     rubric: str
     profiles: tuple[str, ...] = ()  # extra contribution profiles, in prompt order
 

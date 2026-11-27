@@ -55,8 +55,8 @@ def _normalize(vectors: np.ndarray) -> np.ndarray:
 
 
 def _pool_vectors(db: Database, settings: Settings) -> tuple[np.ndarray, np.ndarray]:
-    dim = settings.embedding["dimensions"]
-    vectors = db.embedding_vectors(settings.embedding["space"], dim)
+    dim = settings.embedding.dimensions
+    vectors = db.embedding_vectors(settings.embedding.space, dim)
     if not vectors:
         return np.empty(0, dtype=np.int64), np.empty((0, dim), dtype=np.float32)
     ids = np.fromiter(vectors, dtype=np.int64, count=len(vectors))
@@ -77,8 +77,8 @@ def ensure_map(db: Database, settings: Settings, today: date) -> dict[str, Any]:
     stale = (
         meta is None
         or not has_map(db)
-        or meta.embedding_model != settings.embedding["space"]
-        or meta.dim != settings.embedding["dimensions"]
+        or meta.embedding_model != settings.embedding.space
+        or meta.dim != settings.embedding.dimensions
         or date.fromisoformat(meta.built_on) + timedelta(days=settings.discovery.rebuild_days) <= today
         or len(ids) > meta.papers * GROWTH_REBUILD
     )
@@ -98,7 +98,7 @@ def _rebuild(db: Database, settings: Settings, ids: np.ndarray, vectors: np.ndar
     kept = np.unique(members)
     centroids, members = centroids[kept], np.searchsorted(kept, members)
     areas = _areas(centroids)
-    cluster_ids, cluster_labels = _stable_ids(db, centroids, settings.embedding["space"])
+    cluster_ids, cluster_labels = _stable_ids(db, centroids, settings.embedding.space)
     keywords = _keywords(db, ids, members, len(centroids))
     sizes = np.bincount(members, minlength=len(centroids))
     db.replace_research_map(
@@ -108,7 +108,7 @@ def _rebuild(db: Database, settings: Settings, ids: np.ndarray, vectors: np.ndar
             for index in range(len(centroids))
         ),
         zip(ids.tolist(), (cluster_ids[member] for member in members.tolist())),
-        built_on=today, embedding_model=settings.embedding["space"], dim=settings.embedding["dimensions"],
+        built_on=today, embedding_model=settings.embedding.space, dim=settings.embedding.dimensions,
         papers=len(ids),
     )
     return len(centroids)
@@ -251,8 +251,8 @@ class ExploreSelector:
 
     def __init__(self, db: Database, settings: Settings, profile: Profile, run_date: date):
         self.db = db
-        self.model = settings.embedding["space"]
-        self.dim = settings.embedding["dimensions"]
+        self.model = settings.embedding.space
+        self.dim = settings.embedding.dimensions
         self.share = settings.discovery.adjacent_share
         self.include_core = not profile.paths["interest"]
         self.states = cluster_states(db, profile)
@@ -335,9 +335,9 @@ class ExploreSelector:
 
 
 def _central_titles(db: Database, settings: Settings, cluster_id: int) -> list[str]:
-    dim = settings.embedding["dimensions"]
+    dim = settings.embedding.dimensions
     centroid = db.cluster_centroid(cluster_id)
-    rows = db.cluster_member_titles(cluster_id, settings.embedding["space"], dim)
+    rows = db.cluster_member_titles(cluster_id, settings.embedding.space, dim)
     if centroid is None or not rows or len(centroid) != 2 * dim:
         return [title for title, _ in rows[:LABEL_TITLES]]
     vectors = _normalize(np.stack([vector for _, vector in rows]))
@@ -473,9 +473,9 @@ def _seed_ref(paper: Any) -> str:
 
 
 def _central_papers(db: Database, settings: Settings, cluster_id: int, exclude: set[int]) -> list[dict[str, Any]]:
-    dim = settings.embedding["dimensions"]
+    dim = settings.embedding.dimensions
     centroid = db.cluster_centroid(cluster_id)
-    rows = db.cluster_member_papers(cluster_id, settings.embedding["space"], dim)
+    rows = db.cluster_member_papers(cluster_id, settings.embedding.space, dim)
     rows = [row for row in rows if row["id"] not in exclude]
     if centroid is None or not rows or len(centroid) != 2 * dim:
         return []

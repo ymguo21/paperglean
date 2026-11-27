@@ -12,7 +12,6 @@ from datetime import date
 from typing import Any
 
 from paperglean.settings import ConfigError, Section, iso_date, mapping, register, text
-from paperglean.settings.legacy import SubscriptReads
 from paperglean.sources.registry import plugin_hint
 
 API_KEY_ENV = "LLM_API_KEY"
@@ -28,7 +27,7 @@ class ReasoningSettings:
 
 
 @dataclass(frozen=True, kw_only=True)
-class LLMSettings(SubscriptReads):
+class LLMSettings:
     backend: str
     options: Mapping[str, Any]  # the selected backend's validated options
     reasoning: ReasoningSettings

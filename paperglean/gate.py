@@ -270,10 +270,10 @@ def _embedded_seeds(
     db: Database, settings: Settings, profile: Profile,
     topic_seeds: dict[str, dict[str, Paper | None]],
 ) -> dict[str, dict[str, Paper | None]]:
-    dimensions = settings.embedding["dimensions"]
+    dimensions = settings.embedding.dimensions
     missing = set()
     for paper_id, paper in _seed_papers(topic_seeds).items():
-        vector = db.get_embedding(paper_id, settings.embedding["space"])
+        vector = db.get_embedding(paper_id, settings.embedding.space)
         if vector is None or vector.shape != (dimensions,):
             if profile.paths["interest"]:
                 raise GateTrainingError(f"Could not embed seed paper {paper.title}")
@@ -317,8 +317,8 @@ def train_gate(
             path.unlink()
     if not trainable:
         return None
-    model_name = settings.embedding["space"]
-    dimensions = settings.embedding["dimensions"]
+    model_name = settings.embedding.space
+    dimensions = settings.embedding.dimensions
     papers = {paper.id: paper for paper in db.iter_papers()}
     vectors = db.embedding_vectors(model_name, dimensions)
     feedback = _feedback(db)
@@ -365,12 +365,12 @@ def score_pool(
     """Score the embedded pool with the trained topics."""
     if models is None:
         return []
-    model_name = settings.embedding["space"]
+    model_name = settings.embedding.space
     if models.embedding_model != model_name:
         raise ValueError("Gate models and settings must use the same embedding model")
     cutoff = run_date - timedelta(days=settings.arxiv_window_days)
     rows = db.candidate_vectors(
-        model_name, settings.embedding["dimensions"], feed_since=cutoff, feed_until=run_date,
+        model_name, settings.embedding.dimensions, feed_since=cutoff, feed_until=run_date,
         exclude=models.seed_ids,
     )
     if not rows:

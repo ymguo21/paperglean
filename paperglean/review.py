@@ -47,8 +47,8 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     # or not, keep counting.
     classifications, profiles = defaultdict(list), defaultdict(list)
     paths, reviews = defaultdict(list), defaultdict(list)
-    cutoff = settings.llm.get("training_cutoff")
-    model = settings.llm.get("model")
+    cutoff = settings.llm.training_cutoff
+    model = settings.llm.model
     active_topics = {topic.id for topic in profile.active_topics}
     clusters = db.paper_cluster_names()
     for row in rows:

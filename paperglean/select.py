@@ -72,7 +72,7 @@ def select_candidates(
 
     candidates = []
     chosen = set()
-    evidence = Evidence(db, profile, settings.embedding["space"], settings.embedding["dimensions"])
+    evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
     explorer = (
         ExploreSelector(db, settings, profile, run_date) if profile.paths["explore"] and has_map(db) else None
     )
