@@ -131,10 +131,12 @@ def test_exported_server_lists_a_search_source_plugin(exported, tmp_path):
         "server = standalone._server(home);"
         "tool = next(t for t in anyio.run(server.list_tools) if t.name == 'search');"
         "print(tool.input_schema['properties']['source']['enum'], tool.input_schema['properties']['source']['default']);"
-        "print('A Catalogue (books) or Semantic Scholar (broad).' in server.instructions)"
+        "print('Sources: catalog = A Catalogue (books); s2 = Semantic Scholar (broad). The default is catalog.'"
+        " in server.instructions);"
+        "print('card reference' in server.instructions)"  # the standalone server has no cards
     )
     result = subprocess.run(
         [sys.executable, "-I", "-c", script, str(target), str(home)], capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split("\n")[:3] == ["[]", "['catalog', 's2'] catalog", "True"]
+    assert result.stdout.split("\n")[:4] == ["[]", "['catalog', 's2'] catalog", "True", "False"]

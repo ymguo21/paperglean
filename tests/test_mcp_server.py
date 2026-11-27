@@ -176,6 +176,8 @@ SEARCH_SCHEMA = {
     "sort": {"default": "relevance", "enum": ["relevance", "date", "citations"], "title": "Sort", "type": "string"},
     "limit": {"default": 10, "title": "Limit", "type": "integer"},
 }
+SOURCES = ("s2 = Semantic Scholar (broad); arxiv = arXiv (preprints); openreview = OpenReview (conference "
+           "submissions, including under review); openalex = OpenAlex (broad, all fields)")
 FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"]
 
 
@@ -186,15 +188,23 @@ def _tool(server, name):
 def test_default_settings_offer_the_default_sources_and_describe_the_default_chain(setup):
     _, server = setup
     search, fetch = _tool(server, "search"), _tool(server, "fetch")
-    assert search.input_schema["properties"] == SEARCH_SCHEMA and search.input_schema["required"] == ["query"]
-    assert ("- search finds papers by plain keywords in Semantic Scholar (broad), arXiv (preprints), OpenReview "
-            "(conference submissions, including under review) or OpenAlex (broad, all fields).\n") in server.instructions
-    assert ("trying arXiv HTML, arXiv PDF, the venue's PDF, OpenReview PDF, open-access PDF found by OpenAlex and "
-            "open-access PDF found by Semantic Scholar in that order.") in " ".join(server.instructions.split())
+    properties = {name: dict(entry) for name, entry in search.input_schema["properties"].items()}
+    assert all(entry.pop("description") for entry in properties.values())  # every parameter explains itself
+    assert properties == SEARCH_SCHEMA and search.input_schema["required"] == ["query"]
+    assert f"- search: keyword search in one source per call. Sources: {SOURCES}. The default is s2." \
+        in server.instructions
+    assert ("It tries, in order: arXiv HTML, arXiv PDF, the venue's PDF, OpenReview PDF, open-access PDF found by "
+            "OpenAlex, open-access PDF found by Semantic Scholar.") in server.instructions
+    assert "or a card reference YYYY-MM-DD/N. Prefer an identifier" in server.instructions  # PaperGlean has cards
+    assert f"Sources: {SOURCES}." in search.description
     assert fetch.description.startswith(
-        "Read a paper's full text from the first source that has it, trying in order: arXiv HTML (arxiv_html), "
-        "arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF (openreview_pdf), open-access PDF "
-        "found by OpenAlex (openalex_pdf), open-access PDF found by Semantic Scholar (s2_pdf).\n")
+        "Read a paper's full text as Markdown, in parts. Sources are tried in this order until one has the paper: "
+        "arXiv HTML (arxiv_html), arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF "
+        "(openreview_pdf), open-access PDF found by OpenAlex (openalex_pdf), open-access PDF found by Semantic "
+        "Scholar (s2_pdf).\n")
+    for tool in anyio.run(server.list_tools):
+        assert "\n " not in tool.description, tool.name  # no indentation left over from a docstring
+        assert all(entry.get("description") for entry in tool.input_schema["properties"].values()), tool.name
     via = fetch.input_schema["properties"]["via"]
     assert via["anyOf"][0] == {"items": {"enum": FETCHERS, "type": "string"}, "type": "array"} and via["default"] is None
     assert set(fetch.input_schema["properties"]) == {"ref", "offset", "max_chars", "pages", "refresh", "via"}
@@ -217,12 +227,14 @@ def test_configured_sources_and_chain_shape_the_tools_including_plugins(tmp_path
         search, fetch = _tool(server, "search"), _tool(server, "fetch")
     source = search.input_schema["properties"]["source"]
     assert source["enum"] == ["example_catalog", "arxiv"] and source["default"] == "example_catalog"
-    assert ("- search finds papers by plain keywords in Example Catalog (a library catalogue) or arXiv (preprints).\n"
-            in server.instructions)
-    assert "trying the example library's PDF and arXiv PDF in that order." in " ".join(server.instructions.split())
+    sources = "example_catalog = Example Catalog (a library catalogue); arxiv = arXiv (preprints)"
+    assert f"Sources: {sources}. The default is example_catalog." in server.instructions
+    assert f"Sources: {sources}." in search.description
+    assert "It tries, in order: the example library's PDF, arXiv PDF.\n" in server.instructions
     assert "Semantic Scholar (broad)" not in server.instructions and "OpenAlex (broad" not in server.instructions
-    assert fetch.description.startswith("Read a paper's full text from the first source that has it, trying in "
-                                        "order: the example library's PDF (example_library_pdf), arXiv PDF (arxiv_pdf).")
+    assert fetch.description.startswith(
+        "Read a paper's full text as Markdown, in parts. Sources are tried in this order until one has the paper: "
+        "the example library's PDF (example_library_pdf), arXiv PDF (arxiv_pdf).\n")
     assert fetch.input_schema["properties"]["via"]["anyOf"][0]["items"]["enum"] == [*FETCHERS, "example_library_pdf"]
 
     call(server, "search", {"query": "graph networks"})

@@ -14,11 +14,16 @@ _DOI = re.compile(r"10\.[0-9]+/\S+")
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _OPENALEX_ID = re.compile(r"[Ww][0-9]+")
 
-ACCEPTED_REFS = (
+_REFS = (
     'arxiv:<id>, doi:<doi>, openreview:<forum id>, openalex:<W id>, s2:<paper id>, '
-    'title:"Exact Title", a paper URL from arXiv, DOI, OpenReview, OpenAlex or '
-    'Semantic Scholar, or a card reference YYYY-MM-DD/N'
+    'title:"Exact Title", a paper URL from arXiv, DOI, OpenReview, OpenAlex or Semantic Scholar'
 )
+ACCEPTED_REFS = f"{_REFS}, or a card reference YYYY-MM-DD/N"
+
+
+def accepted_refs(*, cards: bool) -> str:
+    """The reference forms to tell a reader about; a host without cards leaves card references out."""
+    return ACCEPTED_REFS if cards else _REFS.replace(", a paper URL", ", or a paper URL")
 
 
 @dataclass(frozen=True)
