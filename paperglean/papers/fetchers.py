@@ -7,6 +7,8 @@ retryable `SourceError` or `PacingError` when a later attempt may succeed.
 
 Register a fetcher with `@fetcher("name")` or `register_fetcher("name", func)`. Settings choose
 which registered fetchers run and in what order (`fetch_order`); unlisted fetchers stay off.
+`env=("NAME", ...)` declares the environment variables a fetcher reads from `ctx.env`; they are
+then loaded from the process environment or the `.env` file along with the built-in keys.
 """
 
 import re
@@ -15,7 +17,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import arxiv, openalex, openreview, s2
+from . import arxiv, openalex, openreview, plugins, s2
 from .config import PaperSettings
 from .download import ExtractionError, TransientPDFError, download_pdf, fetch_html
 from .errors import SourceError, retryable_status, source_errors
@@ -116,31 +118,42 @@ def _pace(name: str, hosts: Mapping[str, float]) -> None:
         register_service(service, new, interval)
 
 
-def register_fetcher(name: str, func: Fetcher, *, hosts: Mapping[str, float] | None = None) -> Fetcher:
+def register_fetcher(
+    name: str, func: Fetcher, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (),
+) -> Fetcher:
     """Add a fetcher under a new lowercase name; settings refer to it by that name.
 
     `hosts` maps each host the fetcher requests to the minimum seconds between requests. Requests
     through `ctx.client` (and `ctx.download`) to a host nobody paces are not spaced out at all.
+    `env` names the environment variables the fetcher reads from `ctx.env`.
     """
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise ValueError(f"Invalid fetcher name {name!r}; use lowercase letters, digits and underscores")
     if name in _REGISTRY:
-        raise ValueError(f"A fetcher named {name!r} is already registered")
+        known = plugins.registration("fetcher", name)
+        raise ValueError(f"A fetcher named {name!r} is already registered "
+                         f"({plugins.describe(known.origin if known else plugins.BUILTIN)})")
     if not callable(func):
         raise TypeError(f"Fetcher {name!r} must be callable")
+    declared = plugins.env_names(env, f"Fetcher {name}")
     _pace(name, hosts or {})
     _REGISTRY[name] = func
+    origin = plugins.BUILTIN if getattr(func, "__module__", None) == __name__ else plugins.origin_for(func)
+    plugins.add("fetcher", name, origin=origin, env=declared, undo=lambda: unregister_fetcher(name))
     return func
 
 
-def fetcher(name: str, *, hosts: Mapping[str, float] | None = None) -> Callable[[Fetcher], Fetcher]:
+def fetcher(
+    name: str, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (),
+) -> Callable[[Fetcher], Fetcher]:
     """Decorator form of `register_fetcher`."""
-    return lambda func: register_fetcher(name, func, hosts=hosts)
+    return lambda func: register_fetcher(name, func, hosts=hosts, env=env)
 
 
 def unregister_fetcher(name: str) -> None:
     """Remove a registered fetcher (for tests and plugins that unload)."""
     del _REGISTRY[name]
+    plugins.remove("fetcher", name)
 
 
 def registered_fetchers() -> tuple[str, ...]:

@@ -14,7 +14,8 @@ import yaml
 from dotenv import dotenv_values
 
 from paperglean.models import DecisionType
-from paperglean.papers.config import DEFAULT_PDF, PDFSettings  # noqa: F401  (re-exported)
+from paperglean.papers.config import DEFAULT_PDF, ENV_KEYS, PDFSettings  # noqa: F401  (re-exported)
+from paperglean.papers.plugins import declared_env
 from paperglean.paths import RESOURCES, UserPaths, shared_paths, user_paths
 from paperglean.sources import registry
 
@@ -313,8 +314,12 @@ def _embedding_space(embedding: dict[str, Any]) -> str:
 
 
 def _environment(path: Path, *key_names: str) -> dict[str, str]:
+    """Read the named keys, the paper tools' keys and every variable a loaded plugin declares.
+
+    A variable set in the process environment wins over the same name in the .env file.
+    """
     dotenv = dotenv_values(path, interpolate=False)
-    keys = {*key_names, "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY"}
+    keys = {*key_names, *ENV_KEYS, *declared_env()}
     return {key: value for key in keys if (value := os.getenv(key, dotenv.get(key)))}
 
 

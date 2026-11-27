@@ -37,36 +37,9 @@ def isolated_home(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def venue_registry():
-    """Undo venues, pacing services and plugin loads that a test registers."""
-    from paperglean.papers import plugins
+    """Undo venues, fetchers, pacing services and plugin loads that a test registers."""
     from paperglean.sources import registry
+    from paperglean.testing import plugin_scope
 
-    before = {spec.id: spec for spec in registry.venues()}
-    services = {name: value for name, value in rate.SERVICES.items()}
-    hosts = dict(rate._SERVICE_BY_HOST)
-    yield registry
-    for spec in registry.venues():
-        if before.get(spec.id) is not spec:
-            registry.unregister(spec.id)
-    for venue_id, spec in before.items():
-        if registry.get(venue_id) is None:
-            registry.register(spec)
-    rate.SERVICES.clear()
-    rate.SERVICES.update(services)
-    rate._SERVICE_BY_HOST.clear()
-    rate._SERVICE_BY_HOST.update(hosts)
-    registry._plugin_errors.clear()
-    plugins._loaded.clear()
-
-
-@pytest.fixture(autouse=True)
-def embedding_providers():
-    """Undo embedding providers that a test or a loaded plugin registers."""
-    from paperglean.embed import registry
-
-    before = dict(registry._providers) if registry._builtins_loaded else None
-    yield registry
-    if before is None:
-        before = {provider.name: provider for provider in registry.providers() if provider.origin == "builtin"}
-    registry._providers.clear()
-    registry._providers.update(before)
+    with plugin_scope():
+        yield registry

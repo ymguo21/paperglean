@@ -1,8 +1,16 @@
-"""Stable API for venue and full-text fetcher plugins.
+"""Stable API for venue, full-text fetcher and embedding provider plugins.
 
-Put a Python file in `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`);
-PaperGlean imports it before reading settings and profiles, so the venue ids it registers can be
-used in quotas, `decision_overrides`, `sources.<id>` options and `paperglean ingest`.
+Put a Python file in `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`), or
+install a distribution that names a plugin module in the `paperglean.plugins` entry-point group.
+PaperGlean imports plugin files in name order, then entry-point modules sorted by distribution
+and entry-point name, before reading settings and profiles, so the venue ids they register can be
+used in quotas, `decision_overrides`, `sources.<id>` options and `paperglean ingest`. See
+`docs/plugins.md` for the author's guide and `paperglean.testing` for offline tests.
+
+Compatibility: `API_VERSION` is 1. Within one API version, changes to the names exported here,
+the decorator and factory signatures, and the public fields of `Record`, `VenueSpec`,
+`IngestContext`, `FetchContext` and `Document` are additive only: new names, new optional keyword
+arguments, new fields with defaults. Anything else raises `API_VERSION`.
 
     from paperglean.plugin import Record, conference, journal
 
@@ -67,11 +75,22 @@ rows (`normalize_vectors` checks and normalises raw values). `options` validates
 `embedding.options.<name>`; `vector_options` names options that change the vectors, so changing
 one re-embeds the pool; `needs_api_key=False` allows running without `EMBED_API_KEY`. Raise
 `EmbeddingError` for failures and `EmbeddingRateLimitError` when the service keeps rate-limiting.
+
+A plugin that needs its own credential declares it with `env=`, on `@fetcher`, `@journal`,
+`@conference`, `@embedding_provider` or `VenueSpec`:
+
+    @fetcher("core_pdf", hosts={"api.example.org": 1.0}, env=("CORE_API_KEY",))
+    def core_pdf(ctx):
+        key = ctx.env.get("CORE_API_KEY")              # None when unset; never print it
+
+PaperGlean then loads each declared variable from the process environment or
+`user/shared/.env` into `ctx.env`, and `paperglean check` warns about declared variables that are
+unset. Names use uppercase letters, digits and `_`.
 """
 
 import inspect
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -82,18 +101,21 @@ from paperglean.embed.base import (
 from paperglean.embed.registry import EmbeddingContext, embedding_provider
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.download import ExtractionError, TransientPDFError
+from paperglean.papers import plugins as _plugins
 from paperglean.papers.fetchers import Document, FetchContext, fetcher
 from paperglean.sources import registry
 from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue
 from paperglean.sources.registry import IngestContext, VenueSpec
 
 __all__ = [
-    "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext", "Record",
-    "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher", "journal",
-    "openreview_venue", "pmlr_venue", "register",
+    "API_VERSION", "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext",
+    "Record", "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher",
+    "journal", "openreview_venue", "pmlr_venue", "register",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
 ]
+
+API_VERSION = 1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -152,6 +174,8 @@ class Record:
 
 
 def _origin(target: object = None, depth: int = 2) -> str:
+    if (origin := _plugins.current_origin()) is not None:
+        return origin
     module = sys.modules.get(getattr(target, "__module__", "") or "")
     path = getattr(module, "__file__", None)
     if path is None:
@@ -204,6 +228,7 @@ def _decorator(
     bucket: Bucket, id: str, *, name: str, hosts: Mapping[str, float] | None,
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None,
     editions: Callable[[IngestContext], list[int]] | None, default_decision: DecisionType | None,
+    env: Iterable[str],
 ):
     def decorate(target):
         instance = target() if inspect.isclass(target) else None
@@ -215,6 +240,7 @@ def _decorator(
             id=id, name=name, bucket=bucket, fetch=_records(fetch, default_decision),
             editions=found_editions if bucket == Bucket.CONFERENCE else None,
             hosts=dict(hosts or {}), options=_options(instance, options), origin=_origin(target, 3),
+            env=_plugins.env_names(env, f"Venue {id}"),
         ))
         return target
 
@@ -224,15 +250,17 @@ def _decorator(
 def journal(
     id: str, *, name: str, hosts: Mapping[str, float] | None = None,
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    env: Iterable[str] = (),
 ):
     """Register a journal from a `fetch(ctx)` function or a class with a `fetch` method.
 
     `hosts` maps each host the source requests to the minimum seconds between requests.
     `options` (or an `options(self, raw)` method) validates `sources.<id>` from settings and
-    returns the mapping passed as `ctx.options`; raise ValueError to reject it.
+    returns the mapping passed as `ctx.options`; raise ValueError to reject it. `env` names the
+    environment variables the venue reads from `ctx.env`.
     """
     return _decorator(Bucket.JOURNAL, id, name=name, hosts=hosts, options=options, editions=None,
-                      default_decision=None)
+                      default_decision=None, env=env)
 
 
 def conference(
@@ -240,12 +268,13 @@ def conference(
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     editions: Callable[[IngestContext], list[int]] | None = None,
     default_decision: DecisionType | str = DecisionType.UNTIERED,
+    env: Iterable[str] = (),
 ):
     """Register a conference from a class with `editions(ctx)` and `fetch(ctx)` methods.
 
     A plain `fetch(ctx)` function also works when `editions=` is given. `editions` returns the
     years with accepted papers; PaperGlean ingests the newest by default and accepts `--year`
-    within the latest five editions.
+    within the latest five editions. The other arguments are as for `journal`.
     """
     return _decorator(Bucket.CONFERENCE, id, name=name, hosts=hosts, options=options, editions=editions,
-                      default_decision=DecisionType(default_decision))
+                      default_decision=DecisionType(default_decision), env=env)

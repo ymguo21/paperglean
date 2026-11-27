@@ -409,7 +409,7 @@ def test_broken_plugin_is_reported_by_check_while_others_work(monkeypatch, capsy
         assert not check.run_check(db, load_settings(), paths, REPO_ROOT)
     output = capsys.readouterr().out
     assert f"FAIL Plugin {directory / 'a_broken.py'} — RuntimeError: boom" in output
-    assert "PASS Venues — goodj (journal, good.py)" in output
+    assert f"PASS Plugin {directory / 'good.py'} — registered venue goodj (journal)" in output
     assert "WARN Venue goodj — No imported papers. Run `paperglean ingest journal goodj`." in output
 
 

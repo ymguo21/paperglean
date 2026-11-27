@@ -1,6 +1,6 @@
 """Verify credentials, providers, venue availability, profile seeds and scheduler registration."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 
@@ -12,7 +12,8 @@ from paperglean.embed import registry as embedding_registry
 from paperglean.embed.base import EmbeddingError, normalize_vectors
 from paperglean.embed.service import describe_backlog, embedding_backlog
 from paperglean.gate import prepare_seeds, seed_shortfalls
-from paperglean.paths import UserPaths
+from paperglean.papers import plugins
+from paperglean.paths import UserPaths, shared_paths
 from paperglean.profile import load_profile
 from paperglean.schedule import schedule_action
 from paperglean.screen.llm import create_llm_client
@@ -81,22 +82,48 @@ def _openreview() -> str:
     return f"Cached session accepted, {session_status()}"
 
 
-def report_plugins() -> bool:
-    """Print one line per plugin file that failed to load; return whether all loaded."""
-    errors = registry.plugin_errors()
-    for error in errors:
-        print(f"FAIL Plugin {error.path} — {error.message}", flush=True)
-    return not errors
-
-
-def _added_venues() -> str:
-    added = [spec for spec in registry.venues() if spec.origin != "builtin"]
-    if not added:
-        return "built-in venues only"
-    return ", ".join(
-        f"{spec.id} ({spec.kind}, {Path(spec.origin).name})"
-        for spec in added
+def _registered(entries: list[plugins.Registration]) -> str:
+    if not entries:
+        return "registered nothing"
+    return "registered " + ", ".join(
+        f"{entry.kind} {entry.name}" + (f" ({spec.kind})" if entry.kind == "venue" and (spec := registry.get(entry.name))
+                                        else "")
+        for entry in entries
     )
+
+
+def report_plugins(env: Mapping[str, str] | None = None) -> bool:
+    """Print each plugin with what it registered, and warn about declared variables missing from `env`.
+
+    Plugins are listed in load order, then other non-built-in registrations by origin. Without
+    `env`, declared variables are not checked. Return whether every plugin loaded.
+    """
+    by_origin: dict[str, list[plugins.Registration]] = {}
+    for entry in plugins.registrations():
+        if entry.origin != plugins.BUILTIN:
+            by_origin.setdefault(entry.origin, []).append(entry)
+    loaded = plugins.loaded_plugins()
+    ok = True
+    for plugin in loaded:
+        if plugin.error:
+            ok = False
+            print(f"FAIL Plugin {plugin.origin} — {plugin.error}", flush=True)
+        else:
+            print(f"PASS Plugin {plugin.origin} — {_registered(by_origin.get(plugin.origin, []))}", flush=True)
+    shown = {plugin.origin for plugin in loaded}
+    for origin, entries in by_origin.items():
+        if origin not in shown:
+            print(f"PASS Plugin {origin} — {_registered(entries)}", flush=True)
+    if not loaded and not by_origin:
+        print("PASS Plugins — none installed", flush=True)
+    if env is not None:
+        for origin, entries in by_origin.items():
+            for entry in entries:
+                for name in entry.env:
+                    if name not in env:
+                        print(f"WARN Plugin {origin} — {name} is not set ({entry.kind} {entry.name} declares it); "
+                              f"add it to {shared_paths().env_file} or the environment", flush=True)
+    return ok
 
 
 def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) -> bool:
@@ -126,9 +153,8 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report(name, True, detail)
         return True
 
-    if not report_plugins():
+    if not report_plugins(settings.env):
         failures.append("Plugins")
-    report("Venues", True, _added_venues())
     report("Database", True, f"schema version {db.schema_version}")
     llm_key = settings.llm["api_key_env"]
     llm_model = settings.llm["model_env"]

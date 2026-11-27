@@ -366,3 +366,33 @@ def test_research_map_does_not_reuse_cluster_ids_across_spaces():
         )
         assert _stable_ids(db, centroid[None, :], "old-model") == ([7], ["Old label"])
         assert _stable_ids(db, centroid[None, :], "new-model") == ([8], [None])
+
+
+def test_plugin_providers_join_plugin_records_and_declare_credentials(tmp_path):
+    from paperglean.papers import plugins
+    from paperglean.testing import plugin_scope
+
+    good = tmp_path / "good_embed.py"
+    good.write_text(
+        "from paperglean.plugin import embedding_provider\n"
+        "@embedding_provider('voyage_like', env=('VOYAGE_LIKE_KEY',))\n"
+        "def create(ctx):\n    raise NotImplementedError\n", encoding="utf-8",
+    )
+    broken = tmp_path / "broken_embed.py"
+    broken.write_text(
+        "from paperglean.plugin import embedding_provider\n"
+        "@embedding_provider('half_done')\n"
+        "def create(ctx):\n    raise NotImplementedError\n"
+        "raise RuntimeError('boom')\n", encoding="utf-8",
+    )
+    with plugin_scope() as scope:
+        scope.load(good)
+        record = plugins.registration(registry.KIND, "voyage_like")
+        assert record.origin == str(good) and record.env == ("VOYAGE_LIKE_KEY",)
+        assert registry.get("voyage_like").describe() == f"plugin {good}"
+        assert "VOYAGE_LIKE_KEY" in plugins.declared_env()
+        with pytest.raises(RuntimeError, match="boom"):
+            scope.load(broken)
+        assert registry.get("half_done") is None
+    assert registry.get("voyage_like") is None
+    assert plugins.registration(registry.KIND, "voyage_like") is None
