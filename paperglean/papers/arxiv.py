@@ -7,11 +7,11 @@ from xml.etree import ElementTree
 
 import httpx
 
-from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.errors import SourceError, source_errors
-from paperglean.papers.rate import retry_api_get, source_client
-from paperglean.papers.refs import arxiv_id, is_arxiv_id, unversioned
-from paperglean.store.db import normalize_title
+from .errors import SourceError, source_errors
+from .models import Bucket, SourceRecord
+from .rate import retry_api_get, source_client
+from .refs import arxiv_id, is_arxiv_id, unversioned
+from .titles import normalize_title
 
 API_URL = "https://export.arxiv.org/api/query"
 DEFAULT_CATEGORIES = ("cs.LG", "cs.AI", "stat.ML")

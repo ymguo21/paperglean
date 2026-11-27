@@ -5,6 +5,8 @@ from datetime import date
 from enum import StrEnum
 from typing import Any
 
+from paperglean.papers.models import Bucket, DecisionType, PaperMetadata, SourceRecord  # noqa: F401  (re-exported)
+
 
 class Status(StrEnum):
     INGESTED = "ingested"
@@ -16,19 +18,6 @@ class Status(StrEnum):
     CARDED = "carded"
 
 
-class Bucket(StrEnum):
-    ARXIV = "arxiv"
-    JOURNAL = "journal"
-    CONFERENCE = "conference"
-
-
-class DecisionType(StrEnum):
-    ORAL = "oral"
-    SPOTLIGHT = "spotlight"
-    POSTER = "poster"
-    UNTIERED = "untiered"
-
-
 class Path(StrEnum):
     INTEREST = "interest"
     EXPLORE = "explore"
@@ -38,37 +27,6 @@ class ExtractionMethod(StrEnum):
     HTML = "html"
     HTML_BY_TITLE = "html_by_title"
     PDF = "pdf"
-
-
-@dataclass(frozen=True, kw_only=True)
-class PaperMetadata:
-    title: str
-    abstract: str
-    authors: tuple[str, ...]
-    paper_date: date
-    bucket: Bucket
-    url: str
-    pdf_url: str | None = None
-    arxiv_id: str | None = None
-    doi: str | None = None
-    openreview_id: str | None = None
-    venue: str | None = None
-    venue_year: int | None = None
-    decision_raw: str | None = None
-    decision_type: DecisionType | None = None
-    rating_mean: float | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class SourceRecord(PaperMetadata):
-    source: str
-    source_id: str
-    paper_date: date | None
-    s2_id: str | None = None
-    pmid: str | None = None
-    citation_count: int | None = None
-    article_type: str | None = None
-    raw: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, kw_only=True)

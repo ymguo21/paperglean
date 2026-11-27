@@ -14,7 +14,7 @@ from paperglean.schedule import schedule_action
 from paperglean.screen.llm import create_llm_client
 from paperglean.select import quota_queues
 from paperglean.sources.openreview import OpenReviewAdapter
-from paperglean.sources.openreview_auth import OpenReviewAuthError, session_status
+from paperglean.papers.openreview_auth import OpenReviewAuthError, session_status
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
 from paperglean.venues import VENUES, venue_id_for

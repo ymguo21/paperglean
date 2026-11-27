@@ -12,7 +12,7 @@ from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, SourceR
 from paperglean.papers import openreview
 from paperglean.papers.arxiv import API_URL, ArxivAdapter
 from paperglean.papers.fulltext import http_client
-from paperglean.sources.openreview_auth import OpenReviewAuthError
+from paperglean.papers.openreview_auth import OpenReviewAuthError
 from paperglean.store.db import Database
 
 

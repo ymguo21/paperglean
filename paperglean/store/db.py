@@ -1,9 +1,7 @@
 """SQLite persistence and lifecycle helpers for PaperGlean."""
 
 import json
-import re
 import sqlite3
-import unicodedata
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -13,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from paperglean.models import Bucket, DecisionType, Paper, SourceRecord, Status
+from paperglean.papers.titles import normalize_title  # noqa: F401  (re-exported for callers)
 from paperglean.paths import RESOURCES, user_paths
 
 STATUS_TRANSITIONS = {
@@ -32,8 +31,6 @@ STATUS_TRANSITIONS = {
 }
 
 _BUCKET_PRIORITY = {Bucket.ARXIV: 0, Bucket.JOURNAL: 1, Bucket.CONFERENCE: 2}
-_MATH = re.compile(r"(?<!\\)(?:\$\$.*?(?<!\\)\$\$|\$(?!\$).*?(?<!\\)\$)", re.DOTALL)
-_LATEX = re.compile(r"\\(?:[A-Za-z]+\*?|[^A-Za-z])")
 _FLOAT16 = np.dtype("<f2")
 # Nullable TEXT columns that schema.sql declares but older databases lack.
 _ADDED_COLUMNS = (("screenings", "selection_json"),)
@@ -41,13 +38,6 @@ _ADDED_COLUMNS = (("screenings", "selection_json"),)
 
 class InvalidStatusTransition(ValueError):
     """The requested state change violates the paper lifecycle."""
-
-
-def normalize_title(title: str) -> str:
-    """Apply NFKC, strip LaTeX commands and math, lowercase, and keep alphanumerics."""
-    title = unicodedata.normalize("NFKC", title)
-    title = _LATEX.sub("", _MATH.sub("", title)).lower()
-    return "".join(char for char in title if char.isalnum())
 
 
 def encode_vector(vector: np.ndarray) -> bytes:

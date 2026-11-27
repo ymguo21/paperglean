@@ -5,6 +5,7 @@ import json
 import sys
 from collections.abc import Sequence
 from datetime import date
+from pathlib import Path
 
 from paperglean.config import CONFERENCES
 from paperglean.models import Bucket
@@ -84,13 +85,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     schedule = commands.add_parser("schedule", help="Manage the daily user schedule")
     schedule.add_argument("action", choices=("install", "status", "remove"))
     commands.add_parser("openreview-login", help="Sign in and cache an OpenReview token")
-    from paperglean.papers import cli as paper_cli
+    from paperglean import paper_cli
 
     paper_cli.add_arguments(commands.add_parser("paper", help="Search, inspect and fetch papers"))
+    mcp = commands.add_parser("mcp", help="Export the paper tools as a deployable MCP server")
+    mcp_actions = mcp.add_subparsers(dest="mcp_action", required=True)
+    mcp_export = mcp_actions.add_parser(
+        "export", help="Write the paper-server project (code, deployment guide, templates) to a directory",
+    )
+    mcp_export.add_argument("directory", type=Path, help="New directory, or an earlier export to refresh")
+    mcp_export.add_argument("--no-lock", action="store_true", help="Skip `uv lock` in the exported project")
     args = parser.parse_args(argv)
+    if args.command == "mcp":
+        from paperglean.paper_server_export import export
+
+        try:
+            _print_json(export(args.directory, lock=not args.no_lock))
+        except (ValueError, OSError) as exc:
+            print(f"paperglean: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "openreview-login":
         from paperglean.config import load_openreview_credentials
-        from paperglean.sources.openreview_auth import OpenReviewAuthError, login_and_cache
+        from paperglean.papers.openreview_auth import OpenReviewAuthError, login_and_cache
 
         try:
             expiry = login_and_cache(load_openreview_credentials())

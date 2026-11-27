@@ -1,13 +1,12 @@
 """Locate bundled resources, shared files, and per-user files."""
 
-import fcntl
 import os
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+
+from paperglean.papers.locks import lock_directory  # noqa: F401  (re-exported)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = files("paperglean") / "resources"
@@ -80,16 +79,6 @@ def paperglean_home() -> Path:
 
 def shared_paths() -> SharedPaths:
     return SharedPaths(paperglean_home() / "shared")
-
-
-@contextmanager
-def lock_directory(directory: Path) -> Iterator[None]:
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
 
 
 def validate_user_id(user_id: str) -> None:

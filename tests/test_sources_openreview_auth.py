@@ -12,7 +12,8 @@ from paperglean import check
 from paperglean.cli import main
 from paperglean.papers import openreview as paper_openreview
 from paperglean.paths import shared_paths, user_paths
-from paperglean.sources import openreview, openreview_auth as auth
+from paperglean.papers import openreview_auth as auth
+from paperglean.sources import openreview
 
 NOW = 1_800_000_000
 DAY = 86400

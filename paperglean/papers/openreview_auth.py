@@ -18,11 +18,12 @@ from typing import Any
 
 import httpx
 
-from paperglean.papers.rate import PacingError, source_client
-from paperglean.paths import lock_directory, shared_paths
+from .host import login_command, state_dir
+from .locks import lock_directory
+from .rate import PacingError, source_client
 
 API_URL = "https://api2.openreview.net"
-LOGIN_COMMAND = "Run `paperglean openreview-login` in a terminal."
+LOGIN_COMMAND = login_command()  # read on import, after the host is configured
 _REFRESH_COOKIE = "openreview.refreshToken"
 _LEGACY_REFRESH_WINDOW = 2 * 60 * 60
 _CODE_PROMPTS = {
@@ -30,6 +31,10 @@ _CODE_PROMPTS = {
     "emailOtp": "OpenReview code sent by email: ",
 }
 _log = logging.getLogger(__name__)
+
+
+def _token_path() -> Path:
+    return state_dir() / "openreview_token.json"
 
 
 class OpenReviewAuthError(RuntimeError):
@@ -170,7 +175,7 @@ def login_and_cache(env: Mapping[str, str], path: Path | None = None) -> datetim
         if result.get("mfaPending"):
             result, cookies = _verify(client, result)
     session = _response_session(result, cookies)
-    path = path or shared_paths().openreview_token
+    path = path or _token_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with lock_directory(path.parent):
@@ -204,7 +209,7 @@ def _read_session(path: Path) -> _Session:
 
 def session_status(path: Path | None = None) -> str:
     """Report cached token expiry times without making an API request."""
-    session = _read_session(path or shared_paths().openreview_token)
+    session = _read_session(path or _token_path())
     access_expiry = datetime.fromtimestamp(session.access.expires_at, timezone.utc)
     details = f"access token expires {access_expiry:%Y-%m-%d %H:%M UTC}"
     if not session.refresh_token:
@@ -255,7 +260,7 @@ def _refresh_access(path: Path, session: _Session) -> str:
 
 def cached_token(path: Path | None = None, *, refresh: bool = True) -> str:
     """Read a usable access token, refreshing it when due."""
-    path = path or shared_paths().openreview_token
+    path = path or _token_path()
     session = _read_session(path)
     if not refresh or _failed_refreshes.get(path) == session:
         return _valid_access(session)

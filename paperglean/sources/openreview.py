@@ -1,11 +1,7 @@
 """Accepted ICLR, ICML and NeurIPS submissions from OpenReview API v2."""
 
-import re
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime, timezone
-from math import isfinite
-from statistics import mean
-from typing import Any
 from urllib.parse import urljoin
 
 import openreview
@@ -14,15 +10,12 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from paperglean.models import Bucket, DecisionType, SourceRecord
+from paperglean.papers.openreview import BASE_URL, _rating_mean, _value
 from paperglean.papers.rate import MAX_RETRIES, USER_AGENT, pace_request, record_cooldown
-from paperglean.sources.openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token
+from paperglean.papers.openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token
 from paperglean.venues import VENUES
 
-BASE_URL = "https://openreview.net"
 _NAMES = {key: venue.name for key, venue in VENUES.items() if venue.source == "openreview"}
-_RATING = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
-_RATING_FIELDS = ("rating", "recommendation", "overall_rating", "overall_assessment", "score")
-_REVIEW_INVITATIONS = {"review", "official_review", "official review"}
 
 
 class _PacedRetry(Retry):
@@ -62,47 +55,6 @@ class _VenueClient(openreview.api.OpenReviewClient):
     def get_profile(self, *args, **kwargs):
         self._pace_session()
         return super().get_profile(*args, **kwargs)
-
-
-def _value(content: Mapping[str, Any], field: str, default: Any = None) -> Any:
-    value = content.get(field, default)
-    return value.get("value", default) if isinstance(value, dict) else value
-
-
-def _rating_mean(replies: list[dict[str, Any]], field: str | None = None) -> float | None:
-    fields = (field, *_RATING_FIELDS) if field else _RATING_FIELDS
-    ratings = []
-    for reply in replies:
-        if not isinstance(reply, dict):
-            continue
-        invitations = reply.get("invitations") or ()
-        if not invitations and reply.get("invitation"):
-            invitations = (reply["invitation"],)
-        elif isinstance(invitations, str):
-            invitations = (invitations,)
-        if invitations and not any(
-            isinstance(invitation, str) and invitation.rsplit("/", 1)[-1].casefold() in _REVIEW_INVITATIONS
-            for invitation in invitations
-        ):
-            continue
-        content = reply.get("content")
-        if not isinstance(content, dict):
-            continue
-        for candidate in fields:
-            value = _value(content, candidate)
-            if isinstance(value, str):
-                number = _RATING.match(value)
-                value = number[1] if number else None
-            if type(value) not in (str, int, float):
-                continue
-            try:
-                rating = float(value)
-            except (ValueError, OverflowError):
-                continue
-            if isfinite(rating):
-                ratings.append(rating)
-                break
-    return mean(ratings) if ratings else None
 
 
 class OpenReviewAdapter:

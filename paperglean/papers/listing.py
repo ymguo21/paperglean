@@ -2,9 +2,9 @@
 
 from datetime import date
 
-from paperglean.models import SourceRecord
-from paperglean.papers import s2
-from paperglean.papers.errors import SourceError
+from . import s2
+from .errors import SourceError
+from .models import SourceRecord
 
 
 def year(record: SourceRecord) -> int | None:

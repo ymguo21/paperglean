@@ -1,12 +1,13 @@
-"""Resolve bibliographic references for the CLI and seed preparation."""
+"""Resolve bibliographic references to source records."""
 
 from dataclasses import replace
 from functools import partial
 
-from paperglean.models import SourceRecord
-from paperglean.papers import arxiv, openreview, pubmed, s2
-from paperglean.papers.errors import SourceError, source_errors
-from paperglean.papers.refs import Ref, card_refs, parse_ref
+from . import arxiv, openreview, pubmed, s2
+from .errors import SourceError, source_errors
+from .host import card_lookup
+from .models import SourceRecord
+from .refs import Ref, parse_ref
 
 
 def _first(*lookups, seed: bool = False) -> SourceRecord | None:
@@ -38,7 +39,10 @@ def resolve(
     if seed and kind not in {"title", "arxiv"}:
         return None
     if kind == "card":
-        target, ids, venue_pdf = card_refs(ref, user)
+        lookup = card_lookup()
+        if lookup is None:
+            raise ValueError("Card references are not available here; use an identifier, URL or title instead")
+        target, ids, venue_pdf = lookup(ref, user)
         record = resolve(target, s2_api_key=s2_api_key, ncbi_api_key=ncbi_api_key)
         if record:
             return replace(

@@ -22,7 +22,7 @@ def source_errors(source: str, *, key_hint: bool = False):
         yield
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
-        hint = ". Setting S2_API_KEY in user/shared/.env raises the limit" if key_hint and status == 429 else ""
+        hint = ". Setting S2_API_KEY raises the limit" if key_hint and status == 429 else ""
         raise SourceError(source, f"HTTP {status}{hint}", status) from None
     except httpx.HTTPError as exc:
         raise SourceError(source, f"request failed ({type(exc).__name__})") from None

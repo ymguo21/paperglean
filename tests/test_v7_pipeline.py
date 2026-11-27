@@ -23,7 +23,7 @@ from paperglean.profile import Schedule, load_profile
 from paperglean.review import quality_review, status_report
 from paperglean.schedule import render_units
 from paperglean.sources.ingest import collect_arxiv, ingest, ingest_list
-from paperglean.sources.openreview_auth import OpenReviewAuthError
+from paperglean.papers.openreview_auth import OpenReviewAuthError
 from paperglean.store.db import Database
 from paperglean.summary import read_summary
 

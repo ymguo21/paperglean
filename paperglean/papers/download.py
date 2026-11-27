@@ -4,8 +4,8 @@ from collections.abc import Mapping
 
 import httpx
 
-from paperglean.config import PDFSettings
-from paperglean.papers.errors import retryable_status
+from .config import PDFSettings
+from .errors import retryable_status
 
 _PDF_TYPES = {"application/pdf", "application/x-pdf", "application/octet-stream", "binary/octet-stream"}
 

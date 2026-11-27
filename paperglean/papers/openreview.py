@@ -1,21 +1,70 @@
 """Search OpenReview forums and retrieve paper metadata and PDFs."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
+from math import isfinite
+from statistics import mean
+from typing import Any
 from urllib.parse import urlencode, urljoin
 
 import httpx
 
-from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.errors import SourceError, source_errors
-from paperglean.papers.rate import retry_api_get, source_client
-from paperglean.papers.refs import arxiv_id
-from paperglean.sources.openreview import BASE_URL, _rating_mean, _value
-from paperglean.sources.openreview_auth import API_URL, OpenReviewAuthError, cached_token
-from paperglean.store.db import normalize_title
+from .errors import SourceError, source_errors
+from .models import Bucket, SourceRecord
+from .openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token
+from .rate import retry_api_get, source_client
+from .refs import arxiv_id
+from .titles import normalize_title
 
+BASE_URL = "https://openreview.net"
+_RATING = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
+_RATING_FIELDS = ("rating", "recommendation", "overall_rating", "overall_assessment", "score")
+_REVIEW_INVITATIONS = {"review", "official_review", "official review"}
 _VENUE_ID = re.compile(r"^([A-Za-z]+)[^/]*/([0-9]{4})(?:/|$)")
+
+
+def _value(content: Mapping[str, Any], field: str, default: Any = None) -> Any:
+    value = content.get(field, default)
+    return value.get("value", default) if isinstance(value, dict) else value
+
+
+def _rating_mean(replies: list[dict[str, Any]], field: str | None = None) -> float | None:
+    fields = (field, *_RATING_FIELDS) if field else _RATING_FIELDS
+    ratings = []
+    for reply in replies:
+        if not isinstance(reply, dict):
+            continue
+        invitations = reply.get("invitations") or ()
+        if not invitations and reply.get("invitation"):
+            invitations = (reply["invitation"],)
+        elif isinstance(invitations, str):
+            invitations = (invitations,)
+        if invitations and not any(
+            isinstance(invitation, str) and invitation.rsplit("/", 1)[-1].casefold() in _REVIEW_INVITATIONS
+            for invitation in invitations
+        ):
+            continue
+        content = reply.get("content")
+        if not isinstance(content, dict):
+            continue
+        for candidate in fields:
+            value = _value(content, candidate)
+            if isinstance(value, str):
+                number = _RATING.match(value)
+                value = number[1] if number else None
+            if type(value) not in (str, int, float):
+                continue
+            try:
+                rating = float(value)
+            except (ValueError, OverflowError):
+                continue
+            if isfinite(rating):
+                ratings.append(rating)
+                break
+    return mean(ratings) if ratings else None
+
 
 
 def _notes(endpoint: str, params: dict) -> list[dict]:
@@ -36,7 +85,7 @@ def _notes(endpoint: str, params: dict) -> list[dict]:
                 elif not token:
                     status = response.status_code
                     raise SourceError(
-                        "OpenReview", f"HTTP {status}. Run `paperglean openreview-login` for authenticated access", status,
+                        "OpenReview", f"HTTP {status}. {LOGIN_COMMAND}", status,
                     )
             response.raise_for_status()
             return response

@@ -23,7 +23,7 @@ from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import quota_queues, select_candidates, slot_key
 from paperglean.sources.ingest import collect_arxiv
-from paperglean.sources.openreview_auth import OpenReviewAuthError, cached_token
+from paperglean.papers.openreview_auth import OpenReviewAuthError, cached_token
 from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import http_client
 from paperglean.papers.resolve import resolve as resolve_seed

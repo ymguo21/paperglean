@@ -2,10 +2,9 @@
 
 import re
 
-from lxml import etree
-from lxml import html
+from lxml import etree, html
 
-from paperglean.papers.download import ExtractionError
+from .download import ExtractionError
 
 _SKIP = {"nav", "script", "style", "footer", "svg", "img"}
 _HEADINGS = {f"h{level}": level for level in range(1, 7)}

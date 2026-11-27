@@ -101,6 +101,24 @@ You operate PaperGlean by talking to your coding agent. It follows the
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
 - Save a Markdown note you already wrote with `uv run paperglean --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. Inline SVG figures are saved as files beside the note. The command prints the saved path.
 
+### Deploy the paper tools as an MCP server
+
+PaperGlean's paper commands work locally as soon as it is installed. To give
+other agents and cloud chats the same tools, export them as **paper-server**, a
+standalone MCP project with its own deployment guide:
+
+```sh
+uv run paperglean mcp export ~/paper-server
+```
+
+Copy the directory to your server, open your coding agent in it and say
+**"Deploy paper-server."** The agent follows the exported `AGENTS.md`: it
+installs the environment, checks the tools against a known paper, connects the
+server to an access path you choose (an authenticated reverse proxy, a private
+network or an SSH tunnel), installs a systemd service and gives you the endpoint
+to register. To update, export to the same directory again; `.env` and `state/`
+are kept.
+
 ## Data and configuration
 
 PaperGlean stores local files under `user/` by default. Set `PAPERGLEAN_HOME` to

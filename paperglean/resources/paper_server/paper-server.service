@@ -1,0 +1,22 @@
+# Template: replace /opt/paper-server and the user before installing to /etc/systemd/system/.
+[Unit]
+Description=paper-server: MCP tools for finding and reading research papers
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=paper-server
+Group=paper-server
+WorkingDirectory=/opt/paper-server
+ExecStart=/opt/paper-server/.venv/bin/paper-server serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/paper-server/state
+
+[Install]
+WantedBy=multi-user.target

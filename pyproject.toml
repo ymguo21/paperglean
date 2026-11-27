@@ -29,7 +29,11 @@ dependencies = [
 paperglean = "paperglean.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "respx"]
+dev = [
+    "mcp>=2.3",
+    "pytest",
+    "respx",
+]
 
 [build-system]
 requires = ["hatchling"]

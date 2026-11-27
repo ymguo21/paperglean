@@ -21,7 +21,7 @@ from paperglean.papers.fulltext import _pdf_from_tgz, documents, http_client, is
 from paperglean.papers.html import html_markdown
 from paperglean.papers.refs import Ref, parse_ref
 from paperglean.paths import REPO_ROOT, shared_paths, user_paths
-from paperglean.sources.openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
+from paperglean.papers.openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from paperglean.store.db import Database
 
 ATOM = Path(__file__).with_name("fixtures").joinpath("sources/arxiv.xml").read_bytes()
@@ -246,7 +246,7 @@ def test_show_keeps_openreview_title_match_when_replies_fail(remote, capsys, jso
     args = ["paper", "show", 'title:"OpenReview paper"']
     assert main(args + (["--json"] if json_output else [])) == 0
     output = capsys.readouterr()
-    notice = "OpenReview rating unavailable (OpenReview: HTTP 403. Run `paperglean openreview-login` for authenticated access)"
+    notice = f"OpenReview rating unavailable (OpenReview: HTTP 403. {LOGIN_COMMAND})"
     assert output.err == ""
     assert replies.call_count == 1 and "authorization" not in replies.calls.last.request.headers
     if json_output:
@@ -267,7 +267,7 @@ def test_show_openreview_lookup_reports_authentication_hint_for_anonymous_denial
     get(remote, f"{openreview.API_URL}/notes", id="forum01").respond(status)
     assert main(["paper", "show", "openreview:forum01"]) == 1
     output = capsys.readouterr()
-    hint = ". Run `paperglean openreview-login` for authenticated access" if status in {401, 403} else ""
+    hint = f". {LOGIN_COMMAND}" if status in {401, 403} else ""
     assert output.err == f"paperglean: OpenReview: HTTP {status}{hint}\n"
     assert output.out == ""
 

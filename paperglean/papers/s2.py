@@ -6,11 +6,11 @@ from urllib.parse import quote
 
 import httpx
 
-from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.errors import source_errors
-from paperglean.papers.rate import api_get, source_client
-from paperglean.papers.refs import Ref, unversioned
-from paperglean.store.db import normalize_title
+from .errors import source_errors
+from .models import Bucket, SourceRecord
+from .rate import api_get, source_client
+from .refs import Ref, unversioned
+from .titles import normalize_title
 
 S2_BASE = "https://api.semanticscholar.org"
 GRAPH = f"{S2_BASE}/graph/v1"

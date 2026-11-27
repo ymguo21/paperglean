@@ -1,14 +1,11 @@
 """Parse paper references and resolve card identifiers without updating the pool."""
 
 import re
-import sqlite3
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from paperglean.papers.rate import ARXIV_HOSTS
-from paperglean.paths import user_paths
+from .rate import ARXIV_HOSTS
 
 _ARXIV_ID = re.compile(r"(?:[0-9]{4}\.[0-9]{4,5}|[A-Za-z.-]+/[0-9]{7})(?:v[0-9]+)?")
 _ARXIV_VERSION = re.compile(r"v[0-9]+$")
@@ -94,25 +91,3 @@ def parse_ref(ref: str) -> Ref:
     if kind in patterns and patterns[kind].fullmatch(value):
         return Ref(kind, value)
     raise ValueError(f"Invalid paper reference {ref!r}. Accepted forms: {ACCEPTED_REFS}")
-
-
-def card_refs(ref: Ref, user: str | None) -> tuple[Ref, dict, str | None]:
-    """Return a card's lookup ref, its stored IDs, and the PDF URL its listing gave."""
-    from paperglean.feedback import CardNotFound, _card_paper_id
-
-    path = user_paths(user).db
-    if not path.is_file():
-        raise CardNotFound(f"No card matches {ref.value}")
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        paper_id = _card_paper_id(conn, ref.value)
-        row = conn.execute(
-            "SELECT arxiv_id, doi, openreview_id, title, pdf_url FROM papers WHERE id = ?", (paper_id,)
-        ).fetchone()
-    if row is None:
-        raise CardNotFound(f"No card matches {ref.value}")
-    ids = {kind: row[column] for kind, column in (
-        ("arxiv", "arxiv_id"), ("doi", "doi"), ("openreview", "openreview_id"),
-    ) if row[column]}
-    kind, value = next(iter(ids.items()), ("title", row["title"]))
-    return Ref(kind, value), ids, row["pdf_url"]

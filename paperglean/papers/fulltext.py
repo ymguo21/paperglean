@@ -14,17 +14,17 @@ from pathlib import Path
 import httpx
 from liteparse import ParseError
 
-from paperglean.config import Settings
-from paperglean.models import SourceRecord
-from paperglean.papers import arxiv, openreview, pubmed, s2
-from paperglean.papers.download import ExtractionError, TransientPDFError, download_bytes, download_pdf, fetch_html
-from paperglean.papers.errors import SourceError, retryable_status, source_errors
-from paperglean.papers.html import html_markdown
-from paperglean.papers.pdf import figure_index, page_markdown, pdf_parser, render_figures
-from paperglean.papers.rate import PacingError, source_client
-from paperglean.paths import lock_directory
-from paperglean.sources.openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
-from paperglean.store.db import normalize_title
+from . import arxiv, openreview, pubmed, s2
+from .config import PaperSettings as Settings
+from .download import ExtractionError, TransientPDFError, download_bytes, download_pdf, fetch_html
+from .errors import SourceError, retryable_status, source_errors
+from .html import html_markdown
+from .locks import lock_directory
+from .models import SourceRecord
+from .openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
+from .pdf import figure_index, page_markdown, pdf_parser, render_figures
+from .rate import PacingError, source_client
+from .titles import normalize_title
 
 _PDF_FAILURES = (ExtractionError, SourceError, ParseError, RecursionError)
 

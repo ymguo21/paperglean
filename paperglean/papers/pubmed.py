@@ -7,10 +7,10 @@ from xml.etree import ElementTree
 
 import httpx
 
-from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.errors import SourceError, source_errors
-from paperglean.papers.rate import api_get, source_client
-from paperglean.store.db import normalize_title
+from .errors import SourceError, source_errors
+from .models import Bucket, SourceRecord
+from .rate import api_get, source_client
+from .titles import normalize_title
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 ID_CONVERTER = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"

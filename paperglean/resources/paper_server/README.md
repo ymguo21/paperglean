@@ -1,0 +1,10 @@
+# paper-server
+
+An MCP server for finding and reading research papers, exported from PaperGlean.
+It serves six tools: `search`, `show`, `citations`, `references`, `similar` and `fetch`.
+`fetch` returns a paper's full text in parts with a figure index, and rendered figure pages from a cached copy.
+
+To deploy it, put this directory on your server, open your coding agent in it and say **"Deploy paper-server."**
+The agent follows [AGENTS.md](AGENTS.md): it installs the environment, checks the tools against a known paper, connects the server to the access path you choose, installs a systemd service and gives you the endpoint to register in your MCP clients.
+
+The server has no authentication of its own; run it behind your own authenticated proxy, a private network or an SSH tunnel.

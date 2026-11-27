@@ -1,4 +1,4 @@
-"""Space out requests to each service across PaperGlean processes."""
+"""Space out requests to each service across processes."""
 
 import fcntl
 import logging
@@ -11,10 +11,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from paperglean.papers.errors import SourceError, retryable_status
-from paperglean.paths import shared_paths
-from paperglean.retry import retry_after
-
+from .errors import SourceError, retryable_status
+from .host import state_dir
+from .retry import retry_after
 
 NCBI_HOSTS = frozenset({
     "eutils.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov",
@@ -46,7 +45,7 @@ class PacingError(SourceError):
 
 @contextmanager
 def _locked_schedule(service: str):
-    path = shared_paths().directory / f"{service}.lock"
+    path = state_dir() / f"{service}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="ascii") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

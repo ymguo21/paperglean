@@ -14,6 +14,7 @@ import yaml
 from dotenv import dotenv_values
 
 from paperglean.models import Bucket, DecisionType
+from paperglean.papers.config import PDFSettings  # noqa: F401  (re-exported)
 from paperglean.paths import RESOURCES, UserPaths, shared_paths, user_paths
 from paperglean.venues import VENUES
 
@@ -38,12 +39,6 @@ class DiscoverySettings:
     papers_per_cluster: int
     rebuild_days: int
     adjacent_share: float
-
-
-@dataclass(frozen=True, kw_only=True)
-class PDFSettings:
-    timeout_seconds: float
-    max_bytes: int
 
 
 @dataclass(frozen=True, kw_only=True)

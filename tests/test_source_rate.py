@@ -17,7 +17,8 @@ from paperglean.papers import arxiv, openreview as openreview_papers, pubmed, ra
 from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import documents, http_client, is_transient
 from paperglean.paths import shared_paths
-from paperglean.sources import colt, jmlr, natmi, openreview, openreview_auth
+from paperglean.papers import openreview_auth
+from paperglean.sources import colt, jmlr, natmi, openreview
 
 
 def schedule(service):
