@@ -3,12 +3,11 @@
   "additionalProperties": false,
   "required": ["profile", "classification", "summary", "topic", "negative_hits", "quality"],
   "properties": {
-    "profile": {"enum": ["ml", "ai4science"], "type": "string"},
+    "profile": {"enum": ["ml"], "type": "string"},
     "classification": {
       "type": "string",
       "enum": [
-        "Theory", "Method", "Empirical analysis", "Infrastructure",
-        "Computational method", "Scientific discovery", "Scientific resource", "Evaluation study"
+        "Theory", "Method", "Empirical analysis", "Infrastructure"
       ]
     },
     "summary": {

@@ -108,6 +108,16 @@ def europepmc(ctx: SearchContext):
 Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key).
 `citations`, `references` and `similar` stay with Semantic Scholar, and `paper show` resolves refs through the built-in sources; a search source adds keyword search only.
 
+## LLM backends and screening rubrics
+
+An **LLM backend** makes PaperGlean's structured calls (screening, cluster names, the `check` test) over another provider protocol. Register a factory with `@llm_backend("name", options=..., needs_api_key=..., env=...)`; its client's `complete(request)` returns `LLMResult(output, usage)`, raises `LLMError(transient=True)` for outages and `LLMOutputError` for an unusable reply. Users select it with `llm.backend`.
+Start from [`example_llm_backend.py`](../paperglean/resources/plugins/example_llm_backend.py) (OpenAI-compatible Chat Completions) and read [LLM backends](llm-backends.md).
+
+A **contribution profile** adds a field's contribution types and scoring guidance to an existing rubric without copying its prompt: `register_profile(ContributionProfile(id=..., rubric="ml", choice=..., calibration=..., types=(ContributionType(...), ...)))`. A **rubric** (`register_rubric(Rubric(...))`) replaces the whole instruction template and output schema. Users enable them under `screening` (`rubric`, `profiles`).
+[`ai4science.py`](../paperglean/resources/plugins/ai4science.py) is a complete profile; read [Screening rubrics](rubrics.md), including which output fields a rubric's schema must keep.
+
+Backend names, rubric names and profile ids use lowercase letters, digits and `_`. Profile ids are stored with every screening, so they are permanent.
+
 ## Credentials
 
 A plugin that needs its own API key declares the variable names with `env=`:
@@ -121,7 +131,7 @@ def core_pdf(ctx):
     ...
 ```
 
-`env=` works the same on `@search_source`, `@journal`, `@conference` and `VenueSpec(..., env=(...))`. The family factories take no `env=`, because their sources read no keys.
+`env=` works the same on `@search_source`, `@journal`, `@conference`, `@feed`, `@embedding_provider`, `@llm_backend` and `VenueSpec(..., env=(...))`. The family factories take no `env=`, because their sources read no keys.
 Names use uppercase letters, digits and `_`; a single string counts as one name.
 
 How a value reaches the plugin:

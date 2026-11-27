@@ -20,10 +20,15 @@ NAMES = [
     "embedding_provider", "normalize_vectors",
     "SearchContext", "SourceError", "search_source",
     "feed",
+    "LLMContext", "LLMError", "LLMOutputError", "LLMRequest", "LLMResult", "Usage", "llm_backend",
+    "ContributionProfile", "ContributionType", "Rubric", "register_profile", "register_rubric",
 ]
 FUNCTIONS = {
     "embedding_provider": ["name", "*options=None", "*needs_api_key=True", "*vector_options=()", "*env=()"],
     "normalize_vectors": ["values", "count", "dimensions"],
+    "llm_backend": ["name", "*options=None", "*needs_api_key=True", "*env=()"],
+    "register_profile": ["profile"],
+    "register_rubric": ["rubric"],
     "conference": ["id", "*name", "*hosts=None", "*options=None", "*editions=None",
                    "*default_decision=<DecisionType.UNTIERED: 'untiered'>", "*env=()"],
     "journal": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
@@ -66,6 +71,16 @@ CLASSES = {
         "fields": ["provider", "model", "dimensions", "api_key=", "base_url=", "options=", "env="],
         "members": {},
     },
+    "LLMContext": {"fields": ["backend", "model", "api_key=", "base_url=", "options=", "env="], "members": {}},
+    "LLMRequest": {"fields": ["name", "instructions", "input", "schema", "effort", "max_output_tokens="], "members": {}},
+    "LLMResult": {"fields": ["output", "usage="], "members": {}},
+    "Usage": {"fields": ["input_tokens=", "cached_tokens=", "output_tokens="], "members": {}},
+    "ContributionProfile": {
+        "fields": ["id", "choice", "calibration", "types", "soundness=", "rubric=", "origin="],
+        "members": {"type_names": []},
+    },
+    "ContributionType": {"fields": ["name", "definition", "guidance="], "members": {}},
+    "Rubric": {"fields": ["name", "template", "schema", "profiles", "validate=", "origin="], "members": {}},
     "SourceRecord": {
         "fields": ["title", "abstract", "authors", "paper_date", "bucket", "url", "pdf_url=", "arxiv_id=", "doi=",
                    "openreview_id=", "venue=", "venue_year=", "decision_raw=", "decision_type=", "rating_mean=",

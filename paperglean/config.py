@@ -31,7 +31,7 @@ EMBEDDING_SYSTEM = {
 LLM_SYSTEM = {
     "api_key_env": "LLM_API_KEY",
     "model_env": "LLM_MODEL",               # required for screening
-    "base_url_env": "LLM_BASE_URL",         # OpenAI Responses API compatible; unset: https://api.openai.com/v1
+    "base_url_env": "LLM_BASE_URL",         # unset: the backend's default endpoint (https://api.openai.com/v1)
     "store": False,                         # never ask the provider to keep requests
     "invalid_output_retries": 1,
 }
@@ -77,6 +77,7 @@ class Settings:
     discovery: DiscoverySettings
     embedding: dict[str, Any]
     llm: dict[str, Any]
+    screening: dict[str, Any]  # selected rubric and extra contribution profiles (`screening`)
     pdf: PDFSettings
     fetch_order: tuple[str, ...]
     web_port: int
@@ -334,6 +335,53 @@ def _embedding_space(embedding: dict[str, Any]) -> str:
     return providers.get(embedding["provider"]).space(embedding["model"], embedding["options"])
 
 
+def _llm_backend(raw: dict) -> dict[str, Any]:
+    """Validate `llm.backend` and `llm.options` against the registered LLM backends (plugins included)."""
+    from paperglean.llm import registry as backends
+
+    name = raw.get("backend")
+    backend = backends.get(name)
+    if backend is None:
+        raise ConfigError(
+            f"llm.backend must be one of {', '.join(backends.names())} (got {name!r}){registry.plugin_hint()}"
+        )
+    options = _mapping(raw.get("options") if raw.get("options") is not None else {}, "llm.options")
+    for other in options:
+        if backends.get(other) is None:
+            raise ConfigError(
+                f"Unknown LLM backend in llm.options: {other!r} (registered: {', '.join(backends.names())})"
+                f"{registry.plugin_hint()}"
+            )
+    validated = {}
+    for other in {*options, backend.name}:
+        try:
+            validated[other] = backends.get(other).validate_options(options.get(other))
+        except ValueError as exc:
+            raise ConfigError(f"llm.options.{other}: {exc}") from None
+    return {"backend": backend.name, "options": validated[backend.name]}
+
+
+def _screening_settings(value: Any) -> dict[str, Any]:
+    """Validate the `screening` block against the registered rubrics and contribution profiles."""
+    from paperglean.screen import rubrics
+
+    raw = _mapping(value, "screening")
+    unknown = raw.keys() - {"rubric", "profiles"}
+    if unknown:
+        raise ConfigError(f"screening contains unknown parameters: {', '.join(sorted(map(str, unknown)))}")
+    name = raw.get("rubric")
+    if rubrics.get(name) is None:
+        raise ConfigError(
+            f"screening.rubric must be one of {', '.join(rubrics.names())} (got {name!r}){registry.plugin_hint()}"
+        )
+    profiles = _strings(raw.get("profiles") if raw.get("profiles") is not None else [], "screening.profiles")
+    try:
+        rubrics.select(name, profiles)
+    except ValueError as exc:
+        raise ConfigError(f"screening.profiles: {exc}{registry.plugin_hint()}") from None
+    return {"rubric": name, "profiles": profiles}
+
+
 def _environment(path: Path, *key_names: str) -> dict[str, str]:
     """Read the named keys, the paper tools' keys and every variable a loaded plugin declares.
 
@@ -412,6 +460,7 @@ def load_settings(
     _text(reasoning.get("effort"), "llm.reasoning.effort")
     cutoff = user_llm.get("training_cutoff")
     llm = {
+        **_llm_backend(user_llm),
         "reasoning": reasoning,
         "training_cutoff": None if cutoff is None else _date(cutoff, "llm.training_cutoff"),
         **LLM_SYSTEM,
@@ -439,6 +488,7 @@ def load_settings(
         discovery=_discovery_settings(raw.get("discovery")),
         embedding=embedding,
         llm=llm,
+        screening=_screening_settings(raw.get("screening")),
         pdf=DEFAULT_PDF,
         fetch_order=_fetch_order(raw.get("fulltext")),
         web_port=_web_port(raw),

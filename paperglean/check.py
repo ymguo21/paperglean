@@ -13,11 +13,13 @@ from paperglean.embed import registry as embedding_registry
 from paperglean.embed.base import EmbeddingError, normalize_vectors
 from paperglean.embed.service import describe_backlog, embedding_backlog
 from paperglean.gate import prepare_seeds, seed_shortfalls
+from paperglean.llm import LLMError, LLMRequest, open_llm
+from paperglean.llm import registry as llm_registry
 from paperglean.papers import plugins
 from paperglean.paths import UserPaths, shared_paths
 from paperglean.profile import Profile, load_profile
 from paperglean.schedule import schedule_action
-from paperglean.screen.llm import create_llm_client
+from paperglean.screen.llm import active_rubric
 from paperglean.select import quota_queues
 from paperglean.sources import registry
 from paperglean.papers.openreview_auth import OpenReviewAuthError, session_status
@@ -26,17 +28,51 @@ from paperglean.store.db import Database
 from paperglean.venues import venue_id_for
 
 
+_CHECK_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["reply"],
+    "properties": {"reply": {"type": "string"}},
+}
+
+
 def _llm(settings: Settings) -> str:
-    with create_llm_client(settings) as client:
-        result = client.responses.create(
-            model=settings.require_llm_model(),
-            input=[{"role": "user", "content": "Reply with OK."}],
-            reasoning={"effort": settings.llm["reasoning"]["effort"]},
-            max_output_tokens=32, store=False,
-        )
-    if result.status not in ("completed", "incomplete"):
-        raise RuntimeError("Provider did not accept the test response")
-    return "Responses endpoint reachable"
+    """One structured call through the configured backend, as screening makes."""
+    with open_llm(settings) as session:
+        session.complete(LLMRequest(
+            name="connectivity_check", instructions="Answer in the requested JSON format.", input="Reply with OK.",
+            schema=_CHECK_SCHEMA, effort=settings.llm["reasoning"]["effort"],
+        ))
+    return f"Structured reply received through {session.backend.name}"
+
+
+def _origin(origin: str) -> str:
+    return "built-in" if origin == plugins.BUILTIN else Path(origin).name
+
+
+def _llm_backend(settings: Settings) -> str:
+    """The configured LLM backend and model, plus any backends that plugins added."""
+    backend = llm_registry.get(settings.llm["backend"])
+    detail = f"{backend.name} ({_origin(backend.origin)}), model {settings.llm.get('model') or 'not set'}"
+    added = [item for item in llm_registry.backends() if item.origin != plugins.BUILTIN]
+    if added:
+        detail += "; plugin backends: " + ", ".join(f"{item.name} ({_origin(item.origin)})" for item in added)
+    return detail
+
+
+def _rubric(settings: Settings) -> str:
+    """The selected rubric and the contribution profiles it offers the model."""
+    active = active_rubric(settings)
+    return f"{active.rubric.name} ({_origin(active.rubric.origin)}), profiles " + ", ".join(
+        f"{item.id} ({_origin(item.origin)})" for item in active.profiles
+    )
+
+
+def _llm_key_needed(settings: Settings) -> bool:
+    backend = llm_registry.get(settings.llm["backend"])
+    if not callable(backend.needs_api_key) or "model" not in settings.llm:
+        return backend.needs_api_key is not False
+    from paperglean.llm import llm_context
+
+    return backend.requires_api_key(llm_context(settings)[1])
 
 
 def _embedding(settings: Settings) -> str:
@@ -162,6 +198,8 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
                 from paperglean.embed.base import EmbeddingError
                 if isinstance(exc, EmbeddingError):
                     detail = str(exc)
+                elif isinstance(exc, LLMError):
+                    detail = str(exc) + (f" (HTTP {status})" if status is not None else "")
             else:
                 detail = str(exc)
             report(name, False, detail, warning=warning)
@@ -177,12 +215,18 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     embed_key = settings.embedding["api_key_env"]
     embed_provider, embed_context = embedding_context(settings)
     embed_key_needed = embed_provider.requires_api_key(embed_context)
-    llm_requirements = ((llm_key, llm_key in settings.env), (llm_model, "model" in settings.llm))
+    llm_key_needed = _llm_key_needed(settings)
+    llm_requirements = ((llm_key, llm_key in settings.env or not llm_key_needed), (llm_model, "model" in settings.llm))
     for name, present in (*llm_requirements, (embed_key, embed_key in settings.env)):
         if name == embed_key and not present and not embed_key_needed:
             report(name, True, f"not set (optional for {embed_provider.name})")
             continue
+        if name == llm_key and llm_key not in settings.env and not llm_key_needed:
+            report(name, True, f"not set (optional for {settings.llm['backend']})")
+            continue
         report(name, present, "present" if present else "missing")
+    report("LLM backend", True, _llm_backend(settings))
+    report("Rubric", True, _rubric(settings))
     missing_llm = [name for name, present in llm_requirements if not present]
     if missing_llm:
         report("LLM endpoint", False, f"requires {', '.join(missing_llm)}")
