@@ -99,12 +99,17 @@ of the day's screenings, then `plan_queues` sets, per slot:
 `pick_candidates` passes the remaining tries to `select_candidates`, which returns at most that many
 candidates per slot as spares.
 
-`--force` re-runs today's daily pass against the daily quotas, and `cards` counts the whole day.
-On a day whose queues are already filled it screens nothing new. `plan_round` then logs one
-warning (`FILLED_NOTICE`) that today's quotas are already filled and that `paperglean daily
---extra` adds another round. The CLI configures no logging handler, so the warning appears on
-stderr, and a scheduled run writes it to `daily.err.log`. Stdout and the stored statistics are
-unchanged.
+Two consequences are intended:
+
+- Only a retryable extraction failure of this run counts against the budget; one from an earlier
+  run of the day does not carry over (only permanent failures do). A temporary failure should not
+  use up the day's budget, and the paper is tried again.
+- `--force` re-runs today's daily pass against the daily quotas, and `cards` counts the whole day.
+  On a day whose queues are already filled it screens nothing new. `plan_round` then logs one
+  warning (`FILLED_NOTICE`) that today's quotas are already filled and that `paperglean daily
+  --extra` adds another round. The CLI configures no logging handler, so the warning appears on
+  stderr, and a scheduled run writes it to `daily.err.log`. Stdout and the stored statistics are
+  unchanged.
 
 ### The candidate loop
 
@@ -117,9 +122,9 @@ unchanged.
 3. The paper is screened. A screening error adds its LLM usage. A transient error (provider
    outage) counts `llm_unavailable` and leaves the paper eligible; after
    `MAX_TRANSIENT_FAILURES` (3) outages in a row the run fails with "The LLM provider failed 3
-   times in a row". Only a screened paper or a non-transient error resets the count; an extraction
-   failure between outages does not. A non-transient error counts `screen_failed` and marks the
-   paper `screen_failed`.
+   times in a row". Only a screened paper or a non-transient error resets the count. An extraction
+   failure between outages does not, by design: it says nothing about whether the LLM is
+   reachable. A non-transient error counts `screen_failed` and marks the paper `screen_failed`.
 4. A screening is recorded (`screenings`, and `rejected` status for a negative or low-quality
    paper), the slot counters are refreshed from the day's screenings, and the usage is added.
 
