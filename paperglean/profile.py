@@ -22,6 +22,7 @@ from paperglean.config import (
 )
 from paperglean.models import Path as ReadingPath
 from paperglean.papers.refs import is_arxiv_id, unversioned
+from paperglean.sources.builtin import ARXIV_CATEGORY
 
 MIN_TOPIC_SEEDS = 5
 
@@ -169,7 +170,7 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         raise ConfigError("schedule.timezone must be an IANA time zone") from exc
     categories = _strings(raw.get("arxiv_categories", ["cs.LG", "cs.AI", "stat.ML"]), "arxiv_categories")
     if not categories or len(set(categories)) != len(categories) or any(
-        not re.fullmatch(r"[a-z][a-z-]*(?:\.[A-Z]{2})?", category) for category in categories
+        not ARXIV_CATEGORY.fullmatch(category) for category in categories
     ):
         raise ConfigError("arxiv_categories must contain distinct arXiv category codes")
     quota_data = _mapping(raw.get("quotas", {}), "quotas")

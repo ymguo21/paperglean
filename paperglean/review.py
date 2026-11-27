@@ -13,7 +13,7 @@ from paperglean.config import Settings
 from paperglean.gate import profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
-from paperglean.sources.ingest import ingest_list
+from paperglean.sources.ingest import feed_errors, ingest_list
 from paperglean.store.db import Database
 
 _DIMENSIONS = ("originality", "significance", "soundness", "presentation")
@@ -148,8 +148,10 @@ def status_report(
     for row in db.conn.execute("SELECT * FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC"):
         data = json.loads(row["stats_json"] or "{}")
         run = {key: row[key] for key in ("id", "job", "status", "started_at", "finished_at", "error")}
-        if arxiv_error := data.get("arxiv", {}).get("error"):
-            run["arxiv_error"] = arxiv_error
+        if errors := feed_errors(data):
+            run["feed_errors"] = errors
+            if "arxiv" in errors:
+                run["arxiv_error"] = errors["arxiv"]
         day = data.get("run_date", row["started_at"][:10])
         run.update(run_date=day, elapsed_s=None)
         if row["finished_at"]:

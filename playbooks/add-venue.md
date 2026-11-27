@@ -1,6 +1,6 @@
-# Add a conference or journal
+# Add a conference, journal or daily feed
 
-1. Map the user's request to a registered venue. Built-ins: `iclr`, `icml`, `neurips` (OpenReview), `colt` (PMLR), `jmlr`, `natmi`; `paperglean check` lists venues that plugin files and installed plugin packages add. Each conference supports its latest five editions: the newest year with accepted papers and the four before it. `--year` picks the edition; omitted, the newest. Ask for date range or sample size when relevant.
+1. Map the user's request to a registered venue. Built-ins: `iclr`, `icml`, `neurips` (OpenReview), `colt` (PMLR), `jmlr`, `natmi`, and the daily feed `arxiv`; `paperglean check` lists venues and feeds that plugin files and installed plugin packages add. If the user wants new papers from a source every day (another preprint server, a stream of new submissions), follow [Add a daily feed](#add-a-daily-feed) instead. Each conference supports its latest five editions: the newest year with accepted papers and the four before it. `--year` picks the edition; omitted, the newest. Ask for date range or sample size when relevant.
 
    | User request | Command |
    |---|---|
@@ -43,3 +43,21 @@
 
 Report the new-paper count and any source or embedding issues. Ingest adds papers to the pool for later `paperglean daily` screening.
 Ask whether to add the venue to `quotas.explore`, to the `quotas.interest` defaults, or to specific topics' `quota` mappings. If a topic inherits defaults and needs its own mapping, include every venue that should have a positive quota for that topic. Show the proposed profile diff and get confirmation before writing.
+
+## Add a daily feed
+
+A feed is collected by every `paperglean daily` run, like arXiv, rather than ingested on request. Its papers stay eligible for `arxiv_window_days` after publication, fill Interest quotas only (feeds have no Explore queue), and then age out.
+
+1. Find or write the feed. A feed plugin uses `@feed` from `paperglean.plugin`; copy [`paperglean/resources/plugins/example_feed.py`](../paperglean/resources/plugins/example_feed.py) into `user/shared/plugins/<id>.py` and adapt it (author's guide: [docs/plugins.md](../docs/plugins.md#feeds)). `fetch(ctx)` yields `Record(...)`s published from `ctx.since` to `ctx.today` through `ctx.client`, with every host in `hosts`. Test it offline with `paperglean.testing.run_feed`. For an installed package, confirm the user trusts it before `uv pip install`.
+2. Run `paperglean check`, then `paperglean ingest feed <id> --dry-run` and compare titles and dates against the source. `--since YYYY-MM-DD --limit N` adds a trial or backfill to the pool (default start: `arxiv_window_days` ago) without changing the daily run's progress; `paperglean ingest feed arxiv --dry-run` previews arXiv with the profile's `arxiv_categories`.
+3. Propose the settings and profile changes together, show the diffs and get confirmation before writing:
+
+   ```yaml
+   # user/<user_id>/settings.yaml
+   feeds: [arxiv, <id>]          # keep arxiv unless the user drops it; [] collects no feed
+   sources:
+     <id>: {...}                 # the feed's options, if it has any
+   ```
+
+   Add `<id>` to `quotas.interest` (or to topics' `quota` mappings). Never to `quotas.explore`, which rejects feeds. `paperglean check` warns when a quota names a feed that `feeds` does not enable, and when an enabled feed has no Interest quota.
+4. After the next daily run, check `paperglean status`: a feed that failed is named with its error under `feed_errors` in `recent_runs`, while the run and the other feeds go on, and the next run retries it from the same date. On failure, run `paperglean check`.

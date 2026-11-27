@@ -394,7 +394,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
     def screen(paper, _extraction, _profile, _settings):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=OUTPUT)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr(
         "paperglean.daily.extract_paper",
         lambda _db, _client, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),
@@ -556,7 +556,7 @@ def test_provider_outages_leave_papers_eligible_and_fail_the_run(monkeypatch, tm
         calls.append(paper.id)
         raise ScreeningError(f"Paper {paper.id} screening failed: APIConnectionError", calls=1, transient=True)
 
-    monkeypatch.setattr("paperglean.daily.collect_arxiv", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr(
         "paperglean.daily.extract_paper",
         lambda _db, _client, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),

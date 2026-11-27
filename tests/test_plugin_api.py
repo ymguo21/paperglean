@@ -19,6 +19,7 @@ NAMES = [
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
     "SearchContext", "SourceError", "search_source",
+    "feed",
 ]
 FUNCTIONS = {
     "embedding_provider": ["name", "*options=None", "*needs_api_key=True", "*vector_options=()", "*env=()"],
@@ -26,6 +27,7 @@ FUNCTIONS = {
     "conference": ["id", "*name", "*hosts=None", "*options=None", "*editions=None",
                    "*default_decision=<DecisionType.UNTIERED: 'untiered'>", "*env=()"],
     "journal": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
+    "feed": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
     "fetcher": ["name", "*hosts=None", "*env=()"],
     "register": ["spec"],
     "search_source": ["name", "*description=''", "*hosts=None", "*env=()"],

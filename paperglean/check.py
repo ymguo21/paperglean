@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from paperglean.config import ConfigError, Settings
+from paperglean.models import Bucket
 from paperglean.embed import create_embedding_client, embedding_context
 from paperglean.embed import registry as embedding_registry
 from paperglean.embed.base import EmbeddingError, normalize_vectors
@@ -14,7 +15,7 @@ from paperglean.embed.service import describe_backlog, embedding_backlog
 from paperglean.gate import prepare_seeds, seed_shortfalls
 from paperglean.papers import plugins
 from paperglean.paths import UserPaths, shared_paths
-from paperglean.profile import load_profile
+from paperglean.profile import Profile, load_profile
 from paperglean.schedule import schedule_action
 from paperglean.screen.llm import create_llm_client
 from paperglean.select import quota_queues
@@ -90,6 +91,21 @@ def _registered(entries: list[plugins.Registration]) -> str:
                                         else "")
         for entry in entries
     )
+
+
+def _report_feeds(settings: Settings, profile: Profile, report: Callable[..., None]) -> None:
+    """Warn about Interest quotas on feeds the daily run does not collect, and collected feeds no quota uses."""
+    quotas: dict[str, int] = {}
+    for topic in profile.active_topics if profile.paths["interest"] else ():
+        for venue, quota in profile.topic_quota(topic).items():
+            quotas[venue] = max(quotas.get(venue, 0), quota)
+    for spec in registry.feeds():
+        if quotas.get(spec.id, 0) > 0 and spec.id not in settings.feeds:
+            report(f"Feed {spec.id}", False, f"Interest quotas use {spec.id}, but `feeds` in settings does not "
+                                             "enable it, so the daily run collects none of its papers.", warning=True)
+        elif spec.id in settings.feeds and quotas.get(spec.id, 0) == 0:
+            report(f"Feed {spec.id}", False, f"Collected daily, but no active topic gives {spec.id} a positive "
+                                             "Interest quota, so its papers never become cards.", warning=True)
 
 
 def report_plugins(env: Mapping[str, str] | None = None) -> bool:
@@ -194,11 +210,12 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report("Paths", True, ", ".join(
             f"{path} {'on' if enabled else 'off'}" for path, enabled in profile.paths.items()
         ))
-        configured = {venue for _, venue, _, _ in quota_queues(profile)} - {"arxiv"}
+        feeds = {spec.id for spec in registry.feeds()}
+        configured = {venue for _, venue, _, _ in quota_queues(profile)} - feeds
         if configured:
             imported = {
                 venue_id_for(bucket, name) for bucket, name in db.conn.execute(
-                    "SELECT DISTINCT bucket, venue FROM papers WHERE bucket != 'arxiv' AND seed_only = 0"
+                    "SELECT DISTINCT bucket, venue FROM papers WHERE bucket != ? AND seed_only = 0", (Bucket.FEED,)
                 )
             }
             missing = configured - imported
@@ -206,6 +223,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
                 if spec.id in missing:
                     report(f"Venue {spec.id}", False,
                            f"No imported papers. Run `paperglean ingest {spec.kind} {spec.id}`.", warning=True)
+        _report_feeds(settings, profile, report)
 
     if profile is None or (profile.active_topics and not embedding_ok):
         report("Seeds", False, "requires a valid profile and embedding endpoint")

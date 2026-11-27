@@ -74,7 +74,7 @@ def test_builtins_keep_their_order_and_new_venues_follow_in_registration_order()
     (_spec("jmlr", "Other"), "already registered"),
     (_spec("jmlr2", "JMLR"), "already used by jmlr"),
     (_spec("conf", bucket=Bucket.CONFERENCE), "needs an editions function"),
-    (_spec("feed", bucket=Bucket.ARXIV), "Only the built-in arxiv"),
+    (_spec("feed", "arXiv", bucket=Bucket.FEED), "already used by arxiv"),
     (_spec("nofetch", fetch=None), "needs a fetch function"),
     (_spec("slow", hosts={"slow.example": 0}), "positive interval"),
 ])

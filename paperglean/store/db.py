@@ -32,7 +32,8 @@ STATUS_TRANSITIONS = {
     Status.CARDED: frozenset(),
 }
 
-_BUCKET_PRIORITY = {Bucket.ARXIV: 0, Bucket.JOURNAL: 1, Bucket.CONFERENCE: 2}
+# A journal or conference record replaces a feed paper's metadata; between feeds, the first one stays.
+_BUCKET_PRIORITY = {Bucket.FEED: 0, Bucket.JOURNAL: 1, Bucket.CONFERENCE: 2}
 _FLOAT16 = np.dtype("<f2")
 
 
@@ -237,8 +238,8 @@ class Database:
                 return
             if (
                 to not in STATUS_TRANSITIONS[current]
-                or (to == Status.AGED_OUT and row["bucket"] != Bucket.ARXIV)
-                or (current == Status.AGED_OUT and row["bucket"] == Bucket.ARXIV)
+                or (to == Status.AGED_OUT and row["bucket"] != Bucket.FEED)
+                or (current == Status.AGED_OUT and row["bucket"] == Bucket.FEED)
             ):
                 raise InvalidStatusTransition(f"Paper {paper_id}: {current} -> {to}")
             now = utc_now()

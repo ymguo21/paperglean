@@ -1,4 +1,8 @@
-"""Registry of the venues PaperGlean can ingest: built-ins and plugins."""
+"""Registry of the venues PaperGlean can ingest: built-ins and plugins.
+
+A venue is a conference, a journal or a feed. Conferences and journals are ingested on request;
+feeds (arXiv and any a plugin adds) are collected by every daily run and follow the recency window.
+"""
 
 import re
 from collections.abc import Callable, Iterator, Mapping
@@ -25,8 +29,9 @@ _EMPTY: Mapping[str, Any] = MappingProxyType({})
 class IngestContext:
     """What a venue's `fetch` and `editions` receive for one ingest.
 
-    `year` is the conference edition (None for journals and edition discovery), `since` the
-    earliest publication date to return, and `limit` the largest number of records to yield.
+    `year` is the conference edition (None for journals, feeds and edition discovery), `since` the
+    earliest publication date to return, and `limit` the largest number of records to yield. A
+    feed returns papers published from `since` to `today`.
     `options` holds the validated `sources.<id>` settings. Use `client` for HTTP requests:
     it is created on first use and paces requests per host.
     """
@@ -66,7 +71,9 @@ Fetch = Callable[[IngestContext], Iterator[SourceRecord]]
 class VenueSpec:
     """One ingestable venue. `name` is stored as `papers.venue` and identifies its papers.
 
-    `env` names the environment variables the venue reads from `ctx.env` besides PaperGlean's own keys.
+    `bucket` is `Bucket.CONFERENCE`, `Bucket.JOURNAL` or `Bucket.FEED` (a source collected on every
+    daily run; arXiv's papers alone are stored without a venue name). `env` names the environment
+    variables the venue reads from `ctx.env` besides PaperGlean's own keys.
     """
 
     id: str
@@ -82,7 +89,7 @@ class VenueSpec:
     @property
     def kind(self) -> str:
         """The `paperglean ingest` subcommand for this venue."""
-        return {Bucket.CONFERENCE: "venue", Bucket.JOURNAL: "journal"}.get(self.bucket, "arxiv")
+        return {Bucket.CONFERENCE: "venue", Bucket.JOURNAL: "journal"}.get(self.bucket, "feed")
 
     def validate_options(self, raw: Mapping[str, Any] | None) -> Mapping[str, Any]:
         raw = {} if raw is None else raw
@@ -143,13 +150,10 @@ def register(spec: VenueSpec) -> VenueSpec:
         bucket = Bucket(spec.bucket)
     except ValueError:
         raise ValueError(f"Venue {spec.id} has an invalid bucket {spec.bucket!r}") from None
-    if bucket == Bucket.ARXIV and spec.id != "arxiv":
-        raise ValueError("Only the built-in arxiv venue uses the arxiv bucket")
-    if bucket != Bucket.ARXIV:
-        if not isinstance(spec.name, str) or not spec.name.strip():
-            raise ValueError(f"Venue {spec.id} needs a name")
-        if not callable(spec.fetch):
-            raise ValueError(f"Venue {spec.id} needs a fetch function")
+    if not isinstance(spec.name, str) or not spec.name.strip():
+        raise ValueError(f"Venue {spec.id} needs a name")
+    if not callable(spec.fetch):
+        raise ValueError(f"Venue {spec.id} needs a fetch function")
     if bucket == Bucket.CONFERENCE and not callable(spec.editions):
         raise ValueError(f"Conference {spec.id} needs an editions function")
     for other in _specs.values():
@@ -202,14 +206,22 @@ def journals() -> list[VenueSpec]:
     return [spec for spec in venues() if spec.bucket == Bucket.JOURNAL]
 
 
+def feeds() -> list[VenueSpec]:
+    return [spec for spec in venues() if spec.bucket == Bucket.FEED]
+
+
 def id_for(bucket: str | None, name: str | None) -> str | None:
-    """The venue id of a stored paper's bucket and venue name."""
+    """The venue id of a stored paper's bucket and venue name.
+
+    Papers of plugin feeds carry the feed's name. Any other paper in the feed bucket is arXiv's:
+    arXiv papers are stored without a venue name, and databases from before feeds may hold others.
+    """
     _ensure_builtins()
-    if bucket == Bucket.ARXIV:
-        return "arxiv" if "arxiv" in _specs else None
     for spec in _specs.values():
         if spec.bucket == bucket and spec.name == name:
             return spec.id
+    if bucket == Bucket.FEED:
+        return "arxiv" if "arxiv" in _specs else None
     return None
 
 

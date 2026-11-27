@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 from dotenv import dotenv_values
 
-from paperglean.models import DecisionType
+from paperglean.models import Bucket, DecisionType
 from paperglean.papers.config import DEFAULT_PDF, ENV_KEYS, PDFSettings  # noqa: F401  (re-exported)
 from paperglean.papers.plugins import declared_env
 from paperglean.paths import RESOURCES, UserPaths, shared_paths, user_paths
@@ -69,6 +69,7 @@ class IngestSettings:
 class Settings:
     ingest: IngestSettings
     sources: dict[str, Mapping[str, Any]]  # validated per-venue options (`sources.<id>`)
+    feeds: tuple[str, ...]  # feed ids every daily run collects, in order
     decision_overrides: dict[str, dict[str, DecisionType]]
     try_factor: int
     arxiv_window_days: int
@@ -203,8 +204,12 @@ def _unknown_venue(kind: str, name: str, venue: Any) -> ConfigError:
 def _quotas(value: Any, name: str, *, explore: bool = False) -> dict[str, int]:
     raw = _mapping(value, name)
     for venue in raw:
-        if not isinstance(venue, str) or registry.get(venue) is None or (explore and venue == "arxiv"):
+        spec = registry.get(venue) if isinstance(venue, str) else None
+        if spec is None:
             raise _unknown_venue("venue ID", name, venue)
+        if explore and spec.bucket == Bucket.FEED:
+            # Explore orders papers by an editorial signal (journal acceptance, conference tier); feeds have none.
+            raise ConfigError(f"Invalid venue ID in {name}: {venue!r} is a daily feed, and feeds have no Explore queue")
     return {venue: _integer(quota, f"{name}.{venue}", 0) for venue, quota in raw.items()}
 
 
@@ -255,6 +260,8 @@ def _sources(value: Any) -> dict[str, Mapping[str, Any]]:
     for venue_id in raw:
         if not isinstance(venue_id, str) or registry.get(venue_id) is None:
             raise _unknown_venue("venue id", "sources", venue_id)
+    if "arxiv" in raw:
+        raise ConfigError("sources.arxiv: set arXiv categories with arxiv_categories in profile.yaml")
     result = {}
     for spec in registry.venues():
         if spec.id not in raw and spec.options is None:
@@ -264,6 +271,20 @@ def _sources(value: Any) -> dict[str, Mapping[str, Any]]:
         except ValueError as exc:
             raise ConfigError(f"sources.{spec.id}: {exc}") from None
     return result
+
+
+def _feeds(value: Any) -> tuple[str, ...]:
+    """The enabled feeds: registered feed ids without duplicates; an empty list collects none."""
+    registered = [spec.id for spec in registry.feeds()]
+    choices = f"registered feeds: {', '.join(registered) or 'none'}"
+    if not isinstance(value, list):
+        raise ConfigError(f"feeds must be a list of feed ids ({choices}){registry.plugin_hint()}")
+    for feed_id in value:
+        if not isinstance(feed_id, str) or feed_id not in registered:
+            raise ConfigError(f"Invalid feed id in feeds: {feed_id!r} ({choices}){registry.plugin_hint()}")
+    if len(set(value)) != len(value):
+        raise ConfigError(f"feeds lists a feed more than once: {', '.join(value)}")
+    return tuple(value)
 
 
 def _embedding_settings(value: Any) -> dict[str, Any]:
@@ -410,6 +431,7 @@ def load_settings(
     return Settings(
         ingest=ingest,
         sources=sources,
+        feeds=_feeds(raw.get("feeds")),
         decision_overrides=_decision_overrides(raw.get("decision_overrides", {})),
         try_factor=_integer(raw.get("try_factor"), "try_factor", 1),
         arxiv_window_days=_integer(raw.get("arxiv_window_days"), "arxiv_window_days", 1),

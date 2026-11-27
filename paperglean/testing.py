@@ -1,4 +1,4 @@
-"""Test venue, full-text fetcher and search source plugins offline, with canned HTTP responses.
+"""Test venue, feed, full-text fetcher and search source plugins offline, with canned HTTP responses.
 
     from datetime import date
     from paperglean.testing import plugin_scope, run_venue
@@ -10,6 +10,9 @@
                             since=date(2026, 1, 1), today=date(2026, 11, 27))
         assert [record.title for record in run.records] == ["..."]
         assert run.stats == {"skipped_no_abstract": 1}
+
+`run_feed("my_feed", http=..., today=...)` runs a daily feed the same way, with the daily run's
+`since` and date filtering.
 
 Everything registered inside `plugin_scope` (venues, fetchers, embedding providers, pacing
 services, search sources, plugin modules)
@@ -48,7 +51,7 @@ from paperglean.sources import registry
 from paperglean.sources.registry import IngestContext
 
 __all__ = [
-    "FetcherRun", "MockHTTP", "PluginScope", "SearchRun", "UnexpectedRequest", "VenueRun", "plugin_scope",
+    "FetcherRun", "MockHTTP", "PluginScope", "SearchRun", "UnexpectedRequest", "VenueRun", "plugin_scope", "run_feed",
     "run_fetcher", "run_search", "run_venue", "source_record",
 ]
 
@@ -236,6 +239,43 @@ def run_venue(
         if not isinstance(record, SourceRecord):
             raise TypeError(f"{venue_id} yielded {type(record).__name__}, not a record")
     return VenueRun(found_records, dict(ctx.stats), list(mock.requests), ctx.year, found, ctx.options)
+
+
+def run_feed(
+    feed_id: str, *, http: "MockHTTP | Mapping[str, Any] | Handler | None" = None, since: date | None = None,
+    today: date | None = None, limit: int | None = None, options: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> VenueRun:
+    """Run a registered feed the way a daily run collects it, offline.
+
+    `since` defaults to where a feed's first daily collection starts (the weekday before `today`);
+    records published before `since` or after `today` are dropped, as the daily run drops them.
+    `options` is the raw `sources.<id>` mapping. Errors from the plugin are raised unchanged.
+    """
+    from paperglean.sources.ingest import first_feed_day
+
+    spec = registry.get(feed_id)
+    if spec is None or spec.bucket != Bucket.FEED:
+        raise ValueError(f"No feed {feed_id!r} is registered; load its plugin in plugin_scope() first")
+    today = today or date.today()
+    since = first_feed_day(today) if since is None else since
+    mock = _mock(http)
+    ctx = IngestContext(
+        venue=spec, today=today, since=since, limit=limit, options=spec.validate_options(options),
+        env=MappingProxyType(dict(env or {})), _client=mock.client(),
+    )
+    try:
+        records = (
+            record for record in iter(spec.fetch(ctx) or ())
+            if not isinstance(record, SourceRecord) or since <= record.paper_date <= today
+        )
+        found = list(records if limit is None else islice(records, limit))
+    finally:
+        ctx.close()
+    for record in found:
+        if not isinstance(record, SourceRecord):
+            raise TypeError(f"{feed_id} yielded {type(record).__name__}, not a record")
+    return VenueRun(found, dict(ctx.stats), list(mock.requests), options=ctx.options)
 
 
 @dataclass

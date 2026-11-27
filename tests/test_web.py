@@ -242,7 +242,7 @@ def test_summary(server, cards_db, monkeypatch):
         "preferences": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]},
         "pool": {"papers": 1, "last_run": {
             "date": str(EARLIER - timedelta(days=1)), "job": "daily", "status": "succeeded", "finished_at": "2026-11-22T12:00:00Z",
-            "arxiv_error": "arXiv: HTTP 503",
+            "arxiv_error": "arXiv: HTTP 503", "feed_errors": {"arxiv": "arXiv: HTTP 503"},
         }},
         "discovery": {"map": None, "emerging": []},
     }
