@@ -2,8 +2,10 @@
 
 import fcntl
 import logging
+import math
+import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from functools import partial
 from typing import TypeVar
@@ -15,10 +17,7 @@ from .errors import SourceError, retryable_status
 from .host import state_dir
 from .retry import retry_after
 
-NCBI_HOSTS = frozenset({
-    "eutils.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov",
-    "ftp.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com",
-})
+NCBI_HOSTS = frozenset({"eutils.ncbi.nlm.nih.gov"})
 USER_AGENT = "paperglean/0.1"
 MAX_WAIT_SECONDS = 300
 MAX_RETRIES = 2
@@ -28,6 +27,7 @@ SERVICES = {
     "s2": ({"api.semanticscholar.org"}, 1.5),
     "ncbi": (NCBI_HOSTS, 0.5),
     "openreview": ({"api2.openreview.net"}, 1),
+    "openalex": ({"api.openalex.org"}, 0.2),
     "journals": ({
         "jmlr.org", "www.jmlr.org", "nature.com", "www.nature.com",
         "proceedings.mlr.press", "api.crossref.org",
@@ -41,6 +41,32 @@ _Result = TypeVar("_Result")
 
 class PacingError(SourceError):
     """The service is blocked or cooling down too long to wait in this run."""
+
+
+def register_service(name: str, hosts: Iterable[str], interval: float) -> None:
+    """Pace requests to more hosts as one service, such as a source added by a plugin.
+
+    Registering the same hosts and interval again does nothing. A host already paced by
+    another service, or a name already used with other hosts or another interval, is an error.
+    """
+    hosts = frozenset(hosts)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_]*", name):
+        raise ValueError(f"Invalid service name {name!r}")
+    if not hosts or any(not isinstance(host, str) or not host or host != host.lower() for host in hosts):
+        raise ValueError(f"Service {name} needs lowercase host names")
+    if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
+        raise ValueError(f"Service {name} needs a positive request interval")
+    if name in SERVICES:
+        known_hosts, known_interval = SERVICES[name]
+        if set(known_hosts) == hosts and known_interval == interval:
+            return
+        raise ValueError(f"Service {name} is already registered with other hosts or another interval")
+    for host in sorted(hosts):
+        owner = _SERVICE_BY_HOST.get(host)
+        if owner is not None:
+            raise ValueError(f"Host {host} is already paced by service {owner}")
+    SERVICES[name] = (set(hosts), interval)
+    _SERVICE_BY_HOST.update(dict.fromkeys(hosts, name))
 
 
 @contextmanager

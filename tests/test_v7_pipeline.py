@@ -486,15 +486,15 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
                        decision_raw="Unusual", decision_type=DecisionType.UNTIERED)]
 
     class Adapter:
-        def __init__(self, year):
-            assert year == 2025
+        def __init__(self, name, match, year, **_):
+            assert (name, year) == ("COLT", 2025)
 
         def fetch(self, *, since, limit):
             assert since is None
             return iter(records[:limit])
 
-    monkeypatch.setattr("paperglean.sources.ingest.ColtAdapter", Adapter)
-    monkeypatch.setattr("paperglean.sources.ingest.latest_colt_year", lambda **_: 2026)
+    monkeypatch.setattr("paperglean.sources.pmlr.PmlrAdapter", Adapter)
+    monkeypatch.setattr("paperglean.sources.pmlr.editions", lambda *_: [2026, 2025])
     with Database(tmp_path / "db.sqlite") as db:
         assert ingest(db, settings, Embeddings(), "venue", "colt", today=DAY, year=2025, limit=1) == {
             "since": None, "embedded": 1, "embedding_cache_hits": 0, "embedding_retries": 0,
@@ -517,8 +517,8 @@ def test_openreview_ingest_defaults_to_newest_edition_and_supports_five(inputs, 
     editions = []
 
     class Adapter:
-        def __init__(self, edition, overrides=None):
-            self.edition = edition
+        def __init__(self, name, year, **_):
+            self.edition = f"{name.lower()}-{year}"
 
         def fetch(self, *, since=None, limit=None):
             if limit is None:
@@ -529,7 +529,7 @@ def test_openreview_ingest_defaults_to_newest_edition_and_supports_five(inputs, 
             return iter([_record(f"ICLR paper {year}", Bucket.CONFERENCE, venue="ICLR",
                                  venue_year=year, decision_type=DecisionType.POSTER)])
 
-    monkeypatch.setattr("paperglean.sources.ingest.OpenReviewAdapter", Adapter)
+    monkeypatch.setattr("paperglean.sources.openreview.OpenReviewAdapter", Adapter)
     today = date(2026, 11, 22)
     with Database(tmp_path / "db.sqlite") as db:
         assert ingest(db, settings, Embeddings(), "venue", "iclr", today=today)["added"] == 1
@@ -550,7 +550,7 @@ def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch)
             dates.append(since)
             return iter(())
 
-    monkeypatch.setattr("paperglean.sources.ingest.JmlrAdapter", Adapter)
+    monkeypatch.setattr("paperglean.sources.jmlr.JmlrAdapter", Adapter)
     with Database(tmp_path / "db.sqlite") as db:
         ingest(db, settings, Embeddings(), "journal", "jmlr", today=DAY)
         last = date.fromisoformat(db.last_successful_run("ingest:jmlr")["finished_at"][:10])

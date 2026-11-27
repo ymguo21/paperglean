@@ -51,6 +51,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             command.epilog = f"Accepted refs: {ACCEPTED_REFS}."
         if name == "fetch":
             command.add_argument("--out", metavar="DIR", type=Path, help="Output directory (default: temp/paperglean/ID)")
+            command.add_argument("--via", metavar="NAME", action="append",
+                                 help="Use only this full-text fetcher; repeat to try several in order "
+                                      "(default: fulltext.order in settings)")
         if name in {"search", "similar", "citations", "references"}:
             default_sort = "citations" if name in {"citations", "references"} else "relevance"
             pool = 1000 if name in {"citations", "references"} else 100
@@ -76,7 +79,7 @@ def run(args: argparse.Namespace) -> int:
         _json({**shown.data, "notices": shown.notices}) if args.json else print_record(shown.data, shown.notices)
         return 0
     if action == "fetch":
-        destination, _ = service.fetch(parse_ref(args.ref), args.out)
+        destination, _ = service.fetch(parse_ref(args.ref), args.out, via=args.via)
         _json({"directory": str(destination)}) if args.json else print(destination)
         return 0
     if action == "search":

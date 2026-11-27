@@ -9,7 +9,7 @@ from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import load_settings
 from paperglean.extract.sections import extract_paper
 from paperglean.models import Bucket, Candidate, ExtractionMethod, Path, SourceRecord, Status
-from paperglean.papers import openreview
+from paperglean.papers import openalex, openreview
 from paperglean.papers.arxiv import API_URL, ArxivAdapter
 from paperglean.papers.fulltext import http_client
 from paperglean.papers.openreview_auth import OpenReviewAuthError
@@ -62,12 +62,20 @@ def make_candidate(db, title, slot, *, identifier=None, pdf_url=None):
 
 S2_ARXIV = "https://api.semanticscholar.org/graph/v1/paper/ARXIV:"
 S2_MATCH = "https://api.semanticscholar.org/graph/v1/paper/search/match"
+OPENALEX_ARXIV = f"{openalex.WORKS}/doi:10.48550/arXiv."
 
 
 @pytest.fixture
 def mock_arxiv():
     with respx.mock(assert_all_mocked=True) as router:
         yield router
+
+
+def openalex_misses(router, identifier=None):
+    """OpenAlex has no work for this arXiv ID, or no title match when identifier is None."""
+    if identifier:
+        return router.get(f"{OPENALEX_ARXIV}{identifier}").respond(404)
+    return router.get(url__regex=rf"^{openalex.WORKS}\?").respond(200, json={"results": []})
 
 
 def test_exact_title_lookup_and_cached_arxiv_source(mock_arxiv):
@@ -105,6 +113,7 @@ def test_html_then_pdf_chain_per_candidate_and_permanent_failure_cache(mock_arxi
     )
     mock_arxiv.get("https://arxiv.org/pdf/2412.00002").respond(404)
     mock_arxiv.get("https://example.test/2.pdf").respond(200, content=b"%PDF-invalid")
+    openalex_misses(mock_arxiv, "2412.00002")
     mock_arxiv.get(f"{S2_ARXIV}2412.00002").respond(404)
     mock_arxiv.get("https://arxiv.org/html/2412.00003").respond(200, content=HTML)
     settings = load_settings()
@@ -125,7 +134,7 @@ def test_html_then_pdf_chain_per_candidate_and_permanent_failure_cache(mock_arxi
     assert [str(call.request.url).partition("?")[0] for call in mock_arxiv.calls] == [
         "https://arxiv.org/html/2412.00001", "https://arxiv.org/pdf/2412.00001",
         "https://arxiv.org/html/2412.00002", "https://arxiv.org/pdf/2412.00002",
-        "https://example.test/2.pdf", f"{S2_ARXIV}2412.00002",
+        "https://example.test/2.pdf", f"{OPENALEX_ARXIV}2412.00002", f"{S2_ARXIV}2412.00002",
         "https://arxiv.org/html/2412.00003",
     ]
     assert set(result) == {first.paper_id, third.paper_id}
@@ -135,7 +144,7 @@ def test_html_then_pdf_chain_per_candidate_and_permanent_failure_cache(mock_arxi
     assert failed.status == Status.EXTRACT_FAILED
     assert failed.status_detail == row["error"]
     assert [part.partition(":")[0] for part in row["error"].split("; ")] == [
-        "arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "pmc_pdf", "s2_pdf",
+        "arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf",
     ]
     assert "arxiv_html: No introduction text" in row["error"]
     assert "arxiv_pdf: HTTP 404" in row["error"]
@@ -146,6 +155,7 @@ def test_html_then_pdf_chain_per_candidate_and_permanent_failure_cache(mock_arxi
 def test_journal_paper_falls_back_to_semantic_scholar_pdf(mock_arxiv):
     mock_arxiv.get(API_URL).respond(200, content=b'<feed xmlns="http://www.w3.org/2005/Atom"/>')
     mock_arxiv.get("https://example.test/1.pdf").respond(403)
+    openalex_misses(mock_arxiv)
     match = mock_arxiv.get(S2_MATCH).respond(200, json={"data": [{
         "paperId": "abc", "title": "Paywalled paper", "openAccessPdf": {"url": "https://mirror.test/1.pdf"},
     }]})
@@ -166,6 +176,7 @@ def test_retryable_pdf_errors_leave_paper_eligible(mock_arxiv, error):
     mock_arxiv.get("https://arxiv.org/html/2412.00001").respond(404)
     pdf = mock_arxiv.get("https://arxiv.org/pdf/2412.00001")
     pdf.side_effect = [error, httpx.Response(200, content=make_pdf())]
+    openalex_misses(mock_arxiv, "2412.00001")
     mock_arxiv.get(f"{S2_ARXIV}2412.00001").respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "A Synthetic Paper", 1, identifier="2412.00001")
@@ -184,6 +195,7 @@ def test_openreview_screening_retries_after_login(mock_arxiv, monkeypatch):
     monkeypatch.setattr(openreview, "cached_token", missing_token)
     mock_arxiv.get(API_URL).respond(200, content=b'<feed xmlns="http://www.w3.org/2005/Atom"/>')
     mock_arxiv.get(S2_MATCH).respond(404)
+    openalex_misses(mock_arxiv)
     pdf = mock_arxiv.get(f"{openreview.API_URL}/pdf?id=forum01").respond(
         200, headers={"Content-Type": "application/pdf"}, content=make_pdf(),
     )
@@ -214,6 +226,7 @@ def test_openreview_screening_retries_after_login(mock_arxiv, monkeypatch):
 def test_pdf_http_client_error_is_cached(mock_arxiv):
     mock_arxiv.get("https://arxiv.org/html/2412.00001").respond(404)
     pdf = mock_arxiv.get("https://arxiv.org/pdf/2412.00001").respond(404)
+    openalex_misses(mock_arxiv, "2412.00001")
     mock_arxiv.get(f"{S2_ARXIV}2412.00001").respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "Restricted paper", 1, identifier="2412.00001")
@@ -227,6 +240,7 @@ def test_pdf_http_client_error_is_cached(mock_arxiv):
 
 def test_title_without_exact_match_and_no_pdf_fails(mock_arxiv):
     mock_arxiv.get(API_URL).respond(200, content=ATOM)
+    openalex_misses(mock_arxiv)
     mock_arxiv.get(S2_MATCH).respond(404)
     with Database(":memory:") as db:
         candidate = make_candidate(db, "Different match", 1)
@@ -237,7 +251,7 @@ def test_title_without_exact_match_and_no_pdf_fails(mock_arxiv):
     assert failed.status == Status.EXTRACT_FAILED
     assert failed.status_detail == (
         "arxiv_html: no exact arXiv title match; arxiv_pdf: no arXiv ID found; "
-        "venue_pdf: no venue PDF URL; openreview_pdf: no OpenReview ID; pmc_pdf: no PMCID found; "
+        "venue_pdf: no venue PDF URL; openreview_pdf: no OpenReview ID; openalex_pdf: no matching OpenAlex work; "
         "s2_pdf: no openAccessPdf URL"
     )
 

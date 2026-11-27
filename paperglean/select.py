@@ -12,7 +12,8 @@ from paperglean.gate import profile_seed_ids
 from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
-from paperglean.venues import VENUES, venue_id
+from paperglean.sources import registry
+from paperglean.venues import venue_id
 from paperglean.why import Evidence
 
 _EXPLORE_TIERS = {
@@ -29,12 +30,12 @@ def slot_key(queue: str, queue_topic: str | None) -> str:
 def quota_queues(profile: Profile) -> Iterator[tuple[Path, str, str, dict[str | None, int]]]:
     if profile.paths["interest"]:
         topics = [(topic.id, profile.topic_quota(topic)) for topic in profile.active_topics]
-        for venue in VENUES:
+        for venue in (spec.id for spec in registry.venues()):
             quotas = {topic: quota[venue] for topic, quota in topics if quota.get(venue, 0) > 0}
             if quotas:
                 yield Path.INTEREST, venue, f"interest.{venue}", quotas
     if profile.paths["explore"]:
-        for venue in VENUES:
+        for venue in (spec.id for spec in registry.venues()):
             quota = profile.quotas["explore"].get(venue, 0)
             if quota > 0:
                 yield Path.EXPLORE, venue, f"explore.{venue}", {None: quota}
@@ -89,7 +90,8 @@ def select_candidates(
                 for paper, topic in _interest_picks(scored, score_by_id, limits, chosen)
             )
         else:
-            if VENUES[venue].bucket == Bucket.JOURNAL:
+            journal = registry.get(venue).bucket == Bucket.JOURNAL
+            if journal:
                 order = _journal_order
             else:
                 papers = [paper for paper in papers if paper.decision_type in _EXPLORE_TIERS]
@@ -102,7 +104,7 @@ def select_candidates(
             else:
                 ordered = (
                     sorted(papers, key=lambda paper: (*order(paper), paper.id))
-                    if VENUES[venue].bucket == Bucket.JOURNAL else _conference_exploration(papers, run_date)
+                    if journal else _conference_exploration(papers, run_date)
                 )
                 picks = ((paper, None, {"method": "random", "venue": venue}) for paper in ordered[:limits[None]])
         for position, (paper, topic, selection) in enumerate(picks, start=1):

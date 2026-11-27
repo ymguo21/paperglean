@@ -2,7 +2,9 @@
 
 `paperglean mcp export` copies this package as `paper_server`; this module is its command line.
 Settings come from `.env` in the server directory (PAPER_SERVER_HOME, default: the working
-directory), and state (pacing locks, the OpenReview token, the fetch cache) lives in `state/`.
+directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try); fetcher
+plugins in `plugins/*.py` are imported at startup; and state (pacing locks, the OpenReview token,
+the fetch cache) lives in `state/`.
 """
 
 import argparse
@@ -14,11 +16,13 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from . import host
-from .config import DEFAULT_PDF, PaperSettings, load_env
+from .config import DEFAULT_FETCH_ORDER, DEFAULT_PDF, PaperSettings, load_env
+from .plugins import PluginError, load_plugins
 
 LOGIN_COMMAND = "Run `paper-server openreview-login` in a terminal on the server."
 LOCAL_HOSTS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
 CHECK_REF = "arxiv:1706.03762"  # a stable, openly available paper with figures
+PLUGIN_PACKAGE = "paper_server_plugins"
 
 
 def server_home() -> Path:
@@ -31,15 +35,37 @@ def _configure(home: Path) -> None:
     host.configure(host.Host(state_dir=lambda: state, login_command=LOGIN_COMMAND))
 
 
+def load_server_plugins(home: Path) -> list[PluginError]:
+    """Import fetcher plugins from `plugins/*.py` in the server directory; a broken file is skipped and reported."""
+    return load_plugins(home / "plugins", package=PLUGIN_PACKAGE)
+
+
 def _option(home: Path, name: str, default: str) -> str:
     dotenv = dotenv_values(home / ".env", interpolate=False) if (home / ".env").is_file() else {}
     return os.environ.get(name) or dotenv.get(name) or default
 
 
+def fetch_order(home: Path) -> tuple[str, ...]:
+    """The full-text fetchers to try, from PAPER_FETCH_ORDER (comma-separated), else the default order."""
+    from .fetchers import validate_order
+
+    value = _option(home, "PAPER_FETCH_ORDER", "")
+    if not value.strip():
+        return DEFAULT_FETCH_ORDER
+    try:
+        return validate_order([name.strip() for name in value.split(",")])
+    except ValueError as exc:
+        raise ValueError(f"PAPER_FETCH_ORDER: {exc}") from None
+
+
+def _settings(home: Path) -> PaperSettings:
+    return PaperSettings(pdf=DEFAULT_PDF, env=load_env(home / ".env"), fetch_order=fetch_order(home))
+
+
 def _service(home: Path):
     from .service import PaperService
 
-    settings = PaperSettings(pdf=DEFAULT_PDF, env=load_env(home / ".env"))
+    settings = _settings(home)
     return PaperService(lambda refs: settings)
 
 
@@ -79,7 +105,9 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     env = load_env(home / ".env")
     report = {
         "home": str(home),
-        "keys": {key: key in env for key in ("S2_API_KEY", "NCBI_API_KEY", "OPENREVIEW_USERNAME")},
+        "keys": {key: key in env for key in ("S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME")},
+        "fetch_order": list(fetch_order(home)),
+        "plugin_errors": [str(error) for error in load_server_plugins(home)],
         "ref": args.ref,
     }
     server = build_server(_service(home))
@@ -87,7 +115,7 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     def call(name: str, arguments: dict):
         return anyio.run(server.call_tool, name, arguments)
 
-    ok = True
+    ok = not report["plugin_errors"]
     try:
         shown = json.loads(call("show", {"ref": args.ref}).content[0].text)
         report["show"] = {"title": shown.get("title"), "notices": shown.get("notices")}
@@ -139,6 +167,15 @@ def main(argv: list[str] | None = None) -> int:
 
     home = server_home()
     _configure(home)
+    if args.command in {"serve", "check"}:
+        errors = load_server_plugins(home)
+        for error in errors:
+            print(f"paper-server: plugin {error.path} failed to load: {error.message}", file=sys.stderr)
+        try:
+            fetch_order(home)
+        except ValueError as error:
+            print(f"paper-server: {error}", file=sys.stderr)
+            return 2
     return {"serve": _serve, "check": _check, "openreview-login": _login}[args.command](home, args)
 
 

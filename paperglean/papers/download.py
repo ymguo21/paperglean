@@ -28,10 +28,10 @@ def fetch_html(client: httpx.Client, identifier: str) -> bytes:
     return response.content
 
 
-def download_bytes(
-    client: httpx.Client, url: str, settings: PDFSettings, *, pdf: bool, headers: Mapping[str, str] | None = None,
+def download_pdf(
+    client: httpx.Client, url: str, settings: PDFSettings, *, headers: Mapping[str, str] | None = None,
 ) -> bytes:
-    label = "PDF" if pdf else "PMC package"
+    """Download a PDF through the caller's request hooks, with a bounded body."""
     request_headers = httpx.Headers(headers)
     request_headers["Accept-Encoding"] = "identity"
     try:
@@ -41,17 +41,17 @@ def download_bytes(
         ) as response:
             response.raise_for_status()
             content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-            if pdf and content_type and content_type not in _PDF_TYPES:
+            if content_type and content_type not in _PDF_TYPES:
                 raise ExtractionError(f"Expected a PDF content type, received {content_type}")
             content_length = response.headers.get("content-length", "")
             if content_length.isdecimal() and int(content_length) > settings.max_bytes:
-                raise ExtractionError(f"{label} exceeds {settings.max_bytes} bytes")
+                raise ExtractionError(f"PDF exceeds {settings.max_bytes} bytes")
             document = bytearray()
             for chunk in response.iter_bytes(chunk_size=65536):
                 if len(document) + len(chunk) > settings.max_bytes:
-                    raise ExtractionError(f"{label} exceeds {settings.max_bytes} bytes")
+                    raise ExtractionError(f"PDF exceeds {settings.max_bytes} bytes")
                 document.extend(chunk)
-                if pdf and len(document) >= 4 and document[:4] != b"%PDF":
+                if len(document) >= 4 and document[:4] != b"%PDF":
                     raise ExtractionError("Response lacks the PDF signature")
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
@@ -61,13 +61,6 @@ def download_bytes(
         raise TransientPDFError(type(exc).__name__) from exc
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise ExtractionError(type(exc).__name__) from exc
-    if pdf and not document.startswith(b"%PDF"):
+    if not document.startswith(b"%PDF"):
         raise ExtractionError("Response lacks the PDF signature")
     return bytes(document)
-
-
-def download_pdf(
-    client: httpx.Client, url: str, settings: PDFSettings, *, headers: Mapping[str, str] | None = None,
-) -> bytes:
-    """Download a PDF through the caller's request hooks, with a bounded body."""
-    return download_bytes(client, url, settings, pdf=True, headers=headers)

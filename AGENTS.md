@@ -9,7 +9,8 @@ PaperGlean maintains a local per-user paper pool from arXiv (fetched daily), con
 | "Set up PaperGlean" | [Setup](playbooks/setup.md), then [Create a profile](playbooks/create-profile.md) |
 | "Build my research profile" | [Create a profile](playbooks/create-profile.md) |
 | "Find seed papers for this topic" | [Seed research](playbooks/seed-research.md) |
-| "Add ICLR 2026" / "Refresh JMLR" | [Add a venue](playbooks/add-venue.md) |
+| "Add ICLR 2026" / "Refresh JMLR" / "Support AISTATS" | [Add a venue](playbooks/add-venue.md) |
+| "Fetch PDFs from another source" / "Change the full-text order" | [Add or reorder full-text sources](playbooks/add-fetcher.md) |
 | "Add, remove, or refine this topic" | [Manage topics](playbooks/topics.md) |
 | "Find emerging interests" / "What new interests am I showing?" | [Discover emerging interests](playbooks/discover.md) |
 | "Show today's cards" / "Show unread cards" / "Give me another round today" / feedback in chat | [Cards](playbooks/cards.md) |
@@ -40,7 +41,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | Full record or seed verification | `paperglean paper show <ref>` |
 | Papers citing it / papers it cites | `paperglean paper citations <ref>` / `paperglean paper references <ref>` |
 | Papers similar to examples | `paperglean paper similar <ref>... [--not <ref>...]` |
-| Full text and figure pages | `paperglean paper fetch <ref>` |
+| Full text and figure pages | `paperglean paper fetch <ref> [--via <fetcher>...]` |
 
 - Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openreview` for conference papers, including those under review; `pubmed` for biomedical journals; `arxiv` for preprints.
 - Some OpenReview requests need the cached token. If a command says to run `paperglean openreview-login`, ask the user to run it.
@@ -48,6 +49,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 - `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
 - Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `pmid:<n>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
 - `fetch` prints a temporary directory with `paper.md` (full text), `figures/index.json`, and `figures/page-N.png` (rendered pages with figure captions). To read a figure, find its page in `figures/index.json` and view that PNG.
+- `fetch` tries the full-text fetchers in `fulltext.order` (settings) and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
 - Add `--json` to any paper command for structured output.
 
 ## Paths
@@ -57,6 +59,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/.env.example` | Shared credentials template |
 | `user/shared/.env` | Shared credentials and provider overrides (user-edited) |
 | `user/shared/openreview_token.json` | Shared OpenReview token cache |
+| `user/shared/plugins/*.py` | User venue and full-text fetcher plugins, loaded by every command (API: `paperglean/plugin.py`) |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
 | `user/shared/{arxiv_api,arxiv_web,s2,ncbi,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
@@ -67,7 +70,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
 | `user/<user_id>/data/` | Database, gate reports, and logs |
 | `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status |
-| `paperglean/resources/settings.yaml` | Bundled system and source defaults |
+| `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive` |
 
 ## CLI
@@ -79,8 +82,8 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean user list` | Agent / user | List users, web ports, and profile presence |
 | `paperglean check` | Agent | Verify selected user, credentials, providers, profile, seeds, OpenReview login (a warning only), and scheduler |
 | `paperglean daily [--force \| --extra]` | Scheduler / agent | Ingest arXiv, train gate, screen candidates, emit cards (`--extra` appends another round today without affecting the daily schedule) |
-| `paperglean ingest venue <iclr\|icml\|neurips\|colt> [--year Y] [--limit N]` | Agent | Ingest accepted papers from one edition (default newest; the latest five are supported) |
-| `paperglean ingest journal <jmlr\|natmi> [--since D] [--limit N]` | Agent | Ingest journal papers, optionally from date `D` |
+| `paperglean ingest venue <id> [--year Y] [--limit N] [--dry-run]` | Agent | Ingest accepted papers from one edition of a conference (built-in: iclr, icml, neurips, colt; default newest; the latest five are supported). `--dry-run` previews records without touching the pool |
+| `paperglean ingest journal <id> [--since D] [--limit N] [--dry-run]` | Agent | Ingest journal papers (built-in: jmlr, natmi), optionally from date `D` |
 | `paperglean ingest list` | Agent | List ingested venues/journals, paper counts, and last ingest times |
 | `paperglean web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
 | `paperglean cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or unread across dates |

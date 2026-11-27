@@ -8,15 +8,19 @@ import pytest
 import requests
 import respx
 
-from paperglean.config import load_settings
-from paperglean.models import DecisionType
+from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers import arxiv
 from paperglean.papers.resolve import resolve
-from paperglean.sources import colt, jmlr, natmi, openreview
+from paperglean.sources import jmlr, natmi, openreview, pmlr
+from paperglean.sources.registry import apply_decision_overrides
 
 resolve_seed = partial(resolve, seed=True)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sources"
+
+
+def COLT(year):
+    return pmlr.PmlrAdapter("COLT", "COLT|Conference on Learning Theory", year, source="colt")
 
 
 @pytest.fixture
@@ -185,11 +189,11 @@ def test_natmi_filters_its_listing_and_reads_article_metadata():
 
 @respx.mock
 def test_colt_uses_volume_date_and_skips_preface():
-    respx.get(colt.CATALOG_URL).respond(text=(FIXTURES / "pmlr-index.html").read_text())
-    respx.get(f"{colt.CATALOG_URL}v291/assets/bib/citeproc.yaml").respond(
+    respx.get(pmlr.CATALOG_URL).respond(text=(FIXTURES / "pmlr-index.html").read_text())
+    respx.get(f"{pmlr.CATALOG_URL}v291/assets/bib/citeproc.yaml").respond(
         text=(FIXTURES / "pmlr-citeproc.yaml").read_text()
     )
-    records = list(colt.ColtAdapter(2025).fetch())
+    records = list(COLT(2025).fetch())
 
     assert len(records) == 1
     record = records[0]
@@ -219,10 +223,7 @@ def test_openreview_reads_accepted_tiers_and_discards_raw_review_replies(monkeyp
 
     monkeypatch.setattr(requests.Session, "get", get)
     monkeypatch.setattr(openreview, "cached_token", lambda: "offline-example")
-    settings = load_settings()
-    adapter = openreview.OpenReviewAdapter(
-        "iclr-2026", settings.decision_overrides.get("iclr-2026"),
-    )
+    adapter = openreview.OpenReviewAdapter("ICLR", 2026)
     records = list(adapter.fetch(limit=4))
     assert calls == [0, 4]
     assert [record.decision_type for record in records] == [
@@ -238,15 +239,20 @@ def test_openreview_reads_accepted_tiers_and_discards_raw_review_replies(monkeyp
 
 
 def test_openreview_decision_override_precedence(monkeypatch):
-    adapter = openreview.OpenReviewAdapter(
-        "neurips-2025", {"Featured": DecisionType.ORAL, "*": DecisionType.SPOTLIGHT}
-    )
-    assert adapter._decision_type("Featured") == DecisionType.ORAL
-    assert adapter._decision_type("NeurIPS 2025 Oral") == DecisionType.SPOTLIGHT
-    default = openreview.OpenReviewAdapter("neurips-2025")
-    assert default._decision_type("NeurIPS 2025 ORAL") == DecisionType.ORAL
-    assert default._decision_type("neurips 2025 SPOTLight") == DecisionType.SPOTLIGHT
-    assert default._decision_type("Any accepted label") == DecisionType.POSTER
+    def tier(label, overrides):
+        record = SourceRecord(
+            title="T", abstract="A", authors=(), paper_date=date(2025, 1, 1), bucket=Bucket.CONFERENCE,
+            url="https://example.test", source="openreview", source_id="x", decision_raw=label,
+            decision_type=openreview.decision_type(label),
+        )
+        return next(apply_decision_overrides(iter([record]), overrides)).decision_type
+
+    overrides = {"Featured": DecisionType.ORAL, "*": DecisionType.SPOTLIGHT}
+    assert tier("Featured", overrides) == DecisionType.ORAL
+    assert tier("NeurIPS 2025 Oral", overrides) == DecisionType.SPOTLIGHT
+    assert tier("NeurIPS 2025 ORAL", {}) == DecisionType.ORAL
+    assert tier("neurips 2025 SPOTLight", {}) == DecisionType.SPOTLIGHT
+    assert tier("Any accepted label", {}) == DecisionType.POSTER
 
 
 def test_openreview_rating_parses_fallback_fields():
@@ -288,16 +294,13 @@ def test_live_natmi():
 
 @pytest.mark.live
 def test_live_colt():
-    records = list(colt.ColtAdapter(2025).fetch(limit=2))
+    records = list(COLT(2025).fetch(limit=2))
     assert 0 < len(records) <= 2
     assert all(record.decision_type == DecisionType.UNTIERED for record in records)
 
 
 @pytest.mark.live
 def test_live_openreview():
-    settings = load_settings()
-    records = list(openreview.OpenReviewAdapter(
-        "iclr-2026", settings.decision_overrides.get("iclr-2026"),
-    ).fetch(limit=2))
+    records = list(openreview.OpenReviewAdapter("ICLR", 2026).fetch(limit=2))
     assert 0 < len(records) <= 2
     assert all(record.openreview_id and record.decision_type for record in records)

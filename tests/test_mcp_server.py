@@ -106,6 +106,32 @@ def test_refresh_and_stale_cache_download_again(setup, tmp_path):
     assert len(service.fetches) == 3
 
 
+def test_fetch_via_keeps_its_own_cached_copy(tmp_path):
+    class ViaService(FakeService):
+        def __init__(self):
+            super().__init__()
+            self.vias = []
+
+        def fetch(self, ref, out, via=None):
+            self.vias.append(via)
+            return super().fetch(ref, out)
+
+    service = ViaService()
+    server = build_server(cache_root=tmp_path, service=service)
+    call(server, "fetch", {"ref": "arxiv:2212.07677"})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"]})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"], "offset": 10})
+    assert service.vias == [None, ["openalex_pdf", "s2_pdf"]]
+    cache = FetchCache(service, tmp_path)
+    assert cache.directory("arxiv:2212.07677") != cache.directory("arxiv:2212.07677", ("openalex_pdf", "s2_pdf"))
+
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="Unknown full-text fetcher 'nope'"):
+        call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["nope"]})
+    assert len(service.vias) == 2 and len(list(tmp_path.glob("arxiv-*/"))) == 2
+
+
 def test_distinct_refs_get_distinct_cache_directories(tmp_path):
     cache = FetchCache(FakeService(), tmp_path)
     assert cache.directory("arxiv:2212.07677") != cache.directory("doi:10.1/x")

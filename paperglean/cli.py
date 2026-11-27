@@ -7,10 +7,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-from paperglean.config import CONFERENCES
-from paperglean.models import Bucket
-from paperglean.paths import REPO_ROOT, UserPaths, user_paths
-from paperglean.venues import VENUES
+from paperglean.paths import REPO_ROOT, UserPaths, shared_paths, user_paths
 
 
 def _date_arg(value: str) -> date:
@@ -50,13 +47,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     ingestion = commands.add_parser("ingest", help="Add a conference or journal to the pool")
     sources = ingestion.add_subparsers(dest="source", required=True)
     venue = sources.add_parser("venue", help="Ingest one edition of a conference")
-    venue.add_argument("id", choices=CONFERENCES)
+    venue.add_argument("id", help="Conference id, such as iclr, icml, neurips, colt or one you added")
     venue.add_argument("--year", type=int, help="Edition year (default: newest; the latest five are supported)")
     venue.add_argument("--limit", type=_limit)
-    journal = sources.add_parser("journal")
-    journal.add_argument("id", choices=tuple(key for key, venue in VENUES.items() if venue.bucket == Bucket.JOURNAL))
+    venue.add_argument("--dry-run", action="store_true",
+                       help="Print a few fetched records (default --limit 5) without changing the pool")
+    journal = sources.add_parser("journal", help="Ingest new articles of a journal")
+    journal.add_argument("id", help="Journal id, such as jmlr, natmi or one you added")
     journal.add_argument("--since", type=_date_arg)
     journal.add_argument("--limit", type=_limit)
+    journal.add_argument("--dry-run", action="store_true",
+                         help="Print a few fetched records (default --limit 5) without changing the pool")
     sources.add_parser("list")
     cards = commands.add_parser("cards", help="Read published cards")
     card_filter = cards.add_mutually_exclusive_group()
@@ -123,6 +124,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     root = REPO_ROOT
     try:
+        from paperglean.sources import registry
+
+        # Venue and fetcher plugins share one directory; load them before settings validate ids and fetch order.
+        registry.load_plugins(shared_paths().plugins)
         if args.command == "paper":
             return paper_cli.run(args)
         if args.command == "user":
@@ -132,7 +137,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         paths = user_paths(args.user)
         profile_path = paths.profile
-        settings = load_settings(credentials=args.command not in {"web", "cards", "deep-read"}, paths=paths)
+        try:
+            settings = load_settings(credentials=args.command not in {"web", "cards", "deep-read"}, paths=paths)
+        except ValueError as exc:
+            if args.command == "check":
+                from paperglean.check import report_plugins
+
+                report_plugins()
+                print(f"FAIL Settings — {exc}", flush=True)
+                return 1
+            raise
         if args.command == "web":
             from paperglean.web import open_web
 
@@ -162,14 +176,16 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
     command = args.command
     if command == "ingest":
         from paperglean.embed import create_embedding_client
-        from paperglean.sources.ingest import ingest, ingest_list
+        from paperglean.sources.ingest import ingest, ingest_list, venue_spec
 
         if args.source == "list":
             _print_json(ingest_list(db))
         else:
-            _print_json(ingest(db, settings, create_embedding_client(settings), args.source, args.id,
+            venue_spec(args.source, args.id)
+            client = None if args.dry_run else create_embedding_client(settings)
+            _print_json(ingest(db, settings, client, args.source, args.id,
                                today=date.today(), year=getattr(args, "year", None),
-                               since=getattr(args, "since", None), limit=args.limit))
+                               since=getattr(args, "since", None), limit=args.limit, dry_run=args.dry_run))
         return 0
     if command == "gate-status":
         from paperglean.discovery import discovery_report

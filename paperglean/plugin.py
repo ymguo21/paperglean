@@ -1,0 +1,223 @@
+"""Stable API for venue and full-text fetcher plugins.
+
+Put a Python file in `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`);
+PaperGlean imports it before reading settings and profiles, so the venue ids it registers can be
+used in quotas, `decision_overrides`, `sources.<id>` options and `paperglean ingest`.
+
+    from paperglean.plugin import Record, conference, journal
+
+    @journal("tmlr", name="TMLR", hosts={"api2.openreview.net": 1.0})
+    def fetch(ctx):
+        response = ctx.client.get("https://...")      # paced per host
+        for item in response.json():
+            yield Record(title=..., abstract=..., authors=(...), paper_date=..., url=..., pdf_url=...)
+
+    @conference("aistats", name="AISTATS")
+    class Aistats:
+        def editions(self, ctx) -> list[int]:          # years with accepted papers, newest first
+            ...
+        def fetch(self, ctx):                          # ctx.year is the edition being ingested
+            yield Record(..., decision_raw="Oral")
+
+`ctx` is an `IngestContext`: `year`, `since`, `limit`, `options` (validated `sources.<id>`),
+`env`, `decision_overrides`, `today`, `client` and `count(name)` for extra ingest stats.
+PaperGlean fills each `Record`'s source, bucket, venue name and (for conferences) year, drops
+records published before `ctx.since`, stops at `ctx.limit`, and then applies
+`decision_overrides`. A conference record without `decision_type` gets the decorator's
+`default_decision` (untiered unless set).
+
+To reuse a source family with other parameters, register one of its factories:
+
+    from paperglean.plugin import openreview_venue, register
+    register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
+
+A full-text fetcher tries one more place to find a paper's PDF or text. Register it by name and
+add the name to `fulltext.order` in settings (fetchers not listed there never run):
+
+    from paperglean.plugin import ExtractionError, fetcher
+
+    @fetcher("my_library", hosts={"library.example.org": 1.0})
+    def my_library(ctx):                               # ctx: FetchContext
+        if not ctx.record.doi:
+            raise ExtractionError("no DOI")            # permanent miss for this paper
+        return ctx.download(f"https://library.example.org/pdf/{ctx.record.doi}", "no PDF URL")
+
+Return PDF bytes, a text-only `Document`, or None to step aside. Raise `ExtractionError` when the
+source will never have the paper and `TransientPDFError` when a later day may succeed. Use
+`ctx.arxiv_id()` (a lazy arXiv lookup), `ctx.client` (paced) and `ctx.env` for provider keys.
+"""
+
+import inspect
+import sys
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date
+from typing import Any
+
+from paperglean.models import Bucket, DecisionType, SourceRecord
+from paperglean.papers.download import ExtractionError, TransientPDFError
+from paperglean.papers.fetchers import Document, FetchContext, fetcher
+from paperglean.sources import registry
+from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue
+from paperglean.sources.registry import IngestContext, VenueSpec
+
+__all__ = [
+    "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext", "Record",
+    "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher", "journal",
+    "openreview_venue", "pmlr_venue", "register",
+]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Record:
+    """One paper yielded by a plugin's `fetch`; PaperGlean completes it into a `SourceRecord`."""
+
+    title: str
+    abstract: str
+    url: str
+    paper_date: date
+    authors: Sequence[str] = ()
+    pdf_url: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    openreview_id: str | None = None
+    source_id: str | None = None  # default: url
+    decision_raw: str | None = None
+    decision_type: DecisionType | str | None = None
+    rating_mean: float | None = None
+    article_type: str | None = None
+    venue_year: int | None = None  # default: ctx.year for conferences
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def to_source_record(
+        self, spec: VenueSpec, ctx: IngestContext, *, default_decision: DecisionType | None = None,
+    ) -> SourceRecord:
+        problems = [name for name in ("title", "url") if not isinstance(getattr(self, name), str)
+                    or not getattr(self, name).strip()]
+        if not isinstance(self.paper_date, date):
+            problems.append("paper_date")
+        if problems:
+            raise ValueError(f"{spec.id} yielded a Record without a valid {', '.join(problems)}")
+        conference = spec.bucket == Bucket.CONFERENCE
+        decision = self.decision_type or (default_decision if conference else None)
+        return SourceRecord(
+            source=spec.id,
+            source_id=self.source_id or self.url,
+            bucket=spec.bucket,
+            title=self.title,
+            abstract=self.abstract or "",
+            authors=tuple(self.authors),
+            paper_date=self.paper_date,
+            url=self.url,
+            pdf_url=self.pdf_url,
+            doi=self.doi,
+            arxiv_id=self.arxiv_id,
+            openreview_id=self.openreview_id,
+            venue=spec.name,
+            venue_year=(self.venue_year or ctx.year) if conference else None,
+            decision_raw=self.decision_raw,
+            decision_type=DecisionType(decision) if decision else None,
+            rating_mean=self.rating_mean,
+            article_type=self.article_type,
+            raw=dict(self.raw),
+        )
+
+
+def _origin(target: object = None, depth: int = 2) -> str:
+    module = sys.modules.get(getattr(target, "__module__", "") or "")
+    path = getattr(module, "__file__", None)
+    if path is None:
+        frame = sys._getframe(depth)
+        path = frame.f_globals.get("__file__")
+    return str(path) if path else "plugin"
+
+
+def _records(
+    fetch: Callable[[IngestContext], Any], default_decision: DecisionType | None,
+) -> Callable[[IngestContext], Iterator[SourceRecord]]:
+    def run(ctx: IngestContext) -> Iterator[SourceRecord]:
+        spec = ctx.venue
+        count = 0
+        if ctx.limit == 0:
+            return
+        for item in fetch(ctx) or ():
+            if isinstance(item, Record):
+                item = item.to_source_record(spec, ctx, default_decision=default_decision)
+            elif isinstance(item, SourceRecord):
+                if item.venue != spec.name or item.bucket != spec.bucket:
+                    item = replace(item, venue=spec.name, bucket=spec.bucket)
+            else:
+                raise TypeError(f"{spec.id} yielded {type(item).__name__}; yield Record(...) instead")
+            if ctx.since is not None and item.paper_date is not None and item.paper_date < ctx.since:
+                continue
+            yield item
+            count += 1
+            if ctx.limit is not None and count >= ctx.limit:
+                return
+
+    return run
+
+
+def _options(target: object, options: Callable | None) -> Callable | None:
+    if options is not None:
+        return options
+    method = getattr(target, "options", None)
+    return method if callable(method) else None
+
+
+def register(spec: VenueSpec) -> VenueSpec:
+    """Register a venue, recording the calling plugin file as its origin."""
+    if spec.origin == "builtin":
+        spec = replace(spec, origin=_origin())
+    return registry.register(spec)
+
+
+def _decorator(
+    bucket: Bucket, id: str, *, name: str, hosts: Mapping[str, float] | None,
+    options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None,
+    editions: Callable[[IngestContext], list[int]] | None, default_decision: DecisionType | None,
+):
+    def decorate(target):
+        instance = target() if inspect.isclass(target) else None
+        fetch = getattr(instance, "fetch", None) if instance is not None else target
+        if not callable(fetch):
+            raise TypeError(f"Venue {id} needs a fetch(ctx) function or a class with a fetch method")
+        found_editions = editions or (getattr(instance, "editions", None) if instance is not None else None)
+        registry.register(VenueSpec(
+            id=id, name=name, bucket=bucket, fetch=_records(fetch, default_decision),
+            editions=found_editions if bucket == Bucket.CONFERENCE else None,
+            hosts=dict(hosts or {}), options=_options(instance, options), origin=_origin(target, 3),
+        ))
+        return target
+
+    return decorate
+
+
+def journal(
+    id: str, *, name: str, hosts: Mapping[str, float] | None = None,
+    options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+):
+    """Register a journal from a `fetch(ctx)` function or a class with a `fetch` method.
+
+    `hosts` maps each host the source requests to the minimum seconds between requests.
+    `options` (or an `options(self, raw)` method) validates `sources.<id>` from settings and
+    returns the mapping passed as `ctx.options`; raise ValueError to reject it.
+    """
+    return _decorator(Bucket.JOURNAL, id, name=name, hosts=hosts, options=options, editions=None,
+                      default_decision=None)
+
+
+def conference(
+    id: str, *, name: str, hosts: Mapping[str, float] | None = None,
+    options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    editions: Callable[[IngestContext], list[int]] | None = None,
+    default_decision: DecisionType | str = DecisionType.UNTIERED,
+):
+    """Register a conference from a class with `editions(ctx)` and `fetch(ctx)` methods.
+
+    A plain `fetch(ctx)` function also works when `editions=` is given. `editions` returns the
+    years with accepted papers; PaperGlean ingests the newest by default and accepts `--year`
+    within the latest five editions.
+    """
+    return _decorator(Bucket.CONFERENCE, id, name=name, hosts=hosts, options=options, editions=editions,
+                      default_decision=DecisionType(default_decision))

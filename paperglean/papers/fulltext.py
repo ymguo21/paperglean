@@ -1,113 +1,36 @@
-"""Find a paper's full text for screening and deep reading, and render its figure pages."""
+"""Find a paper's full text for screening and deep reading, and render its figure pages.
 
-import gzip
-import io
+The fetchers in `fetchers` each try one source; settings (`fetch_order`) pick which run and in what order.
+"""
+
+import dataclasses
 import json
+import logging
 import re
 import shutil
-import tarfile
 import tempfile
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import httpx
 from liteparse import ParseError
 
-from . import arxiv, openreview, pubmed, s2
+from .config import DEFAULT_FETCH_ORDER
 from .config import PaperSettings as Settings
-from .download import ExtractionError, TransientPDFError, download_bytes, download_pdf, fetch_html
-from .errors import SourceError, retryable_status, source_errors
-from .html import html_markdown
+from .download import ExtractionError, TransientPDFError
+from .errors import SourceError
+from .fetchers import Document, FetchContext, get_fetcher, is_transient, validate_order
 from .locks import lock_directory
 from .models import SourceRecord
-from .openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from .pdf import figure_index, page_markdown, pdf_parser, render_figures
-from .rate import PacingError, source_client
-from .titles import normalize_title
+from .rate import source_client
 
-_PDF_FAILURES = (ExtractionError, SourceError, ParseError, RecursionError)
+__all__ = [
+    "Document", "FetchContext", "documents", "fetch", "fetch_order", "http_client", "is_transient", "read_documents",
+]
 
-
-def _pdf_from_tgz(package: bytes, max_bytes: int) -> bytes:
-    unpacked_limit = 2 * max_bytes
-    try:
-        with gzip.GzipFile(fileobj=io.BytesIO(package)) as archive:
-            contents = archive.read(unpacked_limit + 1)
-        if len(contents) > unpacked_limit:
-            raise ExtractionError(f"Unpacked PMC package exceeds {unpacked_limit} bytes")
-        with tarfile.open(fileobj=io.BytesIO(contents), mode="r:") as archive:
-            members = archive.getmembers()
-            stems = {Path(member.name).stem for member in members if member.name.lower().endswith(".nxml")}
-            pdfs = [
-                member for member in members
-                if member.isfile() and member.name.lower().endswith(".pdf") and member.size <= max_bytes
-            ]
-            for member in sorted(pdfs, key=lambda member: (Path(member.name).stem not in stems, member.name)):
-                with archive.extractfile(member) as stream:
-                    document = stream.read(max_bytes + 1)
-                if len(document) <= max_bytes and document.startswith(b"%PDF"):
-                    return document
-    except (OSError, EOFError, tarfile.TarError):
-        raise ExtractionError("Invalid PMC package") from None
-    raise ExtractionError("No usable PDF in the PMC package")
-
-
-def _pmc_pdf(client: httpx.Client, record: SourceRecord, settings: Settings) -> bytes:
-    key = settings.env.get("NCBI_API_KEY")
-    identifier = pubmed.pmcid(record, key)
-    if not identifier:
-        raise ExtractionError("no PMCID found")
-    problems: list[Exception] = []
-    try:
-        if url := pubmed.oa_bucket_pdf(identifier, key):
-            return download_pdf(client, url, settings.pdf)
-    except PacingError:
-        raise
-    except (SourceError, ExtractionError) as exc:
-        problems.append(exc)
-    try:
-        links = pubmed.oa_links(identifier, key)
-    except PacingError:
-        raise
-    except SourceError as exc:
-        links = {}
-        problems.append(exc)
-    for kind in ("pdf", "tgz"):
-        if not (url := links.get(kind)):
-            continue
-        try:
-            if kind == "pdf":
-                return download_pdf(client, url, settings.pdf)
-            package = download_bytes(client, url, settings.pdf, pdf=False)
-            return _pdf_from_tgz(package, settings.pdf.max_bytes)
-        except ExtractionError as exc:
-            problems.append(exc)
-    error = TransientPDFError if any(map(is_transient, problems)) else ExtractionError
-    raise error("; ".join(map(str, problems)) or "no open-access PDF or package")
-
-
-def _s2_url(record: SourceRecord, settings: Settings) -> str | None:
-    if url := record.raw.get("s2_pdf"):
-        return url
-    if record.s2_id:
-        return None
-    key = settings.env.get("S2_API_KEY")
-    if identifier := s2.record_id(record):
-        match = s2.lookup(identifier, key)
-    else:
-        match = s2.lookup_title(record.title, key, for_seed=False)
-    return match.raw.get("s2_pdf") if match else None
-
-
-@dataclass(frozen=True)
-class Document:
-    """One readable version of a paper; PDF versions keep their bytes and parsed pages."""
-
-    source: str
-    markdown: str
-    pdf: bytes = b""
-    pages: tuple = ()
+_FAILURES = (ExtractionError, SourceError, ParseError, RecursionError)
+_log = logging.getLogger(__name__)
 
 
 def http_client(settings: Settings) -> httpx.Client:
@@ -115,103 +38,53 @@ def http_client(settings: Settings) -> httpx.Client:
     return source_client(timeout=60, follow_redirects=True, ncbi_api_key=settings.env.get("NCBI_API_KEY"))
 
 
-def find_arxiv_id(client: httpx.Client, record: SourceRecord, failures: dict[str, Exception]) -> str | None:
-    """Return the record's arXiv ID or an exact title match, recording a miss as an arXiv HTML failure."""
-    try:
-        with source_errors("arXiv"):
-            identifier = record.arxiv_id or arxiv.lookup_title_id(client, record.title, normalize_title(record.title))
-    except SourceError as exc:
-        failures["arxiv_html"] = exc
-        return None
-    if not identifier:
-        failures["arxiv_html"] = ExtractionError("no exact arXiv title match")
-    return identifier
+def fetch_order(settings: Settings, order: Sequence[str] | None = None) -> tuple[str, ...]:
+    """The fetchers to run: an explicit order, else the settings' order, checked against the registry."""
+    return validate_order(list(order) if order else list(getattr(settings, "fetch_order", DEFAULT_FETCH_ORDER)))
+
+
+def read_documents(
+    ctx: FetchContext, failures: dict[str, Exception], *, order: Sequence[str] | None = None,
+) -> Iterator[Document]:
+    """Yield readable versions from each fetcher in order, recording each failure under the fetcher's name.
+
+    A fetcher that raises an unexpected exception is logged and recorded as a transient
+    failure, so the run continues and a later day retries the paper.
+    """
+    parser = None
+    for name in fetch_order(ctx.settings, order):
+        attempt = get_fetcher(name)
+        try:
+            result = attempt(ctx)
+            if result is None:
+                continue
+            if isinstance(result, Document):
+                document = result if result.source == name else dataclasses.replace(result, source=name)
+            elif isinstance(result, bytes | bytearray):
+                parser = parser or pdf_parser()
+                pages = tuple(parser.parse(bytes(result)).pages)
+                if not any(page.markdown and page.markdown.strip() for page in pages):
+                    raise ExtractionError("PDF contains no text")
+                document = Document(name, page_markdown(pages), bytes(result), pages)
+            else:
+                raise TypeError(f"returned {type(result).__name__}, not PDF bytes, a Document or None")
+        except _FAILURES as exc:
+            failures[name] = exc
+            continue
+        except Exception as exc:  # a fetcher bug must not stop the chain or fail the paper for good
+            _log.warning("Full-text fetcher %s failed unexpectedly: %s: %s", name, type(exc).__name__, exc,
+                         exc_info=True)
+            failures[name] = TransientPDFError(f"fetcher error ({type(exc).__name__}: {exc})")
+            continue
+        yield document
 
 
 def documents(
-    client: httpx.Client, record: SourceRecord, identifier: str | None, settings: Settings,
-    failures: dict[str, Exception],
+    client: httpx.Client, record: SourceRecord, settings: Settings, failures: dict[str, Exception], *,
+    order: Sequence[str] | None = None,
 ) -> Iterator[Document]:
-    """Yield readable versions in preference order, recording each failed step in failures.
-
-    Order: arXiv HTML, then PDFs from arXiv, the venue listing (`raw["venue_pdf"]`),
-    the authenticated OpenReview API, PubMed Central, and Semantic Scholar.
-    Skip OpenReview website links from the venue listing and URLs already tried.
-    """
-    if identifier:
-        try:
-            with source_errors("arXiv HTML"):
-                html = fetch_html(client, identifier)
-            markdown = html_markdown(html)
-        except (ExtractionError, SourceError) as exc:
-            failures["arxiv_html"] = exc
-        else:
-            yield Document("arxiv_html", markdown)
-
-    tried = set()
-
-    def download(url: str | None, missing: str, *, headers: dict[str, str] | None = None) -> bytes | None:
-        if not url:
-            raise ExtractionError(missing)
-        if url in tried:
-            return None
-        tried.add(url)
-        return download_pdf(client, url, settings.pdf, headers=headers)
-
-    def venue_pdf() -> bytes | None:
-        url = record.raw.get("venue_pdf")
-        try:
-            if url and httpx.URL(url).host in {"openreview.net", "www.openreview.net"}:
-                return None
-        except httpx.InvalidURL as exc:
-            raise ExtractionError(type(exc).__name__) from exc
-        return download(url, "no venue PDF URL")
-
-    def openreview_pdf() -> bytes | None:
-        if not record.openreview_id:
-            raise ExtractionError("no OpenReview ID")
-        try:
-            url, headers = openreview.pdf_request(record.openreview_id)
-        except OpenReviewAuthError as exc:
-            message = str(exc)
-            if LOGIN_COMMAND not in message:
-                message = f"{message} {LOGIN_COMMAND}"
-            raise TransientPDFError(message) from exc
-        try:
-            return download(url, "no OpenReview ID", headers=headers)
-        except ExtractionError as exc:
-            if exc.status in {401, 403}:
-                raise TransientPDFError(f"OpenReview rejected the PDF request ({exc}). {LOGIN_COMMAND}") from exc
-            raise
-
-    steps = (
-        ("arxiv_pdf", lambda: download(identifier and f"https://arxiv.org/pdf/{identifier}", "no arXiv ID found")),
-        ("venue_pdf", venue_pdf),
-        ("openreview_pdf", openreview_pdf),
-        ("pmc_pdf", lambda: _pmc_pdf(client, record, settings)),
-        ("s2_pdf", lambda: download(_s2_url(record, settings), "no openAccessPdf URL")),
-    )
-    parser = pdf_parser()
-    for step, attempt in steps:
-        try:
-            if (document := attempt()) is None:
-                continue
-            pages = tuple(parser.parse(document).pages)
-            if not any(page.markdown and page.markdown.strip() for page in pages):
-                raise ExtractionError("PDF contains no text")
-        except _PDF_FAILURES as exc:
-            failures[step] = exc
-            continue
-        yield Document(step, page_markdown(pages), document, pages)
-
-
-def is_transient(failure: Exception) -> bool:
-    """Whether a failed step may succeed on a later day."""
-    if isinstance(failure, PacingError):
-        return True
-    if isinstance(failure, SourceError):
-        return retryable_status(failure.status)
-    return isinstance(failure, TransientPDFError)
+    """Yield readable versions in fetch order (`order`, else `settings.fetch_order`), recording each failure."""
+    return read_documents(FetchContext(client, record, settings), failures, order=order)
 
 
 def _default_directory(record: SourceRecord, identifier: str | None) -> Path:
@@ -262,20 +135,25 @@ def _write_output(directory: Path, markdown: str, metadata: dict, parser, docume
 
 def fetch(
     record: SourceRecord, metadata: dict, settings: Settings, out: Path | None, *,
-    metadata_failures: dict[str, str] | None = None,
+    metadata_failures: dict[str, str] | None = None, order: Sequence[str] | None = None,
 ) -> Path:
-    """Save the first readable text, plus figure pages from the first usable PDF."""
+    """Save the first readable text, plus figure pages from the first usable PDF.
+
+    `order` runs only those fetchers, in that order, instead of the settings' order.
+    """
     failures: dict[str, Exception] = {}
     text = figures = None
+    selected = fetch_order(settings, order)
     with http_client(settings) as client:
-        identifier = find_arxiv_id(client, record, failures)
-        if identifier and not record.arxiv_id:
-            metadata["ids"]["arxiv"] = identifier
-        for document in documents(client, record, identifier, settings, failures):
+        ctx = FetchContext(client, record, settings)
+        for document in read_documents(ctx, failures, order=selected):
             text = text or document
             if document.pdf:
                 figures = document
                 break
+    identifier = ctx.resolved_arxiv_id
+    if identifier and not record.arxiv_id:
+        metadata.setdefault("ids", {})["arxiv"] = identifier
     if text is None:
         details = "; ".join(f"{step}: {reason}" for step, reason in failures.items())
         raise ExtractionError(f"No full text found. {details}")
