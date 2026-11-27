@@ -100,6 +100,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     if not report_plugins():
         failures.append("Plugins")
     report("Venues", True, _added_venues())
+    report("Database", True, f"schema version {db.schema_version}")
     llm_key = settings.llm["api_key_env"]
     llm_model = settings.llm["model_env"]
     embed_key = settings.embedding["api_key_env"]

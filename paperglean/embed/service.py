@@ -14,18 +14,34 @@ from paperglean.embed.base import BATCH_SIZE, EmbeddingClient, EmbeddingError, E
 from paperglean.models import Paper, Status
 from paperglean.paths import lock_directory, shared_paths
 from paperglean.store.db import Database, decode_vector, encode_vector
+from paperglean.store.migrations import Migration, Schema, migrate, run_script
 
 logger = logging.getLogger(__name__)
 
-_CACHE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS embeddings (
-        model TEXT NOT NULL,
-        dim INTEGER NOT NULL,
-        text_sha256 TEXT NOT NULL,
-        vector BLOB NOT NULL,
-        PRIMARY KEY (model, dim, text_sha256)
-    )
-"""
+_CACHE_SCHEMA = Schema(
+    name="shared embedding cache",
+    create="""
+        CREATE TABLE IF NOT EXISTS embeddings (
+            model TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            text_sha256 TEXT NOT NULL,
+            vector BLOB NOT NULL,
+            PRIMARY KEY (model, dim, text_sha256)
+        );
+    """,
+    migrations=(
+        # Frozen: the only shape the cache had before versioning.
+        Migration(1, "Adopt the unversioned cache", lambda conn: run_script(conn, """
+            CREATE TABLE IF NOT EXISTS embeddings (
+                model TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                text_sha256 TEXT NOT NULL,
+                vector BLOB NOT NULL,
+                PRIMARY KEY (model, dim, text_sha256)
+            );
+        """)),
+    ),
+)
 
 
 @contextmanager
@@ -34,8 +50,8 @@ def _embedding_cache() -> Iterator[sqlite3.Connection]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=5)) as cache:
         with lock_directory(path.parent):
+            migrate(cache, _CACHE_SCHEMA, path)
             cache.execute("PRAGMA journal_mode = WAL").fetchone()
-            cache.execute(_CACHE_SCHEMA)
         yield cache
 
 
