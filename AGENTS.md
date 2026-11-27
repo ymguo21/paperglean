@@ -43,19 +43,19 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 
 | Need | Command |
 |---|---|
-| Keyword search in one source | `paperglean paper search <source> "<keywords>"` (built-in: `arxiv`, `openreview`, `s2`, `pubmed`) |
+| Keyword search in one source | `paperglean paper search <source> "<keywords>"` (built-in: `s2`, `arxiv`, `openreview`, `openalex`) |
 | Full record or seed verification | `paperglean paper show <ref>` |
 | Papers citing it / papers it cites | `paperglean paper citations <ref>` / `paperglean paper references <ref>` |
 | Papers similar to examples | `paperglean paper similar <ref>... [--not <ref>...]` |
 | Full text and figure pages | `paperglean paper fetch <ref> [--via <fetcher>...]` |
 
-- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openreview` for conference papers, including those under review; `pubmed` for biomedical journals; `arxiv` for preprints. Plugins can add search sources; `paperglean paper search --help` lists every registered one.
+- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints. `search.sources` in settings chooses which are offered and which is the default; plugins add more, such as the optional PubMed plugin `paperglean/resources/plugins/pubmed_search.py`. `paperglean check` prints the list.
 - Some OpenReview requests need the cached token. If a command says to run `paperglean openreview-login`, ask the user to run it.
 - Write queries as plain keywords; PaperGlean translates them for each source.
 - `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
-- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `pmid:<n>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
+- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `openalex:<W id>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
 - `fetch` prints a temporary directory with `paper.md` (full text), `figures/index.json`, and `figures/page-N.png` (rendered pages with figure captions). To read a figure, find its page in `figures/index.json` and view that PNG.
-- `fetch` tries the full-text fetchers in `fulltext.order` (settings) and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
+- `fetch` tries the full-text fetchers in `fulltext.order` (settings), as `search` offers the sources in `search.sources`, and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
 - Add `--json` to any paper command for structured output.
 
 ## Paths
@@ -69,7 +69,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean.plugins` entry points | Plugins from installed packages, loaded after the plugin files |
 | `paperglean/resources/plugins/*.py` | Example plugins to copy, and the AI4Science contribution profile (`ai4science.py`) |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
-| `user/shared/{arxiv_api,arxiv_web,s2,ncbi,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
+| `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
 | `user/<user_id>/profile.yaml` | Topics, seeds, schedule, categories, quotas, and preferences |
@@ -108,5 +108,5 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean discover [--json]` | Agent | List emerging interests from the research map, spread topics, and liked cards outside your topics |
 | `paperglean status` | Agent | Show recent runs, pool counts, and processing diagnostics |
 | `paperglean schedule install\|status\|remove` | Agent | Install, inspect, or remove the user's daily schedule |
-| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide |
+| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide; its search sources and full-text chain are set with `PAPER_SEARCH_SOURCES` and `PAPER_FETCH_ORDER` |
 | `paperglean openreview-login` | User | Sign in interactively with 2FA and cache shared OpenReview token |

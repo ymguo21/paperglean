@@ -23,7 +23,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (default `[arxiv]`) chooses which feeds the daily run collects, and
   `paperglean ingest feed <id> [--since] [--limit] [--dry-run]` tries or backfills one.
 - Search sources as plugins (`@search_source`) for `paperglean paper search` and the paper-server
-  `search` tool.
+  `search` tool. `search.sources` in settings (paper-server: `PAPER_SEARCH_SOURCES`) chooses which
+  are offered, the first being the default, as `fulltext.order` does for full-text fetchers.
+- OpenAlex as a built-in search source (`openalex`), `openalex:<W id>` refs and openalex.org URLs,
+  and OpenAlex as a fallback when resolving `doi:` and `title:` refs.
 - Embedding providers as plugins (`@embedding_provider`), `embedding.dimensions`, per-provider
   `embedding.options`, and keyless OpenAI-compatible servers through `EMBED_BASE_URL`.
 - An LLM backend registry (`llm.backend`, `llm.options.<backend>`, `@llm_backend`). The built-in
@@ -57,8 +60,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   message, and `sources.arxiv` is rejected in favour of `arxiv_categories`.
 - `paperglean check` tests the LLM endpoint with a structured call through the configured backend,
   and replaces the `Venues` line with one line per plugin.
-- `paperglean paper search --help` shows the source argument as `SOURCE` and lists the registered
-  sources in its help text.
+- `paperglean paper search` validates its source against `search.sources`; an unknown or disabled
+  source is reported with the enabled ones and how to enable it.
+- The paper-server MCP instructions and tool descriptions are generated from the configured search
+  sources and full-text chain, describe every parameter, and say how to page through full text;
+  `fetch`'s `via` is a list of registered fetcher names.
 - Unknown keys under `embedding` in `settings.yaml` are rejected instead of ignored.
 - `oneoff/venue_quotas.py` only renames generic journal and conference queues; the `screenings`
   rebuild and card-number repair it used to do are automatic.
@@ -77,6 +83,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   layer under `paperglean/store/`, and a test keeps it there; settings sections are declared by
   the code that uses them, and `settings.embedding`, `settings.llm` and `settings.screening` are
   typed objects (`docs/development/settings.md`).
+
+### Removed
+
+- PubMed from core: the `pubmed` search source, `pmid:` refs and PubMed URLs, NCBI pacing and
+  `NCBI_API_KEY` (ignored if left in `.env`). PubMed search ships as the optional plugin
+  `paperglean/resources/plugins/pubmed_search.py`; list `pubmed` in `search.sources` to use it.
 
 ### Fixed
 

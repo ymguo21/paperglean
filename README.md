@@ -72,8 +72,7 @@ ID, endpoint defaults, and an embedding model.
 | `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey). Not needed when `embedding.provider` is `openai` and `EMBED_BASE_URL` points at a local OpenAI-compatible server |
 | `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account for conference ingest and PDF downloads during screening and deep reading |
 | `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperglean paper` and seed title resolution |
-| `NCBI_API_KEY` | Optional. Raises the [NCBI](https://www.ncbi.nlm.nih.gov/books/NBK25497/) request limit for PubMed tools |
-| `OPENALEX_API_KEY` | Optional. [OpenAlex](https://openalex.org) API key used when looking up open-access PDFs |
+| `OPENALEX_API_KEY` | Optional. [OpenAlex](https://openalex.org) API key used for OpenAlex search and when looking up open-access PDFs |
 
 Then open your coding agent in the repository and say **"Set up PaperGlean."**
 The agent checks your setup, researches seed papers and builds your research
@@ -161,7 +160,7 @@ entry-point group; [docs/plugins.md](docs/plugins.md) is the author's guide.
 | A conference or journal | A venue plugin, often two lines for OpenReview, PMLR or Crossref venues | [Plugins](docs/plugins.md) |
 | A source collected every day, like arXiv | A feed plugin | [Plugins](docs/plugins.md#feeds) |
 | Another place to find a paper's PDF or text | A full-text fetcher | [Plugins](docs/plugins.md) |
-| Another index for `paperglean paper search` | A search source | [Plugins](docs/plugins.md#search-sources) |
+| Another index for `paperglean paper search` | A search source; PubMed ships as the optional plugin `pubmed_search.py` | [Plugins](docs/plugins.md#search-sources) |
 | Another embedding service or a local model | An embedding provider, or the built-in `openai` provider with `EMBED_BASE_URL` | [Embedding providers](docs/embedding-providers.md) |
 | An LLM provider that does not speak the Responses API | An LLM backend | [LLM backends](docs/llm-backends.md) |
 | Scoring guidance for another field | A contribution profile or a whole rubric | [Screening rubrics](docs/rubrics.md) |
