@@ -57,3 +57,16 @@ def venue_registry():
     rate._SERVICE_BY_HOST.update(hosts)
     registry._plugin_errors.clear()
     plugins._loaded.clear()
+
+
+@pytest.fixture(autouse=True)
+def embedding_providers():
+    """Undo embedding providers that a test or a loaded plugin registers."""
+    from paperglean.embed import registry
+
+    before = dict(registry._providers) if registry._builtins_loaded else None
+    yield registry
+    if before is None:
+        before = {provider.name: provider for provider in registry.providers() if provider.origin == "builtin"}
+    registry._providers.clear()
+    registry._providers.update(before)

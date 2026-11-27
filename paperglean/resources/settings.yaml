@@ -22,9 +22,18 @@ discovery:
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
   adjacent_share: 0.7              # share of Explore picks from clusters near your topics
 
+# Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
+# (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.
 embedding:
-  provider: google                 # google or openai; the key goes in .env as EMBED_API_KEY
+  provider: google                 # google, openai (any OpenAI-compatible server), or a plugin provider
   model: gemini-embedding-001      # EMBED_MODEL in .env overrides this
+  dimensions: 768                  # vector size requested from the provider
+  options:                         # per provider; only the selected provider's options are used
+    google:
+      task_type: CLASSIFICATION    # Gemini task type
+    openai:
+      send_dimensions: true        # false for servers or models that reject the `dimensions` field
+      extra_body: {}               # extra request fields some servers accept, e.g. {task: classification}
 
 llm:                               # the model itself is LLM_MODEL in .env
   reasoning: { effort: high }

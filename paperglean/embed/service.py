@@ -6,11 +6,12 @@ from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from hashlib import sha256
 from itertools import batched
-
-import numpy as np
+from typing import Any
 
 from paperglean.config import Settings
-from paperglean.embed.base import BATCH_SIZE, EmbeddingClient, EmbeddingError, EmbeddingRateLimitError
+from paperglean.embed.base import (
+    BATCH_SIZE, EmbeddingClient, EmbeddingError, EmbeddingRateLimitError, normalize_vectors,
+)
 from paperglean.models import Paper, Status
 from paperglean.paths import lock_directory, shared_paths
 from paperglean.store.db import Database, decode_vector, encode_vector
@@ -51,8 +52,12 @@ def _mark_embedded(db: Database, paper: Paper) -> bool:
 def embed_papers(
     db: Database, settings: Settings, client: EmbeddingClient, papers: Iterable[Paper]
 ) -> tuple[int, int]:
-    """Return the number of papers processed and the number of shared cache hits."""
-    model = settings.embedding["model"]
+    """Return the number of papers processed and the number of shared cache hits.
+
+    Vectors are stored, and looked up in the shared cache, under the configured vector space
+    (`settings.embedding["space"]`), so vectors from different providers or options never mix.
+    """
+    model = _space(settings)
     dimensions = settings.embedding["dimensions"]
     work = []
     count = 0
@@ -89,9 +94,8 @@ def embed_papers(
         for batch in batched(misses, BATCH_SIZE):
             texts = [text for _, text, _ in batch]
             try:
-                vectors = client.embed(texts)
-                if vectors.shape != (len(batch), dimensions) or not np.isfinite(vectors).all():
-                    raise EmbeddingError("Embedding client returned an invalid batch")
+                # Plugin clients may skip normalising; every stored vector must have unit length.
+                vectors = normalize_vectors(client.embed(texts), len(batch), dimensions)
             except EmbeddingRateLimitError as exc:
                 logger.warning("Embedding paused after provider rate limits: %s", exc)
                 break
@@ -112,16 +116,63 @@ def embed_papers(
     return count, len(hits)
 
 
+def _space(settings: Settings) -> str:
+    return settings.embedding["space"]
+
+
+_PENDING = """
+    FROM papers p LEFT JOIN embeddings e ON e.paper_id = p.id AND e.model = ? AND e.dim = ?
+    WHERE (p.status = ? OR e.paper_id IS NULL)
+"""
+
+
+def embedding_backlog(db: Database, settings: Settings) -> dict[str, Any]:
+    """Describe how much of the pool lacks vectors for the configured space and size.
+
+    `reembed` counts papers that were embedded before but not in the current space, which
+    happens after a change of provider, model, dimensions or a vector-affecting option.
+    `stored` maps each other "space @ dimensions" label found in the database to its paper count.
+    """
+    space, dimensions = _space(settings), settings.embedding["dimensions"]
+    total = db.conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
+    missing = db.conn.execute(f"SELECT COUNT(*) {_PENDING}", (space, dimensions, Status.INGESTED)).fetchone()[0]
+    reembed = db.conn.execute(
+        f"SELECT COUNT(*) {_PENDING} AND p.status != ? AND EXISTS "
+        "(SELECT 1 FROM embeddings other WHERE other.paper_id = p.id)",
+        (space, dimensions, Status.INGESTED, Status.INGESTED),
+    ).fetchone()[0]
+    stored = {
+        f"{row[0]} @ {row[1]}": row[2] for row in db.conn.execute(
+            "SELECT model, dim, COUNT(*) FROM embeddings WHERE NOT (model = ? AND dim = ?) "
+            "GROUP BY model, dim ORDER BY COUNT(*) DESC",
+            (space, dimensions),
+        )
+    }
+    return {
+        "space": space, "dimensions": dimensions, "papers": total, "missing": missing, "reembed": reembed,
+        "stored": stored,
+    }
+
+
+def describe_backlog(backlog: dict[str, Any]) -> str | None:
+    """One sentence on papers to re-embed after an embedding change, or None when there are none."""
+    if not backlog["reembed"]:
+        return None
+    others = ", ".join(backlog["stored"]) or "other settings"
+    return (
+        f"{backlog['reembed']} of {backlog['papers']} papers have vectors only from {others}, not from "
+        f"{backlog['space']} @ {backlog['dimensions']}. Each run re-embeds them as provider limits allow; until "
+        "then the gate, research map and Explore use only papers embedded with the current settings."
+    )
+
+
 def embed_pending(db: Database, settings: Settings, client: EmbeddingClient) -> tuple[int, int]:
     """Backfill missing vectors and return the number processed and shared cache hits."""
+    space, dimensions = _space(settings), settings.embedding["dimensions"]
+    if message := describe_backlog(embedding_backlog(db, settings)):
+        logger.warning("Embedding settings changed: %s", message)
     rows = db.conn.execute(
-        """
-        SELECT p.id FROM papers p
-        LEFT JOIN embeddings e ON e.paper_id = p.id AND e.model = ?
-        WHERE p.status = ? OR e.dim IS NULL OR e.dim != ?
-        ORDER BY p.id
-        """,
-        (settings.embedding["model"], Status.INGESTED, settings.embedding["dimensions"]),
+        f"SELECT p.id {_PENDING} ORDER BY p.id", (space, dimensions, Status.INGESTED),
     ).fetchall()
     papers = (paper for row in rows if (paper := db.get_paper(row["id"])) is not None)
     return embed_papers(db, settings, client, papers)

@@ -45,12 +45,12 @@ def test_load_bundled_settings_without_user_file():
 
 def test_system_values_are_not_user_settings():
     user_paths().user_settings.write_text(
-        "embedding:\n  dimensions: 3\n  api_key_env: OTHER_KEY\n"
+        "embedding:\n  dimensions: 3\n"
         "llm:\n  store: true\n  invalid_output_retries: 5\n"
         "pdf:\n  timeout_seconds: 1.5\n"
     )
     settings = load_settings()
-    assert settings.embedding["dimensions"] == 768 and settings.embedding["api_key_env"] == "EMBED_API_KEY"
+    assert settings.embedding["dimensions"] == 3 and settings.embedding["api_key_env"] == "EMBED_API_KEY"
     assert settings.llm["store"] is False and settings.llm["invalid_output_retries"] == 1
     assert settings.pdf.timeout_seconds == 30
 

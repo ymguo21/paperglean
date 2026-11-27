@@ -59,7 +59,7 @@ def _pool_vectors(db: Database, settings: Settings) -> tuple[np.ndarray, np.ndar
     dim = settings.embedding["dimensions"]
     rows = db.conn.execute(
         "SELECT paper_id, vector FROM embeddings WHERE model = ? AND dim = ? ORDER BY paper_id",
-        (settings.embedding["model"], dim),
+        (settings.embedding["space"], dim),
     ).fetchall()
     if not rows:
         return np.empty(0, dtype=np.int64), np.empty((0, dim), dtype=np.float32)
@@ -81,7 +81,7 @@ def ensure_map(db: Database, settings: Settings, today: date) -> dict[str, Any]:
     stale = (
         meta is None
         or not has_map(db)
-        or meta["embedding_model"] != settings.embedding["model"]
+        or meta["embedding_model"] != settings.embedding["space"]
         or meta["dim"] != settings.embedding["dimensions"]
         or date.fromisoformat(meta["built_on"]) + timedelta(days=settings.discovery.rebuild_days) <= today
         or len(ids) > meta["papers"] * GROWTH_REBUILD
@@ -102,7 +102,7 @@ def _rebuild(db: Database, settings: Settings, ids: np.ndarray, vectors: np.ndar
     kept = np.unique(members)
     centroids, members = centroids[kept], np.searchsorted(kept, members)
     areas = _areas(centroids)
-    cluster_ids, cluster_labels = _stable_ids(db, centroids)
+    cluster_ids, cluster_labels = _stable_ids(db, centroids, settings.embedding["space"])
     keywords = _keywords(db, ids, members, len(centroids))
     sizes = np.bincount(members, minlength=len(centroids))
     with db.transaction() as conn:
@@ -127,7 +127,7 @@ def _rebuild(db: Database, settings: Settings, ids: np.ndarray, vectors: np.ndar
             ON CONFLICT (id) DO UPDATE SET version = excluded.version, built_on = excluded.built_on,
                 embedding_model = excluded.embedding_model, dim = excluded.dim, papers = excluded.papers
             """,
-            (utc_now(), today.isoformat(), settings.embedding["model"], settings.embedding["dimensions"], len(ids)),
+            (utc_now(), today.isoformat(), settings.embedding["space"], settings.embedding["dimensions"], len(ids)),
         )
     return len(centroids)
 
@@ -139,12 +139,15 @@ def _areas(centroids: np.ndarray) -> np.ndarray:
     return AgglomerativeClustering(n_clusters=count, linkage="ward").fit_predict(centroids)
 
 
-def _stable_ids(db: Database, centroids: np.ndarray) -> tuple[list[int], list[str | None]]:
+def _stable_ids(db: Database, centroids: np.ndarray, space: str) -> tuple[list[int], list[str | None]]:
     previous = db.conn.execute("SELECT id, centroid, label FROM clusters ORDER BY id").fetchall()
     ids: list[int | None] = [None] * len(centroids)
     labels: list[str | None] = [None] * len(centroids)
     dim = centroids.shape[1]
-    comparable = [row for row in previous if len(row["centroid"]) == 2 * dim]
+    meta = db.conn.execute("SELECT embedding_model FROM research_map WHERE id = 1").fetchone()
+    # Centroids from another embedding space are unrelated even when their sizes match.
+    same_space = meta is None or meta["embedding_model"] == space
+    comparable = [row for row in previous if same_space and len(row["centroid"]) == 2 * dim]
     if comparable:
         old = _normalize(np.stack([decode_vector(row["centroid"], dim) for row in comparable]))
         similarity = centroids @ old.T
@@ -294,7 +297,7 @@ class ExploreSelector:
 
     def __init__(self, db: Database, settings: Settings, profile: Profile, run_date: date):
         self.db = db
-        self.model = settings.embedding["model"]
+        self.model = settings.embedding["space"]
         self.dim = settings.embedding["dimensions"]
         self.share = settings.discovery.adjacent_share
         self.include_core = not profile.paths["interest"]
@@ -401,7 +404,7 @@ def _central_titles(db: Database, settings: Settings, cluster_id: int) -> list[s
         SELECT p.title, e.vector FROM paper_clusters pc JOIN papers p ON p.id = pc.paper_id
         JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
         WHERE pc.cluster_id = ? ORDER BY pc.paper_id
-        """, (settings.embedding["model"], dim, cluster_id),
+        """, (settings.embedding["space"], dim, cluster_id),
     ).fetchall()
     if centroid is None or not rows or len(centroid["centroid"]) != 2 * dim:
         return [row["title"] for row in rows[:LABEL_TITLES]]
@@ -596,7 +599,7 @@ def _central_papers(db: Database, settings: Settings, cluster_id: int, exclude: 
         FROM paper_clusters pc JOIN papers p ON p.id = pc.paper_id
         JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
         WHERE pc.cluster_id = ? ORDER BY p.id
-        """, (settings.embedding["model"], dim, cluster_id),
+        """, (settings.embedding["space"], dim, cluster_id),
     ).fetchall()
     rows = [row for row in rows if row["id"] not in exclude]
     if centroid is None or not rows or len(centroid["centroid"]) != 2 * dim:
