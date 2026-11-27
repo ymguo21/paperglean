@@ -11,6 +11,7 @@ PaperGlean maintains a local per-user paper pool from arXiv (fetched daily), con
 | "Find seed papers for this topic" | [Seed research](playbooks/seed-research.md) |
 | "Add ICLR 2026" / "Refresh JMLR" | [Add a venue](playbooks/add-venue.md) |
 | "Add, remove, or refine this topic" | [Manage topics](playbooks/topics.md) |
+| "Find emerging interests" / "What new interests am I showing?" | [Discover emerging interests](playbooks/discover.md) |
 | "Show today's cards" / "Show unread cards" / "Give me another round today" / feedback in chat | [Cards](playbooks/cards.md) |
 | "Deep-read the papers I marked" | [Deep reading](playbooks/deep-read.md) |
 | "Archive this" in a deep-read conversation | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
@@ -86,8 +87,9 @@ You can run PaperGlean's paper commands alongside your own search and fetch tool
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
 | `paperglean deep-read archive <ref>` | Agent | Read a Markdown note from stdin, add the card metadata, save SVG figures beside it, and print the archive path |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
-| `paperglean gate-status` | Agent | Show interest gate and seed diagnostics |
+| `paperglean gate-status` | Agent | Show interest gate and seed diagnostics, the research map, and Explore hit rates by selection method |
 | `paperglean quality-review [--json]` | Agent | Show quality agreement, threshold suggestion, and disagreements |
+| `paperglean discover [--json]` | Agent | List emerging interests from the research map, spread topics, and liked cards outside your topics |
 | `paperglean status` | Agent | Show recent runs, pool counts, and processing diagnostics |
 | `paperglean schedule install\|status\|remove` | Agent | Install, inspect, or remove the user's daily schedule |
 | `paperglean openreview-login` | User | Sign in interactively with 2FA and cache shared OpenReview token |
