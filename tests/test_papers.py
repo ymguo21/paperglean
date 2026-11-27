@@ -1,12 +1,9 @@
-import io
 import json
 import shutil
-import tarfile
 from pathlib import Path
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import httpx
 import pytest
 import respx
 
@@ -15,12 +12,11 @@ from paperglean import check, daily
 from paperglean.cli import main
 from paperglean.config import load_settings
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers import arxiv, openreview, pubmed, rate, resolve, s2
-from paperglean.papers.download import ExtractionError
-from paperglean.papers.fulltext import _pdf_from_tgz, documents, http_client, is_transient
+from paperglean.papers import arxiv, openalex, openreview, pubmed, rate, resolve, s2
+from paperglean.papers.fulltext import documents, http_client, is_transient
 from paperglean.papers.html import html_markdown
 from paperglean.papers.refs import Ref, parse_ref
-from paperglean.paths import REPO_ROOT, shared_paths, user_paths
+from paperglean.paths import REPO_ROOT, user_paths
 from paperglean.papers.openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from paperglean.store.db import Database
 
@@ -34,7 +30,7 @@ PUBMED_XML = b"""<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123</PM
   <Journal><Title>Testing Journal</Title></Journal>
   <AuthorList><Author><ForeName>Example</ForeName><LastName>Author</LastName></Author></AuthorList>
   </Article></MedlineCitation><PubmedData><ArticleIdList>
-  <ArticleId IdType="doi">10.1234/pmid</ArticleId><ArticleId IdType="pmc">PMC123</ArticleId>
+  <ArticleId IdType="doi">10.1234/pmid</ArticleId>
   </ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>"""
 OPENREVIEW_NOTE = {
     "id": "forum01", "forum": "forum01", "pdate": 1715000000000,
@@ -345,30 +341,6 @@ def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, mon
     assert "Select a PaperGlean user" in capsys.readouterr().err
 
 
-def _package(document):
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for name, content in [("journals/article.nxml", b"<article/>"),
-                              ("../article.pdf", document), ("journals/supp.pdf", b"%PDF-supplement")]:
-            member = tarfile.TarInfo(name)
-            member.size = len(content)
-            archive.addfile(member, io.BytesIO(content))
-    return buffer.getvalue()
-
-
-def test_tgz_ignores_paths_and_prefers_article_pdf(tmp_path, monkeypatch):
-    directory = tmp_path / "working-directory"
-    directory.mkdir()
-    monkeypatch.chdir(directory)
-    package = _package(b"%PDF-article")
-    assert _pdf_from_tgz(package, 65536) == b"%PDF-article"
-    assert list(directory.iterdir()) == []
-    with pytest.raises(ExtractionError, match="Unpacked PMC package exceeds"):
-        _pdf_from_tgz(package, 30)
-    with pytest.raises(ExtractionError, match="Invalid PMC package"):
-        _pdf_from_tgz(b"not gzip", 65536)
-
-
 def test_html_conversion_keeps_requested_elements():
     result = html_markdown(b"""<article><h1>Title</h1><p>Test <math alttext="x^2">ignored</math>.</p>
         <ol><li>First</li><li>Second</li></ol>
@@ -429,58 +401,6 @@ def test_fetch_html_downloads_pdf_for_figures_and_stops(remote, capsys, tmp_path
     assert data["text_source"] == "arxiv_html" and data["figure_source"] == "arxiv_pdf"
 
 
-def test_fetch_falls_through_to_pmc_package_before_s2(remote, capsys, tmp_path):
-    get(remote, f"{pubmed.EUTILS}/efetch.fcgi").respond(content=PUBMED_XML)
-    remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[{
-        "paperId": "abc", "openAccessPdf": {"url": "https://example.test/unused.pdf"},
-        "externalIds": {"ArXiv": "2411.15771"},
-    }, None])
-    get(remote, "https://arxiv.org/html/2411.15771").respond(404)
-    get(remote, "https://arxiv.org/pdf/2411.15771").respond(403)
-    get(remote, pubmed.OA_BUCKET).respond(content=b"<ListBucketResult/>")
-    get(remote, pubmed.OA_SERVICE).respond(content=b"""<OA><records><record>
-        <link format="pdf" href="ftp://ftp.ncbi.nlm.nih.gov/pub/article.pdf"/>
-        <link format="tgz" href="ftp://ftp.ncbi.nlm.nih.gov/pub/article.tar.gz"/>
-        </record></records></OA>""")
-    get(remote, "https://ftp.ncbi.nlm.nih.gov/pub/article.pdf").respond(404)
-    get(remote, "https://ftp.ncbi.nlm.nih.gov/pub/article.tar.gz").respond(content=_package(make_pdf()))
-    target = tmp_path / "output"
-    assert main(["paper", "fetch", "pmid:123", "--out", str(target), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"directory": str(target.resolve())}
-    assert (target / "paper.md").read_text().startswith("<!-- page 1 -->\n\n")
-    data = json.loads((target / "meta.json").read_text())
-    assert data["text_source"] == data["figure_source"] == "pmc_pdf"
-    assert set(data["failures"]) >= {"arxiv_html", "arxiv_pdf", "openreview_pdf"}
-    paths = [call.request.url.path for call in remote.calls]
-    assert paths[-6:] == ["/html/2411.15771", "/pdf/2411.15771", "/", "/pmc/utils/oa/oa.fcgi",
-                          "/pub/article.pdf", "/pub/article.tar.gz"]
-
-
-def test_fetch_pmc_oa_bucket_before_legacy_service(remote, capsys, tmp_path):
-    get(remote, f"{pubmed.EUTILS}/efetch.fcgi").respond(content=PUBMED_XML)
-    remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None, None])
-    get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
-    legacy = get(remote, pubmed.OA_SERVICE).respond(410)
-    get(remote, pubmed.OA_BUCKET, **{"list-type": "2", "prefix": "PMC123.", "delimiter": "/"}).respond(
-        content=b"""<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
-        <CommonPrefixes><Prefix>PMC123.1/</Prefix></CommonPrefixes>
-        <CommonPrefixes><Prefix>PMC123.2/</Prefix></CommonPrefixes>
-        </ListBucketResult>""",
-    )
-    get(remote, f"{pubmed.OA_BUCKET}/PMC123.2/PMC123.2.json").respond(json={
-        "is_pmc_openaccess": True, "pdf_url": "s3://pmc-oa-opendata/PMC123.2/PMC123.2.pdf?md5=checksum",
-    })
-    download = get(remote, f"{pubmed.OA_BUCKET}/PMC123.2/PMC123.2.pdf").respond(
-        headers={"content-type": "binary/octet-stream"}, content=make_pdf(),
-    )
-    target = tmp_path / "output"
-    assert main(["paper", "fetch", "pmid:123", "--out", str(target)]) == 0
-    assert download.call_count == 1 and not download.calls.last.request.url.params
-    assert not legacy.called
-    assert json.loads((target / "meta.json").read_text())["text_source"] == "pmc_pdf"
-    assert capsys.readouterr().out.strip() == str(target.resolve())
-
-
 def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path, monkeypatch):
     monkeypatch.setattr(openreview, "cached_token", lambda **_kwargs: "offline-example")
     get(remote, f"{openreview.API_URL}/notes", id="forum01", details="replies").respond(403)
@@ -528,7 +448,7 @@ def test_openreview_pdf_auth_failure_is_transient(remote, monkeypatch, status, v
     settings = load_settings()
     failures = {}
     with http_client(settings) as client:
-        result = list(documents(client, record, None, settings, failures))
+        result = list(documents(client, record, settings, failures))
 
     assert [document.source for document in result] == ["s2_pdf"]
     assert "venue_pdf" not in failures
@@ -550,7 +470,7 @@ def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys,
     remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[{"paperId": "atom"}])
     get(remote, "https://arxiv.org/html/1706.03762").respond(content=b"<article><p>HTML body.</p></article>")
     get(remote, "https://arxiv.org/pdf/1706.03762").respond(404)
-    get(remote, pubmed.ID_CONVERTER).respond(json={"records": []})
+    get(remote, f"{openalex.WORKS}/doi:10.48550/arXiv.1706.03762").respond(404)
     (tmp_path / "figures").mkdir()
     assert main(["paper", "fetch", "arxiv:1706.03762", "--out", str(tmp_path)]) == 0
     data = json.loads((tmp_path / "meta.json").read_text())
@@ -565,5 +485,5 @@ def test_fetch_reports_every_failed_text_step(remote, capsys, tmp_path):
     get(remote, f"{s2.GRAPH}/paper/abc").respond(json=paper("abc"))
     assert main(["paper", "fetch", "s2:abc", "--out", str(tmp_path / "absent")]) == 1
     error = capsys.readouterr().err
-    assert all(f"{step}:" in error for step in ("arxiv_html", "arxiv_pdf", "openreview_pdf", "pmc_pdf", "s2_pdf"))
+    assert all(f"{step}:" in error for step in ("arxiv_html", "arxiv_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"))
     assert not (tmp_path / "absent").exists()

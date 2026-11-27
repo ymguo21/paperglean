@@ -1,6 +1,6 @@
-"""Accepted ICLR, ICML and NeurIPS submissions from OpenReview API v2."""
+"""Accepted conference papers from OpenReview API v2 (ICLR, ICML, NeurIPS and declared venues)."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from datetime import date, datetime, timezone
 from urllib.parse import urljoin
 
@@ -13,9 +13,7 @@ from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.openreview import BASE_URL, _rating_mean, _value
 from paperglean.papers.rate import MAX_RETRIES, USER_AGENT, pace_request, record_cooldown
 from paperglean.papers.openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token
-from paperglean.venues import VENUES
-
-_NAMES = {key: venue.name for key, venue in VENUES.items() if venue.source == "openreview"}
+from paperglean.sources.families import OPENREVIEW_VENUE_ID
 
 
 class _PacedRetry(Retry):
@@ -57,21 +55,30 @@ class _VenueClient(openreview.api.OpenReviewClient):
         return super().get_profile(*args, **kwargs)
 
 
+def decision_type(raw: str | None) -> DecisionType:
+    """Tier an accepted paper by its venue label: oral, spotlight, else poster."""
+    label = (raw or "").casefold()
+    if "oral" in label:
+        return DecisionType.ORAL
+    if "spotlight" in label:
+        return DecisionType.SPOTLIGHT
+    return DecisionType.POSTER
+
+
 class OpenReviewAdapter:
+    """Accepted papers of one conference edition, found by its OpenReview venue id."""
+
     def __init__(
         self,
-        venue_year_id: str,
-        decision_types: Mapping[str, DecisionType] | None = None,
+        name: str,
+        year: int,
         *,
+        venue_id: str = OPENREVIEW_VENUE_ID,
         rating_field: str | None = None,
-        env: Mapping[str, str] | None = None,
     ):
-        venue, year = venue_year_id.split("-")
-        self.venue_year_id = venue_year_id
-        self.venue = _NAMES[venue]
+        self.venue = name
         self.year = int(year)
-        self.venue_id = f"{self.venue}.cc/{year}/Conference"
-        self.decision_types = decision_types or {}
+        self.venue_id = venue_id.format(name=name, year=self.year)
         self.rating_field = rating_field
         self._client: openreview.api.OpenReviewClient | None = None
 
@@ -90,7 +97,6 @@ class OpenReviewAdapter:
             return None
         raw_label = _value(content, "venue")
         decision_raw = raw_label if isinstance(raw_label, str) else None
-        decision_type = self._decision_type(decision_raw)
         details = note.details or {}
         replies = details.get("replies") or []
         published = (
@@ -114,21 +120,9 @@ class OpenReviewAdapter:
             venue=self.venue,
             venue_year=self.year,
             decision_raw=decision_raw,
-            decision_type=decision_type,
+            decision_type=decision_type(decision_raw),
             rating_mean=_rating_mean(replies, self.rating_field),
         )
-
-    def _decision_type(self, raw: str | None) -> DecisionType:
-        if raw in self.decision_types:
-            return self.decision_types[raw]
-        if "*" in self.decision_types:
-            return self.decision_types["*"]
-        label = (raw or "").casefold()
-        if "oral" in label:
-            return DecisionType.ORAL
-        if "spotlight" in label:
-            return DecisionType.SPOTLIGHT
-        return DecisionType.POSTER
 
     def fetch(
         self,
@@ -151,7 +145,7 @@ class OpenReviewAdapter:
                 if status in (401, 403) or details.get("name") in {"TokenExpiredError", "JsonWebTokenError"}:
                     raise OpenReviewAuthError(f"OpenReview rejected the cached session. {LOGIN_COMMAND}") from None
                 suffix = f" (HTTP {status})" if type(status) is int else ""
-                raise RuntimeError(f"OpenReview could not list papers for {self.venue_year_id}{suffix}.") from None
+                raise RuntimeError(f"OpenReview could not list papers for {self.venue} {self.year} ({self.venue_id}){suffix}.") from None
             except requests.RequestException as error:
                 raise RuntimeError(f"OpenReview could not be reached ({type(error).__name__}).") from None
             for note in notes:

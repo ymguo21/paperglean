@@ -7,17 +7,16 @@ from pathlib import Path
 from paperglean.config import Settings
 from paperglean.embed import create_embedding_client
 from paperglean.gate import prepare_seeds, seed_shortfalls
-from paperglean.models import Bucket
 from paperglean.paths import UserPaths
 from paperglean.profile import load_profile
 from paperglean.schedule import schedule_action
 from paperglean.screen.llm import create_llm_client
 from paperglean.select import quota_queues
-from paperglean.sources.openreview import OpenReviewAdapter
+from paperglean.sources import registry
 from paperglean.papers.openreview_auth import OpenReviewAuthError, session_status
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
-from paperglean.venues import VENUES, venue_id_for
+from paperglean.venues import venue_id_for
 
 
 def _llm(settings: Settings) -> str:
@@ -40,8 +39,10 @@ def _embedding(settings: Settings) -> str:
 
 
 def _openreview() -> str:
+    from paperglean.sources.openreview import OpenReviewAdapter
+
     try:
-        next(OpenReviewAdapter("iclr-2026").fetch(limit=1), None)
+        next(OpenReviewAdapter("ICLR", 2026).fetch(limit=1), None)
     except RuntimeError as error:
         try:
             detail = session_status()
@@ -49,6 +50,24 @@ def _openreview() -> str:
             raise error from None
         raise OpenReviewAuthError(f"{error} {detail}.") from None
     return f"Cached session accepted, {session_status()}"
+
+
+def report_plugins() -> bool:
+    """Print one line per plugin file that failed to load; return whether all loaded."""
+    errors = registry.plugin_errors()
+    for error in errors:
+        print(f"FAIL Plugin {error.path} — {error.message}", flush=True)
+    return not errors
+
+
+def _added_venues() -> str:
+    added = [spec for spec in registry.venues() if spec.origin != "builtin"]
+    if not added:
+        return "built-in venues only"
+    return ", ".join(
+        f"{spec.id} ({spec.kind}, {Path(spec.origin).name})"
+        for spec in added
+    )
 
 
 def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) -> bool:
@@ -78,6 +97,9 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report(name, True, detail)
         return True
 
+    if not report_plugins():
+        failures.append("Plugins")
+    report("Venues", True, _added_venues())
     llm_key = settings.llm["api_key_env"]
     llm_model = settings.llm["model_env"]
     embed_key = settings.embedding["api_key_env"]
@@ -112,11 +134,10 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
                 )
             }
             missing = configured - imported
-            for venue, details in VENUES.items():
-                if venue in missing:
-                    kind = "venue" if details.bucket == Bucket.CONFERENCE else "journal"
-                    report(f"Venue {venue}", False, f"No imported papers. Run `paperglean ingest {kind} {venue}`.",
-                           warning=True)
+            for spec in registry.venues():
+                if spec.id in missing:
+                    report(f"Venue {spec.id}", False,
+                           f"No imported papers. Run `paperglean ingest {spec.kind} {spec.id}`.", warning=True)
 
     if profile is None or (profile.active_topics and not embedding_ok):
         report("Seeds", False, "requires a valid profile and embedding endpoint")

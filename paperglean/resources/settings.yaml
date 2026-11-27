@@ -1,9 +1,9 @@
-journals:
-  backfill_years: 3
-  jmlr: {}
+ingest:
+  journal_backfill_years: 3        # a journal's first ingest reaches back this many years
+
+sources:                           # per-venue choices, by venue id
   natmi:
-    issn: "2522-5839"
-    article_types: [Article]
+    article_types: [Article]       # Nature Machine Intelligence article types to ingest
 
 decision_overrides: {}
 
@@ -23,26 +23,16 @@ discovery:
   adjacent_share: 0.7              # share of Explore picks from clusters near your topics
 
 embedding:
-  provider: google
-  model: gemini-embedding-001
-  dimensions: 768
-  task_type: CLASSIFICATION
-  api_key_env: EMBED_API_KEY
-  model_env: EMBED_MODEL          # .env value overrides model
-  base_url_env: EMBED_BASE_URL     # unset → https://generativelanguage.googleapis.com/v1beta
+  provider: google                 # google or openai; the key goes in .env as EMBED_API_KEY
+  model: gemini-embedding-001      # EMBED_MODEL in .env overrides this
 
-llm:
+llm:                               # the model itself is LLM_MODEL in .env
   reasoning: { effort: high }
-  api_key_env: LLM_API_KEY
-  model_env: LLM_MODEL            # required for screening
-  base_url_env: LLM_BASE_URL       # OpenAI Responses API compatible; unset → https://api.openai.com/v1
-  store: false
-  invalid_output_retries: 1
-  training_cutoff: null
+  training_cutoff: null            # the model's training cutoff date, for quality-review
 
-pdf:
-  timeout_seconds: 30
-  max_bytes: 52428800
+# Full-text sources to try, in order. A source left out of the list is never used.
+fulltext:
+  order: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]
 
 web:
   port: 58371

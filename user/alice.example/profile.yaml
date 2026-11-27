@@ -8,7 +8,7 @@ arxiv_categories: [cs.LG, cs.AI, stat.ML]
 paths:
   interest: true
   explore: true
-quotas:                          # venue IDs: arxiv iclr icml neurips colt jmlr natmi
+quotas:                          # built-in venue IDs: arxiv iclr icml neurips colt jmlr natmi (plus any you add)
   interest: { arxiv: 3, iclr: 1, neurips: 1, jmlr: 1 }   # per active topic
   explore: { iclr: 2, neurips: 2, jmlr: 1 }              # per venue; arxiv not allowed
 tau_q: 3

@@ -1,7 +1,7 @@
 """Paper operations shared by command-line front ends and the MCP server."""
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -81,12 +81,22 @@ class PaperService:
         shown.data = record_dict(shown.record)
         return shown, settings
 
-    def fetch(self, ref: Ref, out: Path | None) -> tuple[Path, dict]:
-        """Save the full text and figure pages, returning the directory and the record data."""
+    def fetch(self, ref: Ref, out: Path | None, *, via: Sequence[str] | None = None) -> tuple[Path, dict]:
+        """Save the full text and figure pages, returning the directory and the record data.
+
+        `via` runs only those full-text fetchers, in that order, instead of the settings' order.
+        """
+        from .fetchers import validate_order
         from .fulltext import fetch
 
+        try:
+            order = validate_order(list(via)) if via else None
+        except ValueError as exc:
+            raise ValueError(f"via: {exc}") from None
         shown, settings = self.show(ref, for_fetch=True)
-        directory = fetch(shown.record, shown.data, settings, out, metadata_failures=shown.metadata_failures)
+        directory = fetch(
+            shown.record, shown.data, settings, out, metadata_failures=shown.metadata_failures, order=order,
+        )
         return directory, shown.data
 
     def search(

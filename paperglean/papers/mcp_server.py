@@ -19,6 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 from mcp_types import ToolAnnotations
 
+from .fetchers import validate_order
 from .host import state_dir
 from .listing import record_dict
 from .locks import lock_directory
@@ -79,19 +80,22 @@ class FetchCache:
         self.root = root
         self.max_age = max_age_days * 86_400
 
-    def directory(self, ref: str) -> Path:
+    def directory(self, ref: str, via: tuple[str, ...] = ()) -> Path:
+        """One directory per ref, and per explicit fetcher list (`via`), so each keeps its own copy."""
         parsed = parse_ref(ref)
         label = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{parsed.kind}-{parsed.value}")[:80].strip("-")
-        digest = hashlib.sha256(f"{parsed.kind}:{parsed.value}".encode()).hexdigest()[:12]
+        key = f"{parsed.kind}:{parsed.value}" + (f"|via={','.join(via)}" if via else "")
+        digest = hashlib.sha256(key.encode()).hexdigest()[:12]
         return self.root / f"{label}-{digest}"
 
     def _fresh(self, directory: Path) -> bool:
         meta = directory / "meta.json"
         return (directory / "paper.md").is_file() and meta.is_file() and time.time() - meta.stat().st_mtime < self.max_age
 
-    def get(self, ref: str, *, refresh: bool = False) -> tuple[Path, bool]:
+    def get(self, ref: str, *, refresh: bool = False, via: list[str] | None = None) -> tuple[Path, bool]:
         """Return the cached directory and whether this call downloaded it."""
-        directory = self.directory(ref)
+        via = validate_order(list(via)) if via else ()
+        directory = self.directory(ref, via)
         if not refresh and self._fresh(directory):
             return directory, False
         directory.mkdir(parents=True, exist_ok=True)
@@ -101,7 +105,7 @@ class FetchCache:
         with lock_directory(lock):
             if not refresh and self._fresh(directory):
                 return directory, False
-            self.service.fetch(parse_ref(ref), directory)
+            self.service.fetch(parse_ref(ref), directory, **({"via": list(via)} if via else {}))
         return directory, True
 
 
@@ -168,20 +172,21 @@ def build_server(service: PaperService, cache_root: Path | None = None) -> MCPSe
     @_reported
     def fetch(
         ref: str, offset: int = 0, max_chars: int = DEFAULT_CHARS,
-        pages: list[int] | None = None, refresh: bool = False,
+        pages: list[int] | None = None, refresh: bool = False, via: list[str] | None = None,
     ) -> list[str | Image]:
-        """Read a paper's full text from the first source that has it (arXiv HTML, then a PDF from arXiv, the venue, OpenReview, PubMed Central or Semantic Scholar).
+        """Read a paper's full text from the first source that has it (by default arXiv HTML, then a PDF from arXiv, the venue, OpenReview, OpenAlex or Semantic Scholar).
 
         The first call downloads and caches the paper and returns the opening part of its text with a
         figure index. Pass offset to read further parts. Pass pages (up to 4 page numbers from the figure
         index) to get those rendered PDF pages as images instead of text; this reuses the cached copy.
-        Set refresh to download the paper again.
+        Set refresh to download the paper again. Pass via (fetcher names such as arxiv_pdf, openalex_pdf,
+        s2_pdf) to try only those sources in that order; later calls for the same copy pass the same via.
         """
         if offset < 0:
             raise ValueError("offset must be zero or more")
         if not 1 <= max_chars <= MAX_CHARS:
             raise ValueError(f"max_chars must be between 1 and {MAX_CHARS}")
-        directory, downloaded = cache.get(ref, refresh=refresh)
+        directory, downloaded = cache.get(ref, refresh=refresh, via=via)
         meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
         figures = _figures(directory)
         summary = {

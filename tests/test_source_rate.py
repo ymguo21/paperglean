@@ -13,12 +13,12 @@ from urllib3 import HTTPResponse, HTTPSConnectionPool
 from fixtures.extract.make_pdf import make_pdf
 from paperglean.config import load_settings
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers import arxiv, openreview as openreview_papers, pubmed, rate, s2
+from paperglean.papers import arxiv, openalex, openreview as openreview_papers, pubmed, rate, s2
 from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import documents, http_client, is_transient
 from paperglean.paths import shared_paths
 from paperglean.papers import openreview_auth
-from paperglean.sources import colt, jmlr, natmi, openreview
+from paperglean.sources import jmlr, natmi, openreview, pmlr
 
 
 def schedule(service):
@@ -29,10 +29,11 @@ def schedule(service):
     ("arxiv_api", arxiv.API_URL, arxiv.API_URL, None, 5),
     ("arxiv_web", "https://arxiv.org/abs/1", "https://www.arxiv.org/pdf/1", None, 20),
     ("s2", s2.GRAPH, s2.RECOMMENDATIONS, None, 1.5),
-    ("ncbi", pubmed.EUTILS, pubmed.OA_SERVICE, None, 0.5),
-    ("ncbi", pubmed.ID_CONVERTER, pubmed.OA_BUCKET, "offline-key", 0.15),
+    ("ncbi", f"{pubmed.EUTILS}/esearch.fcgi", f"{pubmed.EUTILS}/efetch.fcgi", None, 0.5),
+    ("ncbi", f"{pubmed.EUTILS}/esearch.fcgi", f"{pubmed.EUTILS}/efetch.fcgi", "offline-key", 0.15),
+    ("openalex", f"{openalex.WORKS}/doi:10.1/a", openalex.WORKS, None, 0.2),
     ("openreview", f"{openreview.API_URL}/notes", f"{openreview.API_URL}/pdf", None, 1),
-    ("journals", jmlr.BASE_URL, colt.CATALOG_URL, None, 1),
+    ("journals", jmlr.BASE_URL, pmlr.CATALOG_URL, None, 1),
     ("journals", natmi.BASE_URL, "https://api.crossref.org/journals/1234-5678/works", None, 1),
 ])
 def test_pacing_by_request_host(source_clock, service, first, second, key, interval):
@@ -99,7 +100,7 @@ def test_documents_skips_a_long_arxiv_cooldown_without_retrying_pdf(source_clock
         html = router.get(f"https://arxiv.org/html/{identifier}").respond(503, headers={"Retry-After": "301"})
         arxiv_pdf = router.get(f"https://arxiv.org/pdf/{identifier}").respond(200)
         publisher_pdf = router.get(venue_url).respond(200, content=make_pdf())
-        versions = documents(client, record, identifier, settings, failures)
+        versions = documents(client, record, settings, failures)
         assert next(versions).source == "venue_pdf"
         versions.close()
     assert html.call_count == publisher_pdf.call_count == 1
@@ -180,7 +181,7 @@ def test_openreview_sdk_paces_profile_and_note_retries(monkeypatch, source_clock
         )
 
     monkeypatch.setattr(HTTPSConnectionPool, "_make_request", make_request)
-    adapter = openreview.OpenReviewAdapter("iclr-2026")
+    adapter = openreview.OpenReviewAdapter("ICLR", 2026)
     if statuses[-1] == 200:
         assert list(adapter.fetch()) == []
     else:
@@ -204,7 +205,7 @@ def test_openreview_sdk_skips_a_long_retry_after(monkeypatch, source_clock):
 
     monkeypatch.setattr(HTTPSConnectionPool, "_make_request", make_request)
     with pytest.raises(SourceError, match="retry later") as error:
-        list(openreview.OpenReviewAdapter("iclr-2026").fetch())
+        list(openreview.OpenReviewAdapter("ICLR", 2026).fetch())
     assert error.value.status == 429
     assert attempts == [True]
     assert source_clock.waits == []

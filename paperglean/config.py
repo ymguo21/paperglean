@@ -13,12 +13,28 @@ from typing import Any
 import yaml
 from dotenv import dotenv_values
 
-from paperglean.models import Bucket, DecisionType
-from paperglean.papers.config import PDFSettings  # noqa: F401  (re-exported)
+from paperglean.models import DecisionType
+from paperglean.papers.config import DEFAULT_PDF, PDFSettings  # noqa: F401  (re-exported)
 from paperglean.paths import RESOURCES, UserPaths, shared_paths, user_paths
-from paperglean.venues import VENUES
+from paperglean.sources import registry
 
-CONFERENCES = {key: venue.name for key, venue in VENUES.items() if venue.bucket == Bucket.CONFERENCE}
+
+# How PaperGlean talks to its providers. These are part of the software, not user settings:
+# credentials and model names live in user/shared/.env under the variable names given here.
+EMBEDDING_SYSTEM = {
+    "dimensions": 768,
+    "task_type": "CLASSIFICATION",          # Gemini embedding task type
+    "api_key_env": "EMBED_API_KEY",
+    "model_env": "EMBED_MODEL",             # overrides embedding.model when set
+    "base_url_env": "EMBED_BASE_URL",       # unset: the provider's default endpoint
+}
+LLM_SYSTEM = {
+    "api_key_env": "LLM_API_KEY",
+    "model_env": "LLM_MODEL",               # required for screening
+    "base_url_env": "LLM_BASE_URL",         # OpenAI Responses API compatible; unset: https://api.openai.com/v1
+    "store": False,                         # never ask the provider to keep requests
+    "invalid_output_retries": 1,
+}
 
 
 class ConfigError(ValueError):
@@ -42,8 +58,14 @@ class DiscoverySettings:
 
 
 @dataclass(frozen=True, kw_only=True)
+class IngestSettings:
+    journal_backfill_years: int  # how far back a journal's first ingest reaches
+
+
+@dataclass(frozen=True, kw_only=True)
 class Settings:
-    journals: dict[str, Any]
+    ingest: IngestSettings
+    sources: dict[str, Mapping[str, Any]]  # validated per-venue options (`sources.<id>`)
     decision_overrides: dict[str, dict[str, DecisionType]]
     try_factor: int
     arxiv_window_days: int
@@ -52,6 +74,7 @@ class Settings:
     embedding: dict[str, Any]
     llm: dict[str, Any]
     pdf: PDFSettings
+    fetch_order: tuple[str, ...]
     web_port: int
     env: Mapping[str, str] = field(repr=False)
 
@@ -170,20 +193,26 @@ def _discovery_settings(value: Any) -> DiscoverySettings:
     )
 
 
+def _unknown_venue(kind: str, name: str, venue: Any) -> ConfigError:
+    return ConfigError(f"Invalid {kind} in {name}: {venue!r}{registry.plugin_hint()}")
+
+
 def _quotas(value: Any, name: str, *, explore: bool = False) -> dict[str, int]:
     raw = _mapping(value, name)
     for venue in raw:
-        if venue not in VENUES or (explore and venue == "arxiv"):
-            raise ConfigError(f"Invalid venue ID in {name}: {venue!r}")
+        if not isinstance(venue, str) or registry.get(venue) is None or (explore and venue == "arxiv"):
+            raise _unknown_venue("venue ID", name, venue)
     return {venue: _integer(quota, f"{name}.{venue}", 0) for venue, quota in raw.items()}
 
 
 def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:
     values = _mapping(value, "decision_overrides")
+    conferences = {spec.id for spec in registry.conferences()}
     result = {}
     for event_id, entry in values.items():
-        if not isinstance(event_id, str) or not re.fullmatch(rf"(?:{'|'.join(CONFERENCES)})-[0-9]{{4}}", event_id):
-            raise ConfigError(f"Invalid venue id in decision_overrides: {event_id!r}")
+        match = re.fullmatch(r"([a-z][a-z0-9_]*)-([0-9]{4})", event_id) if isinstance(event_id, str) else None
+        if match is None or match[1] not in conferences:
+            raise _unknown_venue("venue id", "decision_overrides", event_id)
         mapping = {}
         for label, tier in _mapping(entry, f"decision_overrides.{event_id}").items():
             _text(label, f"decision_overrides.{event_id} label")
@@ -195,9 +224,48 @@ def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:
     return result
 
 
+def _fetch_order(value: Any) -> tuple[str, ...]:
+    from paperglean.papers.fetchers import validate_order
+
+    fulltext = _mapping(value, "fulltext")
+    unknown = fulltext.keys() - {"order"}
+    if unknown:
+        raise ConfigError(f"fulltext contains unknown parameters: {', '.join(map(str, unknown))}")
+    try:
+        return validate_order(fulltext.get("order"))
+    except ValueError as exc:
+        raise ConfigError(f"fulltext.order: {exc}{registry.plugin_hint()}") from None
+
+
+def _ingest_settings(value: Any) -> IngestSettings:
+    raw = _mapping(value, "ingest")
+    unknown = raw.keys() - {"journal_backfill_years"}
+    if unknown:
+        raise ConfigError(f"ingest contains unknown parameters: {', '.join(map(str, unknown))}")
+    return IngestSettings(
+        journal_backfill_years=_integer(raw.get("journal_backfill_years"), "ingest.journal_backfill_years", 0),
+    )
+
+
+def _sources(value: Any) -> dict[str, Mapping[str, Any]]:
+    raw = _mapping(value if value is not None else {}, "sources")
+    for venue_id in raw:
+        if not isinstance(venue_id, str) or registry.get(venue_id) is None:
+            raise _unknown_venue("venue id", "sources", venue_id)
+    result = {}
+    for spec in registry.venues():
+        if spec.id not in raw and spec.options is None:
+            continue
+        try:
+            result[spec.id] = spec.validate_options(raw.get(spec.id))
+        except ValueError as exc:
+            raise ConfigError(f"sources.{spec.id}: {exc}") from None
+    return result
+
+
 def _environment(path: Path, *key_names: str) -> dict[str, str]:
     dotenv = dotenv_values(path, interpolate=False)
-    keys = {*key_names, "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "NCBI_API_KEY"}
+    keys = {*key_names, "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY"}
     return {key: value for key in keys if (value := os.getenv(key, dotenv.get(key)))}
 
 
@@ -248,38 +316,39 @@ def load_settings(
         path = Path(path)
     _, raw = _read_yaml(path)
     if not shared_only:
-        raw = _merge_settings(raw, _user_overrides(paths or user_paths()))
-    journals = _mapping(raw.get("journals"), "journals")
-    _integer(journals.get("backfill_years"), "journals.backfill_years", 0)
-    _mapping(journals.get("jmlr"), "journals.jmlr")
-    natmi = _mapping(journals.get("natmi"), "journals.natmi")
-    _text(natmi.get("issn"), "journals.natmi.issn")
-    _strings(natmi.get("article_types"), "journals.natmi.article_types")
+        user = paths or user_paths()
+        overrides = _user_overrides(user)
+        if "journals" in overrides:
+            raise ConfigError(
+                f"{user.user_settings} uses the old `journals:` block. Upgrade it with "
+                "`uv run python oneoff/migrate_settings.py` (preview) and then `--apply`"
+            )
+        raw = _merge_settings(raw, overrides)
+    ingest = _ingest_settings(raw.get("ingest"))
+    sources = _sources(raw.get("sources"))
 
-    embedding = _mapping(raw.get("embedding"), "embedding")
-    if embedding.get("provider") not in ("google", "openai"):
+    user_embedding = _mapping(raw.get("embedding"), "embedding")
+    if user_embedding.get("provider") not in ("google", "openai"):
         raise ConfigError("embedding.provider must be google or openai")
-    _text(embedding.get("model"), "embedding.model")
-    _integer(embedding.get("dimensions"), "embedding.dimensions", 1)
-    if embedding["provider"] == "google":
-        _text(embedding.get("task_type"), "embedding.task_type")
-    embedding_key = _text(embedding.get("api_key_env"), "embedding.api_key_env")
-    embedding_url = _text(embedding.setdefault("base_url_env", "EMBED_BASE_URL"), "embedding.base_url_env")
-    embedding_model = _text(embedding.setdefault("model_env", "EMBED_MODEL"), "embedding.model_env")
+    embedding = {
+        "provider": user_embedding["provider"],
+        "model": _text(user_embedding.get("model"), "embedding.model"),
+        **EMBEDDING_SYSTEM,
+    }
+    embedding_key, embedding_url, embedding_model = (
+        EMBEDDING_SYSTEM["api_key_env"], EMBEDDING_SYSTEM["base_url_env"], EMBEDDING_SYSTEM["model_env"],
+    )
 
-    llm = _mapping(raw.get("llm"), "llm")
-    llm.pop("model", None)
-    llm_key = _text(llm.get("api_key_env"), "llm.api_key_env")
-    llm_url = _text(llm.setdefault("base_url_env", "LLM_BASE_URL"), "llm.base_url_env")
-    llm_model = _text(llm.setdefault("model_env", "LLM_MODEL"), "llm.model_env")
-    reasoning = _mapping(llm.get("reasoning"), "llm.reasoning")
+    user_llm = _mapping(raw.get("llm"), "llm")
+    reasoning = dict(_mapping(user_llm.get("reasoning"), "llm.reasoning"))
     _text(reasoning.get("effort"), "llm.reasoning.effort")
-    _boolean(llm.get("store"), "llm.store")
-    _integer(llm.get("invalid_output_retries"), "llm.invalid_output_retries", 0)
-    if llm.get("training_cutoff") is not None:
-        llm["training_cutoff"] = _date(llm["training_cutoff"], "llm.training_cutoff")
-
-    pdf = _mapping(raw.get("pdf"), "pdf")
+    cutoff = user_llm.get("training_cutoff")
+    llm = {
+        "reasoning": reasoning,
+        "training_cutoff": None if cutoff is None else _date(cutoff, "llm.training_cutoff"),
+        **LLM_SYSTEM,
+    }
+    llm_key, llm_url, llm_model = LLM_SYSTEM["api_key_env"], LLM_SYSTEM["base_url_env"], LLM_SYSTEM["model_env"]
 
     env_path = Path(dotenv_path) if dotenv_path is not None else shared_paths().env_file
     env = (
@@ -291,7 +360,8 @@ def load_settings(
     if model := env.get(llm_model, "").strip():
         llm["model"] = model
     return Settings(
-        journals=journals,
+        ingest=ingest,
+        sources=sources,
         decision_overrides=_decision_overrides(raw.get("decision_overrides", {})),
         try_factor=_integer(raw.get("try_factor"), "try_factor", 1),
         arxiv_window_days=_integer(raw.get("arxiv_window_days"), "arxiv_window_days", 1),
@@ -299,10 +369,8 @@ def load_settings(
         discovery=_discovery_settings(raw.get("discovery")),
         embedding=embedding,
         llm=llm,
-        pdf=PDFSettings(
-            timeout_seconds=_number(pdf.get("timeout_seconds"), "pdf.timeout_seconds"),
-            max_bytes=_integer(pdf.get("max_bytes"), "pdf.max_bytes", 1),
-        ),
+        pdf=DEFAULT_PDF,
+        fetch_order=_fetch_order(raw.get("fulltext")),
         web_port=_web_port(raw),
         env=env,
     )

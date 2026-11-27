@@ -1,24 +1,18 @@
-"""Search and read PubMed records and locate PMC open-access downloads."""
+"""Search and read PubMed records through NCBI E-utilities."""
 
 import re
 from datetime import date, datetime
-from urllib.parse import urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 import httpx
 
-from .errors import SourceError, source_errors
+from .errors import source_errors
 from .models import Bucket, SourceRecord
 from .rate import api_get, source_client
 from .titles import normalize_title
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
-ID_CONVERTER = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
-OA_SERVICE = "https://www.ncbi.nlm.nih.gov/pmc/utils/oa/oa.fcgi"
-OA_BUCKET = "https://pmc-oa-opendata.s3.amazonaws.com"
 _YEAR = re.compile(r"\b[0-9]{4}\b")
-_PMC_ID = re.compile(r"PMC[0-9]+")
-_S3_NAMESPACE = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 
 
 def _params(api_key: str | None) -> dict:
@@ -93,7 +87,6 @@ def _record(item: ElementTree.Element, *, seed: bool = False) -> SourceRecord | 
         ),
         paper_date=published, venue_year=year, doi=doi, venue=article.findtext("Journal/Title"),
         url=f"https://doi.org/{doi}" if doi else f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-        raw={"pmcid": ids.get("pmc")},
     )
 
 
@@ -139,62 +132,3 @@ def lookup(pmid: str, api_key: str | None) -> SourceRecord | None:
                 return record
     return None
 
-
-def pmcid(record: SourceRecord, api_key: str | None) -> str | None:
-    identifier = str(record.raw.get("pmcid") or "").upper()
-    if identifier.isdecimal():
-        identifier = f"PMC{identifier}"
-    if identifier and _PMC_ID.fullmatch(identifier):
-        return identifier
-    value = record.pmid or record.doi
-    if not value:
-        return None
-    with source_errors("PMC ID converter"), _client(api_key) as client:
-        response = api_get(client, ID_CONVERTER, params={
-            "ids": value, "idtype": "pmid" if record.pmid else "doi", "format": "json", **_params(api_key),
-        })
-        for item in response.json().get("records", []):
-            if (identifier := item.get("pmcid")) and _PMC_ID.fullmatch(identifier):
-                return identifier
-    return None
-
-
-def oa_links(identifier: str, api_key: str | None) -> dict[str, str]:
-    with source_errors("PMC OA"), _client(api_key) as client:
-        response = api_get(client, OA_SERVICE, params={"id": identifier, **_params(api_key)})
-        root = ElementTree.fromstring(response.content)
-        if (error := root.find("error")) is not None:
-            code = error.get("code")
-            raise SourceError("PMC OA", f"no package for {identifier}" if code == "idIsNotOpenAccess"
-                              else "service did not return a package")
-        links = {}
-        for link in root.findall(".//record/link"):
-            kind, url = link.get("format"), link.get("href", "")
-            parsed = urlsplit(url)
-            if kind in {"pdf", "tgz"} and parsed.hostname == "ftp.ncbi.nlm.nih.gov":
-                links.setdefault(kind, urlunsplit(("https", parsed.netloc, parsed.path, "", "")))
-        return links
-
-
-def oa_bucket_pdf(identifier: str, api_key: str | None) -> str | None:
-    with source_errors("PMC OA bucket"), _client(api_key) as client:
-        response = client.get(OA_BUCKET, params={
-            "list-type": 2, "prefix": f"{identifier}.", "delimiter": "/",
-        })
-        response.raise_for_status()
-        listing = ElementTree.fromstring(response.content)
-        versions = []
-        for entry in listing.findall(f"{_S3_NAMESPACE}CommonPrefixes/{_S3_NAMESPACE}Prefix"):
-            if match := re.fullmatch(rf"{identifier}\.([0-9]+)/", entry.text or ""):
-                versions.append(int(match[1]))
-        if not versions:
-            return None
-        version = f"{identifier}.{max(versions)}"
-        response = client.get(f"{OA_BUCKET}/{version}/{version}.json")
-        response.raise_for_status()
-        data = response.json()
-        prefix = "s3://pmc-oa-opendata/"
-        pdf_url = data.get("pdf_url")
-        if data.get("is_pmc_openaccess") and pdf_url and pdf_url.startswith(prefix):
-            return f"{OA_BUCKET}/{pdf_url.removeprefix(prefix).partition('?')[0]}"
-    return None

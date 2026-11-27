@@ -29,6 +29,11 @@ class SharedPaths:
     def embeddings(self) -> Path:
         return self.directory / "embeddings.sqlite3"
 
+    @property
+    def plugins(self) -> Path:
+        """Python files that register venues, imported before settings load."""
+        return self.directory / "plugins"
+
 
 @dataclass(frozen=True)
 class UserPaths:

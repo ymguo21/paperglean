@@ -127,7 +127,7 @@ def test_cached_token_passes_to_adapter_without_password_login(cache):
     token = example_token(NOW + 604800)
     login = respx.post(LOGIN).respond(json={"token": token})
     auth.login_and_cache(ENV)
-    adapter = openreview.OpenReviewAdapter("iclr-2026", {}, env=ENV)
+    adapter = openreview.OpenReviewAdapter("ICLR", 2026)
     assert adapter.client.headers["Authorization"] == f"Bearer {token}"
     assert adapter.client is adapter.client
     assert login.call_count == 1
@@ -312,6 +312,6 @@ def test_check_reports_cache_expiries_without_tokens(cache, monkeypatch, has_ref
 def test_missing_or_expired_session_fails_without_interactive_login(cache, state):
     if state == "expired":
         write_cache(cache, example_token(NOW - 1))
-    adapter = openreview.OpenReviewAdapter("iclr-2026", {}, env=ENV)
+    adapter = openreview.OpenReviewAdapter("ICLR", 2026)
     with pytest.raises(auth.OpenReviewAuthError, match=rf"{state}.*paperglean openreview-login"):
         list(adapter.fetch(limit=1))

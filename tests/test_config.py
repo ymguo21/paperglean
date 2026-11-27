@@ -23,7 +23,7 @@ def test_load_settings_and_credentials(monkeypatch):
     assert settings.env["EMBED_API_KEY"] == "fake-from-file"
     assert settings.env["LLM_API_KEY"] == "fake-process-value"
     assert "fake-process-value" not in repr(settings)
-    assert settings.journals["backfill_years"] == 3
+    assert settings.ingest.journal_backfill_years == 3
     assert settings.decision_overrides == {}
     assert settings.llm["model"] == "offline-llm"
     assert settings.embedding["model"] == "offline-embedding"
@@ -36,9 +36,23 @@ def test_load_bundled_settings_without_user_file():
     settings = load_settings()
     assert settings.gate.C == 100
     assert settings.llm["reasoning"] == {"effort": "high"}
-    assert settings.journals["natmi"]["article_types"] == ["Article"]
+    assert settings.sources["natmi"]["article_types"] == ["Article"]
     assert settings.pdf.timeout_seconds == 30
     assert settings.pdf.max_bytes == 52_428_800
+    assert settings.embedding["dimensions"] == 768 and settings.embedding["api_key_env"] == "EMBED_API_KEY"
+    assert settings.llm["store"] is False and settings.llm["invalid_output_retries"] == 1
+
+
+def test_system_values_are_not_user_settings():
+    user_paths().user_settings.write_text(
+        "embedding:\n  dimensions: 3\n  api_key_env: OTHER_KEY\n"
+        "llm:\n  store: true\n  invalid_output_retries: 5\n"
+        "pdf:\n  timeout_seconds: 1.5\n"
+    )
+    settings = load_settings()
+    assert settings.embedding["dimensions"] == 768 and settings.embedding["api_key_env"] == "EMBED_API_KEY"
+    assert settings.llm["store"] is False and settings.llm["invalid_output_retries"] == 1
+    assert settings.pdf.timeout_seconds == 30
 
 
 def test_llm_model_comes_from_environment(monkeypatch):
@@ -58,16 +72,15 @@ def test_llm_model_comes_from_environment(monkeypatch):
 def test_deep_merge_user_settings():
     user_paths().user_settings.write_text(
         "gate:\n  w_pos: {5: 4}\n"
-        "journals:\n  natmi:\n    article_types: [Review]\n"
-        "pdf:\n  timeout_seconds: 1.5\n"
+        "sources:\n  natmi:\n    article_types: [Review]\n"
+        "embedding:\n  model: other-embedding\n"
     )
     settings = load_settings()
     assert settings.gate.w_pos == {5: 4, 4: 1}
     assert settings.gate.C == 100
-    assert settings.journals["natmi"]["article_types"] == ["Review"]
-    assert settings.journals["natmi"]["issn"] == "2522-5839"
-    assert settings.pdf.timeout_seconds == 1.5
-    assert settings.pdf.max_bytes == 52_428_800
+    assert settings.sources["natmi"]["article_types"] == ["Review"]
+    assert settings.sources["natmi"] == {"article_types": ["Review"]}
+    assert settings.embedding["provider"] == "google" and settings.embedding["model"] == "other-embedding"
 
 
 def test_reject_invalid_user_override():
@@ -84,9 +97,9 @@ def test_removed_arxiv_setting_is_ignored():
 @pytest.mark.parametrize(
     ("section", "key", "value"),
     [
-        ("pdf", "timeout_seconds", 0),
-        ("pdf", "max_bytes", False),
         ("gate", "C", 0),
+        ("gate", "n_background", -1),
+        ("discovery", "adjacent_share", 2),
     ],
 )
 def test_reject_invalid_settings(tmp_path, section, key, value):

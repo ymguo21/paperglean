@@ -73,7 +73,7 @@ def _record(item: dict, *, seed: bool = False) -> SourceRecord:
         paper_date=published, venue_year=int(year) if year else None,
         arxiv_id=ids.get("ArXiv"), doi=doi, pmid=ids.get("PubMed"), s2_id=paper_id,
         venue=item.get("venue") or None, url=f"https://doi.org/{doi}" if doi else url, pdf_url=pdf,
-        citation_count=item.get("citationCount"), raw={"pmcid": ids.get("PubMedCentral"), "s2_pdf": pdf},
+        citation_count=item.get("citationCount"), raw={"s2_pdf": pdf},
     )
 
 
@@ -164,6 +164,6 @@ def enrich(records: list[SourceRecord], api_key: str | None) -> list[SourceRecor
                 doi=record.doi or external.get("DOI"), pmid=record.pmid or external.get("PubMed"),
                 venue=record.venue or item.get("venue") or None,
                 citation_count=item.get("citationCount"), pdf_url=record.pdf_url or pdf,
-                raw={**record.raw, "pmcid": record.raw.get("pmcid") or external.get("PubMedCentral"), "s2_pdf": pdf},
+                raw={**record.raw, "s2_pdf": pdf},
             ))
     return result

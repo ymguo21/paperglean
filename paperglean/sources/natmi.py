@@ -10,8 +10,8 @@ from bs4 import BeautifulSoup
 
 from paperglean.models import Bucket, SourceRecord
 from paperglean.papers.rate import source_client
-from paperglean.venues import VENUES
 
+NAME = "Nature Machine Intelligence"
 BASE_URL = "https://www.nature.com"
 ARTICLES_URL = f"{BASE_URL}/natmachintell/articles"
 RSS_URL = f"{BASE_URL}/natmachintell.rss"
@@ -151,7 +151,7 @@ class NatmiAdapter:
             url=url,
             pdf_url=urljoin(url, metadata["citation_pdf_url"]) if metadata.get("citation_pdf_url") else f"{url}.pdf",
             doi=doi,
-            venue=VENUES["natmi"].name,
+            venue=NAME,
             article_type=article_type,
             raw={"publication_date": paper_date.isoformat(), "article_type": article_type},
         )

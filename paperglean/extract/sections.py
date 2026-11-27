@@ -11,7 +11,7 @@ import httpx
 from paperglean.config import Settings
 from paperglean.models import Extraction, ExtractionMethod, Paper, PaperMetadata, SourceRecord, Status
 from paperglean.papers.download import ExtractionError
-from paperglean.papers.fulltext import documents, find_arxiv_id, is_transient
+from paperglean.papers.fulltext import documents, is_transient
 from paperglean.papers.refs import arxiv_id
 from paperglean.store.db import Database
 
@@ -129,8 +129,7 @@ def _extract(client: httpx.Client, paper: Paper, settings: Settings) -> Extracti
         raw={"venue_pdf": paper.pdf_url},
     )
     failures: dict[str, Exception] = {}
-    identifier = find_arxiv_id(client, record, failures)
-    for document in documents(client, record, identifier, settings, failures):
+    for document in documents(client, record, settings, failures):
         if document.pdf:
             method = ExtractionMethod.PDF
         else:

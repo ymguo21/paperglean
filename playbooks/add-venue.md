@@ -1,6 +1,6 @@
 # Add a conference or journal
 
-1. Map the user's request to a supported source. Each conference supports its latest five editions: for ICLR, ICML, and NeurIPS, the newest year with accepted papers on OpenReview and the four years before it (earlier editions may not be on OpenReview); for COLT, the newest PMLR volume and the four before it. `--year` picks the edition; omitted, the newest. Ask for date range or sample size when relevant.
+1. Map the user's request to a registered venue. Built-ins: `iclr`, `icml`, `neurips` (OpenReview), `colt` (PMLR), `jmlr`, `natmi`; `paperglean check` lists venues added by plugins. Each conference supports its latest five editions: the newest year with accepted papers and the four before it. `--year` picks the edition; omitted, the newest. Ask for date range or sample size when relevant.
 
    | User request | Command |
    |---|---|
@@ -11,7 +11,7 @@
    | JMLR | `paperglean ingest journal jmlr` |
    | Nature Machine Intelligence | `paperglean ingest journal natmi` |
 
-   For several years, run one command per year. If a year is outside the supported range, the command names the range; report it. Check existing ingests with `paperglean ingest list`. Use `--limit N` for a trial. Journals accept `--since YYYY-MM-DD`; omitted, they resume from recorded progress (first run uses `journals.backfill_years`).
+   For several years, run one command per year. If a year is outside the supported range, the command names the range; report it. Check existing ingests with `paperglean ingest list`. Use `--dry-run` to preview a few records (default 5, or `--limit N`) without touching the pool, and `--limit N` for a small trial ingest. Journals accept `--since YYYY-MM-DD`; omitted, they resume from recorded progress (first run uses `ingest.journal_backfill_years`).
 2. Run the ingest and review new-paper counts, normalized decision counts, and raw conference label distributions. Re-runs can pick up newly published papers. If zero papers are added, compare against `paperglean ingest list` and verify whether the source has published accepted papers or new articles.
 3. Verify conference tier mappings. By default, accepted OpenReview labels containing `oral` or `spotlight` map to those tiers, other accepted labels map to `poster`, and COLT maps to `untiered`. If a raw label lands in the wrong tier, verify its meaning in the venue's published results, then propose adding the exact label and target tier under that edition in `user/<user_id>/settings.yaml` (preserving existing entries; create the file if needed). Show the diff and get confirmation before writing:
 
@@ -25,11 +25,20 @@
 4. On failure, run `paperglean check`.
    - PaperGlean can renew an expired OpenReview access token with a valid cached refresh token. If `check` asks for a new login, have the user run `paperglean openreview-login` in their own terminal and enter the 2FA code, then rerun the ingest after confirmation.
    - Embedding error: resolve the provider issue and confirm retry output before reporting papers are in the pool.
-5. For an unsupported venue, inspect its public metadata and authoritative accepted-paper or journal listing, then implement an adapter following [`paperglean/sources/base.py`](../paperglean/sources/base.py) and the closest existing adapter:
-   - Yield normalized records, preserve raw decision labels where present, and support `--limit` and date filtering where applicable.
-   - Register its ID, bucket, display name, and source in [`paperglean/venues.py`](../paperglean/venues.py). Wire the adapter into [`paperglean/sources/ingest.py`](../paperglean/sources/ingest.py), including edition discovery for conferences if the source needs it.
-   - Add offline fixture tests covering record parsing, accepted-paper filtering and decision mapping (where applicable), limits, and a representative failure.
-   - Run `uv run pytest` on the new tests before trying a small ingest with `--limit N`.
+5. For an unsupported venue, find its authoritative accepted-paper or journal listing, then pick the lightest way to add it. In every case, use an id of lowercase letters, digits and `_`, and a display name no other venue uses; never rename either after ingesting, since stored papers are matched by name.
+   - **A known source family (two lines).** If the venue is on OpenReview, in PMLR, or a journal with abstracts in Crossref, write `user/shared/plugins/<id>.py` with one factory call:
+
+     ```python
+     from paperglean.plugin import crossref_journal, openreview_venue, pmlr_venue, register
+
+     register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
+     # register(pmlr_venue("aistats", "AISTATS", "AISTATS|Artificial Intelligence and Statistics"))
+     # register(crossref_journal("jair", "JAIR", "1076-9757"))
+     ```
+
+     `openreview_venue` takes the venue id template from the venue's OpenReview URL (default `{name}.cc/{year}/Conference`); `pmlr_venue` matches PMLR volume titles with a regex (optional `decision`, default `untiered`); `crossref_journal` lists a journal's works by ISSN (optional `types`) and skips works whose Crossref record has no abstract, so check `skipped_no_abstract` in the output: if most are skipped, write a full plugin instead.
+   - **A full Python plugin** when no family fits. Copy [`paperglean/resources/plugins/example_journal.py`](../paperglean/resources/plugins/example_journal.py) into `user/shared/plugins/<id>.py` and adapt it; the API and a conference example are in [`paperglean/plugin.py`](../paperglean/plugin.py). Yield `Record(...)` with title, abstract, authors, date, URL, and the PDF URL when the listing has one (the `venue_pdf` fetcher then uses it), keep raw decision labels in `decision_raw`, use `ctx.client`, and list every requested host in `hosts` so it is paced. Plugin-specific options go under `sources.<id>` in settings.
+   - After either: run `paperglean check` (it reports plugin import errors and lists added venues), then `--dry-run` and compare titles, dates and decisions against the source before a `--limit N` trial and the full ingest. Built-in changes to PaperGlean itself still need offline fixture tests and `uv run python -m pytest`.
 
 Report the new-paper count and any source or embedding issues. Ingest adds papers to the pool for later `paperglean daily` screening.
 Ask whether to add the venue to `quotas.explore`, to the `quotas.interest` defaults, or to specific topics' `quota` mappings. If a topic inherits defaults and needs its own mapping, include every venue that should have a positive quota for that topic. Show the proposed profile diff and get confirmation before writing.
