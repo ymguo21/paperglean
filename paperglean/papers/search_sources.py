@@ -6,11 +6,12 @@ read. It may pass `ctx.since` (a year) to the index to narrow the request. The s
 the same for every source: it drops records published before `since`, adds citation counts,
 sorts, keeps `limit` records and reports notices.
 
-Register a source with `@search_source("name", description=...)` or `register_source`. Everything
-that lists sources reads this registry: `paperglean paper search`, the MCP `search` tool and its
-instructions, and the unknown-source error. `hosts` maps each host the source requests through
-`ctx.client` to the minimum seconds between requests, and `env=("NAME", ...)` declares the
-environment variables it reads from `ctx.env`; they are then loaded along with the built-in keys.
+Register a source with `@search_source("name", description=...)` or `register_source`. Settings
+choose which registered sources are offered (`search_sources`, the first being the default), as
+`fetch_order` does for full-text fetchers; a registered source that is not listed is refused.
+`hosts` maps each host the source requests through `ctx.client` to the minimum seconds between
+requests, and `env=("NAME", ...)` declares the environment variables it reads from `ctx.env`; they
+are then loaded along with the built-in keys.
 """
 
 import re
@@ -22,19 +23,18 @@ from typing import Any
 
 import httpx
 
-from . import arxiv, openreview, plugins, pubmed, s2
+from . import arxiv, host, openalex, openreview, plugins, s2
 from .errors import SourceError
 from .models import Bucket, SourceRecord
 from .rate import pace_hosts, source_client
 
 __all__ = [
-    "Bucket", "SearchContext", "SearchSource", "SourceError", "SourceRecord", "get_source", "register_source",
-    "registered_sources", "search_source", "unregister_source",
+    "Bucket", "SearchContext", "SearchSource", "SourceError", "SourceRecord", "enabled_source", "get_source",
+    "register_source", "registered_sources", "search_source", "unregister_source", "validate_sources",
 ]
 
 KIND = "search source"  # how registrations are named in plugin records and `check`
 MAX_RESULTS = 100  # hits the service reads from a source; sorting reorders only these
-DEFAULT_SOURCE = "s2"  # the MCP search tool's default
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _EMPTY: Mapping[str, str] = MappingProxyType({})
 
@@ -82,7 +82,7 @@ Search = Callable[[SearchContext], "Iterable[SourceRecord] | None"]
 
 @dataclass(frozen=True)
 class SearchSource:
-    """One registered search source. `description` names the index and what it covers, e.g. "PubMed (biomedicine)"."""
+    """One registered search source. `description` names the index and what it covers, e.g. "arXiv (preprints)"."""
 
     name: str
     search: Search
@@ -145,21 +145,52 @@ def registered_sources() -> tuple[str, ...]:
 
 
 def get_source(name: str) -> SearchSource:
+    """A registered source, enabled or not (tests and `run_source` run any registered source)."""
     try:
         return _REGISTRY[name]
     except (KeyError, TypeError):
-        raise ValueError(_unknown(name)) from None
+        raise ValueError(_unknown(name, _REGISTRY)) from None
 
 
-def _unknown(name: object) -> str:
-    message = f"Unknown source {name}; use one of {', '.join(_REGISTRY)}"
+def _unknown(name: object, offered: Iterable[str]) -> str:
+    message = f"Unknown source {name}; use one of {', '.join(offered)}"
     failed = [str(plugin.origin) for plugin in plugins.loaded_plugins() if plugin.error]
     return message + (f" (plugins failed to load: {'; '.join(failed)})" if failed else "")
 
 
-def by_default_first() -> list[SearchSource]:
-    """Registered sources with the default first, as the MCP tool lists them."""
-    return sorted(_REGISTRY.values(), key=lambda source: source.name != DEFAULT_SOURCE)
+def validate_sources(names: Iterable[str]) -> tuple[str, ...]:
+    """Return the enabled sources as a tuple after checking it is a nonempty list of unique registered names."""
+    if isinstance(names, str | bytes) or not isinstance(names, list | tuple):
+        raise ValueError("must be a nonempty list of search source names")
+    enabled = tuple(names)
+    if not enabled:
+        raise ValueError("must be a nonempty list of search source names")
+    seen = set()
+    for name in enabled:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("must list search source names as nonempty strings")
+        if name in seen:
+            raise ValueError(f"lists search source {name!r} more than once")
+        if name not in _REGISTRY:
+            raise ValueError(f"Unknown search source {name!r}; registered sources: {', '.join(_REGISTRY)}")
+        seen.add(name)
+    return enabled
+
+
+def enabled_source(name: str, enabled: Iterable[str]) -> SearchSource:
+    """The source `name` if settings enable it; otherwise a ValueError that says how to enable it."""
+    enabled = tuple(enabled)
+    if name in enabled and name in _REGISTRY:
+        return _REGISTRY[name]
+    if isinstance(name, str) and name in _REGISTRY:
+        raise ValueError(f"Search source {name} is not enabled; add it to {host.search_setting()} to use it "
+                         f"(enabled: {', '.join(enabled)})")
+    raise ValueError(_unknown(name, enabled))
+
+
+def enabled_sources(enabled: Iterable[str]) -> list[SearchSource]:
+    """The enabled sources that are registered, in settings order (the default first)."""
+    return [_REGISTRY[name] for name in enabled if name in _REGISTRY]
 
 
 def run_source(ctx: SearchContext) -> list[SourceRecord]:
@@ -203,6 +234,6 @@ def _s2(ctx: SearchContext) -> list[SourceRecord]:
     return s2.search(ctx.keywords, ctx.since, ctx.env.get("S2_API_KEY"))
 
 
-@search_source("pubmed", description="PubMed (biomedicine)")
-def _pubmed(ctx: SearchContext) -> list[SourceRecord]:
-    return pubmed.search(ctx.keywords, ctx.since, ctx.env.get("NCBI_API_KEY"))
+@search_source("openalex", description="OpenAlex (broad, all fields)")
+def _openalex(ctx: SearchContext) -> list[SourceRecord]:
+    return openalex.search(ctx.keywords, ctx.since, ctx.env.get("OPENALEX_API_KEY"))

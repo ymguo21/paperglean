@@ -7,7 +7,6 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
-from functools import partial
 from typing import TypeVar
 from urllib.parse import urlsplit
 
@@ -17,7 +16,6 @@ from .errors import SourceError, retryable_status
 from .host import state_dir
 from .retry import retry_after
 
-NCBI_HOSTS = frozenset({"eutils.ncbi.nlm.nih.gov"})
 USER_AGENT = "paperglean/0.1"
 MAX_WAIT_SECONDS = 300
 MAX_RETRIES = 2
@@ -25,7 +23,6 @@ SERVICES = {
     "arxiv_api": ({"export.arxiv.org"}, 5),
     "arxiv_web": ({"arxiv.org", "www.arxiv.org"}, 20),
     "s2": ({"api.semanticscholar.org"}, 1.5),
-    "ncbi": (NCBI_HOSTS, 0.5),
     "openreview": ({"api2.openreview.net"}, 1),
     "openalex": ({"api.openalex.org"}, 0.2),
     "journals": ({
@@ -112,14 +109,12 @@ def _extend_schedule(service: str, until: float) -> None:
             _write_schedule(lock, until)
 
 
-def pace_request(url: str | httpx.URL, *, ncbi_api_key: str | None = None) -> None:
+def pace_request(url: str | httpx.URL) -> None:
     host = url.host if isinstance(url, httpx.URL) else urlsplit(url).hostname
     service = _SERVICE_BY_HOST.get(host)
     if service is None:
         return
     _, interval = SERVICES[service]
-    if service == "ncbi" and ncbi_api_key:
-        interval = 0.15
     while True:
         with _locked_schedule(service) as (lock, next_allowed):
             now = time.time()
@@ -148,21 +143,19 @@ def record_cooldown(url: str | httpx.URL, status: int, headers: Mapping[str, str
         _extend_schedule(service, now + (60 if delay is None else delay))
 
 
-def _request_hook(request: httpx.Request, *, ncbi_api_key: str | None) -> None:
-    pace_request(request.url, ncbi_api_key=ncbi_api_key)
+def _request_hook(request: httpx.Request) -> None:
+    pace_request(request.url)
 
 
 def _response_hook(response: httpx.Response) -> None:
     record_cooldown(response.url, response.status_code, response.headers)
 
 
-def source_client(
-    *, ncbi_api_key: str | None = None, headers: Mapping[str, str] | None = None, **kwargs,
-) -> httpx.Client:
+def source_client(*, headers: Mapping[str, str] | None = None, **kwargs) -> httpx.Client:
     return httpx.Client(
         headers={"User-Agent": USER_AGENT, **(headers or {})},
         event_hooks={
-            "request": [partial(_request_hook, ncbi_api_key=ncbi_api_key)],
+            "request": [_request_hook],
             "response": [_response_hook],
         },
         **kwargs,

@@ -120,21 +120,21 @@ def test_exported_server_lists_a_search_source_plugin(exported, tmp_path):
         "def catalog(ctx):\n"
         "    return []\n"
     )
+    (home / ".env").write_text("PAPER_SEARCH_SOURCES=catalog,s2\n")
     script = (
         "import sys; sys.path.insert(0, sys.argv[1]);"
         "from pathlib import Path;"
-        "from paper_server import mcp_server, standalone;"
-        "from paper_server.service import PaperService;"
+        "from paper_server import standalone;"
         "import anyio;"
         "home = Path(sys.argv[2]); standalone._configure(home);"
         "print(standalone.load_server_plugins(home));"
-        "server = mcp_server.build_server(PaperService(lambda refs: None));"
+        "server = standalone._server(home);"
         "tool = next(t for t in anyio.run(server.list_tools) if t.name == 'search');"
-        "print(tool.input_schema['properties']['source']['enum']);"
-        "print('A Catalogue (books)' in server.instructions)"
+        "print(tool.input_schema['properties']['source']['enum'], tool.input_schema['properties']['source']['default']);"
+        "print('A Catalogue (books) or Semantic Scholar (broad).' in server.instructions)"
     )
     result = subprocess.run(
         [sys.executable, "-I", "-c", script, str(target), str(home)], capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split("\n")[:3] == ["[]", "['s2', 'arxiv', 'openreview', 'pubmed', 'catalog']", "True"]
+    assert result.stdout.split("\n")[:3] == ["[]", "['catalog', 's2'] catalog", "True"]

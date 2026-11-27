@@ -15,6 +15,7 @@ def _configure_paper_tools() -> None:
         state_dir=lambda: shared_paths().directory,
         login_command="Run `paperglean openreview-login` in a terminal.",
         card_lookup=card_lookup,
+        search_setting="search.sources in settings.yaml",
     ))
 
 

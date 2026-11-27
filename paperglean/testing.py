@@ -169,7 +169,7 @@ def plugin_scope() -> Iterator[PluginScope]:
         registry._specs, fetchers._REGISTRY, embedding_registry._providers, plugins._registrations, plugins._loaded,
         rate._SERVICE_BY_HOST, llm_registry._backends, rubrics._rubrics, rubrics._profiles,
     )
-    tables += (search_sources._REGISTRY,)
+    tables += (search_sources._REGISTRY, fetchers._DESCRIPTIONS)
     saved = [dict(table) for table in tables]
     services = {name: (set(hosts), interval) for name, (hosts, interval) in rate.SERVICES.items()}
     errors = list(registry._plugin_errors)

@@ -304,7 +304,8 @@ def run_daily(
     if seed_resolver is None:
         seed_resolver = partial(
             resolve_seed,
-            s2_api_key=settings.env.get("S2_API_KEY"), ncbi_api_key=settings.env.get("NCBI_API_KEY"), seed=True,
+            s2_api_key=settings.env.get("S2_API_KEY"), openalex_api_key=settings.env.get("OPENALEX_API_KEY"),
+            seed=True,
         )
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
     gate_dir.parent.mkdir(parents=True, exist_ok=True)

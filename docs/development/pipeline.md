@@ -55,7 +55,7 @@ names.
 |---|---|---|---|---|
 | 0 | `open_run` | `runs` rows of the run date; `running` daily and extra rows | `runs`: closes interrupted daily and extra runs, inserts this run's row as `running`. Stats: `run_date`, `feeds` (empty), `queues` (opened) | `DailyRun`, or `None` when today's daily run already succeeded |
 | 1 | `collect_feeds` | OpenReview token cache; each feed in `settings.feeds`; `runs` (where each feed resumes) | `papers` (new feed papers). Stats: `feeds.<id>`, plus `feeds.<id>.error` when a feed fails | — |
-| 2 | `resolve_seeds` | Profile seeds; the seed resolver (Semantic Scholar, arXiv, PubMed) | `papers` (seed papers) | Seeds per topic and ref |
+| 2 | `resolve_seeds` | Profile seeds; the seed resolver (arXiv, OpenReview, Semantic Scholar, OpenAlex) | `papers` (seed papers) | Seeds per topic and ref |
 | 3 | `embed_new_papers` | `papers` without a vector; the shared embedding cache | `embeddings`, `papers.status` (`embedded`), `user/shared/embeddings.sqlite3`. Stats: `embedded`, `embedding_cache_hits`, `embedding_retries` | — |
 | 4 | `train_gates` | `papers`, `embeddings`, `feedback`, `screenings`, seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` | Gate models, or `None` |
 | 5 | `score_papers` | `papers`, `embeddings`, gate models | — | Pool scores |

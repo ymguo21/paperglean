@@ -35,7 +35,7 @@ The order affects which text the screener reads (arXiv HTML has no figures; PDF 
    ```python
    from paperglean.plugin import ExtractionError, fetcher
 
-   @fetcher("my_library_pdf", hosts={"library.example.org": 1.0})
+   @fetcher("my_library_pdf", hosts={"library.example.org": 1.0}, description="My Library PDF")
    def my_library_pdf(ctx):
        if not ctx.record.doi:
            raise ExtractionError("no DOI")
@@ -45,13 +45,14 @@ The order affects which text the screener reads (arXiv HTML has no figures; PDF 
    - `ctx.record` is the paper (title, `doi`, `arxiv_id`, `openreview_id`, `url`, `raw`), `ctx.client` an HTTP client with shared pacing, `ctx.env` the provider keys, and `ctx.arxiv_id()` a lazy arXiv ID lookup.
    - Return PDF bytes (`ctx.download(url, reason)` validates and bounds them and skips URLs another fetcher already tried), a text-only `Document`, or `None` to step aside.
    - Raise `ExtractionError` when the source will never have the paper, and `TransientPDFError` when a later day may succeed (rate limits, outages). Any other exception is logged and treated as transient, so a plugin bug never fails papers permanently.
+   - `description` is a short phrase naming the source; paper-server's `fetch` tool describes the configured chain with it.
    - List every host the fetcher calls in `hosts` with the minimum seconds between requests. Hosts PaperGlean already paces keep their shared schedule. Never send the user's name or email to the source unless they ask.
    - Read credentials only from `ctx.env`. A source that needs its own key declares it, for example `@fetcher("my_library_pdf", hosts={...}, env=("MY_LIBRARY_API_KEY",))`; PaperGlean then loads that variable from the environment or `user/shared/.env` into `ctx.env`. Return `None` while the key is unset. Ask the user to add the key to `user/shared/.env` themselves: name the variable, and never read, print or edit that file.
    - Test it offline with `paperglean.testing` (`plugin_scope`, `run_fetcher`, canned responses). See [docs/plugins.md](../docs/plugins.md#testing-plugins-offline).
 3. Run `paperglean check`. It lists each plugin and what it registered, fails on a plugin that does not import, and warns about a declared variable that is unset. Then test without changing settings: `paperglean paper fetch <ref> --via my_library_pdf` on a paper the source has and one it lacks, and check `meta.json`.
 4. Add the name to `fulltext.order` as in [Reorder or disable](#reorder-or-disable).
 
-For paper-server (exported with `paperglean mcp export`), put the same file in the server's `plugins/` directory, import from `paper_server.fetchers` instead of `paperglean.plugin`, and list the name in `PAPER_FETCH_ORDER` in its `.env`. Declared keys go in the same `.env`.
+For paper-server (exported with `paperglean mcp export`), put the same file in the server's `plugins/` directory, import from `paper_server.fetchers` instead of `paperglean.plugin`, and list the name in `PAPER_FETCH_ORDER` in its `.env`. Declared keys go in the same `.env`. The MCP `fetch` tool's description lists the configured chain, and its `via` parameter accepts any registered fetcher, so a new one can be tried there before it joins the order.
 
 ## Install a packaged plugin
 

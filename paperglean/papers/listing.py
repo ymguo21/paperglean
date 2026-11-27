@@ -43,7 +43,7 @@ def record_dict(record: SourceRecord) -> dict:
         "pdf_url": record.pdf_url,
         "ids": {
             "arxiv": record.arxiv_id, "doi": record.doi, "openreview": record.openreview_id,
-            "s2": record.s2_id, "pmid": record.pmid,
+            "s2": record.s2_id, "openalex": record.openalex_id,
         },
     }
 

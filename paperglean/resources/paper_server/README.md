@@ -2,7 +2,7 @@
 
 An MCP server for finding and reading research papers, exported from PaperGlean.
 It serves six tools: `search`, `show`, `citations`, `references`, `similar` and `fetch`.
-`search` covers Semantic Scholar, arXiv, OpenReview and PubMed, plus any search source a plugin adds.
+`search` covers Semantic Scholar, arXiv, OpenReview and OpenAlex by default; `PAPER_SEARCH_SOURCES` in `.env` chooses the sources and their default, including ones plugins add.
 `fetch` returns a paper's full text in parts with a figure index, and rendered figure pages from a cached copy.
 
 To deploy it, put this directory on your server, open your coding agent in it and say **"Deploy paper-server."**

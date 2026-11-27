@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 from paperglean.paper_tools import paper_service
-from paperglean.papers import search_sources
 from paperglean.papers.listing import print_record, print_results, record_dict
 from paperglean.papers.refs import ACCEPTED_REFS, parse_ref
 from paperglean.papers.service import SORTS
@@ -19,27 +18,6 @@ _ACTIONS = {
     "similar": "Find papers from positive and negative examples",
     "fetch": "Save full text and render PDF figure pages",
 }
-
-
-class _Sources:
-    """The registered search sources as argparse choices, read after plugins load.
-
-    The parser is built before PaperGlean loads plugins, so the names are looked up only when
-    argparse checks a value or prints help, and plugins are loaded first.
-    """
-
-    @staticmethod
-    def _names() -> tuple[str, ...]:
-        from paperglean.sources import registry
-
-        registry.load_plugins()
-        return search_sources.registered_sources()
-
-    def __contains__(self, name: object) -> bool:
-        return name in self._names()
-
-    def __iter__(self):
-        return iter(self._names())
 
 
 def _since(value: str) -> int:
@@ -61,8 +39,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         command = actions.add_parser(name, help=help_text, description=help_text)
         command.add_argument("--json", action="store_true", help="Print JSON")
         if name == "search":
-            command.add_argument("source", choices=_Sources(), metavar="SOURCE",
-                                 help="One of the registered sources: %(choices)s")
+            command.add_argument("source", metavar="SOURCE",
+                                 help="A source listed in search.sources in settings.yaml "
+                                      "(`paperglean check` shows the list)")
             command.add_argument("keywords", help="Plain keywords, quoted as one shell argument")
         elif name == "similar":
             command.add_argument("refs", metavar="REF", nargs="+", help="Positive paper references")

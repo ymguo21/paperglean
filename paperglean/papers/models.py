@@ -47,7 +47,7 @@ class SourceRecord(PaperMetadata):
     source_id: str
     paper_date: date | None
     s2_id: str | None = None
-    pmid: str | None = None
+    openalex_id: str | None = None
     citation_count: int | None = None
     article_type: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)

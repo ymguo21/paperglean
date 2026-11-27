@@ -35,7 +35,7 @@ _log = logging.getLogger(__name__)
 
 def http_client(settings: Settings) -> httpx.Client:
     """Open a client that observes the shared paper source rate limits."""
-    return source_client(timeout=60, follow_redirects=True, ncbi_api_key=settings.env.get("NCBI_API_KEY"))
+    return source_client(timeout=60, follow_redirects=True)
 
 
 def fetch_order(settings: Settings, order: Sequence[str] | None = None) -> tuple[str, ...]:
@@ -90,8 +90,8 @@ def documents(
 def _default_directory(record: SourceRecord, identifier: str | None) -> Path:
     label, value = next(
         ((kind, value) for kind, value in (
-            ("arxiv", identifier), ("openreview", record.openreview_id), ("pmid", record.pmid),
-            ("doi", record.doi), ("s2", record.s2_id),
+            ("arxiv", identifier), ("openreview", record.openreview_id), ("doi", record.doi),
+            ("openalex", record.openalex_id), ("s2", record.s2_id),
         ) if value),
         (record.source, record.source_id),
     )

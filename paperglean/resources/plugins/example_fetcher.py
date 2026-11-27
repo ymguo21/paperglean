@@ -29,7 +29,7 @@ API = "https://library.example.org/api/v1"
 KEY = "EXAMPLE_LIBRARY_API_KEY"
 
 
-@fetcher("example_library_pdf", hosts={"library.example.org": 1.0}, env=(KEY,))
+@fetcher("example_library_pdf", hosts={"library.example.org": 1.0}, env=(KEY,), description="the example library's PDF")
 def example_library_pdf(ctx: FetchContext) -> bytes | None:
     key = ctx.env.get(KEY)
     if not key:

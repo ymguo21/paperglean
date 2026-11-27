@@ -2,7 +2,11 @@
 
 PaperGlean does not load this file. To use it as a starting point, copy it into
 `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`), rename the source and
-the variable, and point it at the real API. Then search it like a built-in source:
+the variable, and point it at the real API. List it in `search.sources` in your `settings.yaml`
+(the first listed source is the default), then search it like a built-in source:
+
+    search:
+      sources: [s2, arxiv, openreview, openalex, example_catalog]
 
     paperglean paper search example_catalog "graph neural networks" --since 2024
 
@@ -17,7 +21,7 @@ Rules for search sources:
   sorts and trims them, as it does for every source. Passing `since` to the API is optional.
 - Use `ctx.client` for HTTP requests and list every host in `hosts` with the minimum seconds
   between requests. HTTP errors are reported as "example_catalog: HTTP 503" without the URL.
-- Fill in the identifiers the catalogue knows (doi, arxiv_id, pmid, ...): PaperGlean uses them for
+- Fill in the identifiers the catalogue knows (doi, arxiv_id, openalex_id, ...): PaperGlean uses them for
   citation counts, `paper show` and `paper fetch`.
 - Read credentials only from `ctx.env`. Never print, log or embed them in error messages.
 """
