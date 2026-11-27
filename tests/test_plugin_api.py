@@ -18,6 +18,7 @@ NAMES = [
     "openreview_venue", "pmlr_venue", "register",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
+    "SearchContext", "SourceError", "search_source",
 ]
 FUNCTIONS = {
     "embedding_provider": ["name", "*options=None", "*needs_api_key=True", "*vector_options=()", "*env=()"],
@@ -27,6 +28,7 @@ FUNCTIONS = {
     "journal": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
     "fetcher": ["name", "*hosts=None", "*env=()"],
     "register": ["spec"],
+    "search_source": ["name", "*description=''", "*hosts=None", "*env=()"],
     "crossref_journal": ["id", "name", "issn", "*types=('journal-article',)", "*origin='builtin'"],
     "openreview_venue": ["id", "name", "*venue_id='{name}.cc/{year}/Conference'", "*rating_field=None",
                          "*origin='builtin'"],
@@ -52,6 +54,10 @@ CLASSES = {
         "fields": ["client", "record", "settings"],
         "members": {"env": "property", "resolved_arxiv_id": "property", "arxiv_id": [],
                     "download": ["url", "missing", "*headers=None"]},
+    },
+    "SearchContext": {
+        "fields": ["source", "keywords", "since=", "env=", "max_results="],
+        "members": {"client": "property", "record": ["*title", "*url", "fields"], "close": []},
     },
     "Document": {"fields": ["source", "markdown", "pdf=", "pages="], "members": {}},
     "EmbeddingContext": {

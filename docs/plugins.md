@@ -1,6 +1,6 @@
 # Writing PaperGlean plugins
 
-A plugin is a Python module that registers **venues** (conferences and journals PaperGlean can ingest) or **full-text fetchers** (places to find a paper's PDF or text) when it is imported.
+A plugin is a Python module that registers **venues** (conferences and journals PaperGlean can ingest), **full-text fetchers** (places to find a paper's PDF or text) or **search sources** (indexes `paperglean paper search` can query) when it is imported.
 Everything a plugin may use is in [`paperglean.plugin`](../paperglean/plugin.py); its docstring is the API reference.
 
 ## Trust model
@@ -16,6 +16,7 @@ Declaring credentials with `env=` (below) exposes them to a plugin through `ctx.
 | Add a conference on OpenReview, a conference in PMLR, or a journal with abstracts in Crossref | One family factory call: `openreview_venue`, `pmlr_venue` or `crossref_journal` |
 | Add any other conference or journal | A venue plugin: `@journal` or `@conference` |
 | Find PDFs or text in another place | A fetcher plugin: `@fetcher` |
+| Search another index by keywords | A search source plugin: `@search_source` |
 
 A family factory needs two lines:
 
@@ -32,11 +33,42 @@ A conference is a class with `editions(ctx)` (years with accepted papers) and `f
 A fetcher returns PDF bytes, a text-only `Document`, or `None` to step aside, and raises `ExtractionError` when its source will never have the paper or `TransientPDFError` when a later day may succeed.
 Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only when the user lists its name in `fulltext.order`.
 
+A search source returns `SourceRecord`s for the keywords, most relevant first; see [Search sources](#search-sources).
+
 Rules for every plugin:
 
-- Ids and names are permanent: venue ids and fetcher names use lowercase letters, digits and `_`, and stored papers are matched by venue name.
+- Ids and names are permanent: venue ids, fetcher names and search source names use lowercase letters, digits and `_`, and stored papers are matched by venue name.
 - Make HTTP requests through `ctx.client` (or `ctx.download` in a fetcher) and list every host in `hosts={"host": seconds}` with the minimum interval between requests. PaperGlean paces each host across processes.
 - Never print, log or put credentials or other `ctx.env` values in error messages.
+
+## Search sources
+
+A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. It needs no settings: once its plugin loads, the name appears in `paperglean paper search --help`, in the MCP tool's `source` choices and in the server's instructions.
+
+```python
+from paperglean.plugin import SearchContext, search_source
+
+
+@search_source("europepmc", description="Europe PMC (life sciences)", hosts={"www.ebi.ac.uk": 0.5})
+def europepmc(ctx: SearchContext):
+    response = ctx.client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search", params={
+        "query": ctx.keywords, "pageSize": ctx.max_results, "resultType": "core", "format": "json",
+    })
+    for item in response.raise_for_status().json()["resultList"]["result"]:
+        yield ctx.record(title=item["title"], url=f"https://europepmc.org/article/{item['source']}/{item['id']}",
+                         source_id=item["id"], doi=item.get("doi"), pmid=item.get("pmid"),
+                         abstract=item.get("abstractText", ""),
+                         venue_year=int(item["pubYear"]) if item.get("pubYear") else None)
+```
+
+- `ctx.keywords` holds the user's plain keywords; translate them into the index's query syntax.
+- Return or yield the index's best hits, most relevant first. PaperGlean reads at most `ctx.max_results` (100) of them, drops papers published before `ctx.since`, adds Semantic Scholar citation counts, sorts and keeps `--limit`, exactly as for the built-in sources. Passing `ctx.since` (a year, or `None`) to the index is optional, but it leaves room for more papers from those years among the hits.
+- `ctx.record(title=..., url=..., **fields)` builds a `SourceRecord` with this source's name; `source_id` defaults to the URL and any other `SourceRecord` field may be given. Fill in the identifiers the index knows (`doi`, `arxiv_id`, `pmid`, `openreview_id`): citation counts, `paper show` and `paper fetch` use them. Give `paper_date`, or `venue_year` when only the year is known; `--since` drops papers with neither.
+- `description` names the index and what it covers, like the built-in "PubMed (biomedicine)"; agents choose a source by it.
+- HTTP errors are reported as `europepmc: HTTP 503`, without the URL. Raise `SourceError("Europe PMC", "...")` for a failure the index reports in its response.
+
+Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key).
+`citations`, `references` and `similar` stay with Semantic Scholar, and `paper show` resolves refs through the built-in sources; a search source adds keyword search only.
 
 ## Credentials
 
@@ -51,14 +83,14 @@ def core_pdf(ctx):
     ...
 ```
 
-`env=` works the same on `@journal`, `@conference` and `VenueSpec(..., env=(...))`. The family factories take no `env=`, because their sources read no keys.
+`env=` works the same on `@search_source`, `@journal`, `@conference` and `VenueSpec(..., env=(...))`. The family factories take no `env=`, because their sources read no keys.
 Names use uppercase letters, digits and `_`; a single string counts as one name.
 
 How a value reaches the plugin:
 
 1. PaperGlean imports plugins, collecting every declared name.
 2. Loading settings reads each declared name, along with PaperGlean's own keys, from the process environment, or else from `user/shared/.env`. The process environment wins.
-3. Ingest passes these values as `IngestContext.env`, and the full-text chain as `FetchContext.env`. A variable that is unset is missing from `ctx.env`, so use `ctx.env.get(...)`.
+3. Ingest passes these values as `IngestContext.env`, the full-text chain as `FetchContext.env`, and a search as `SearchContext.env`. A variable that is unset is missing from `ctx.env`, so use `ctx.env.get(...)`.
 
 `paperglean check` warns (it does not fail) about every declared variable that is unset, naming the plugin and the variable, and never prints values.
 Users add the key to `user/shared/.env` themselves; agents never read or edit that file.
@@ -74,7 +106,7 @@ from datetime import date
 
 import pytest
 from paperglean.plugin import ExtractionError
-from paperglean.testing import plugin_scope, run_fetcher, run_venue, source_record
+from paperglean.testing import plugin_scope, run_fetcher, run_search, run_venue, source_record
 
 FEED = open("tests/feed.xml").read()
 
@@ -105,10 +137,19 @@ def test_fetcher(scope):
     assert run.requests[0].headers["Authorization"] == "Bearer fake"
     with pytest.raises(ExtractionError):
         run_fetcher("core_pdf", source_record(), env={"CORE_API_KEY": "fake"})
+
+
+def test_search(scope):
+    scope.load("my_plugins.search")
+    run = run_search("europepmc", "malaria vaccines", since=2024, http={
+        "https://www.ebi.ac.uk/europepmc/webservices/rest/search": {"resultList": {"result": [...]}},
+    })
+    assert run.records[0].doi == "10.1234/x"
 ```
 
 - `run_venue(id, http=..., year=, since=, limit=, options=, env=, decision_overrides=, today=)` validates `options` like settings do, runs a conference's `editions` and picks `year` (default: the newest) within the supported window, and returns `records`, `stats` (the `ctx.count` counters), `year`, `editions` and `requests`.
 - `run_fetcher(name, record, http=..., env=)` returns `result` and `requests`; errors such as `ExtractionError` are raised unchanged.
+- `run_search(name, keywords, http=..., since=, env=, max_results=)` returns the source's `records`, in its order and before PaperGlean's year filter, sorting and limit, and `requests`. HTTP errors become `SourceError` as in PaperGlean; other errors are raised unchanged.
 - `http` is a mapping from URL to a response, a handler `(httpx.Request) -> response`, or a `MockHTTP`. A key may start with a method (`"POST https://..."`); a key without a query string matches any query string. A response is a string, bytes, a dict or list (JSON), a status code, an `httpx.Response` or a handler. A request that nothing matches raises `UnexpectedRequest` and names the URL.
 - `scope.load` raises the plugin's own exception, unlike PaperGlean's loader, which reports the error and skips the plugin.
 
@@ -154,23 +195,23 @@ uv run paperglean check                           # lists the plugin, its origin
 `uv run` keeps packages that `uv.lock` does not list, but a plain `uv sync` removes them: after `uv sync`, run `uv pip install` again, or sync with `uv sync --inexact`.
 Remove a plugin with `uv pip uninstall paperglean-colm`.
 
-For paper-server (exported with `paperglean mcp export`), fetchers import from `paper_server.fetchers` instead of `paperglean.plugin`, and the entry-point group is `paper_server.plugins`. Ship a separate module for each group if one package supports both.
+For paper-server (exported with `paperglean mcp export`), fetchers import from `paper_server.fetchers` and search sources from `paper_server.search_sources` instead of `paperglean.plugin`, and the entry-point group is `paper_server.plugins`. Ship a separate module for each group if one package supports both.
 
 ## Load order and origins
 
 Every PaperGlean command that reads settings, and the local card server, loads plugins before it reads settings or profiles:
 
-1. built-in venues and fetchers;
+1. built-in venues, fetchers and search sources;
 2. `*.py` files in `<PAPERGLEAN_HOME>/shared/plugins/` (default `user/shared/plugins/`), in file-name order, skipping names that start with `_`;
 3. entry points in the `paperglean.plugins` group, sorted by distribution name and then entry-point name.
 
-The first plugin to register an id keeps it. A later plugin that registers the same venue id, venue name or fetcher name fails to load, and the error names the plugin that registered it first: a file path, or the distribution, version and entry point.
+The first plugin to register an id keeps it. A later plugin that registers the same venue id, venue name, fetcher name or search source name fails to load, and the error names the plugin that registered it first: a file path, or the distribution, version and entry point.
 A plugin that raises during import is reported and skipped. Anything it registered before the error is removed, and the other plugins still load.
 `paperglean check` prints one line per plugin: `PASS` with what it registered, `FAIL` with the import error, and `WARN` for each declared variable that is unset.
 
 ## API stability
 
-`paperglean.plugin.API_VERSION` is `1`. Within one version, changes are additive only: new exports, new optional keyword arguments, and new fields with defaults on `Record`, `VenueSpec`, `IngestContext`, `FetchContext` and `Document`.
+`paperglean.plugin.API_VERSION` is `1`. Within one version, changes are additive only: new exports, new optional keyword arguments, and new fields with defaults on `Record`, `VenueSpec`, `IngestContext`, `FetchContext`, `SearchContext` and `Document`.
 Anything else, such as a removed or renamed name, parameter or field, raises `API_VERSION`, and the changelog explains how to migrate.
 `tests/test_plugin_api.py` freezes this surface, so an accidental break fails PaperGlean's own test suite.
 A plugin that needs a newer feature can check it at import time, for example `if not hasattr(paperglean.plugin, "name"): raise ImportError("needs a newer PaperGlean")`, and PaperGlean will report that message.

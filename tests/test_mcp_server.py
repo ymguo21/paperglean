@@ -167,3 +167,43 @@ def test_search_limit_is_bounded(setup):
 
     with pytest.raises(ToolError, match="limit"):
         call(server, "search", {"query": "x", "limit": 101})
+
+
+SEARCH_SCHEMA = {
+    "query": {"title": "Query", "type": "string"},
+    "source": {"default": "s2", "enum": ["s2", "arxiv", "openreview", "pubmed"], "title": "Source", "type": "string"},
+    "since": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None, "title": "Since"},
+    "sort": {"default": "relevance", "enum": ["relevance", "date", "citations"], "title": "Sort", "type": "string"},
+    "limit": {"default": 10, "title": "Limit", "type": "integer"},
+}
+
+
+def _search_tool(server):
+    return next(tool for tool in anyio.run(server.list_tools) if tool.name == "search")
+
+
+def test_search_schema_and_instructions_list_the_builtin_sources_as_before(setup):
+    _, server = setup
+    tool = _search_tool(server)
+    assert tool.input_schema["properties"] == SEARCH_SCHEMA and tool.input_schema["required"] == ["query"]
+    assert ("- search finds papers by plain keywords in Semantic Scholar (broad), arXiv (preprints), OpenReview "
+            "(conference submissions, including under review) or PubMed (biomedicine).\n") in server.instructions
+
+
+def test_search_lists_and_reaches_a_plugin_source(tmp_path):
+    from paperglean.paths import RESOURCES
+    from paperglean.testing import plugin_scope
+
+    service = FakeService()
+    with plugin_scope() as scope:
+        scope.load(RESOURCES / "plugins" / "example_search.py")
+        server = build_server(cache_root=tmp_path, service=service)
+    source = _search_tool(server).input_schema["properties"]["source"]
+    assert source["enum"] == ["s2", "arxiv", "openreview", "pubmed", "example_catalog"] and source["default"] == "s2"
+    assert "PubMed (biomedicine) or Example Catalog (a library catalogue)." in server.instructions
+    call(server, "search", {"query": "graph networks", "source": "example_catalog"})
+    assert service.searches == [("example_catalog", "graph networks", None, "relevance", 10)]
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="source"):
+        call(server, "search", {"query": "x", "source": "bogus"})

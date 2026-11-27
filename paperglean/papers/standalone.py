@@ -2,11 +2,11 @@
 
 `paperglean mcp export` copies this package as `paper_server`; this module is its command line.
 Settings come from `.env` in the server directory (PAPER_SERVER_HOME, default: the working
-directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try); fetcher
-plugins in `plugins/*.py` are imported at startup, then the modules installed distributions name
-in the `paper_server.plugins` entry-point group; variables those fetchers declare (`env=`) are read
-from the environment or `.env` like the built-in keys; and state (pacing locks, the OpenReview
-token, the fetch cache) lives in `state/`.
+directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try); plugins
+(full-text fetchers and search sources) in `plugins/*.py` are imported at startup, then the modules
+installed distributions name in the `paper_server.plugins` entry-point group; variables those
+plugins declare (`env=`) are read from the environment or `.env` like the built-in keys; and state
+(pacing locks, the OpenReview token, the fetch cache) lives in `state/`.
 """
 
 import argparse
@@ -39,7 +39,7 @@ def _configure(home: Path) -> None:
 
 
 def load_server_plugins(home: Path) -> list[PluginError]:
-    """Import fetcher plugins from `plugins/*.py` in the server directory, then installed entry points.
+    """Import plugins from `plugins/*.py` in the server directory, then installed entry points.
 
     A broken plugin is skipped and reported.
     """
@@ -122,6 +122,7 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     import anyio
 
     from .mcp_server import build_server
+    from .search_sources import registered_sources
 
     errors = load_server_plugins(home)
     env = load_env(home / ".env")
@@ -130,6 +131,7 @@ def _check(home: Path, args: argparse.Namespace) -> int:
         "keys": {key: key in env for key in ("S2_API_KEY", "NCBI_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME",
                                              *declared_env())},
         "fetch_order": list(fetch_order(home)),
+        "search_sources": list(registered_sources()),
         "plugins": _plugin_report(env),
         "plugin_errors": [str(error) for error in errors],
         "ref": args.ref,

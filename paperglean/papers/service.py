@@ -5,14 +5,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import arxiv, openreview, pubmed, resolve, s2
+from . import openreview, resolve, s2, search_sources
 from .config import PaperSettings
 from .errors import SourceError
 from .listing import listed, record_dict
 from .models import SourceRecord
 from .refs import Ref
 
-SOURCES = ("arxiv", "openreview", "s2", "pubmed")
 SORTS = ("relevance", "date", "citations")
 
 
@@ -102,18 +101,15 @@ class PaperService:
     def search(
         self, source: str, keywords: str, *, since: int | None, sort: str, limit: int,
     ) -> Listing:
-        if source not in SOURCES:
-            raise ValueError(f"Unknown source {source}; use one of {', '.join(SOURCES)}")
+        """Search one registered source (see `search_sources`), then filter, enrich, sort and trim its hits."""
+        search_sources.get_source(source)
         if not keywords.strip():
             raise ValueError("Pass at least one keyword")
-        settings, s2_key, ncbi_key = self._context([])
-        search = {
-            "arxiv": lambda: arxiv.search(keywords, since),
-            "openreview": lambda: openreview.search(keywords),
-            "s2": lambda: s2.search(keywords, since, s2_key),
-            "pubmed": lambda: pubmed.search(keywords, since, ncbi_key),
-        }
-        return self._listed(search[source](), since=since, sort=sort, limit=limit, s2_key=s2_key)
+        settings, s2_key, _ = self._context([])
+        records = search_sources.run_source(
+            search_sources.SearchContext(source, keywords, since=since, env=settings.env),
+        )
+        return self._listed(records, since=since, sort=sort, limit=limit, s2_key=s2_key)
 
     def related(self, ref: Ref, action: str, *, since: int | None, sort: str, limit: int) -> Listing:
         """List papers citing (`citations`) or cited by (`references`) a paper."""
