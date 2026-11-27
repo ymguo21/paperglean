@@ -1,4 +1,4 @@
-"""Stable API for venue, full-text fetcher and embedding provider plugins.
+"""Stable API for venue, full-text fetcher, search source and embedding provider plugins.
 
 Put a Python file in `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`), or
 install a distribution that names a plugin module in the `paperglean.plugins` entry-point group.
@@ -54,6 +54,22 @@ Return PDF bytes, a text-only `Document`, or None to step aside. Raise `Extracti
 source will never have the paper and `TransientPDFError` when a later day may succeed. Use
 `ctx.arxiv_id()` (a lazy arXiv lookup), `ctx.client` (paced) and `ctx.env` for provider keys.
 
+A search source finds papers by keywords for `paperglean paper search <name>` and the MCP
+`search` tool. Return the index's best hits, most relevant first; PaperGlean drops papers before
+`since`, adds citation counts, sorts and trims them as it does for the built-in sources:
+
+    from paperglean.plugin import SearchContext, search_source
+
+    @search_source("my_index", description="My Index (materials science)", hosts={"api.example.org": 1.0})
+    def my_index(ctx: SearchContext):                  # keywords, since, env, max_results, client
+        params = {"q": ctx.keywords, "rows": ctx.max_results}
+        for item in ctx.client.get("https://api.example.org/search", params=params).raise_for_status().json():
+            yield ctx.record(title=item["title"], url=item["url"], abstract=item["abstract"], doi=item["doi"])
+
+`ctx.record(title=..., url=..., **fields)` builds a `SourceRecord` from this source; any other
+`SourceRecord` field may be given. Raise `SourceError` for a failure the index reports; HTTP errors
+are reported without their URL. The compatibility promise above covers `SearchContext` too.
+
 An embedding provider turns titles and abstracts into vectors. Register a factory by name and
 select it with `embedding.provider` in settings (docs/embedding-providers.md):
 
@@ -76,8 +92,8 @@ rows (`normalize_vectors` checks and normalises raw values). `options` validates
 one re-embeds the pool; `needs_api_key=False` allows running without `EMBED_API_KEY`. Raise
 `EmbeddingError` for failures and `EmbeddingRateLimitError` when the service keeps rate-limiting.
 
-A plugin that needs its own credential declares it with `env=`, on `@fetcher`, `@journal`,
-`@conference`, `@embedding_provider` or `VenueSpec`:
+A plugin that needs its own credential declares it with `env=`, on `@fetcher`, `@search_source`,
+`@journal`, `@conference`, `@embedding_provider` or `VenueSpec`:
 
     @fetcher("core_pdf", hosts={"api.example.org": 1.0}, env=("CORE_API_KEY",))
     def core_pdf(ctx):
@@ -103,6 +119,7 @@ from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers.download import ExtractionError, TransientPDFError
 from paperglean.papers import plugins as _plugins
 from paperglean.papers.fetchers import Document, FetchContext, fetcher
+from paperglean.papers.search_sources import SearchContext, SourceError, search_source
 from paperglean.sources import registry
 from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue
 from paperglean.sources.registry import IngestContext, VenueSpec
@@ -113,6 +130,7 @@ __all__ = [
     "journal", "openreview_venue", "pmlr_venue", "register",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
+    "SearchContext", "SourceError", "search_source",
 ]
 
 API_VERSION = 1

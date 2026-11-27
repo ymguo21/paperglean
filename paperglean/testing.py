@@ -1,4 +1,4 @@
-"""Test venue and full-text fetcher plugins offline, with canned HTTP responses.
+"""Test venue, full-text fetcher and search source plugins offline, with canned HTTP responses.
 
     from datetime import date
     from paperglean.testing import plugin_scope, run_venue
@@ -12,7 +12,7 @@
         assert run.stats == {"skipped_no_abstract": 1}
 
 Everything registered inside `plugin_scope` (venues, fetchers, embedding providers, pacing
-services, plugin modules)
+services, search sources, plugin modules)
 is removed when the scope exits, so tests do not leak registrations into each other. The runners
 give the plugin a client that answers from `http` and never touches the network or sleeps for
 pacing; a request nothing matches fails the test with `UnexpectedRequest`.
@@ -41,7 +41,7 @@ import httpx
 
 from paperglean.embed import registry as embedding_registry
 from paperglean.models import Bucket, DecisionType, SourceRecord
-from paperglean.papers import fetchers, plugins, rate
+from paperglean.papers import fetchers, plugins, rate, search_sources
 from paperglean.papers.config import DEFAULT_PDF, PaperSettings, PDFSettings
 from paperglean.papers.fetchers import Document
 from paperglean.sources import registry
@@ -50,6 +50,7 @@ from paperglean.sources.registry import IngestContext
 __all__ = [
     "FetcherRun", "MockHTTP", "PluginScope", "UnexpectedRequest", "VenueRun", "plugin_scope", "run_fetcher",
     "run_venue", "source_record",
+    "SearchRun", "run_search",
 ]
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -162,6 +163,7 @@ def plugin_scope() -> Iterator[PluginScope]:
         registry._specs, fetchers._REGISTRY, embedding_registry._providers, plugins._registrations, plugins._loaded,
         rate._SERVICE_BY_HOST,
     )
+    tables += (search_sources._REGISTRY,)
     saved = [dict(table) for table in tables]
     services = {name: (set(hosts), interval) for name, (hosts, interval) in rate.SERVICES.items()}
     errors = list(registry._plugin_errors)
@@ -259,6 +261,36 @@ def run_fetcher(
     with mock.client() as client:
         result = func(fetchers.FetchContext(client=client, record=record, settings=settings))
     return FetcherRun(result, list(mock.requests))
+
+
+@dataclass
+class SearchRun:
+    """What one search source returned, and the requests it made."""
+
+    records: list[SourceRecord]
+    requests: list[httpx.Request]
+
+
+def run_search(
+    name: str, keywords: str, *, http: "MockHTTP | Mapping[str, Any] | Handler | None" = None,
+    since: int | None = None, env: Mapping[str, str] | None = None,
+    max_results: int = search_sources.MAX_RESULTS,
+) -> SearchRun:
+    """Run one registered search source offline, as `paperglean paper search` runs it before ranking.
+
+    Returns at most `max_results` records in the source's order; PaperGlean's own steps (the `since`
+    filter, citation counts, sorting and the limit) are not applied. HTTP errors become
+    `SourceError`s as in PaperGlean; other errors are raised unchanged.
+    """
+    if name not in search_sources.registered_sources():
+        raise ValueError(f"No search source {name!r} is registered; load its plugin in plugin_scope() first")
+    mock = _mock(http)
+    ctx = search_sources.SearchContext(
+        name, keywords, since=since, env=MappingProxyType(dict(env or {})), max_results=max_results,
+        _client=mock.client(),
+    )
+    records = search_sources.run_source(ctx)
+    return SearchRun(records, list(mock.requests))
 
 
 def source_record(**fields: Any) -> SourceRecord:

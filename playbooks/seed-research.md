@@ -34,7 +34,7 @@ Exclude:
 
 1. **Split facets:** break `description` into 2–4 facets (one sentence each).
 2. **Gather 15–25 candidates:**
-   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|openreview|arxiv`, plus `pubmed` for biomedical topics).
+   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|openreview|arxiv`, plus `pubmed` for biomedical topics; `paperglean paper search --help` lists every registered source, including ones plugins add).
    - From 1–2 recognized landmark papers, inspect citing and similar papers (e.g., `paperglean paper citations <ref>`, `paperglean paper similar <ref>...`).
    - Add user-specified must-include papers directly.
 3. **Screen abstracts:** read each candidate's title and abstract; log facet, year, venue, citations, on-target status, and exclusion reason (if excluded).
