@@ -49,36 +49,21 @@ def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau
     decision = decide(candidate, screen, tau_q)
     scores = candidate.topic_scores
     best_topic = max(sorted(scores), key=scores.__getitem__) if scores else None
-    db.conn.execute(
-        """
-        INSERT INTO screenings (
-            paper_id, run_date, path, queue, queue_topic, queue_pos, gate_score, gate_topic_id,
-            llm_model, profile_hash, output_json, quality, score_capped, topic_id,
-            suggested_topic, passed, reject_reason, tokens_in, tokens_cached, tokens_out, selection_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            candidate.paper_id, candidate.run_date.isoformat(), candidate.path, candidate.queue,
-            candidate.queue_topic, candidate.queue_pos, candidate.gate_score, best_topic, screen.llm_model,
-            screen.profile_hash, json.dumps(screen.output, ensure_ascii=False), decision.quality,
-            decision.score_capped, decision.topic_id, decision.suggested_topic,
-            decision.passed, decision.reject_reason, screen.tokens_in, screen.tokens_cached,
-            screen.tokens_out, json.dumps(candidate.selection, ensure_ascii=False) if candidate.selection else None,
-        ),
+    db.insert_screening(
+        paper_id=candidate.paper_id, run_date=candidate.run_date, path=candidate.path, queue=candidate.queue,
+        queue_topic=candidate.queue_topic, queue_pos=candidate.queue_pos, gate_score=candidate.gate_score,
+        gate_topic_id=best_topic, llm_model=screen.llm_model, profile_hash=screen.profile_hash,
+        output=screen.output, quality=decision.quality, score_capped=decision.score_capped,
+        topic_id=decision.topic_id, suggested_topic=decision.suggested_topic, passed=decision.passed,
+        reject_reason=decision.reject_reason, tokens_in=screen.tokens_in, tokens_cached=screen.tokens_cached,
+        tokens_out=screen.tokens_out, selection=candidate.selection,
     )
     if decision.reject_reason:
         db.set_status(candidate.paper_id, Status.REJECTED, decision.reject_reason)
 
 
 def _refresh_screening_counts(db: Database, stats: RunStats) -> None:
-    rows = db.conn.execute(
-        """
-        SELECT queue, queue_topic, COUNT(*) AS screened, SUM(passed) AS cards,
-               SUM(reject_reason IS 'negative') AS rejected_negative,
-               SUM(reject_reason IS 'low_quality') AS rejected_low_quality
-        FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
-        """, (stats.run_date,),
-    )
+    rows = db.screening_counts(date.fromisoformat(stats.run_date))
     stats.refresh_screening_counts((slot_key(row["queue"], row["queue_topic"]), row) for row in rows)
 
 
@@ -97,7 +82,7 @@ class DailyRun:
     def checkpoint(self) -> None:
         """Store the statistics so far, so the run's row keeps what was done if the process dies."""
         stats_json = json.dumps(self.stats.to_json())
-        self.db.conn.execute("UPDATE runs SET stats_json = ? WHERE id = ?", (stats_json, self.run_id))
+        self.db.set_run_stats(self.run_id, stats_json)
 
 
 # The stages, in the order `_run` calls them.
@@ -111,12 +96,7 @@ def open_run(
     interrupted daily runs, and every run carries failure counts over from the day's previous run.
     """
     day = run_date.isoformat()
-    prior_runs = db.conn.execute(
-        """
-        SELECT id, job, status, stats_json FROM runs WHERE job IN ('daily', 'extra')
-        AND json_extract(stats_json, '$.run_date') = ? ORDER BY id
-        """, (day,),
-    ).fetchall()
+    prior_runs = db.runs_of_day(run_date)
     has_daily_success = any(row["job"] == "daily" and row["status"] == "succeeded" for row in prior_runs)
     if not force and not extra and has_daily_success:
         return None

@@ -1,5 +1,6 @@
 """Queries on the screenings table: screening results and the cards published from them."""
 
+import json
 from datetime import date
 from typing import Any
 
@@ -11,6 +12,46 @@ UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
 
 class ScreeningQueries(StoreBase):
     """Screened candidates, card numbers, and the views built on them."""
+
+    def insert_screening(
+        self, *, paper_id: int, run_date: date, path: str, queue: str, queue_topic: str | None, queue_pos: int,
+        gate_score: float | None, gate_topic_id: str | None, llm_model: str, profile_hash: str,
+        output: dict[str, Any], quality: int, score_capped: bool, topic_id: str | None,
+        suggested_topic: str | None, passed: bool, reject_reason: str | None, tokens_in: int, tokens_cached: int,
+        tokens_out: int, selection: dict[str, Any] | None,
+    ) -> None:
+        """Store a candidate's screening; `output` and a nonempty `selection` are stored as JSON."""
+        self.conn.execute(
+            """
+            INSERT INTO screenings (
+                paper_id, run_date, path, queue, queue_topic, queue_pos, gate_score, gate_topic_id,
+                llm_model, profile_hash, output_json, quality, score_capped, topic_id,
+                suggested_topic, passed, reject_reason, tokens_in, tokens_cached, tokens_out, selection_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                paper_id, run_date.isoformat(), path, queue,
+                queue_topic, queue_pos, gate_score, gate_topic_id, llm_model,
+                profile_hash, json.dumps(output, ensure_ascii=False), quality,
+                score_capped, topic_id, suggested_topic,
+                passed, reject_reason, tokens_in, tokens_cached,
+                tokens_out, json.dumps(selection, ensure_ascii=False) if selection else None,
+            ),
+        )
+
+    def screening_counts(self, run_date: date) -> list[dict[str, Any]]:
+        """A day's screenings per queue and topic.
+
+        Each row has queue, queue_topic, screened, cards, rejected_negative and rejected_low_quality.
+        """
+        return [dict(row) for row in self.conn.execute(
+            """
+            SELECT queue, queue_topic, COUNT(*) AS screened, SUM(passed) AS cards,
+                   SUM(reject_reason IS 'negative') AS rejected_negative,
+                   SUM(reject_reason IS 'low_quality') AS rejected_low_quality
+            FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
+            """, (run_date.isoformat(),),
+        )]
 
     def screened_paper_ids(self) -> set[int]:
         return {row[0] for row in self.conn.execute("SELECT paper_id FROM screenings")}

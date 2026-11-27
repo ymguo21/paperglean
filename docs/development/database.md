@@ -107,9 +107,8 @@ shape to the latest schema, so a new step that breaks an old shape fails there.
 
 All SQL on the user database and the shared embedding cache lives under `paperglean/store/`.
 Other modules call named `Database` methods and never touch `db.conn` or open a connection of their
-own. `tests/test_store_boundary.py` fails when a module outside the store runs SQL, and lists the
-few exceptions with their reasons (the daily run, which moves in a follow-up, and the `oneoff/`
-repair scripts, which copy the SQL they need).
+own, the daily run included. `tests/test_store_boundary.py` fails when a module outside the store
+runs SQL; its one exception is the `oneoff/` repair scripts, which copy the SQL they need.
 
 `Database` (`paperglean/store/db.py`) owns the connection and combines one mixin per area of the
 schema, so every query reads as `db.<method>()`:
@@ -119,9 +118,9 @@ schema, so every query reads as `db.<method>()`:
 | `store/papers.py` | `PaperQueries` | `papers`: deduplication, the lifecycle (`set_status`), titles and pool counts |
 | `store/embeddings.py` | `EmbeddingQueries` | `embeddings`, including every join other areas need on stored vectors |
 | `store/extractions.py` | `ExtractionQueries` | `extractions` |
-| `store/screenings.py` | `ScreeningQueries` | `screenings`: card numbers, card rows, screening reports |
+| `store/screenings.py` | `ScreeningQueries` | `screenings`: recorded screenings, per-slot counts, card numbers, card rows, screening reports |
 | `store/feedback.py` | `FeedbackQueries` | `feedback`: card references, ratings, read and deep-read marks |
-| `store/runs.py` | `RunQueries` | `runs`: run bookkeeping and the progress feeds record in their stats |
+| `store/runs.py` | `RunQueries` | `runs`: run bookkeeping, daily-run checkpoints and the progress feeds record in their stats |
 | `store/research_map.py` | `ResearchMapQueries` | `research_map`, `clusters`, `paper_clusters` |
 | `store/embedding_cache.py` | `EmbeddingCache` | the shared cache file, opened with `open_embedding_cache()` |
 
