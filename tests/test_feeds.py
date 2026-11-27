@@ -82,7 +82,7 @@ def _register_preprints(fetch_log: list, *, fail: bool = False, records=()):
 def inputs(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(
         loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
@@ -388,7 +388,7 @@ def test_ingest_feed_tries_and_backfills_without_touching_daily_progress(tmp_pat
     preview = json.loads(capsys.readouterr().out)
     assert route.calls[0].request.url.params["from"] == str(date.today() - timedelta(days=7))
     assert preview["id"] == "preprints" and preview["origin"].endswith("preprints.py")
-    settings = replace(load_settings(), embedding={**load_settings().embedding, "dimensions": 2})
+    settings = replace(load_settings(), embedding=replace(load_settings().embedding, dimensions=2))
     with Database(tmp_path / "db.sqlite") as db:
         stats = ingest(db, settings, Embeddings(), "feed", "preprints", today=TODAY, since=date(2026, 11, 1))
         assert stats["added"] == 3 and stats["since"] == "2026-11-01"

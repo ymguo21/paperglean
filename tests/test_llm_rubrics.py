@@ -26,6 +26,7 @@ from paperglean.profile import load_profile
 from paperglean.review import quality_review
 from paperglean.screen import rubrics
 from paperglean.screen.llm import ScreeningError, _instructions, screen_paper
+from paperglean.screen.settings import ScreeningSettings
 from paperglean.sources import registry as venue_registry
 from paperglean.store.db import Database
 from paperglean.testing import plugin_scope
@@ -111,8 +112,8 @@ def fake_backend():
 def _settings_for(monkeypatch, backend="openai_responses", **screening):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
-    return replace(settings, llm={**settings.llm, "backend": backend},
-                   screening={"rubric": "ml", "profiles": (), **screening})
+    return replace(settings, llm=replace(settings.llm, backend=backend),
+                   screening=ScreeningSettings(**{"rubric": "ml", **screening}))
 
 
 # Registry and settings
@@ -121,8 +122,8 @@ def _settings_for(monkeypatch, backend="openai_responses", **screening):
 def test_builtin_backend_and_rubric_are_the_defaults():
     settings = load_settings()
     assert backends.names() == ["openai_responses"]
-    assert (settings.llm["backend"], settings.llm["options"]) == ("openai_responses", {})
-    assert settings.screening == {"rubric": "ml", "profiles": ()}
+    assert (settings.llm.backend, settings.llm.options) == ("openai_responses", {})
+    assert settings.screening == ScreeningSettings(rubric="ml", profiles=())
     assert rubrics.names() == ["ml"] and [item.id for item in rubrics.get("ml").profiles] == ["ml"]
     assert rubrics.added_profiles("ml") == []
 
@@ -137,8 +138,8 @@ def test_settings_without_new_blocks_keep_working(tmp_path):
         load_settings(path)  # the bundled file always supplies them; a user file merges over it
     _user_settings("llm:\n  reasoning: {effort: medium}\n")
     settings = load_settings()
-    assert (settings.llm["backend"], settings.llm["reasoning"], settings.screening["rubric"]) == (
-        "openai_responses", {"effort": "medium"}, "ml",
+    assert (settings.llm.backend, settings.llm.reasoning.effort, settings.screening.rubric) == (
+        "openai_responses", "medium", "ml",
     )
 
 
@@ -175,7 +176,7 @@ def test_ai4science_plugin_is_enabled_by_copying_and_selecting_it():
     assert venue_registry.load_plugins(directory) == []
     _user_settings("screening:\n  profiles: [ai4science]\n")
     settings = load_settings()
-    assert settings.screening == {"rubric": "ml", "profiles": ("ai4science",)}
+    assert settings.screening == ScreeningSettings(rubric="ml", profiles=("ai4science",))
     added = rubrics.added_profiles("ml")
     assert [item.id for item in added] == ["ai4science"] and added[0].origin.endswith("ai4science.py")
 
@@ -320,7 +321,7 @@ def test_example_backend_speaks_chat_completions(monkeypatch):
         monkeypatch.setenv("LLM_MODEL", "qwen3")
         monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
         settings = load_settings()
-        assert settings.llm["options"] == {"send_reasoning_effort": True, "timeout": 180.0,
+        assert settings.llm.options == {"send_reasoning_effort": True, "timeout": 180.0,
                                            "extra_body": {"temperature": 0}}
         with respx.mock:
             route = respx.post(CHAT_URL).mock(side_effect=[
@@ -483,7 +484,7 @@ def test_check_endpoint_goes_through_the_backend(monkeypatch):
 
 def test_stored_screenings_of_profiles_no_longer_selected_keep_counting():
     settings = load_settings()
-    assert settings.screening["profiles"] == ()
+    assert settings.screening.profiles == ()
     profile = load_profile(FIXTURES / "profile_with_seeds.yaml", settings.gate)
     with Database(":memory:") as db:
         for index, (name, user_quality) in enumerate((("matched", 4), ("suggested", 2)), start=1):

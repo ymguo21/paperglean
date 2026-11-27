@@ -52,7 +52,7 @@ def _settings(papers_per_cluster=10):
     settings = load_settings()
     return replace(
         settings,
-        embedding={**settings.embedding, "dimensions": DIM},
+        embedding=replace(settings.embedding, dimensions=DIM),
         discovery=replace(settings.discovery, papers_per_cluster=papers_per_cluster),
     )
 
@@ -71,7 +71,7 @@ def _add(db, settings, title, vector, *, abstract="Abstract", tier=DecisionType.
         url="https://example.test/paper", source="fixture", source_id=title,
     ))
     db.set_status(paper_id, Status.EMBEDDED)
-    db.save_embedding(paper_id, settings.embedding["model"], np.asarray(vector))
+    db.save_embedding(paper_id, settings.embedding.model, np.asarray(vector))
     return paper_id
 
 
@@ -308,7 +308,7 @@ def test_labels_name_clusters_once_and_tolerate_failures(mapped, monkeypatch):
     first, second = sorted(_clusters_of(db, groups["b1"]) | _clusters_of(db, groups["b2"]))[:2]
     client = FakeLLM(["  Protein   folding ", APIConnectionError(request=httpx.Request("POST", "https://x.test"))])
     monkeypatch.setenv("LLM_MODEL", "offline-model")
-    settings = replace(settings, llm={**settings.llm, "model": "offline-model"}, env={"LLM_API_KEY": "offline"})
+    settings = replace(settings, llm=replace(settings.llm, model="offline-model"), env={"LLM_API_KEY": "offline"})
     client.install(monkeypatch)
 
     usage = label_clusters(db, settings, profile, [first, second, first])
@@ -338,7 +338,7 @@ def test_evidence_uses_topic_seeds_and_rated_cards(mapped):
     db, settings, profile, groups, seeds = mapped
     disliked = groups["a1"][0]
     _card(db, disliked, card_no=1, interest=1)
-    evidence = Evidence(db, profile, settings.embedding["model"], DIM)
+    evidence = Evidence(db, profile, settings.embedding.model, DIM)
     target = groups["a1"][1]
     nearest = evidence.nearest(target, topic="t_alpha")
     assert len(nearest) == 3
@@ -503,7 +503,7 @@ def test_discover_reports_emerging_spread_and_other_liked(mapped, monkeypatch):
     db.conn.execute("UPDATE clusters SET label = 'Perturbation response' WHERE id = ?", (far,))
 
     client = FakeLLM(["Graph property prediction", "Transformer circuits", "Protein folding"])
-    settings = replace(settings, llm={**settings.llm, "model": "offline-model"}, env={"LLM_API_KEY": "offline"})
+    settings = replace(settings, llm=replace(settings.llm, model="offline-model"), env={"LLM_API_KEY": "offline"})
     client.install(monkeypatch)
     report = discover(db, settings, profile)
 

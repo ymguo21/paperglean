@@ -39,7 +39,7 @@ def _llm(settings: Settings) -> str:
     with open_llm(settings) as session:
         session.complete(LLMRequest(
             name="connectivity_check", instructions="Answer in the requested JSON format.", input="Reply with OK.",
-            schema=_CHECK_SCHEMA, effort=settings.llm["reasoning"]["effort"],
+            schema=_CHECK_SCHEMA, effort=settings.llm.reasoning.effort,
         ))
     return f"Structured reply received through {session.backend.name}"
 
@@ -50,8 +50,8 @@ def _origin(origin: str) -> str:
 
 def _llm_backend(settings: Settings) -> str:
     """The configured LLM backend and model, plus any backends that plugins added."""
-    backend = llm_registry.get(settings.llm["backend"])
-    detail = f"{backend.name} ({_origin(backend.origin)}), model {settings.llm.get('model') or 'not set'}"
+    backend = llm_registry.get(settings.llm.backend)
+    detail = f"{backend.name} ({_origin(backend.origin)}), model {settings.llm.model or 'not set'}"
     added = [item for item in llm_registry.backends() if item.origin != plugins.BUILTIN]
     if added:
         detail += "; plugin backends: " + ", ".join(f"{item.name} ({_origin(item.origin)})" for item in added)
@@ -67,8 +67,8 @@ def _rubric(settings: Settings) -> str:
 
 
 def _llm_key_needed(settings: Settings) -> bool:
-    backend = llm_registry.get(settings.llm["backend"])
-    if not callable(backend.needs_api_key) or "model" not in settings.llm:
+    backend = llm_registry.get(settings.llm.backend)
+    if not callable(backend.needs_api_key) or settings.llm.model is None:
         return backend.needs_api_key is not False
     from paperglean.llm import llm_context
 
@@ -80,7 +80,7 @@ def _embedding(settings: Settings) -> str:
         client = create_embedding_client(settings)
     except ConfigError as exc:
         raise EmbeddingError(str(exc)) from None
-    dimensions = settings.embedding["dimensions"]
+    dimensions = settings.embedding.dimensions
     vector = np.asarray(client.embed(["PaperGlean connectivity check"]))
     if vector.shape != (1, dimensions):
         raise EmbeddingError(
@@ -94,11 +94,11 @@ def _embedding(settings: Settings) -> str:
 def _embedding_provider(settings: Settings) -> str:
     """The configured provider and model, plus any providers that plugins added."""
     config = settings.embedding
-    provider = embedding_registry.get(config["provider"])
+    provider = embedding_registry.get(config.provider)
     origin = "built-in" if provider.origin == "builtin" else Path(provider.origin).name
-    detail = f"{provider.name} ({origin}), model {config['model']}, {config['dimensions']} dimensions"
-    if config["space"] != config["model"]:
-        detail += f", vectors stored as {config['space']}"
+    detail = f"{provider.name} ({origin}), model {config.model}, {config.dimensions} dimensions"
+    if config.space != config.model:
+        detail += f", vectors stored as {config.space}"
     added = [item for item in embedding_registry.providers() if item.origin != "builtin"]
     if added:
         detail += "; plugin providers: " + ", ".join(f"{item.name} ({Path(item.origin).name})" for item in added)
@@ -210,19 +210,23 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     if not report_plugins(settings.env):
         failures.append("Plugins")
     report("Database", True, f"schema version {db.schema_version}")
-    llm_key = settings.llm["api_key_env"]
-    llm_model = settings.llm["model_env"]
-    embed_key = settings.embedding["api_key_env"]
+    for warning in settings.warnings:
+        report("Settings", False, f"{paths.user_settings}: {warning}", warning=True)
+    llm_key = settings.llm.api_key_env
+    llm_model = settings.llm.model_env
+    embed_key = settings.embedding.api_key_env
     embed_provider, embed_context = embedding_context(settings)
     embed_key_needed = embed_provider.requires_api_key(embed_context)
     llm_key_needed = _llm_key_needed(settings)
-    llm_requirements = ((llm_key, llm_key in settings.env or not llm_key_needed), (llm_model, "model" in settings.llm))
+    llm_requirements = (
+        (llm_key, llm_key in settings.env or not llm_key_needed), (llm_model, settings.llm.model is not None),
+    )
     for name, present in (*llm_requirements, (embed_key, embed_key in settings.env)):
         if name == embed_key and not present and not embed_key_needed:
             report(name, True, f"not set (optional for {embed_provider.name})")
             continue
         if name == llm_key and llm_key not in settings.env and not llm_key_needed:
-            report(name, True, f"not set (optional for {settings.llm['backend']})")
+            report(name, True, f"not set (optional for {settings.llm.backend})")
             continue
         report(name, present, "present" if present else "missing")
     report("LLM backend", True, _llm_backend(settings))

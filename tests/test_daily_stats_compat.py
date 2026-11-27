@@ -72,7 +72,7 @@ def setup(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     monkeypatch.setattr("paperglean.store.db.utc_now", lambda: "2026-11-21T08:00:00+00:00")
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(
         loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": True},

@@ -1,3 +1,6 @@
+# Defaults for every user-tunable setting; a user's settings.yaml overrides any of them. Each top-level key
+# is a section declared by the code that uses it (docs/development/settings.md).
+
 ingest:
   journal_backfill_years: 3        # a journal's first ingest reaches back this many years
 

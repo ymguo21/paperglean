@@ -23,4 +23,4 @@
    - System overrides (`try_factor`, `arxiv_window_days`, `gate`, `discovery`, `web`, `decision_overrides`, `fulltext`, `ingest`, `sources`, `embedding`, `llm`, `screening`) go in `user/<user_id>/settings.yaml` (create if needed; check used ports with `paperglean user list`).
    - Never edit `paperglean/resources/settings.yaml` for personal preferences, and never edit `user/shared/.env`.
    - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml`.
-4. After applying an approved edit, run `paperglean check`. If `schedule` changed, run `paperglean schedule install` when appropriate.
+4. After applying an approved edit, run `paperglean check`. A `WARN Settings` line names a key in `settings.yaml` that PaperGlean ignores (a typo, a removed setting, or a value that belongs in `.env`) and lists the known keys; propose removing or correcting it. If `schedule` changed, run `paperglean schedule install` when appropriate.

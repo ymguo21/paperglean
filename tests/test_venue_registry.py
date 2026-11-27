@@ -34,7 +34,7 @@ class Embeddings:
 
 def _settings(**changes):
     settings = load_settings()
-    return replace(settings, embedding={**settings.embedding, "dimensions": 2}, **changes)
+    return replace(settings, embedding=replace(settings.embedding, dimensions=2), **changes)
 
 
 def _user_settings(text: str) -> None:

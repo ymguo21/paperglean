@@ -19,7 +19,7 @@ __all__ = [
 def llm_context(settings: "Settings") -> tuple[LLMBackend, LLMContext]:
     """The configured backend and the context its factory receives; raises ConfigError without `LLM_MODEL`."""
     config = settings.llm
-    name = config.get("backend", registry.DEFAULT)
+    name = config.backend
     backend = registry.get(name)
     if backend is None:
         from paperglean.config import ConfigError
@@ -28,8 +28,8 @@ def llm_context(settings: "Settings") -> tuple[LLMBackend, LLMContext]:
     env = settings.env
     ctx = LLMContext(
         backend=backend.name, model=settings.require_llm_model(),
-        api_key=env.get(config["api_key_env"]) or None, base_url=env.get(config["base_url_env"]) or None,
-        options=MappingProxyType(dict(config.get("options") or {})), env=MappingProxyType(dict(env)),
+        api_key=env.get(config.api_key_env) or None, base_url=env.get(config.base_url_env) or None,
+        options=MappingProxyType(dict(config.options or {})), env=MappingProxyType(dict(env)),
     )
     return backend, ctx
 
@@ -65,5 +65,5 @@ def open_llm(settings: "Settings") -> LLMSession:
     """
     backend, ctx = llm_context(settings)
     if backend.requires_api_key(ctx) and not ctx.api_key:
-        raise LLMError(f"Missing {settings.llm['api_key_env']}")
+        raise LLMError(f"Missing {settings.llm.api_key_env}")
     return LLMSession(backend, backend.factory(ctx))

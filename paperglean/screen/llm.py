@@ -38,8 +38,10 @@ def _single_line(text: str) -> str:
 
 def active_rubric(settings: Settings) -> ActiveRubric:
     """The rubric and contribution profiles selected under `screening` in settings."""
-    screening = getattr(settings, "screening", None) or {}
-    return rubrics.select(screening.get("rubric", rubrics.DEFAULT), screening.get("profiles", ()))
+    screening = getattr(settings, "screening", None)
+    if screening is None:
+        return rubrics.select(rubrics.DEFAULT, ())
+    return rubrics.select(screening.rubric, screening.profiles)
 
 
 def _instructions(profile: Profile, active: ActiveRubric) -> str:
@@ -123,12 +125,12 @@ def screen_paper(
         raise ScreeningError(f"Cannot load screening instructions: {exc}") from exc
 
     model = settings.require_llm_model()
-    attempts = 1 + settings.llm["invalid_output_retries"]
+    attempts = 1 + settings.llm.invalid_output_retries
     if max_calls is not None:
         attempts = min(attempts, max_calls)
     request = LLMRequest(
         name=SCHEMA_NAME, instructions=instructions, input=_paper_input(paper, extraction), schema=schema,
-        effort=settings.llm["reasoning"]["effort"],
+        effort=settings.llm.reasoning.effort,
     )
     validator = Draft202012Validator(schema)
     used = Usage()

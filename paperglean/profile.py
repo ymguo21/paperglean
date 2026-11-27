@@ -1,4 +1,8 @@
-"""Load the user's interests and validate topic-level gate overrides."""
+"""Load the user's interests and validate topic-level gate overrides.
+
+The profile is its own file, hashed for screenings, so it is validated here with the shared
+validators of `paperglean.settings` rather than as settings sections.
+"""
 
 import re
 from dataclasses import dataclass
@@ -7,22 +11,12 @@ from hashlib import sha256
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from paperglean.config import (
-    ConfigError,
-    GateSettings,
-    _boolean,
-    _date,
-    _gate_settings,
-    _integer,
-    _mapping,
-    _quotas,
-    _read_yaml,
-    _strings,
-    _text,
-)
+from paperglean.gate_settings import GateSettings, gate_settings
 from paperglean.models import Path as ReadingPath
 from paperglean.papers.refs import is_arxiv_id, unversioned
+from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, read_yaml, strings, text
 from paperglean.sources.builtin import ARXIV_CATEGORY
+from paperglean.sources.settings import venue_quotas
 
 MIN_TOPIC_SEEDS = 5
 
@@ -92,10 +86,10 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
         if isinstance(entry, dict) and len(entry) == 1:
             kind, reference = next(iter(entry.items()))
         else:
-            kind, _, reference = _text(entry, name).partition(":")
+            kind, _, reference = text(entry, name).partition(":")
         if kind not in ("arxiv", "title"):
             raise ConfigError(f"{name} entries must start with arxiv: or title:")
-        reference = _text(reference, name).strip()
+        reference = text(reference, name).strip()
         if kind == "arxiv" and not is_arxiv_id(reference):
             raise ConfigError(f"Invalid arXiv ID in {name}: {reference}")
         canonical = unversioned(reference) if kind == "arxiv" else reference.casefold()
@@ -113,12 +107,12 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
 
 def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     """Validate the profile and hash the original bytes for screenings."""
-    content, raw = _read_yaml(Path(path))
-    path_data = _mapping(raw.get("paths", {}), "paths")
+    content, raw = read_yaml(Path(path))
+    path_data = mapping(raw.get("paths", {}), "paths")
     if path_data.keys() - set(ReadingPath):
         raise ConfigError("paths may only define interest and explore")
     paths = {
-        path.value: _boolean(path_data.get(path, True), f"paths.{path}") for path in ReadingPath
+        path.value: boolean(path_data.get(path, True), f"paths.{path}") for path in ReadingPath
     }
     if not any(paths.values()):
         raise ConfigError("paths must enable at least one path")
@@ -129,71 +123,71 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     topics = []
     seen = set()
     for value in topic_data:
-        entry = _mapping(value, "topic")
-        topic_id = _text(entry.get("id"), "topic.id")
+        entry = mapping(value, "topic")
+        topic_id = text(entry.get("id"), "topic.id")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", topic_id):
             raise ConfigError(f"Invalid topic id: {topic_id}")
         if topic_id in seen:
             raise ConfigError(f"Duplicate topic id: {topic_id}")
         seen.add(topic_id)
-        active = _boolean(entry.get("active", True), f"{topic_id}.active")
+        active = boolean(entry.get("active", True), f"{topic_id}.active")
         topics.append(
             Topic(
                 id=topic_id,
-                name=_text(entry.get("name"), f"{topic_id}.name"),
-                description=_text(entry.get("description"), f"{topic_id}.description").strip(),
+                name=text(entry.get("name"), f"{topic_id}.name"),
+                description=text(entry.get("description"), f"{topic_id}.description").strip(),
                 seeds=_seeds(
                     entry.get("seeds", []), f"{topic_id}.seeds",
                     required=active and paths["interest"],
                 ),
-                quota=_quotas(entry["quota"], f"{topic_id}.quota") if "quota" in entry else None,
+                quota=venue_quotas(entry["quota"], f"{topic_id}.quota") if "quota" in entry else None,
                 active=active,
-                gate=_gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults),
+                gate=gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults),
             )
         )
     if paths["interest"] and not any(topic.active for topic in topics):
         raise ConfigError("The interest path requires at least one active topic")
 
-    prefs = _mapping(raw.get("quality_preferences"), "quality_preferences")
+    prefs = mapping(raw.get("quality_preferences"), "quality_preferences")
     updated_at = raw.get("updated_at")
     updated_by = raw.get("updated_by")
     if updated_by is not None and updated_by not in ("user", "agent"):
         raise ConfigError("updated_by must be user or agent")
-    schedule = _mapping(raw.get("schedule", {}), "schedule")
-    daily_at = _text(schedule.get("daily_at", "09:00"), "schedule.daily_at")
+    schedule = mapping(raw.get("schedule", {}), "schedule")
+    daily_at = text(schedule.get("daily_at", "09:00"), "schedule.daily_at")
     if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", daily_at):
         raise ConfigError("schedule.daily_at must be in 24-hour HH:MM format")
-    timezone = _text(schedule.get("timezone", "America/Los_Angeles"), "schedule.timezone")
+    timezone = text(schedule.get("timezone", "America/Los_Angeles"), "schedule.timezone")
     try:
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ConfigError("schedule.timezone must be an IANA time zone") from exc
-    categories = _strings(raw.get("arxiv_categories", ["cs.LG", "cs.AI", "stat.ML"]), "arxiv_categories")
+    categories = strings(raw.get("arxiv_categories", ["cs.LG", "cs.AI", "stat.ML"]), "arxiv_categories")
     if not categories or len(set(categories)) != len(categories) or any(
         not ARXIV_CATEGORY.fullmatch(category) for category in categories
     ):
         raise ConfigError("arxiv_categories must contain distinct arXiv category codes")
-    quota_data = _mapping(raw.get("quotas", {}), "quotas")
+    quota_data = mapping(raw.get("quotas", {}), "quotas")
     if quota_data.keys() - set(ReadingPath):
         raise ConfigError("quotas may only define interest and explore")
     profile = Profile(
-        version=_integer(raw.get("version", 1), "version", 1),
-        updated_at=_date(updated_at, "updated_at") if updated_at is not None else None,
+        version=integer(raw.get("version", 1), "version", 1),
+        updated_at=iso_date(updated_at, "updated_at") if updated_at is not None else None,
         updated_by=updated_by,
         output_language=_language(raw.get("output_language")),
         schedule=Schedule(daily_at=daily_at, timezone=timezone),
         arxiv_categories=categories,
         paths=paths,
         quotas={
-            path.value: _quotas(quota_data.get(path, {}), f"quotas.{path}", explore=path == ReadingPath.EXPLORE)
+            path.value: venue_quotas(quota_data.get(path, {}), f"quotas.{path}", explore=path == ReadingPath.EXPLORE)
             for path in ReadingPath
         },
-        tau_q=_integer(raw.get("tau_q", 3), "tau_q", 1, 5),
+        tau_q=integer(raw.get("tau_q", 3), "tau_q", 1, 5),
         topics=tuple(topics),
-        negative_constraints=_strings(raw.get("negative_constraints"), "negative_constraints"),
+        negative_constraints=strings(raw.get("negative_constraints"), "negative_constraints"),
         quality_preferences=QualityPreferences(
-            prefer=_strings(prefs.get("prefer"), "quality_preferences.prefer"),
-            avoid=_strings(prefs.get("avoid"), "quality_preferences.avoid"),
+            prefer=strings(prefs.get("prefer"), "quality_preferences.prefer"),
+            avoid=strings(prefs.get("avoid"), "quality_preferences.avoid"),
         ),
         hash=sha256(content).hexdigest(),
     )

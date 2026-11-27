@@ -41,7 +41,7 @@ class Embeddings:
 def inputs(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
-    settings = replace(settings, embedding={**settings.embedding, "dimensions": 2})
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(
         loaded, topics=(loaded.active_topics[0],),
@@ -110,7 +110,7 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
         first = run_daily(first_db, settings, profile, Embeddings(), DAY, gate_dir=first_user.gate_dir)
         assert second_db.find_paper_by_title(record.title) is None
         second = run_daily(second_db, settings, profile, NoProviderCalls(), DAY, gate_dir=second_user.gate_dir)
-        model = settings.embedding["model"]
+        model = settings.embedding.model
         first_paper = first_db.find_paper_by_title(record.title)
         second_paper = second_db.find_paper_by_title(record.title)
         np.testing.assert_array_equal(
