@@ -64,6 +64,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rebuild and card-number repair it used to do are automatic.
 - `quality-review --json` adds `agreement.by_profile`, and `cards.schema.json` accepts any
   non-empty classification.
+- `paperglean check` warns about keys in `settings.yaml` that PaperGlean ignores (unknown
+  top-level keys, and unknown keys under `llm`, `llm.reasoning` and `web`), naming the key and the
+  known keys. Such files still load.
+- "contains unknown parameters" messages list several unknown keys in sorted order.
+- Card references in the paper tools open the database read-only and refuse a database written by
+  a newer PaperGlean with the usual upgrade message.
+- For developers: the daily run is split into named stages with typed run statistics
+  (`docs/development/pipeline.md`; stored statistics are unchanged); all SQL lives in a query
+  layer under `paperglean/store/`, and a test keeps it there; settings sections are declared by
+  the code that uses them, and `settings.embedding`, `settings.llm` and `settings.screening` are
+  typed objects (`docs/development/settings.md`).
 
 ### Fixed
 

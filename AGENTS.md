@@ -81,7 +81,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive` |
-| `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors |
+| `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections) |
 | `paperglean/testing.py` | Helpers for testing plugins offline |
 
 ## CLI
@@ -91,7 +91,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean --user <user_id> <command>` | Agent / user | Select user (overrides `PAPERGLEAN_USER`) |
 | `paperglean user add <user_id>` | Agent / user | Create user directory and assign web port |
 | `paperglean user list` | Agent / user | List users, web ports, and profile presence |
-| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and scheduler |
+| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and scheduler |
 | `paperglean daily [--force \| --extra]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train gate, screen candidates, emit cards (`--extra` appends another round today without affecting the daily schedule) |
 | `paperglean ingest venue <id> [--year Y] [--limit N] [--dry-run]` | Agent | Ingest accepted papers from one edition of a conference (built-in: iclr, icml, neurips, colt; default newest; the latest five are supported). `--dry-run` previews records without touching the pool |
 | `paperglean ingest journal <id> [--since D] [--limit N] [--dry-run]` | Agent | Ingest journal papers (built-in: jmlr, natmi), optionally from date `D` |

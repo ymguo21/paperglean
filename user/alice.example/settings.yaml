@@ -12,3 +12,18 @@ web:
 #   dimensions: 768
 #   options:
 #     openai: {send_dimensions: false}
+
+# Daily feeds to collect (default: arXiv only). Plugins can add feeds; see docs/plugins.md.
+# feeds: [arxiv]
+
+# Screening: the rubric, and extra contribution profiles from plugins such as the bundled AI4Science
+# profile (paperglean/resources/plugins/ai4science.py). Changes apply to papers screened afterwards;
+# see docs/rubrics.md.
+# screening:
+#   rubric: ml
+#   profiles: [ai4science]
+
+# LLM protocol. The built-in backend is the OpenAI Responses API; plugins add others
+# (docs/llm-backends.md). The model, key and endpoint go in user/shared/.env.
+# llm:
+#   backend: openai_responses

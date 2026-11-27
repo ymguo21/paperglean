@@ -44,7 +44,8 @@ The test suite is offline by design, and CI provides no secrets.
 
 - Put recorded responses and sample documents under `tests/fixtures/` (`sources/` for venue and
   paper-source responses, `extract/` for full-text samples, `screen/` and `gate/` for screening
-  and gate inputs), and serve them through [respx](https://lundberg.github.io/respx/) or
+  and gate inputs, `db/` for historical schemas, `daily/` for recorded daily-run statistics), and
+  serve them through [respx](https://lundberg.github.io/respx/) or
   `httpx.MockTransport`.
 - `tests/conftest.py` gives every test an isolated `PAPERGLEAN_HOME` under a temporary directory,
   clears credential variables, replaces the source pacing clock so no test sleeps, and undoes the
@@ -99,7 +100,9 @@ full-width characters in tests are intentional. A few files carry per-file ignor
 | A built-in embedding provider or LLM backend | A module under `paperglean/embed/` or `paperglean/llm/` registered like the existing ones. Core ships few on purpose; propose it in an issue first. |
 | A change to the plugin API | `paperglean/plugin.py`. Additive changes also update the snapshot in `tests/test_plugin_api.py`; a breaking change raises `API_VERSION` and needs a changelog entry. |
 | A database schema change | A new numbered migration and the matching edit to `paperglean/resources/schema.sql`, as [docs/development/database.md](docs/development/database.md) describes. |
-| A user-tunable setting | Its default goes in `paperglean/resources/settings.yaml`, its validation in `paperglean/config.py`; describe it in `playbooks/settings.md`. |
+| A database query | A method on the mixin for its table in `paperglean/store/` (see "Where queries live" in [docs/development/database.md](docs/development/database.md)). `tests/test_store_boundary.py` rejects SQL anywhere else. |
+| A user-tunable setting | Its default goes in `paperglean/resources/settings.yaml`, its validation in the settings section of the area that reads it, as [docs/development/settings.md](docs/development/settings.md) describes; describe it in `playbooks/settings.md`. |
+| A change to the daily run | A stage in `paperglean/daily.py`, with pure logic in `paperglean/pipeline/`, following [docs/development/pipeline.md](docs/development/pipeline.md). Re-record `tests/fixtures/daily/` only for an intended change to the stored run statistics. |
 | An agent workflow | A playbook in `playbooks/`, linked from the playbook table in `AGENTS.md`. |
 | An agent skill | `.claude/skills/<name>/SKILL.md`, with a matching link in `.agents/skills/` so other agents find it. |
 | A repair for existing user data | A script in `oneoff/` that reports by default and writes only with `--apply`, listed in `oneoff/README.md`. |
