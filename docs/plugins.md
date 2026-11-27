@@ -1,6 +1,6 @@
 # Writing PaperGlean plugins
 
-A plugin is a Python module that registers **venues** (conferences and journals PaperGlean can ingest) or **full-text fetchers** (places to find a paper's PDF or text) when it is imported.
+A plugin is a Python module that registers **venues** (conferences and journals PaperGlean can ingest, and **feeds** of new papers that every daily run collects) or **full-text fetchers** (places to find a paper's PDF or text) when it is imported.
 Everything a plugin may use is in [`paperglean.plugin`](../paperglean/plugin.py); its docstring is the API reference.
 
 ## Trust model
@@ -15,6 +15,7 @@ Declaring credentials with `env=` (below) exposes them to a plugin through `ctx.
 |---|---|
 | Add a conference on OpenReview, a conference in PMLR, or a journal with abstracts in Crossref | One family factory call: `openreview_venue`, `pmlr_venue` or `crossref_journal` |
 | Add any other conference or journal | A venue plugin: `@journal` or `@conference` |
+| Add a source of new papers to collect every day, like arXiv | A feed plugin: `@feed` |
 | Find PDFs or text in another place | A fetcher plugin: `@fetcher` |
 
 A family factory needs two lines:
@@ -28,6 +29,43 @@ register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conferenc
 A venue plugin yields `Record`s; PaperGlean fills in the source, bucket and venue name, drops records before `ctx.since`, stops at `ctx.limit` and applies `decision_overrides`.
 Start from [`example_journal.py`](../paperglean/resources/plugins/example_journal.py) (an RSS journal with a validated `sources.<id>` option).
 A conference is a class with `editions(ctx)` (years with accepted papers) and `fetch(ctx)` (papers of `ctx.year`).
+
+## Feeds
+
+A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API.
+Use one for another preprint server, a stream of new submissions or a curated daily list. For a source you read once in a while, write a journal instead.
+
+```python
+from datetime import date
+from paperglean.plugin import Record, feed
+
+@feed("my_preprints", name="My Preprints", hosts={"api.preprints.example": 1.0})
+def fetch(ctx):
+    listing = ctx.client.get("https://api.preprints.example/new",
+                             params={"from": ctx.since.isoformat(), "to": ctx.today.isoformat()})
+    for item in listing.json():
+        yield Record(title=item["title"], abstract=item["abstract"], url=item["url"],
+                     paper_date=date.fromisoformat(item["posted"]), pdf_url=item.get("pdf"))
+```
+
+- `fetch(ctx)` yields the papers published from `ctx.since` to `ctx.today`. `ctx.since` is the day after the feed's last completed daily collection, within the recency window, so a feed that failed or missed days catches up; a feed's first run starts yesterday, or on Thursday when yesterday was Friday to Sunday, as arXiv's does. PaperGlean drops records outside that range.
+- The user turns a feed on in settings, and its options go under `sources.<id>` as for any venue:
+
+  ```yaml
+  # user/<user_id>/settings.yaml
+  feeds: [arxiv, my_preprints]       # default [arxiv]; [] collects no feed
+  sources:
+    my_preprints: {subjects: [genomics]}
+  ```
+
+  arXiv's categories stay in `arxiv_categories` in `profile.yaml`; `sources.arxiv` is rejected.
+- Feed papers follow arXiv's rules: they stay eligible for `arxiv_window_days` after publication and then age out, they fill Interest quotas (`quotas.interest.<id>`, or a topic's `quota`), and a later journal or conference record of the same paper takes it over. Feeds have no Explore queue: Explore orders papers by an editorial signal (journal acceptance or a conference tier) that a feed does not have, so `quotas.explore.<feed id>` is rejected.
+- Papers are matched by title. When two feeds yield the same paper, the feed that stored it first keeps it (and its Interest queue); the other only fills identifiers the paper lacks, such as `arxiv_id` or `doi`.
+- A feed that raises is reported under its id in the run's `feeds` statistics and in `paperglean status`; the other feeds and the run go on, and the next run retries from the same `since`.
+- Try a feed with `paperglean ingest feed <id> --dry-run`, then `--since YYYY-MM-DD --limit N` for a trial or a backfill. This adds papers to the pool but leaves the daily run's progress alone.
+- In the database every feed's papers have bucket `arxiv` (`Bucket.FEED` is the same value as `Bucket.ARXIV`): arXiv was the only feed when that column was defined, and keeping the value spared rewriting every stored paper. arXiv's papers have no `venue`; other feeds' papers store the feed's name there.
+
+Start from [`example_feed.py`](../paperglean/resources/plugins/example_feed.py) (a paged JSON listing with options), and test it with `run_feed` below.
 
 A fetcher returns PDF bytes, a text-only `Document`, or `None` to step aside, and raises `ExtractionError` when its source will never have the paper or `TransientPDFError` when a later day may succeed.
 Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only when the user lists its name in `fulltext.order`.
@@ -74,9 +112,10 @@ from datetime import date
 
 import pytest
 from paperglean.plugin import ExtractionError
-from paperglean.testing import plugin_scope, run_fetcher, run_venue, source_record
+from paperglean.testing import plugin_scope, run_feed, run_fetcher, run_venue, source_record
 
 FEED = open("tests/feed.xml").read()
+LISTING = [{"title": "New preprint", "abstract": "...", "url": "https://...", "posted": "2026-11-26"}]
 
 
 @pytest.fixture
@@ -94,6 +133,12 @@ def test_journal(scope):
     assert run.stats == {"skipped_no_abstract": 1}
 
 
+def test_feed(scope):
+    scope.load("src/my_plugins/feed.py")
+    run = run_feed("my_preprints", http={"https://api.preprints.example/new": LISTING}, today=date(2026, 11, 27))
+    assert [record.title for record in run.records] == ["New preprint"]   # since defaults to 2026-11-26
+
+
 def test_fetcher(scope):
     scope.load("my_plugins.fetcher")
     paper = source_record(doi="10.1234/x")
@@ -108,6 +153,7 @@ def test_fetcher(scope):
 ```
 
 - `run_venue(id, http=..., year=, since=, limit=, options=, env=, decision_overrides=, today=)` validates `options` like settings do, runs a conference's `editions` and picks `year` (default: the newest) within the supported window, and returns `records`, `stats` (the `ctx.count` counters), `year`, `editions` and `requests`.
+- `run_feed(id, http=..., since=, today=, limit=, options=, env=)` runs a feed the way a daily run collects it: `since` defaults to a first run's start, records outside `since`..`today` are dropped, and it returns `records`, `stats` and `requests`.
 - `run_fetcher(name, record, http=..., env=)` returns `result` and `requests`; errors such as `ExtractionError` are raised unchanged.
 - `http` is a mapping from URL to a response, a handler `(httpx.Request) -> response`, or a `MockHTTP`. A key may start with a method (`"POST https://..."`); a key without a query string matches any query string. A response is a string, bytes, a dict or list (JSON), a status code, an `httpx.Response` or a handler. A request that nothing matches raises `UnexpectedRequest` and names the URL.
 - `scope.load` raises the plugin's own exception, unlike PaperGlean's loader, which reports the error and skips the plugin.

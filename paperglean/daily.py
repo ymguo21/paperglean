@@ -1,4 +1,4 @@
-"""Run the arXiv-to-card pipeline and checkpoint its progress."""
+"""Run the feed-to-card pipeline and checkpoint its progress."""
 
 import fcntl
 import json
@@ -22,7 +22,8 @@ from paperglean.paths import shared_paths, user_paths
 from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import quota_queues, select_candidates, slot_key
-from paperglean.sources.ingest import collect_arxiv
+from paperglean.sources import registry
+from paperglean.sources.ingest import PluginFailure, collect_feed
 from paperglean.papers.openreview_auth import OpenReviewAuthError, cached_token
 from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import http_client
@@ -97,6 +98,20 @@ def _update_map(db: Database, settings: Settings, run_date: date) -> dict:
         return {"status": "failed", "error": str(exc)}
 
 
+def _collect_feeds(
+    db: Database, settings: Settings, profile: Profile, run_date: date, stats: dict, checkpoint: Callable[[], None],
+) -> None:
+    """Collect every enabled feed; a feed that fails records its error and the others still run."""
+    for feed_id in settings.feeds:
+        spec = registry.get(feed_id)
+        try:
+            collect_feed(db, settings, profile, spec, run_date, stats[feed_id])
+        except (SourceError, PluginFailure) as exc:
+            stats[feed_id]["error"] = str(exc)
+            _log.warning("%s collection failed: %s", spec.name, exc)
+        checkpoint()
+
+
 def _run(
     db: Database, settings: Settings, profile: Profile, client: EmbeddingClient,
     run_date: date, *, force: bool, extra: bool, gate_dir: Path,
@@ -118,7 +133,7 @@ def _run(
     prior_queues = json.loads(prior_runs[-1]["stats_json"])["queues"] if prior_runs else {}
     stats = {
         "run_date": day,
-        "arxiv": {},
+        "feeds": {feed_id: {} for feed_id in settings.feeds},
         "embedded": 0,
         "embedding_cache_hits": 0,
         "embedding_retries": 0,
@@ -149,12 +164,7 @@ def _run(
         if shared_paths().openreview_token.is_file():
             with suppress(OpenReviewAuthError):
                 cached_token()
-        try:
-            collect_arxiv(db, settings, profile, run_date, stats["arxiv"])
-        except SourceError as exc:
-            stats["arxiv"]["error"] = str(exc)
-            _log.warning("arXiv collection failed: %s", exc)
-        checkpoint()
+        _collect_feeds(db, settings, profile, run_date, stats["feeds"], checkpoint)
         seeds = resolve_profile_seeds(db, profile, seed_resolver)
         stats["embedded"], stats["embedding_cache_hits"] = embed_pending(db, settings, client)
         stats["embedding_retries"] = getattr(client, "retry_count", 0)

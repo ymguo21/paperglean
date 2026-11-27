@@ -1,4 +1,4 @@
-"""Stable API for venue, full-text fetcher and embedding provider plugins.
+"""Stable API for venue (conference, journal and daily feed), full-text fetcher and embedding provider plugins.
 
 Put a Python file in `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`), or
 install a distribution that names a plugin module in the `paperglean.plugins` entry-point group.
@@ -38,6 +38,17 @@ To reuse a source family with other parameters, register one of its factories:
 
     from paperglean.plugin import openreview_venue, register
     register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
+
+A feed is a source of new papers that every daily run collects, like arXiv. Its papers follow the
+recency window (`arxiv_window_days`), can fill `interest.<id>` quotas (not Explore), and are
+collected only when the user lists the id in `feeds` in settings:
+
+    from paperglean.plugin import Record, feed
+
+    @feed("my_preprints", name="My Preprints", hosts={"api.preprints.example": 1.0})
+    def fetch(ctx):                                    # papers published from ctx.since to ctx.today
+        for item in ctx.client.get("https://api.preprints.example/new", params={"from": ctx.since}).json():
+            yield Record(title=..., abstract=..., authors=(...), paper_date=..., url=..., pdf_url=...)
 
 A full-text fetcher tries one more place to find a paper's PDF or text. Register it by name and
 add the name to `fulltext.order` in settings (fetchers not listed there never run):
@@ -111,6 +122,7 @@ __all__ = [
     "API_VERSION", "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext",
     "Record", "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher",
     "journal", "openreview_venue", "pmlr_venue", "register",
+    "feed",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
 ]
@@ -260,6 +272,22 @@ def journal(
     environment variables the venue reads from `ctx.env`.
     """
     return _decorator(Bucket.JOURNAL, id, name=name, hosts=hosts, options=options, editions=None,
+                      default_decision=None, env=env)
+
+
+def feed(
+    id: str, *, name: str, hosts: Mapping[str, float] | None = None,
+    options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    env: Iterable[str] = (),
+):
+    """Register a daily feed from a `fetch(ctx)` function or a class with a `fetch` method.
+
+    Every daily run that lists the id in the user's `feeds` setting calls `fetch` with `ctx.since`
+    (the day after the feed's last completed collection, within the recency window) and
+    `ctx.today`; yield the papers published in between. A failing feed is reported and the run
+    goes on. `paperglean ingest feed <id> --dry-run` tries it. The arguments are as for `journal`.
+    """
+    return _decorator(Bucket.FEED, id, name=name, hosts=hosts, options=options, editions=None,
                       default_decision=None, env=env)
 
 

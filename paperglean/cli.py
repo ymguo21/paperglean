@@ -44,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     daily_mode = daily.add_mutually_exclusive_group()
     daily_mode.add_argument("--force", action="store_true")
     daily_mode.add_argument("--extra", action="store_true", help="Append another round of cards today")
-    ingestion = commands.add_parser("ingest", help="Add a conference or journal to the pool")
+    ingestion = commands.add_parser("ingest", help="Add a conference, journal or feed to the pool")
     sources = ingestion.add_subparsers(dest="source", required=True)
     venue = sources.add_parser("venue", help="Ingest one edition of a conference")
     venue.add_argument("id", help="Conference id, such as iclr, icml, neurips, colt or one you added")
@@ -58,6 +58,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     journal.add_argument("--limit", type=_limit)
     journal.add_argument("--dry-run", action="store_true",
                          help="Print a few fetched records (default --limit 5) without changing the pool")
+    feed = sources.add_parser("feed", help="Try or backfill a daily feed outside the daily run")
+    feed.add_argument("id", help="Feed id, such as arxiv or one you added")
+    feed.add_argument("--since", type=_date_arg, help="Earliest date (default: the recency window, arxiv_window_days)")
+    feed.add_argument("--limit", type=_limit)
+    feed.add_argument("--dry-run", action="store_true",
+                      help="Print a few fetched records (default --limit 5) without changing the pool")
     sources.add_parser("list")
     cards = commands.add_parser("cards", help="Read published cards")
     card_filter = cards.add_mutually_exclusive_group()
@@ -182,10 +188,15 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
             _print_json(ingest_list(db))
         else:
             venue_spec(args.source, args.id)
+            # A feed reads the profile for arXiv's categories; without a profile it uses the defaults.
+            profile = (
+                load_profile(paths.profile, settings.gate) if args.source == "feed" and paths.profile.exists() else None
+            )
             client = None if args.dry_run else create_embedding_client(settings)
             _print_json(ingest(db, settings, client, args.source, args.id,
                                today=date.today(), year=getattr(args, "year", None),
-                               since=getattr(args, "since", None), limit=args.limit, dry_run=args.dry_run))
+                               since=getattr(args, "since", None), limit=args.limit, dry_run=args.dry_run,
+                               profile=profile))
         return 0
     if command == "gate-status":
         from paperglean.discovery import discovery_report

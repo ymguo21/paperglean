@@ -1,5 +1,6 @@
 """Read aggregate profile and reading statistics for the card page."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from paperglean.discovery import emerging_summary
 from paperglean.gate import gate_status
 from paperglean.profile import Profile
 from paperglean.review import quality_alignment
+from paperglean.sources.ingest import feed_errors
 from paperglean.store.db import Database
 
 RATED_FILTER = "(f.interest IS NOT NULL OR f.quality IS NOT NULL OR f.note IS NOT NULL)"
@@ -49,7 +51,7 @@ def read_summary(
         last_run = conn.execute(
             """
             SELECT COALESCE(json_extract(stats_json, '$.run_date'), substr(started_at, 1, 10)) AS date,
-                   job, status, finished_at, json_extract(stats_json, '$.arxiv.error') AS arxiv_error
+                   job, status, finished_at, stats_json
             FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC LIMIT 1
             """
         ).fetchone()
@@ -82,6 +84,15 @@ def read_summary(
         "preferences": {
             "prefer": list(profile.quality_preferences.prefer), "avoid": list(profile.quality_preferences.avoid),
         },
-        "pool": {"papers": papers, "last_run": dict(last_run) if last_run is not None else None},
+        "pool": {"papers": papers, "last_run": _last_run(last_run)},
         "discovery": emerging_summary(db, profile),
     }
+
+
+def _last_run(row) -> dict | None:
+    """The latest daily run, with the feeds whose collection failed (`arxiv_error` kept for arXiv)."""
+    if row is None:
+        return None
+    run = {key: row[key] for key in ("date", "job", "status", "finished_at")}
+    errors = feed_errors(json.loads(row["stats_json"] or "{}"))
+    return {**run, "arxiv_error": errors.get("arxiv"), "feed_errors": errors}

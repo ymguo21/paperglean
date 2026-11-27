@@ -50,23 +50,25 @@ def select_candidates(
     seed_ids = profile_seed_ids(db, profile)
     screened_ids = {row[0] for row in db.conn.execute("SELECT paper_id FROM screenings")}
     by_venue: dict[str, list[Paper]] = defaultdict(list)
-    aged_out = []
+    aged_out = {}
     cutoff = run_date - timedelta(days=settings.arxiv_window_days)
     for paper in db.iter_papers(status=Status.EMBEDDED):
         if paper.id in seed_ids or paper.id in screened_ids:
             continue
-        if paper.bucket == Bucket.ARXIV:
+        venue = venue_id(paper)
+        if paper.bucket == Bucket.FEED:
+            # Feed papers are eligible within the recency window and age out after it.
             if paper.paper_date < cutoff:
-                aged_out.append(paper.id)
+                spec = registry.get(venue) if venue is not None else None
+                aged_out[paper.id] = f"outside the {spec.name if spec else 'feed'} window"
                 continue
             if paper.paper_date > run_date:
                 continue
-        venue = venue_id(paper)
         if venue is not None:
             by_venue[venue].append(paper)
     with db.transaction():
-        for paper_id in aged_out:
-            db.set_status(paper_id, Status.AGED_OUT, "outside the arXiv window")
+        for paper_id, detail in aged_out.items():
+            db.set_status(paper_id, Status.AGED_OUT, detail)
 
     candidates = []
     chosen = set()

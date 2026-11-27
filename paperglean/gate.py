@@ -399,7 +399,7 @@ def score_pool(
             """,
             (
                 model_name, settings.embedding["dimensions"], Status.EMBEDDED,
-                Bucket.ARXIV, cutoff.isoformat(), run_date.isoformat(),
+                Bucket.FEED, cutoff.isoformat(), run_date.isoformat(),
             ),
         )
         if row["id"] not in models.seed_ids

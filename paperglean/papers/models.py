@@ -10,6 +10,9 @@ class Bucket(StrEnum):
     ARXIV = "arxiv"
     JOURNAL = "journal"
     CONFERENCE = "conference"
+    # Every daily feed shares one bucket. arXiv was the only feed when papers were first stored, so the
+    # stored value stays "arxiv" for every feed; FEED is the same member, for code that means any feed.
+    FEED = "arxiv"
 
 
 class DecisionType(StrEnum):

@@ -1,6 +1,8 @@
 ingest:
   journal_backfill_years: 3        # a journal's first ingest reaches back this many years
 
+feeds: [arxiv]                     # daily feeds every run collects (arXiv categories: arxiv_categories in profile.yaml)
+
 sources:                           # per-venue choices, by venue id
   natmi:
     article_types: [Article]       # Nature Machine Intelligence article types to ingest
@@ -8,7 +10,7 @@ sources:                           # per-venue choices, by venue id
 decision_overrides: {}
 
 try_factor: 3
-arxiv_window_days: 7
+arxiv_window_days: 7               # days a feed paper (arXiv or another feed) stays eligible
 
 gate:
   C: 100
