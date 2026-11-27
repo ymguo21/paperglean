@@ -20,11 +20,11 @@ from sklearn.model_selection import StratifiedKFold
 from paperglean.config import Settings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
-from paperglean.models import Bucket, Paper, PoolScore, SourceRecord, Status
+from paperglean.models import Paper, PoolScore, SourceRecord, Status
 from paperglean.papers.refs import unversioned
 from paperglean.paths import user_paths
 from paperglean.profile import MIN_TOPIC_SEEDS, Profile, Topic
-from paperglean.store.db import Database, decode_vector
+from paperglean.store.db import Database
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +69,8 @@ def _cached_seed_paper(db: Database, ref: str) -> Paper | None:
     kind, _, value = ref.partition(":")
     value = value.strip()
     if kind == "arxiv":
-        arxiv_id = unversioned(value)
-        row = db.conn.execute(
-            """SELECT id FROM papers WHERE arxiv_id = ? OR arxiv_id GLOB ?
-               ORDER BY arxiv_id = ? DESC, id LIMIT 1""",
-            (arxiv_id, f"{arxiv_id}v[0-9]*", arxiv_id),
-        ).fetchone()
-        return db.get_paper(row["id"]) if row else None
+        paper_id = db.find_paper_id_by_arxiv_id(unversioned(value))
+        return db.get_paper(paper_id) if paper_id is not None else None
     return db.find_paper_by_title(value)
 
 
@@ -108,16 +103,7 @@ def _seed_paper(
 
 
 def _feedback(db: Database) -> list[_Feedback]:
-    rows = db.conn.execute(
-        """
-        SELECT f.paper_id, f.interest, s.topic_id, COALESCE(s.queue_topic, s.gate_topic_id) AS negative_topic
-        FROM feedback f
-        JOIN screenings s ON s.paper_id = f.paper_id
-        ORDER BY f.paper_id
-        """
-    )
-    return [_Feedback(row["paper_id"], row["interest"], row["topic_id"], row["negative_topic"])
-            for row in rows]
+    return [_Feedback(*row) for row in db.gate_feedback()]
 
 
 def _fit(
@@ -334,13 +320,7 @@ def train_gate(
     model_name = settings.embedding["space"]
     dimensions = settings.embedding["dimensions"]
     papers = {paper.id: paper for paper in db.iter_papers()}
-    vectors = {
-        row["paper_id"]: decode_vector(row["vector"], dimensions)
-        for row in db.conn.execute(
-            "SELECT paper_id, vector FROM embeddings WHERE model = ? AND dim = ?",
-            (model_name, dimensions),
-        )
-    }
+    vectors = db.embedding_vectors(model_name, dimensions)
     feedback = _feedback(db)
     seed_ids = profile_seed_ids(db, profile).union(_seed_papers(topic_seeds))
     pool = [
@@ -389,33 +369,22 @@ def score_pool(
     if models.embedding_model != model_name:
         raise ValueError("Gate models and settings must use the same embedding model")
     cutoff = run_date - timedelta(days=settings.arxiv_window_days)
-    rows = [
-        row for row in db.conn.execute(
-            """
-            SELECT p.id, e.dim, e.vector FROM papers p
-            JOIN embeddings e ON e.paper_id = p.id AND e.model = ? AND e.dim = ?
-            WHERE p.status = ? AND (p.bucket != ? OR p.paper_date BETWEEN ? AND ?)
-            ORDER BY p.id
-            """,
-            (
-                model_name, settings.embedding["dimensions"], Status.EMBEDDED,
-                Bucket.FEED, cutoff.isoformat(), run_date.isoformat(),
-            ),
-        )
-        if row["id"] not in models.seed_ids
-    ]
+    rows = db.candidate_vectors(
+        model_name, settings.embedding["dimensions"], feed_since=cutoff, feed_until=run_date,
+        exclude=models.seed_ids,
+    )
     if not rows:
         return []
-    vectors = np.stack([decode_vector(row["vector"], row["dim"]) for row in rows])
+    vectors = np.stack([vector for _, vector in rows])
     topic_scores = {
         topic_id: model.probabilities(vectors)
         for topic_id, model in models.topics.items()
     }
     scores = []
-    for index, row in enumerate(rows):
+    for index, (paper_id, _) in enumerate(rows):
         per_topic = {topic_id: float(values[index]) for topic_id, values in topic_scores.items()}
         scores.append(PoolScore(
-            paper_id=row["id"],
+            paper_id=paper_id,
             gate_score=max(per_topic.values()),
             topic_scores=per_topic,
             gate_model_version=models.model_version,
@@ -445,15 +414,9 @@ def gate_status(gate_dir: Path | None = None) -> list[dict[str, Any]]:
 
 
 def explore_auc(db: Database) -> dict[str, int | float | None]:
-    observations = db.conn.execute(
-        """
-        SELECT f.interest >= 4 AS liked, s.gate_score
-        FROM feedback f JOIN screenings s USING (paper_id)
-        WHERE s.path = 'explore' AND s.gate_score IS NOT NULL AND f.interest IN (1, 2, 4, 5)
-        """
-    ).fetchall()
-    labels = [row["liked"] for row in observations]
+    observations = db.explore_gate_observations()
+    labels = [liked for liked, _ in observations]
     auc = None
     if len(set(labels)) == 2:
-        auc = float(roc_auc_score(labels, [row["gate_score"] for row in observations]))
+        auc = float(roc_auc_score(labels, [gate_score for _, gate_score in observations]))
     return {"auc": auc, "positive": sum(labels), "negative": len(labels) - sum(labels)}

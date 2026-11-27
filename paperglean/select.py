@@ -48,7 +48,7 @@ def select_candidates(
     """Build disjoint in-memory queues in screening order."""
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)
-    screened_ids = {row[0] for row in db.conn.execute("SELECT paper_id FROM screenings")}
+    screened_ids = db.screened_paper_ids()
     by_venue: dict[str, list[Paper]] = defaultdict(list)
     aged_out = {}
     cutoff = run_date - timedelta(days=settings.arxiv_window_days)

@@ -70,7 +70,8 @@ def _extract_ok(_db, _client, _settings, paper_id):
 @pytest.fixture
 def setup(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
-    monkeypatch.setattr("paperglean.store.db.utc_now", lambda: "2026-11-21T08:00:00+00:00")
+    for module in ("runs", "papers"):  # the store modules that stamp run and paper rows
+        monkeypatch.setattr(f"paperglean.store.{module}.utc_now", lambda: "2026-11-21T08:00:00+00:00")
     settings = load_settings()
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)

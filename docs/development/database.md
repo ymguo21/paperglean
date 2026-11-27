@@ -5,10 +5,12 @@ PaperGlean keeps two SQLite files with versioned schemas:
 | File | Latest schema | Steps |
 |---|---|---|
 | `user/<user_id>/data/paperglean.sqlite3` | `paperglean/resources/schema.sql` | `MIGRATIONS` in `paperglean/store/migrations/database.py` |
-| `user/shared/embeddings.sqlite3` | `_CACHE_SCHEMA.create` in `paperglean/embed/service.py` | `_CACHE_SCHEMA.migrations` |
+| `user/shared/embeddings.sqlite3` | `EMBEDDING_CACHE.create` in `paperglean/store/embedding_cache.py` | `EMBEDDING_CACHE.migrations` |
+
+Every query on either file lives under `paperglean/store/`; see [Where queries live](#where-queries-live).
 
 The version is SQLite's `PRAGMA user_version`. Version 0 means the file was written before
-versioning. Every open runs `migrate()` (`paperglean/store/migrations/engine.py`):
+versioning. Every normal open runs `migrate()` (`paperglean/store/migrations/engine.py`):
 
 - An empty file is created from the latest schema and stamped with the latest version.
 - An older file runs each step in order. A step and its version bump commit together under
@@ -100,3 +102,75 @@ Add tests to `tests/test_migrations.py`:
 
 `test_every_historical_shape_migrates_to_the_fresh_schema` already migrates every pre-version
 shape to the latest schema, so a new step that breaks an old shape fails there.
+
+## Where queries live
+
+All SQL on the user database and the shared embedding cache lives under `paperglean/store/`.
+Other modules call named `Database` methods and never touch `db.conn` or open a connection of their
+own. `tests/test_store_boundary.py` fails when a module outside the store runs SQL, and lists the
+few exceptions with their reasons (the daily run, which moves in a follow-up, and the `oneoff/`
+repair scripts, which copy the SQL they need).
+
+`Database` (`paperglean/store/db.py`) owns the connection and combines one mixin per area of the
+schema, so every query reads as `db.<method>()`:
+
+| Module | Mixin | Tables |
+|---|---|---|
+| `store/papers.py` | `PaperQueries` | `papers`: deduplication, the lifecycle (`set_status`), titles and pool counts |
+| `store/embeddings.py` | `EmbeddingQueries` | `embeddings`, including every join other areas need on stored vectors |
+| `store/extractions.py` | `ExtractionQueries` | `extractions` |
+| `store/screenings.py` | `ScreeningQueries` | `screenings`: card numbers, card rows, screening reports |
+| `store/feedback.py` | `FeedbackQueries` | `feedback`: card references, ratings, read and deep-read marks |
+| `store/runs.py` | `RunQueries` | `runs`: run bookkeeping and the progress feeds record in their stats |
+| `store/research_map.py` | `ResearchMapQueries` | `research_map`, `clusters`, `paper_clusters` |
+| `store/embedding_cache.py` | `EmbeddingCache` | the shared cache file, opened with `open_embedding_cache()` |
+
+A query that joins several tables goes in the module of the table it is about: the rows it
+returns, or the table a later change to it would most likely touch. Every statement that reads
+`embeddings` stays in `store/embeddings.py`, so a change to that table touches one file.
+
+### Add a query
+
+1. Find the module for the table and look for a method that already returns what you need.
+2. Add a method to that module's mixin with a short docstring that says what it returns. Write
+   the SQL inline, with `?` placeholders for every value; build only fixed fragments (column
+   lists, `placeholders(ids)` for an `IN` list) in Python.
+3. Take plain values: ids, dates, a vector space name and its dimensions. Never pass a
+   `Settings` or `Profile`; read their attributes at the call site.
+4. Return something the caller can name without knowing the SQL (see the conventions below), never
+   a `sqlite3.Row` or a cursor.
+5. Test it in `tests/test_store.py`, or through the module that calls it.
+
+### Conventions
+
+- **Names.** `get_x` or a singular noun (`research_map`, `paper_links`) returns one record or
+  None; a plural noun (`paper_titles`, `card_rows`) returns a collection; `count_x` returns an int; `insert_x`, `save_x`, `set_x`, `add_x`, `replace_x` and
+  `upsert_x` write.
+- **Results.** Rows of a table with a domain type come back as that type (`Paper`, `Extraction`,
+  `Feedback`, `Cluster`, `ResearchMap`, `PaperLinks`; the small records are in
+  `store/records.py`). Vectors come back decoded as NumPy arrays. A report join that a caller
+  turns straight into JSON comes back as `dict` rows keyed by column name, and the method's
+  docstring lists the keys. Pairs and counts come back as tuples and ints.
+- **Load no more than needed.** Select the columns the caller uses, and filter in SQL. Long `IN`
+  lists are bound in chunks of `CHUNK` ids.
+- **Transactions.** A method runs its statements in the caller's transaction, or in autocommit
+  when there is none. A method opens its own `with self.transaction():` only when its statements
+  must commit together whatever the caller does (`upsert_paper`, `set_status`,
+  `replace_research_map`, `add_cluster_members`). When a caller needs several methods to commit
+  together, or a consistent snapshot across several reads, it wraps them in
+  `with db.transaction():` (a savepoint, so these nest) or `with db.transaction(immediate=True):`
+  to take the write lock before reading, as feedback writes do.
+- **No settings in SQL.** Constants of the data model (`Status`, `Bucket`) may appear in a query;
+  user settings may not.
+
+### Read-only access
+
+`Database.read_only(path)` opens an existing database with `mode=ro`, without pragmas or
+migration. The paper tools use it to resolve card references (`paper_tools.card_lookup`).
+
+- A database newer than the code raises `SchemaTooNewError`, as a normal open does.
+- An older database is read as it is, because a read-only connection cannot migrate it; the
+  next normal open does. Only call methods whose columns exist in every schema version on such
+  a connection. `test_a_read_only_open_reads_an_older_schema_as_it_is` runs the card lookup
+  against every historical shape.
+- Any write raises `sqlite3.OperationalError`.

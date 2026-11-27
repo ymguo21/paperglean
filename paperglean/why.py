@@ -1,8 +1,7 @@
 """Record why a paper became a candidate and explain it on its card."""
 
 import json
-import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,7 +9,7 @@ import numpy as np
 
 from paperglean.gate import topic_seed_ids
 from paperglean.profile import Profile
-from paperglean.store.db import Database, decode_vector
+from paperglean.store.db import Database
 
 NEIGHBORS = 3
 
@@ -26,21 +25,11 @@ class _Item:
 
 
 def _vectors(db: Database, paper_ids: Iterable[int], model: str, dim: int) -> dict[int, np.ndarray]:
-    ids = sorted(set(paper_ids))
     vectors = {}
-    for start in range(0, len(ids), 500):
-        chunk = ids[start:start + 500]
-        for row in db.conn.execute(
-            f"""
-            SELECT paper_id, vector FROM embeddings
-            WHERE model = ? AND dim = ? AND paper_id IN ({', '.join('?' * len(chunk))})
-            """,
-            (model, dim, *chunk),
-        ):
-            vector = decode_vector(row["vector"], dim)
-            norm = np.linalg.norm(vector)
-            if norm:
-                vectors[row["paper_id"]] = vector / norm
+    for paper_id, vector in db.embedding_vectors_for(paper_ids, model, dim).items():
+        norm = np.linalg.norm(vector)
+        if norm:
+            vectors[paper_id] = vector / norm
     return vectors
 
 
@@ -54,23 +43,12 @@ class Evidence:
         for topic_id, ids in topic_seed_ids(db, profile).items():
             for paper_id in sorted(ids):
                 items.append(_Item(paper_id=paper_id, kind="seed", title="", topic=topic_id, ref=None, interest=None))
-        for row in db.conn.execute(
-            """
-            SELECT s.paper_id, s.run_date, s.card_no, f.interest, p.title
-            FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = f.paper_id
-            WHERE s.card_no IS NOT NULL AND f.interest IS NOT NULL ORDER BY s.paper_id
-            """
-        ):
+        for row in db.interest_rated_cards():
             items.append(_Item(
                 paper_id=row["paper_id"], kind="rated", title=row["title"], topic=None,
                 ref=f"{row['run_date']}/{row['card_no']}", interest=row["interest"],
             ))
-        seed_ids = [item.paper_id for item in items if item.kind == "seed"]
-        for start in range(0, len(seed_ids), 500):
-            chunk = seed_ids[start:start + 500]
-            titles.update(db.conn.execute(
-                f"SELECT id, title FROM papers WHERE id IN ({', '.join('?' * len(chunk))})", chunk,
-            ).fetchall())
+        titles.update(db.paper_titles([item.paper_id for item in items if item.kind == "seed"]))
         vectors = _vectors(db, (item.paper_id for item in items), model, dim)
         self.items = [
             item if item.kind != "seed" else _Item(**{**item.__dict__, "title": titles.get(item.paper_id, "")})
@@ -107,12 +85,9 @@ class Evidence:
 
 
 def _embedding_model(db: Database) -> tuple[str, int] | None:
-    row = db.conn.execute(
-        "SELECT embedding_model AS model, dim FROM research_map WHERE id = 1"
-    ).fetchone() or db.conn.execute(
-        "SELECT model, dim FROM embeddings GROUP BY model, dim ORDER BY COUNT(*) DESC LIMIT 1"
-    ).fetchone()
-    return (row["model"], row["dim"]) if row else None
+    if (meta := db.research_map()) is not None:
+        return meta.embedding_model, meta.dim
+    return db.most_common_embedding_space()
 
 
 class WhyReader:
@@ -123,10 +98,7 @@ class WhyReader:
         self.profile = profile
         self.names = {topic.id: topic.name for topic in profile.topics}
         self.active = {topic.id for topic in profile.active_topics}
-        self.clusters = {
-            row["id"]: (row["label"], json.loads(row["keywords_json"]))
-            for row in db.conn.execute("SELECT id, label, keywords_json FROM clusters")
-        }
+        self.clusters = db.cluster_names()
         self._evidence: Evidence | None | bool = False
 
     def _current_evidence(self) -> Evidence | None:
@@ -135,7 +107,7 @@ class WhyReader:
             self._evidence = Evidence(self.db, self.profile, *model) if model else None
         return self._evidence
 
-    def _legacy(self, row: sqlite3.Row) -> dict[str, Any]:
+    def _legacy(self, row: Mapping[str, Any]) -> dict[str, Any]:
         """Rebuild what we can for cards screened before selections were recorded."""
         topic = row["queue_topic"] or row["gate_topic_id"]
         evidence = self._current_evidence()
@@ -149,7 +121,7 @@ class WhyReader:
             ) if evidence else [],
         }
 
-    def why(self, row: sqlite3.Row, output: dict[str, Any]) -> dict[str, Any]:
+    def why(self, row: Mapping[str, Any], output: dict[str, Any]) -> dict[str, Any]:
         recorded = bool(row["selection_json"])
         selection = json.loads(row["selection_json"]) if recorded else self._legacy(row)
         cluster = selection.get("cluster")
