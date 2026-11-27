@@ -24,7 +24,7 @@ from .errors import SourceError, retryable_status, source_errors
 from .html import html_markdown
 from .models import SourceRecord
 from .openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
-from .rate import SERVICES, PacingError, register_service
+from .rate import PacingError, pace_hosts
 from .titles import normalize_title
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -98,26 +98,6 @@ class FetchContext:
         return download_pdf(self.client, url, self.settings.pdf, headers=headers)
 
 
-def _pace(name: str, hosts: Mapping[str, float]) -> None:
-    """Pace the hosts no service paces yet as one service `fetcher_<name>`, at the largest interval given.
-
-    Hosts PaperGlean already paces (arXiv, OpenReview, Semantic Scholar, ...) keep their shared schedule.
-    """
-    service = f"fetcher_{name}"
-    owned = {host for other, (known, _) in SERVICES.items() if other != service for host in known}
-    new, interval = [], 0.0
-    for host, seconds in hosts.items():
-        if not isinstance(host, str) or not host.strip():
-            raise ValueError(f"Fetcher {name} lists an invalid host {host!r}")
-        if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
-            raise ValueError(f"Fetcher {name} needs a positive interval for host {host}")
-        if host.lower() not in owned:
-            new.append(host.lower())
-            interval = max(interval, float(seconds))
-    if new:
-        register_service(service, new, interval)
-
-
 def register_fetcher(
     name: str, func: Fetcher, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (),
 ) -> Fetcher:
@@ -136,7 +116,7 @@ def register_fetcher(
     if not callable(func):
         raise TypeError(f"Fetcher {name!r} must be callable")
     declared = plugins.env_names(env, f"Fetcher {name}")
-    _pace(name, hosts or {})
+    pace_hosts(f"fetcher_{name}", hosts or {}, f"Fetcher {name}")
     _REGISTRY[name] = func
     origin = plugins.BUILTIN if getattr(func, "__module__", None) == __name__ else plugins.origin_for(func)
     plugins.add("fetcher", name, origin=origin, env=declared, undo=lambda: unregister_fetcher(name))

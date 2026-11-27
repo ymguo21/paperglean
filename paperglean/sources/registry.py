@@ -16,7 +16,7 @@ import httpx
 
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.papers import plugins as _plugins
-from paperglean.papers.rate import SERVICES, register_service, source_client
+from paperglean.papers.rate import pace_hosts, source_client
 
 VENUE_ID = re.compile(r"[a-z][a-z0-9_]*")
 ENTRY_POINT_GROUP = "paperglean.plugins"  # installed distributions advertise plugin modules here
@@ -117,22 +117,6 @@ def _ensure_builtins() -> None:
         register_builtins()
 
 
-def _unpaced_hosts(spec: VenueSpec) -> tuple[list[str], float]:
-    """The spec's hosts that no other service paces yet, and the strictest of their intervals."""
-    own = f"venue_{spec.id}"
-    owned = {host for name, (hosts, _) in SERVICES.items() if name != own for host in hosts}
-    hosts, interval = [], 0.0
-    for host, seconds in spec.hosts.items():
-        if not isinstance(host, str) or not host.strip():
-            raise ValueError(f"Venue {spec.id} lists an invalid host {host!r}")
-        if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
-            raise ValueError(f"Venue {spec.id} needs a positive interval for host {host}")
-        if host.lower() not in owned:
-            hosts.append(host.lower())
-            interval = max(interval, float(seconds))
-    return hosts, interval
-
-
 def register(spec: VenueSpec) -> VenueSpec:
     """Add a venue.
 
@@ -160,9 +144,7 @@ def register(spec: VenueSpec) -> VenueSpec:
         if other.bucket == bucket and other.name == spec.name:
             raise ValueError(f"Venue name {spec.name!r} is already used by {other.id} ({_describe(other)})")
     env = _plugins.env_names(spec.env, f"Venue {spec.id}")
-    hosts, interval = _unpaced_hosts(spec)
-    if hosts:
-        register_service(f"venue_{spec.id}", hosts, interval)
+    pace_hosts(f"venue_{spec.id}", spec.hosts, f"Venue {spec.id}")
     spec = replace(spec, bucket=bucket, hosts=MappingProxyType(dict(spec.hosts)), env=env)
     _specs[spec.id] = spec
     _plugins.add("venue", spec.id, origin=spec.origin, env=env, undo=lambda: unregister(spec.id))

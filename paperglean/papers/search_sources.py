@@ -25,7 +25,7 @@ import httpx
 from . import arxiv, openreview, plugins, pubmed, s2
 from .errors import SourceError
 from .models import Bucket, SourceRecord
-from .rate import SERVICES, register_service, source_client
+from .rate import pace_hosts, source_client
 
 __all__ = [
     "Bucket", "SearchContext", "SearchSource", "SourceError", "SourceRecord", "get_source", "register_source",
@@ -93,25 +93,6 @@ class SearchSource:
 
 
 _REGISTRY: dict[str, SearchSource] = {}
-
-
-def pace_hosts(service: str, hosts: Mapping[str, float], owner: str) -> None:
-    """Pace the hosts no service paces yet as one `service`, at the largest interval given.
-
-    Hosts PaperGlean already paces (arXiv, OpenReview, Semantic Scholar, ...) keep their shared schedule.
-    """
-    owned = {host for other, (known, _) in SERVICES.items() if other != service for host in known}
-    new, interval = [], 0.0
-    for host, seconds in hosts.items():
-        if not isinstance(host, str) or not host.strip():
-            raise ValueError(f"{owner} lists an invalid host {host!r}")
-        if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
-            raise ValueError(f"{owner} needs a positive interval for host {host}")
-        if host.lower() not in owned:
-            new.append(host.lower())
-            interval = max(interval, float(seconds))
-    if new:
-        register_service(service, new, interval)
 
 
 def register_source(

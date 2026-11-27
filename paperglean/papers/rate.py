@@ -69,6 +69,27 @@ def register_service(name: str, hosts: Iterable[str], interval: float) -> None:
     _SERVICE_BY_HOST.update(dict.fromkeys(hosts, name))
 
 
+def pace_hosts(service: str, hosts: Mapping[str, float], owner: str) -> None:
+    """Pace the hosts no service paces yet as one `service`, at the largest interval given.
+
+    `hosts` maps each host to the minimum seconds between requests; `owner` names the venue,
+    fetcher or search source in error messages. Hosts another service already paces (arXiv,
+    OpenReview, Semantic Scholar, ...) keep their shared schedule.
+    """
+    owned = {host for other, (known, _) in SERVICES.items() if other != service for host in known}
+    new, interval = [], 0.0
+    for host, seconds in hosts.items():
+        if not isinstance(host, str) or not host.strip():
+            raise ValueError(f"{owner} lists an invalid host {host!r}")
+        if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
+            raise ValueError(f"{owner} needs a positive interval for host {host}")
+        if host.lower() not in owned:
+            new.append(host.lower())
+            interval = max(interval, float(seconds))
+    if new:
+        register_service(service, new, interval)
+
+
 @contextmanager
 def _locked_schedule(service: str):
     path = state_dir() / f"{service}.lock"
