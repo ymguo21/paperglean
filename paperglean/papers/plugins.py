@@ -249,7 +249,7 @@ def load_entry_points(group: str) -> list[PluginError]:
             origin = entry_point_origin(entry)
             module = entry.value.partition(":")[0].strip()
             try:
-                import_plugin(origin, lambda: _import_entry_point(entry))
+                import_plugin(origin, lambda entry=entry: _import_entry_point(entry))
             except Exception as exc:  # noqa: BLE001
                 loaded.append(Plugin(origin, module, error=_failure(exc)))
             else:

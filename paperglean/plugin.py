@@ -108,11 +108,10 @@ from paperglean.sources.families import crossref_journal, openreview_venue, pmlr
 from paperglean.sources.registry import IngestContext, VenueSpec
 
 __all__ = [
-    "API_VERSION", "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext",
-    "Record", "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher",
-    "journal", "openreview_venue", "pmlr_venue", "register",
-    "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
-    "embedding_provider", "normalize_vectors",
+    "API_VERSION", "Bucket", "DecisionType", "Document", "EmbeddingClient", "EmbeddingContext", "EmbeddingError",
+    "EmbeddingRateLimitError", "ExtractionError", "FetchContext", "HttpEmbeddingClient", "IngestContext", "Record",
+    "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "embedding_provider",
+    "fetcher", "journal", "normalize_vectors", "openreview_venue", "pmlr_venue", "register",
 ]
 
 API_VERSION = 1

@@ -2,10 +2,34 @@
 name = "paperglean"
 version = "0.1.0"
 description = "Daily research paper discovery and screening"
-requires-python = ">=3.12,<3.13"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
 license = "MIT"
 authors = [{ name = "Yaming GUO" }]
 license-files = ["LICENSE"]
+keywords = [
+    "arxiv",
+    "research-papers",
+    "paper-recommendation",
+    "literature-screening",
+    "openreview",
+    "llm",
+    "coding-agent",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
 dependencies = [
     "beautifulsoup4",
     "feedparser",
@@ -25,6 +49,12 @@ dependencies = [
     "scipy",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ymguo21/paperglean"
+Repository = "https://github.com/ymguo21/paperglean"
+Issues = "https://github.com/ymguo21/paperglean/issues"
+Changelog = "https://github.com/ymguo21/paperglean/blob/main/CHANGELOG.md"
+
 [project.scripts]
 paperglean = "paperglean.cli:main"
 
@@ -33,6 +63,7 @@ dev = [
     "mcp>=2.3",
     "pytest",
     "respx",
+    "ruff>=0.17.6",
 ]
 
 [build-system]
@@ -46,3 +77,53 @@ packages = ["paperglean"]
 testpaths = ["tests"]
 addopts = "-m 'not live'"
 markers = ["live: optional smoke test against public endpoints"]
+
+[tool.ruff]
+# 99.8% of lines are within 120 characters; this records the limit the code follows.
+line-length = 120
+
+[tool.ruff.lint]
+# Rule families the code already passes. CONTRIBUTING.md lists the deferred ones.
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # Pyflakes
+    "B",      # flake8-bugbear
+    "UP",     # pyupgrade
+    "ASYNC",  # flake8-async
+    "BLE",    # flake8-blind-except: mark deliberate catch-alls with `# noqa: BLE001  (reason)`
+    "EXE",    # flake8-executable
+    "FLY",    # flynt
+    "G",      # flake8-logging-format
+    "ISC",    # flake8-implicit-str-concat
+    "LOG",    # flake8-logging
+    "PGH",    # pygrep-hooks
+    "PIE",    # flake8-pie
+    "PLE",    # Pylint errors
+    "RUF",    # Ruff-specific rules, including unused `noqa` comments
+    "T10",    # flake8-debugger
+    "YTT",    # flake8-2020
+]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # en dashes and full-width test strings are intentional
+    # Deferred until a dedicated cleanup (see CONTRIBUTING.md):
+    "E501",    # line-too-long: about 30 existing lines exceed 120 characters
+    "B905",    # zip() without strict=
+    "UP017",   # datetime.UTC alias
+    "UP047",   # PEP 695 type parameters on generic functions
+    "RUF021",  # parenthesize chained and/or
+    "RUF036",  # None at the end of a type union
+    "RUF043",  # unescaped metacharacters in pytest.raises(match=...)
+    "RUF059",  # unused unpacked variable
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Existing catch-alls that report any failure as a diagnostic; new ones should carry a noqa with a reason.
+"paperglean/check.py" = ["BLE001"]
+"paperglean/papers/fulltext.py" = ["BLE001"]
+"paperglean/papers/standalone.py" = ["BLE001"]
+# The `noqa: F401` comments there document re-exports that are also used locally.
+"paperglean/config.py" = ["RUF100"]
+"paperglean/store/db.py" = ["RUF100"]
+# Byte and argument lists in tests split long strings across lines on purpose.
+"tests/**" = ["ISC004"]

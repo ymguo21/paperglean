@@ -1,0 +1,60 @@
+name: New venue or source
+description: Request support for a conference, journal, paper source or full-text source.
+labels: [source]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Many venues can be added without changing PaperGlean: a plugin file in `user/shared/plugins/`
+        often takes two lines (see playbooks/add-venue.md and playbooks/add-fetcher.md). Use this form
+        to propose a built-in source, or when a plugin cannot do what you need.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of source
+      options:
+        - Conference
+        - Journal
+        - Full-text (PDF or HTML) source
+        - Paper search or metadata source
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Name
+      placeholder: e.g. AISTATS, TMLR, JAIR
+    validations:
+      required: true
+  - type: textarea
+    id: listing
+    attributes:
+      label: Authoritative listing
+      description: The official page or API that lists accepted papers or articles, and whether it includes abstracts, PDF links and decisions (oral, spotlight, poster).
+    validations:
+      required: true
+  - type: dropdown
+    id: family
+    attributes:
+      label: Hosted on a known source family?
+      options:
+        - OpenReview
+        - PMLR
+        - Crossref (journal with abstracts)
+        - None of these
+        - Not sure
+  - type: textarea
+    id: terms
+    attributes:
+      label: Access and terms
+      description: Rate limits, API keys, or terms of use that apply to automated access.
+  - type: checkboxes
+    id: plugin
+    attributes:
+      label: Plugin
+      options:
+        - label: I tried or wrote a plugin for this source (paste it or describe what failed below).
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes

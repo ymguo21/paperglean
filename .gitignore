@@ -2,6 +2,7 @@
 dev/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
 .venv/
 user/*
 !user/shared/

@@ -1,5 +1,7 @@
 # PaperGlean
 
+[![CI](https://github.com/ymguo21/paperglean/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ymguo21/paperglean/actions/workflows/ci.yml)
+
 **Turn the daily paper flood into calibrated reading cards and agent-guided deep reads.**
 
 PaperGlean is a 100% local, personal research feed operated by your coding agent.
@@ -50,7 +52,7 @@ You need Python 3.12, [uv](https://docs.astral.sh/uv/), an LLM provider that
 supports the OpenAI Responses API, and a Gemini API key for embeddings.
 
 ```sh
-git clone REPOSITORY_URL paperglean && cd paperglean
+git clone https://github.com/ymguo21/paperglean.git && cd paperglean
 uv sync
 cp user/shared/.env.example user/shared/.env
 uv run paperglean user add alice
@@ -78,6 +80,13 @@ profile with you, runs the first batch, and installs the daily schedule.
 After an interactive OpenReview login, PaperGlean refreshes the access token
 automatically while OpenReview accepts the cached refresh token. `paperglean
 check` reports the cached expiry times and tells you when to sign in again.
+
+### Platform support
+
+PaperGlean runs on Linux and macOS. On Windows, use
+[WSL](https://learn.microsoft.com/windows/wsl/): PaperGlean relies on `fcntl` file locks, which
+Windows lacks, and schedules the daily run with a systemd user timer on Linux or a launchd agent
+on macOS. Under WSL, enable systemd before running `paperglean schedule install`.
 
 ## Working with your agent
 
@@ -138,6 +147,12 @@ Select a user with `--user <user_id>` or set `PAPERGLEAN_USER`. The option takes
 precedence, and PaperGlean selects the only user automatically when neither is
 set. Users sharing one OS account can access each other's directories and data.
 See [AGENTS.md](AGENTS.md) for the CLI reference and playbook map.
+
+## Contributing
+
+Contributions are welcome, from venue plugins to playbooks and core features. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and where each kind of change
+goes, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 

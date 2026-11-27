@@ -9,8 +9,6 @@ from statistics import mean
 from typing import Any
 from urllib.parse import urlencode, urljoin
 
-import httpx
-
 from .errors import SourceError, source_errors
 from .models import Bucket, SourceRecord
 from .openreview_auth import API_URL, LOGIN_COMMAND, OpenReviewAuthError, cached_token

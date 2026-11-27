@@ -347,7 +347,7 @@ def test_concurrent_databases_migrate_an_old_file_once(tmp_path):
         try:
             with Database(path) as db:
                 assert db.schema_version == DATABASE.latest
-        except Exception as exc:  # reported below
+        except Exception as exc:  # noqa: BLE001  (reported below)
             errors.append(exc)
 
     threads = [threading.Thread(target=open_database) for _ in range(4)]
