@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from paperglean.discovery import emerging_summary
 from paperglean.gate import gate_status
 from paperglean.profile import Profile
 from paperglean.review import quality_alignment
@@ -82,4 +83,5 @@ def read_summary(
             "prefer": list(profile.quality_preferences.prefer), "avoid": list(profile.quality_preferences.avoid),
         },
         "pool": {"papers": papers, "last_run": dict(last_run) if last_run is not None else None},
+        "discovery": emerging_summary(db, profile),
     }

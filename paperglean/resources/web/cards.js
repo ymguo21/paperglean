@@ -34,6 +34,7 @@ const timestamp = new Intl.DateTimeFormat("en", { month: "short", day: "numeric"
 const drafts = new Map();
 const saves = new Map();
 const openReasons = new Set();
+const openWhy = new Set();
 let chosenDate = initialView.get("date");
 let unread = initialView.get("unread") === "1";
 let queue = "";
@@ -427,10 +428,15 @@ function renderCard(card) {
   const chips = node("div", "chips");
   chips.append(node("span", card.topic_id ? "chip topic" : "chip other", card.topic));
   chips.append(node("span", "chip kind", card.classification));
+  if (card.why.cluster) {
+    const cluster = node("span", "chip cluster", clusterName(card.why.cluster));
+    cluster.title = "Research-map cluster this Explore card came from";
+    chips.append(cluster);
+  }
 
   const scores = node("div", "scores");
-  const interest = node("span", "score");
-  interest.title = "Interest predicted from your topics and past ratings";
+  const interest = button("score interest-toggle");
+  interest.title = "Show why this paper was recommended (i)";
   interest.append("Interest", node("strong", "", card.interest?.toFixed(1) ?? "—"));
   const quality = button("score quality-toggle");
   quality.title = "Show why the screening gave this quality score (r)";
@@ -460,6 +466,17 @@ function renderCard(card) {
   }
   main.append(breakdown);
 
+  const why = whyPanel(card);
+  why.hidden = !openWhy.has(card.ref);
+  interest.setAttribute("aria-expanded", String(!why.hidden));
+  interest.setAttribute("aria-controls", why.id);
+  interest.addEventListener("click", () => {
+    why.hidden = !why.hidden;
+    if (why.hidden) openWhy.delete(card.ref); else openWhy.add(card.ref);
+    interest.setAttribute("aria-expanded", String(!why.hidden));
+  });
+  main.append(why);
+
   const reason = node("div", "reason");
   reason.id = `reason-${card.paper_id}`;
   reason.append(node("span", "reason-label", `Quality ${card.quality} · Screening rationale`), node("span", "", card.reason));
@@ -475,6 +492,78 @@ function renderCard(card) {
 
   article.append(main, feedbackControls(card, article));
   return article;
+}
+
+function clusterName(cluster) {
+  return cluster.label || cluster.keywords.slice(0, 3).join(", ") || `Cluster ${cluster.id}`;
+}
+
+function whyPanel(card) {
+  const why = card.why;
+  const panel = node("div", "reason why");
+  panel.id = `why-${card.paper_id}`;
+  panel.append(node("span", "reason-label", `${card.path === "explore" ? "Explore" : "Interest"} · Why this card`));
+  const grid = node("dl", "why-grid");
+  const row = (term, ...content) => {
+    const detail = node("dd");
+    detail.append(...content);
+    grid.append(node("dt", "", term), detail);
+    return detail;
+  };
+
+  if (why.method === "interest" && why.topics.length) {
+    const [first, second] = why.topics;
+    const detail = row("Topic", node("strong", "", first.name));
+    detail.append(first.rank && why.pool
+      ? ` — #${first.rank} of ${why.pool.toLocaleString("en")} ${card.venue} papers`
+      : ` — score ${first.score.toFixed(2)}`);
+    if (second) {
+      detail.append(node("span", "why-muted", ` · next: ${second.name}${second.rank ? ` #${second.rank}` : ""}`));
+    }
+  } else if (why.cluster) {
+    const cluster = why.cluster;
+    const detail = row("Cluster", node("strong", "", clusterName(cluster)));
+    const near = cluster.near_topics.length ? `near ${cluster.near_topics.join(", ")}` : "near your topics";
+    detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : "outside your topics' areas"}`));
+    if (cluster.label && cluster.keywords.length) detail.append(node("span", "why-keywords", cluster.keywords.join(" · ")));
+    row("History", cluster.liked || cluster.disliked
+      ? `Earlier cards from this cluster: ${cluster.liked} rated 4–5, ${cluster.disliked} rated 1–2`
+      : "No rated cards from this cluster yet");
+  } else {
+    row("Pick", `Newest ${card.venue} papers (no research map yet)`);
+  }
+
+  if (why.neighbors.length) {
+    const list = node("ul", "why-neighbors");
+    for (const neighbor of why.neighbors) {
+      const item = node("li", neighbor.kind === "rated" && neighbor.interest <= 2 ? "negative" : "");
+      const tag = neighbor.kind === "seed"
+        ? `Seed${neighbor.topic ? ` · ${neighbor.topic}` : ""}`
+        : `You rated ${neighbor.interest}`;
+      item.append(node("span", "why-tag", tag), node("span", "why-title", neighbor.title));
+      if (neighbor.ref) item.append(node("span", "why-muted", neighbor.ref));
+      const similarity = node("span", "why-sim", neighbor.similarity.toFixed(2));
+      similarity.title = "Cosine similarity of title and abstract embeddings";
+      item.append(similarity);
+      list.append(item);
+    }
+    row("Similar to", list);
+  }
+
+  const screening = why.screening;
+  if (screening.matches === false) {
+    const selected = why.topics[0]?.name;
+    row("Screening", "Placed under ", node("strong", "", screening.topic),
+      selected ? ` instead of ${selected} — ${screening.reason}` : ` — ${screening.reason}`).classList.add("why-warn");
+  } else {
+    row("Screening", node("strong", "", screening.topic), ` — ${screening.reason}`);
+  }
+
+  panel.append(grid);
+  if (!why.recorded) {
+    panel.append(node("p", "why-note", "This card predates recorded reasons; similar papers use your current ratings."));
+  }
+  return panel;
 }
 
 function feedbackControls(card, article) {
@@ -696,6 +785,33 @@ function renderReadingProgress() {
   $("deep-milestone-meter").style.width = `${Math.min(100, (100 * totalDeep) / deepGoal)}%`;
 }
 
+function renderDiscovery() {
+  const discovery = summary.discovery;
+  const list = $("discovery-list");
+  const note = $("discovery-note");
+  const found = discovery.emerging;
+  $("discovery-meta").textContent = discovery.map ? (found.length ? `${found.length} emerging` : "None yet") : "No map yet";
+  list.replaceChildren(...found.map(entry => {
+    const item = node("li");
+    const name = node("span", "discovery-name", clusterName({ ...entry, id: entry.cluster_id }));
+    name.title = entry.keywords.join(" · ");
+    const parts = [`${entry.liked} liked`];
+    if (entry.disliked) parts.push(`${entry.disliked} disliked`);
+    if (entry.within_topic) parts.push(`screened as ${entry.within_topic}`);
+    else parts.push(entry.near_topics.length ? `near ${entry.near_topics.join(", ")}` : "outside your topics' areas");
+    item.append(name, node("span", "discovery-detail", parts.join(" · ")));
+    return item;
+  }));
+  list.hidden = !found.length;
+  if (!discovery.map) {
+    note.textContent = "The research map is built on the next daily run once the pool is large enough.";
+  } else if (!found.length) {
+    note.textContent = "Clusters outside your topics appear here after you rate two of their cards 4–5.";
+  } else {
+    note.textContent = "Ask your agent to turn one into a topic, e.g. “Find emerging interests”.";
+  }
+}
+
 function renderSummary() {
   if (!summary) {
     elements.panel.hidden = true;
@@ -747,6 +863,8 @@ function renderSummary() {
     item.append(control);
     return item;
   }));
+
+  renderDiscovery();
 
   const alignment = summary.quality_alignment;
   const alignCount = $("alignment-count");
@@ -917,6 +1035,15 @@ function handleKeydown(event) {
     if (link) {
       event.preventDefault();
       window.open(link.href, "_blank", "noopener,noreferrer");
+    }
+    return;
+  }
+
+  if (event.key === "i" && current) {
+    const toggle = current.querySelector("button.interest-toggle");
+    if (toggle) {
+      event.preventDefault();
+      toggle.click();
     }
     return;
   }

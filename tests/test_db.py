@@ -109,13 +109,24 @@ def test_dedup_promotion_and_source_metadata(db, preprint, conference):
     assert paper.status_detail == "new journal or conference source"
 
 
-def test_six_tables_and_wal(tmp_path):
+def test_tables_and_wal(tmp_path):
     with Database(tmp_path / "test.sqlite3") as db:
         assert {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
             "papers", "embeddings", "extractions", "screenings", "feedback", "runs",
+            "research_map", "clusters", "paper_clusters",
         }
         assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert db.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+
+
+def test_opening_an_older_database_adds_the_selection_column(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    with Database(path) as db:
+        db.conn.execute("ALTER TABLE screenings DROP COLUMN selection_json")
+    with Database(path) as db, Database(path) as again:
+        columns = [row["name"] for row in again.conn.execute("PRAGMA table_info(screenings)")]
+        assert columns.count("selection_json") == 1
+        assert db.conn.execute("SELECT selection_json FROM screenings").fetchall() == []
 
 
 @pytest.mark.parametrize(("passed", "card_no", "allowed"), [

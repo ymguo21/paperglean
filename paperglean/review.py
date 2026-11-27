@@ -55,6 +55,15 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     cutoff = settings.llm.get("training_cutoff")
     model = settings.llm.get("model")
     active_topics = {topic.id for topic in profile.active_topics}
+    clusters = {
+        row["paper_id"]: {"id": row["id"], "label": row["label"], "keywords": json.loads(row["keywords_json"])}
+        for row in db.conn.execute(
+            """
+            SELECT pc.paper_id, c.id, c.label, c.keywords_json
+            FROM paper_clusters pc JOIN clusters c ON c.id = pc.cluster_id
+            """
+        )
+    }
     for row in rows:
         output = json.loads(row["output_json"])
         pair = row["quality"], row["user_quality"]
@@ -75,7 +84,10 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
                 "dimensions": {name: quality[name] for name in _DIMENSIONS}, "reason": quality["reason"],
             })
         if row["interest"] in (4, 5) and row["topic_id"] not in active_topics:
-            new_topics.append({**record, "interest": row["interest"], "suggested_topic": row["suggested_topic"]})
+            new_topics.append({
+                **record, "interest": row["interest"], "suggested_topic": row["suggested_topic"],
+                "cluster": clusters.get(row["paper_id"]),
+            })
         if row["interest"] in (1, 2) and row["topic_id"] in active_topics:
             broad_topics.append({**record, "interest": row["interest"], "topic_id": row["topic_id"]})
         if (cutoff and row["bucket"] == "conference" and row["rating_mean"] is not None

@@ -8,6 +8,7 @@ from paperglean.feedback import UNREAD_FILTER, feedback_fields
 from paperglean.models import Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
+from paperglean.why import WhyReader
 
 
 def local_date(profile: Profile) -> date:
@@ -72,6 +73,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
         query += " AND s.run_date = ?"
         params = (date_key,)
     topics = {topic.id: topic.name for topic in profile.active_topics}
+    reader = WhyReader(db, profile)
     for row in db.conn.execute(query + " ORDER BY s.run_date DESC, s.card_no", params):
         output = json.loads(row["output_json"])
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
@@ -93,6 +95,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "interest": round(1 + 4 * gate_score, 1) if gate_score is not None else None,
             "quality": row["quality"],
             "reason": output["quality"]["reason"],
+            "why": reader.why(row, output),
             "feedback": feedback_fields({
                 "interest": row["feedback_interest"], "quality": row["feedback_quality"],
                 "note": row["note"], "read": row["feedback_read"], "read_at": row["read_at"],
@@ -111,3 +114,28 @@ def print_cards(cards: list[dict]) -> None:
         print(f"  {card['venue']} · {card['date']} · {card['classification']} · {card['topic']}")
         print(f"  {card['url']}\n  {card['problem']}\n  {card['idea']}\n  {card['contribution']}")
         print(f"  Quality reason: {' '.join(card['reason'].splitlines())}")
+        print(f"  Why: {why_line(card['why'])}")
+
+
+def why_line(why: dict) -> str:
+    """Condense a card's recommendation reasons into one line."""
+    parts = []
+    if why["method"] == "interest" and why["topics"]:
+        topic = why["topics"][0]
+        rank = f" #{topic['rank']} of {why['pool']}" if topic["rank"] and why["pool"] else ""
+        parts.append(f"{topic['name']}{rank}")
+    elif why["cluster"]:
+        cluster = why["cluster"]
+        name = cluster["label"] or ", ".join(cluster["keywords"][:3]) or f"cluster {cluster['id']}"
+        near = ""
+        if cluster["kind"] == "adjacent" and cluster["near_topics"]:
+            near = f" near {', '.join(cluster['near_topics'])}"
+        parts.append(f"Explore {cluster['kind']} cluster \"{name}\"{near}")
+    else:
+        parts.append("Explore pick from the newest papers")
+    for neighbor in why["neighbors"][:1]:
+        source = "seed" if neighbor["kind"] == "seed" else f"rated {neighbor['interest']}"
+        parts.append(f"closest: {neighbor['title']} ({source}, {neighbor['similarity']:.2f})")
+    if why["screening"]["matches"] is False:
+        parts.append(f"screening placed it under {why['screening']['topic']}")
+    return "; ".join(parts)

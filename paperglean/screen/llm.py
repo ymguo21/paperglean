@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
-from openai import APIError, OpenAI
+from openai import APIConnectionError, APIError, APIStatusError, OpenAI
 
 from paperglean.config import Settings
 from paperglean.models import Extraction, Paper, Screening
@@ -29,9 +29,11 @@ class ScreeningError(RuntimeError):
 
     def __init__(
         self, message: str, *, calls: int = 0, tokens: tuple[int, int, int] = (0, 0, 0),
-        first_usage: tuple[int, int, int] | None = None,
+        first_usage: tuple[int, int, int] | None = None, transient: bool = False,
     ):
         super().__init__(message)
+        # The provider was unreachable or overloaded, so the paper itself may screen fine later.
+        self.transient = transient
         self.calls = calls
         self.tokens_in, self.tokens_cached, self.tokens_out = tokens
         self.first_usage = first_usage
@@ -113,6 +115,13 @@ def _validate_output(output: dict[str, Any], paper: Paper, profile: Profile) -> 
     return score_capped
 
 
+def _transient(exc: Exception) -> bool:
+    """Connection failures, timeouts, rate limits, and server errors say nothing about the paper."""
+    if isinstance(exc, APIConnectionError):
+        return True
+    return isinstance(exc, APIStatusError) and (exc.status_code == 429 or exc.status_code >= 500)
+
+
 def screen_paper(
     paper: Paper, extraction: Extraction, profile: Profile, settings: Settings, *,
     max_calls: int | None = None,
@@ -168,7 +177,7 @@ def screen_paper(
                     raise ScreeningError(
                         f"Paper {paper.id} screening failed: {detail}", calls=attempt + 1,
                         tokens=(tokens_in, tokens_cached, tokens_out),
-                        first_usage=first_usage,
+                        first_usage=first_usage, transient=_transient(exc),
                     ) from None
                 logger.warning("Retrying invalid screening output for paper %d (%s)", paper.id, detail)
             else:

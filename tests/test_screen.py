@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from jsonschema import Draft202012Validator, ValidationError
-from openai import APIConnectionError
+from openai import APIConnectionError, APIStatusError
 
 from paperglean.config import load_settings
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Paper, Status
@@ -173,6 +173,28 @@ def test_api_failure_raises_without_retrying(screen_input, openai_client):
     with pytest.raises(ScreeningError, match="Paper 1 screening failed"):
         screen_paper(*screen_input)
     assert create.call_count == 1
+
+
+def _status_error(code):
+    request = httpx.Request("POST", "https://example.test/responses")
+    return APIStatusError("error", response=httpx.Response(code, request=request), body=None)
+
+
+@pytest.mark.parametrize(("error", "transient"), [
+    (lambda: APIConnectionError(request=httpx.Request("POST", "https://example.test/responses")), True),
+    (lambda: _status_error(429), True),
+    (lambda: _status_error(503), True),
+    (lambda: _status_error(400), False),
+    (lambda: ValueError("not json"), False),
+])
+def test_provider_outages_are_transient_and_paper_problems_are_not(screen_input, openai_client, error, transient):
+    _, create = openai_client
+    create.side_effect = error()
+    paper, extraction, profile, settings = screen_input
+    settings = replace(settings, llm={**settings.llm, "invalid_output_retries": 0})
+    with pytest.raises(ScreeningError) as raised:
+        screen_paper(paper, extraction, profile, settings)
+    assert raised.value.transient is transient
 
 
 def test_invalid_extraction_does_not_call_api(screen_input, openai_client):

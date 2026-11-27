@@ -100,6 +100,8 @@ class Candidate:
     gate_score: float | None
     topic_scores: dict[str, float]
     gate_model_version: str | None
+    # Why the paper was chosen: method, topic ranks or Explore cluster, and nearest evidence.
+    selection: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, kw_only=True)

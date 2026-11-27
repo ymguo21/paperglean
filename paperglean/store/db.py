@@ -35,6 +35,8 @@ _BUCKET_PRIORITY = {Bucket.ARXIV: 0, Bucket.JOURNAL: 1, Bucket.CONFERENCE: 2}
 _MATH = re.compile(r"(?<!\\)(?:\$\$.*?(?<!\\)\$\$|\$(?!\$).*?(?<!\\)\$)", re.DOTALL)
 _LATEX = re.compile(r"\\(?:[A-Za-z]+\*?|[^A-Za-z])")
 _FLOAT16 = np.dtype("<f2")
+# Nullable TEXT columns that schema.sql declares but older databases lack.
+_ADDED_COLUMNS = (("screenings", "selection_json"),)
 
 
 class InvalidStatusTransition(ValueError):
@@ -97,9 +99,23 @@ class Database:
             self.conn.execute("PRAGMA busy_timeout = 5000")
             self.conn.execute("PRAGMA journal_mode = WAL")
             self.conn.executescript((RESOURCES / "schema.sql").read_text(encoding="utf-8"))
+            self._add_missing_columns()
         except BaseException:
             self.conn.close()
             raise
+
+    def _add_missing_columns(self) -> None:
+        """Add nullable columns introduced after a database was created."""
+        for table, column in _ADDED_COLUMNS:
+            existing = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column in existing:
+                continue
+            try:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError as exc:
+                # Another process may have added the column between the check and the change.
+                if "duplicate column" not in str(exc):
+                    raise
 
     def __enter__(self) -> "Database":
         return self

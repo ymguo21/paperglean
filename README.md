@@ -20,9 +20,11 @@ full-paper Q&A conversation.
    local SQLite pool under `user/<user_id>/data/` whenever you ask.
 2. **Curate for taste and discovery.** Each active **Interest** topic learns
    your taste from your seed papers and, over time, your past ratings. A
-   companion **Explore** path sparks discovery beyond your usual topics. You can
-   set per-venue quotas for each Interest topic and for Explore, or turn off
-   either path in your profile.
+   companion **Explore** path sparks discovery beyond your usual topics: it
+   groups the pool into a weekly **research map** of clusters and draws one
+   paper per cluster, favoring clusters near your topics and those whose cards
+   you rated highly. You can set per-venue quotas for each Interest topic and
+   for Explore, or turn off either path in your profile.
 3. **Screen with lightweight section parsing.** The **Section Extractor** finds
    the full text the same way deep reading does (arXiv HTML, then a PDF from
    arXiv, the venue, OpenReview, PubMed Central, or Semantic Scholar) and keeps
@@ -36,7 +38,9 @@ full-paper Q&A conversation.
    local page with Light, Sage, Warm, and Dark themes. Mark cards **Read** to
    track progress, rate **Interest** and **Quality** (1–5), or leave notes—your
    interest ratings train tomorrow's feed, while your quality ratings sharpen
-   your quality bar. Click **Deep read** on any card to start a dedicated
+   your quality bar. Click a card's **Interest** score to see why it was
+   recommended: its topic rank, the closest seeds and rated cards, its Explore
+   cluster, and whether screening agreed with the topic. Click **Deep read** on any card to start a dedicated
    full-paper Q&A chat with your coding agent (one chat per paper).
 
 ## Quick start
@@ -86,6 +90,7 @@ You operate PaperGlean by talking to your coding agent. It follows the
 | **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Distills the explanation and discussion into a Markdown note with PaperGlean metadata for later Notion import. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest five editions) or journal articles, maps decisions to tiers, and embeds them. |
+| **Find emerging interests** | *"Find emerging interests."* | Lists research-map clusters outside your topics whose cards you keep rating highly, and helps turn one into a topic. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares the LLM's quality scores with yours, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
 | **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and ranking settings, and applies the edits you confirm. |

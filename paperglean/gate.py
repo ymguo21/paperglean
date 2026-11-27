@@ -87,6 +87,16 @@ def profile_seed_ids(db: Database, profile: Profile) -> frozenset[int]:
     )
 
 
+def topic_seed_ids(db: Database, profile: Profile) -> dict[str, frozenset[int]]:
+    """Find the already resolved seeds of each active topic."""
+    return {
+        topic.id: frozenset(
+            paper.id for ref in topic.seeds if (paper := _cached_seed_paper(db, ref)) is not None
+        )
+        for topic in profile.active_topics
+    }
+
+
 def _seed_paper(
     db: Database, ref: str, resolve_seed: Callable[[str], SourceRecord | None]
 ) -> Paper | None:

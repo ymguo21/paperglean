@@ -12,6 +12,7 @@ from pathlib import Path
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
 from paperglean.decide import decide
+from paperglean.discovery import card_cluster_ids, cluster_states, emerging, ensure_map, label_clusters
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
@@ -31,6 +32,8 @@ from paperglean.store.db import Database
 _COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "screen_failed",
              "rejected_negative", "rejected_low_quality", "cards", "permanent_extract_failed")
 _log = logging.getLogger(__name__)
+# Stop a run after this many consecutive provider outages rather than burning through the queue.
+MAX_TRANSIENT_FAILURES = 3
 
 
 def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau_q: int) -> None:
@@ -42,8 +45,8 @@ def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau
         INSERT INTO screenings (
             paper_id, run_date, path, queue, queue_topic, queue_pos, gate_score, gate_topic_id,
             llm_model, profile_hash, output_json, quality, score_capped, topic_id,
-            suggested_topic, passed, reject_reason, tokens_in, tokens_cached, tokens_out
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            suggested_topic, passed, reject_reason, tokens_in, tokens_cached, tokens_out, selection_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             candidate.paper_id, candidate.run_date.isoformat(), candidate.path, candidate.queue,
@@ -51,7 +54,7 @@ def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau
             screen.profile_hash, json.dumps(screen.output, ensure_ascii=False), decision.quality,
             decision.score_capped, decision.topic_id, decision.suggested_topic,
             decision.passed, decision.reject_reason, screen.tokens_in, screen.tokens_cached,
-            screen.tokens_out,
+            screen.tokens_out, json.dumps(candidate.selection, ensure_ascii=False) if candidate.selection else None,
         ),
     )
     if decision.reject_reason:
@@ -85,6 +88,15 @@ def _refresh_screening_counts(db: Database, stats: dict) -> None:
             })
 
 
+def _update_map(db: Database, settings: Settings, run_date: date) -> dict:
+    """Keep the research map current; Explore falls back to its newest-first order without one."""
+    try:
+        return ensure_map(db, settings, run_date)
+    except (ValueError, MemoryError) as exc:
+        _log.warning("Research map update failed: %s", exc)
+        return {"status": "failed", "error": str(exc)}
+
+
 def _run(
     db: Database, settings: Settings, profile: Profile, client: EmbeddingClient,
     run_date: date, *, force: bool, extra: bool, gate_dir: Path,
@@ -111,6 +123,7 @@ def _run(
         "embedding_cache_hits": 0,
         "embedding_retries": 0,
         "queues": {},
+        "discovery": {},
         "llm": {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0},
     }
     for _, _, queue, quotas in quota_queues(profile):
@@ -147,6 +160,8 @@ def _run(
         stats["embedding_retries"] = getattr(client, "retry_count", 0)
         models = train_gate(db, settings, profile, client, seed_resolver, gate_dir, prepared=seeds)
         scores = score_pool(db, settings, models, run_date)
+        stats["discovery"]["map"] = _update_map(db, settings, run_date)
+        checkpoint()
         _refresh_screening_counts(db, stats)
         remaining = {}
         targets = {}
@@ -162,6 +177,7 @@ def _run(
                     remaining[slot] = 0
         candidates = select_candidates(db, settings, profile, scores, run_date, remaining=remaining)
         # Candidates are spares in screening order: fetch full text only while a slot still needs cards.
+        outages = 0
         with http_client(settings) as http:
             for candidate in candidates:
                 slot = slot_key(candidate.queue, candidate.queue_topic)
@@ -182,16 +198,35 @@ def _run(
                     screening = screen_paper(paper, extraction, profile, settings)
                 except ScreeningError as exc:
                     _count_usage(stats, exc)
+                    if exc.transient:
+                        # Leave the paper eligible; a provider outage is not a verdict on it.
+                        outages += 1
+                        stats["llm_unavailable"] = stats.get("llm_unavailable", 0) + 1
+                        checkpoint()
+                        if outages >= MAX_TRANSIENT_FAILURES:
+                            raise RuntimeError(
+                                f"The LLM provider failed {outages} times in a row ({exc}); stopped so a later "
+                                "run can retry. Run `paperglean check` to test the endpoint."
+                            ) from None
+                        continue
+                    outages = 0
                     entry["screen_failed"] += 1
                     with db.transaction():
                         db.set_status(paper.id, Status.SCREEN_FAILED, str(exc))
                         checkpoint()
                     continue
+                outages = 0
                 with db.transaction():
                     _count_usage(stats, screening)
                     _record_screening(db, candidate, screening, profile.tau_q)
                     _refresh_screening_counts(db, stats)
                     checkpoint()
+        clusters = set(card_cluster_ids(db, run_date))
+        clusters.update(state.id for state, _ in emerging(cluster_states(db, profile)))
+        labels = label_clusters(db, settings, profile, clusters)
+        stats["discovery"]["labels"] = {key: labels[key] for key in ("labeled", "failed")}
+        for key in ("calls", "tokens_in", "tokens_cached", "tokens_out"):
+            stats["llm"][key] += labels[key]
         with db.transaction():
             assign_card_numbers(db, run_date)
             db.finish_run(run_id, stats=stats)

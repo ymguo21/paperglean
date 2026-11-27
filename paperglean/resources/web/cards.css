@@ -916,6 +916,101 @@ button.score[aria-expanded="true"]::after {
   text-transform: uppercase;
 }
 
+/* Recommendation reasons */
+
+.why-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 2px 0 0;
+}
+
+.why-grid dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.why-grid dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.why-grid strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.why-muted {
+  color: var(--faint);
+}
+
+.why-keywords {
+  display: block;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.why-neighbors {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.why-neighbors li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.why-neighbors li + li {
+  margin-top: 3px;
+}
+
+.why-tag {
+  flex: none;
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.why-neighbors li.negative .why-tag {
+  color: var(--danger);
+}
+
+.why-title {
+  flex: 1 1 14em;
+  min-width: 0;
+  color: var(--text);
+}
+
+.why-sim {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font: 500 12px/1.4 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.why-warn,
+.why-warn strong {
+  color: var(--warn);
+}
+
+.why-note {
+  margin: 8px 0 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.chip.cluster {
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-style: dashed;
+}
+
 /* Feedback bar */
 
 .feedback {
@@ -1459,6 +1554,36 @@ button.score[aria-expanded="true"]::after {
 
 .topic-list li.empty button .topic-name,
 .topic-list li.empty button .topic-count { color: var(--faint); }
+
+/* Discovery */
+
+.discovery-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.discovery-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 10px;
+  border-left: 2px dashed var(--accent-border);
+}
+
+.discovery-name {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.discovery-detail {
+  color: var(--faint);
+  font-size: 12px;
+}
 
 /* Quality Alignment 2-metric cards */
 

@@ -4,13 +4,16 @@ from collections import defaultdict, deque
 from collections.abc import Iterator, Sequence
 from datetime import date, timedelta
 from random import Random
+from typing import Any
 
 from paperglean.config import Settings
+from paperglean.discovery import ExploreSelector, has_map
 from paperglean.gate import profile_seed_ids
 from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
 from paperglean.venues import VENUES, venue_id
+from paperglean.why import Evidence
 
 _EXPLORE_TIERS = {
     DecisionType.ORAL: 0,
@@ -66,6 +69,10 @@ def select_candidates(
 
     candidates = []
     chosen = set()
+    evidence = Evidence(db, profile, settings.embedding["model"], settings.embedding["dimensions"])
+    explorer = (
+        ExploreSelector(db, settings, profile, run_date) if profile.paths["explore"] and has_map(db) else None
+    )
     for path, venue, queue, quotas in quota_queues(profile):
         limits = {
             topic: quota * settings.try_factor if remaining is None else remaining[slot_key(queue, topic)]
@@ -76,15 +83,34 @@ def select_candidates(
         papers = [paper for paper in by_venue[venue] if paper.id not in chosen]
         if path == Path.INTEREST:
             scored = [paper for paper in papers if paper.id in score_by_id]
-            picks = _interest_picks(scored, score_by_id, limits, chosen)
+            ranks = _topic_ranks(scored, score_by_id)
+            picks = (
+                (paper, topic, _interest_selection(venue, len(scored), score_by_id[paper.id], topic, ranks))
+                for paper, topic in _interest_picks(scored, score_by_id, limits, chosen)
+            )
         else:
             if VENUES[venue].bucket == Bucket.JOURNAL:
-                papers.sort(key=lambda paper: (-paper.paper_date.toordinal(), paper.id))
+                order = _journal_order
             else:
-                papers = _conference_exploration(papers, run_date)
-            picks = ((paper, None) for paper in papers[:limits[None]])
-        for position, (paper, topic) in enumerate(picks, start=1):
+                papers = [paper for paper in papers if paper.decision_type in _EXPLORE_TIERS]
+                order = _conference_order
+            if explorer is not None:
+                picks = (
+                    (paper, None, {"method": "cluster", "venue": venue, "cluster": cluster})
+                    for paper, cluster in explorer.picks(papers, limits[None], order)
+                )
+            else:
+                ordered = (
+                    sorted(papers, key=lambda paper: (*order(paper), paper.id))
+                    if VENUES[venue].bucket == Bucket.JOURNAL else _conference_exploration(papers, run_date)
+                )
+                picks = ((paper, None, {"method": "random", "venue": venue}) for paper in ordered[:limits[None]])
+        for position, (paper, topic, selection) in enumerate(picks, start=1):
+            chosen.add(paper.id)
             score = score_by_id.get(paper.id)
+            if path == Path.EXPLORE and score is not None:
+                selection["topics"] = _top_topics(score, None, {}, limit=1)
+            selection["neighbors"] = evidence.nearest(paper.id, topic=topic)
             candidates.append(Candidate(
                 paper_id=paper.id,
                 run_date=run_date,
@@ -95,8 +121,46 @@ def select_candidates(
                 gate_score=score.gate_score if score else None,
                 topic_scores=score.topic_scores if score else {},
                 gate_model_version=score.gate_model_version if score else None,
+                selection=selection,
             ))
     return candidates
+
+
+def _journal_order(paper: Paper) -> tuple:
+    return (-paper.paper_date.toordinal(),)
+
+
+def _conference_order(paper: Paper) -> tuple:
+    return (-(paper.venue_year or paper.paper_date.year), _EXPLORE_TIERS[paper.decision_type])
+
+
+def _topic_ranks(papers: list[Paper], scores: dict[int, PoolScore]) -> dict[str, dict[int, int]]:
+    topics = {topic for paper in papers for topic in scores[paper.id].topic_scores}
+    return {
+        topic: {
+            paper.id: rank for rank, paper in enumerate(
+                sorted(papers, key=lambda paper: (-scores[paper.id].topic_scores[topic], paper.id)), start=1,
+            )
+        }
+        for topic in topics
+    }
+
+
+def _top_topics(
+    score: PoolScore, topic: str | None, ranks: dict[str, dict[int, int]], *, limit: int,
+) -> list[dict[str, Any]]:
+    """List the selecting topic first, then the highest-scoring others."""
+    ordered = sorted(score.topic_scores, key=lambda key: (key != topic, -score.topic_scores[key], key))
+    return [
+        {"id": key, "score": round(score.topic_scores[key], 4), "rank": ranks.get(key, {}).get(score.paper_id)}
+        for key in ordered[:limit]
+    ]
+
+
+def _interest_selection(
+    venue: str, pool: int, score: PoolScore, topic: str | None, ranks: dict[str, dict[int, int]],
+) -> dict[str, Any]:
+    return {"method": "interest", "venue": venue, "pool": pool, "topics": _top_topics(score, topic, ranks, limit=2)}
 
 
 def _interest_picks(

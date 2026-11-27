@@ -78,6 +78,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("gate-status", help="Show the latest interest models")
     quality = commands.add_parser("quality-review", help="Review user and model quality ratings")
     quality.add_argument("--json", action="store_true")
+    discover = commands.add_parser("discover", help="Find emerging interests in the research map")
+    discover.add_argument("--json", action="store_true")
     commands.add_parser("status", help="Report runs, pool and queues")
     schedule = commands.add_parser("schedule", help="Manage the daily user schedule")
     schedule.add_argument("action", choices=("install", "status", "remove"))
@@ -153,9 +155,13 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
                                since=getattr(args, "since", None), limit=args.limit))
         return 0
     if command == "gate-status":
+        from paperglean.discovery import discovery_report
         from paperglean.gate import explore_auc, gate_status
 
-        _print_json({"topics": gate_status(paths.gate_dir), "explore_feedback": explore_auc(db)})
+        _print_json({
+            "topics": gate_status(paths.gate_dir), "explore_feedback": explore_auc(db),
+            "discovery": discovery_report(db),
+        })
         return 0
 
     profile_path = paths.profile
@@ -213,6 +219,14 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
             print("No cards with quality feedback yet.")
         else:
             _print_json(report)
+    elif command == "discover":
+        from paperglean.discovery import discover, print_discover
+
+        report = discover(db, settings, profile)
+        if args.json:
+            _print_json(report)
+        else:
+            print_discover(report)
     elif command == "status":
         from paperglean.review import status_report
 

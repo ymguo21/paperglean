@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
+    selection_json TEXT,
     CHECK (queue GLOB path || '.?*'),
     UNIQUE (run_date, card_no)
 );
@@ -91,7 +92,31 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT
 );
 
+CREATE TABLE IF NOT EXISTS research_map (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version TEXT NOT NULL,
+    built_on TEXT NOT NULL,
+    embedding_model TEXT NOT NULL,
+    dim INTEGER NOT NULL CHECK (dim > 0),
+    papers INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clusters (
+    id INTEGER PRIMARY KEY,
+    area INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    centroid BLOB NOT NULL,
+    keywords_json TEXT NOT NULL DEFAULT '[]',
+    label TEXT
+);
+
+CREATE TABLE IF NOT EXISTS paper_clusters (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+    cluster_id INTEGER NOT NULL REFERENCES clusters(id)
+);
+
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);
 CREATE INDEX IF NOT EXISTS papers_arxiv_id ON papers(arxiv_id);
 CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE INDEX IF NOT EXISTS runs_job_status ON runs(job, status);
+CREATE INDEX IF NOT EXISTS paper_clusters_cluster ON paper_clusters(cluster_id);

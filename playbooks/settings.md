@@ -12,10 +12,11 @@
    - **Sources & schedule** (`arxiv_categories`, `schedule` in `profile.yaml`): daily arXiv categories and run time.
    - **Taste rules** (`quality_preferences` in `profile.yaml`): plain-text `prefer` / `avoid` criteria steering the LLM screener.
    - **Screening budget & recency** (`try_factor`, `arxiv_window_days` in `user/<user_id>/settings.yaml`): how hard PaperGlean tries to fill each slot before stopping (LLM cost control), and how many recent days of arXiv papers stay eligible.
+   - **Explore discovery** (`discovery`: `papers_per_cluster`, `rebuild_days`, `adjacent_share` in `user/<user_id>/settings.yaml`): Explore groups the pool into clusters of about `papers_per_cluster` papers, rebuilt every `rebuild_days` (or when the pool grows by 20%). Clusters holding topic seeds stay with Interest; each Explore card comes from a different cluster, `adjacent_share` of them from clusters in the same area as your topics and the rest from farther areas. Clusters whose cards you rate 4–5 come up more often, and 1–2 less. `paperglean gate-status` reports Explore hit rates under `discovery` to judge a change.
    - **Interest classifier weights** (`gate`: `C`, `w_seed`, `w_pos`, `w_neg`, `n_background` in `user/<user_id>/settings.yaml`): how strongly 1–5 interest ratings pull topic rankings relative to initial seeds. A topic's own `gate` block in `profile.yaml` overrides any of these for that topic only.
 3. Applying changes:
    - Personal choices (`paths`, `quotas`, `tau_q`, `arxiv_categories`, `schedule`, `quality_preferences`, per-topic `quota` and `gate`) go in `user/<user_id>/profile.yaml`.
-   - System overrides (`try_factor`, `arxiv_window_days`, `gate`, `web`, `decision_overrides`, `web.port`) go in `user/<user_id>/settings.yaml` (create if needed; check used ports with `paperglean user list`).
+   - System overrides (`try_factor`, `arxiv_window_days`, `gate`, `discovery`, `web`, `decision_overrides`, `web.port`) go in `user/<user_id>/settings.yaml` (create if needed; check used ports with `paperglean user list`).
    - Never edit `paperglean/resources/settings.yaml` for personal preferences, and never edit `user/shared/.env`.
    - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml`.
 4. After applying an approved edit, run `paperglean check`. If `schedule` changed, run `paperglean schedule install` when appropriate.

@@ -34,6 +34,13 @@ class GateSettings:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DiscoverySettings:
+    papers_per_cluster: int
+    rebuild_days: int
+    adjacent_share: float
+
+
+@dataclass(frozen=True, kw_only=True)
 class PDFSettings:
     timeout_seconds: float
     max_bytes: int
@@ -46,6 +53,7 @@ class Settings:
     try_factor: int
     arxiv_window_days: int
     gate: GateSettings
+    discovery: DiscoverySettings
     embedding: dict[str, Any]
     llm: dict[str, Any]
     pdf: PDFSettings
@@ -149,6 +157,21 @@ def _gate_settings(
         w_seed=_number(raw.get("w_seed", defaults.w_seed if defaults else None), f"{name}.w_seed"),
         w_pos=_gate_weights(raw.get("w_pos", {}), f"{name}.w_pos", {4, 5}, defaults.w_pos if defaults else None),
         w_neg=_gate_weights(raw.get("w_neg", {}), f"{name}.w_neg", {1, 2}, defaults.w_neg if defaults else None),
+    )
+
+
+def _discovery_settings(value: Any) -> DiscoverySettings:
+    raw = _mapping(value, "discovery")
+    unknown = raw.keys() - {"papers_per_cluster", "rebuild_days", "adjacent_share"}
+    if unknown:
+        raise ConfigError(f"discovery contains unknown parameters: {', '.join(map(str, unknown))}")
+    share = _number(raw.get("adjacent_share"), "discovery.adjacent_share", allow_zero=True)
+    if share > 1:
+        raise ConfigError("discovery.adjacent_share must be between 0 and 1")
+    return DiscoverySettings(
+        papers_per_cluster=_integer(raw.get("papers_per_cluster"), "discovery.papers_per_cluster", 10),
+        rebuild_days=_integer(raw.get("rebuild_days"), "discovery.rebuild_days", 1),
+        adjacent_share=share,
     )
 
 
@@ -278,6 +301,7 @@ def load_settings(
         try_factor=_integer(raw.get("try_factor"), "try_factor", 1),
         arxiv_window_days=_integer(raw.get("arxiv_window_days"), "arxiv_window_days", 1),
         gate=_gate_settings(raw.get("gate"), "gate"),
+        discovery=_discovery_settings(raw.get("discovery")),
         embedding=embedding,
         llm=llm,
         pdf=PDFSettings(

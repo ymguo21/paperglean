@@ -17,6 +17,11 @@ gate:
   w_pos: { 5: 2.0, 4: 1.0 }
   w_neg: { 1: 2.0, 2: 1.0 }
 
+discovery:
+  papers_per_cluster: 150          # average research-map cluster size
+  rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
+  adjacent_share: 0.7              # share of Explore picks from clusters near your topics
+
 embedding:
   provider: google
   model: gemini-embedding-001
