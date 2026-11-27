@@ -48,7 +48,8 @@ The test suite is offline by design, and CI provides no secrets.
   `httpx.MockTransport`.
 - `tests/conftest.py` gives every test an isolated `PAPERGLEAN_HOME` under a temporary directory,
   clears credential variables, replaces the source pacing clock so no test sleeps, and undoes the
-  venues, pacing services and plugin loads a test registers.
+  venues, fetchers, search sources, providers, backends, rubrics, pacing services and plugin loads a
+  test registers.
 - Optional smoke tests against public endpoints carry `@pytest.mark.live`. They are deselected by
   default (`addopts = -m 'not live'`); run them with `uv run python -m pytest -m live`. They are
   never required to pass in CI.
@@ -92,7 +93,12 @@ full-width characters in tests are intentional. A few files carry per-file ignor
 | A full-text fetcher for your own use | A plugin file in `user/shared/plugins/` that registers a fetcher with `@fetcher`. Follow [playbooks/add-fetcher.md](playbooks/add-fetcher.md). |
 | A built-in venue | An adapter under `paperglean/sources/`, registered in `paperglean/sources/builtin.py` (or a factory call from `paperglean/sources/families.py` when the venue uses OpenReview, PMLR or Crossref), with recorded responses in `tests/fixtures/sources/` and tests in `tests/test_sources_adapters.py` or `tests/test_venue_registry.py`. Update the venue lists in the README, `AGENTS.md` and `playbooks/add-venue.md`. |
 | A built-in full-text fetcher | A `@fetcher` function in `paperglean/papers/fetchers.py` with tests in `tests/test_fetchers.py`. Add it to the default `fulltext.order` in `paperglean/resources/settings.yaml` only if every user should run it, and update the table in `playbooks/add-fetcher.md`. |
-| Paper search and lookup sources | `paperglean/papers/` (used by `paperglean paper ...` and the exported paper-server). |
+| A daily feed, search source, embedding provider, LLM backend or contribution profile for your own use | A plugin file in `user/shared/plugins/`. Each kind has a shipped example under [`paperglean/resources/plugins/`](paperglean/resources/plugins/) and a section in [docs/plugins.md](docs/plugins.md), [docs/embedding-providers.md](docs/embedding-providers.md), [docs/llm-backends.md](docs/llm-backends.md) or [docs/rubrics.md](docs/rubrics.md). |
+| A plugin for others to install | A Python package that advertises its module in the `paperglean.plugins` entry-point group, in its own repository. Test it offline with [`paperglean.testing`](paperglean/testing.py). |
+| A built-in search source | A `@search_source` function in `paperglean/papers/search_sources.py` (used by `paperglean paper search` and the exported paper-server), with tests in `tests/test_search_sources.py`. |
+| A built-in embedding provider or LLM backend | A module under `paperglean/embed/` or `paperglean/llm/` registered like the existing ones. Core ships few on purpose; propose it in an issue first. |
+| A change to the plugin API | `paperglean/plugin.py`. Additive changes also update the snapshot in `tests/test_plugin_api.py`; a breaking change raises `API_VERSION` and needs a changelog entry. |
+| A database schema change | A new numbered migration and the matching edit to `paperglean/resources/schema.sql`, as [docs/development/database.md](docs/development/database.md) describes. |
 | A user-tunable setting | Its default goes in `paperglean/resources/settings.yaml`, its validation in `paperglean/config.py`; describe it in `playbooks/settings.md`. |
 | An agent workflow | A playbook in `playbooks/`, linked from the playbook table in `AGENTS.md`. |
 | An agent skill | `.claude/skills/<name>/SKILL.md`, with a matching link in `.agents/skills/` so other agents find it. |

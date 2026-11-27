@@ -1,6 +1,6 @@
 # Writing PaperGlean plugins
 
-A plugin is a Python module that registers **venues** (conferences and journals PaperGlean can ingest, and **feeds** of new papers that every daily run collects), **full-text fetchers** (places to find a paper's PDF or text) or **search sources** (indexes `paperglean paper search` can query) when it is imported.
+A plugin is a Python module that registers extensions when it is imported: **venues** (conferences and journals PaperGlean can ingest, and **feeds** of new papers that every daily run collects), **full-text fetchers** (places to find a paper's PDF or text), **search sources** (indexes `paperglean paper search` can query), **embedding providers**, **LLM backends**, and screening **rubrics** or **contribution profiles**.
 Everything a plugin may use is in [`paperglean.plugin`](../paperglean/plugin.py); its docstring is the API reference.
 
 ## Trust model
@@ -18,6 +18,9 @@ Declaring credentials with `env=` (below) exposes them to a plugin through `ctx.
 | Add a source of new papers to collect every day, like arXiv | A feed plugin: `@feed` |
 | Find PDFs or text in another place | A fetcher plugin: `@fetcher` |
 | Search another index by keywords | A search source plugin: `@search_source` |
+| Use another embedding service or a local model | An embedding provider: `@embedding_provider` ([Embedding providers](embedding-providers.md)) |
+| Use an LLM provider with another protocol | An LLM backend: `@llm_backend` ([LLM backends](llm-backends.md)) |
+| Score papers of another field | A contribution profile or rubric: `register_profile`, `register_rubric` ([Screening rubrics](rubrics.md)) |
 
 A family factory needs two lines:
 

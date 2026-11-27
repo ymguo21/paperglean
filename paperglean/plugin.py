@@ -8,8 +8,8 @@ used in quotas, `decision_overrides`, `sources.<id>` options and `paperglean ing
 `docs/plugins.md` for the author's guide and `paperglean.testing` for offline tests.
 
 Compatibility: `API_VERSION` is 1. Within one API version, changes to the names exported here,
-the decorator and factory signatures, and the public fields of `Record`, `VenueSpec`,
-`IngestContext`, `FetchContext` and `Document` are additive only: new names, new optional keyword
+the decorator and factory signatures, and the public fields of the classes exported here (`Record`,
+`VenueSpec`, `IngestContext`, `FetchContext`, `Document`, `SearchContext`, ...) are additive only: new names, new optional keyword
 arguments, new fields with defaults. Anything else raises `API_VERSION`.
 
     from paperglean.plugin import Record, conference, journal
@@ -79,7 +79,7 @@ A search source finds papers by keywords for `paperglean paper search <name>` an
 
 `ctx.record(title=..., url=..., **fields)` builds a `SourceRecord` from this source; any other
 `SourceRecord` field may be given. Raise `SourceError` for a failure the index reports; HTTP errors
-are reported without their URL. The compatibility promise above covers `SearchContext` too.
+are reported without their URL.
 
 An embedding provider turns titles and abstracts into vectors. Register a factory by name and
 select it with `embedding.provider` in settings (docs/embedding-providers.md):

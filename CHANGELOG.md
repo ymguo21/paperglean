@@ -9,11 +9,70 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Plugins can be installed as Python packages through the `paperglean.plugins` entry-point group
+  (`paper_server.plugins` for the exported paper-server), in addition to files in
+  `user/shared/plugins/`.
+- Plugins declare the environment variables they need with `env=` and read them from `ctx.env`;
+  `paperglean check` lists every plugin with its origin and what it registered, and warns about
+  declared variables that are not set.
+- `paperglean.plugin.API_VERSION` (1) and a compatibility promise for the plugin API, guarded by a
+  contract test.
+- `paperglean.testing`: run venues, feeds, fetchers and search sources offline with canned HTTP
+  responses.
+- Daily feeds as a plugin kind (`@feed`), with arXiv as the built-in feed; the `feeds` setting
+  (default `[arxiv]`) chooses which feeds the daily run collects, and
+  `paperglean ingest feed <id> [--since] [--limit] [--dry-run]` tries or backfills one.
+- Search sources as plugins (`@search_source`) for `paperglean paper search` and the paper-server
+  `search` tool.
+- Embedding providers as plugins (`@embedding_provider`), `embedding.dimensions`, per-provider
+  `embedding.options`, and keyless OpenAI-compatible servers through `EMBED_BASE_URL`.
+- An LLM backend registry (`llm.backend`, `llm.options.<backend>`, `@llm_backend`). The built-in
+  backend is the OpenAI Responses API; an OpenAI-compatible Chat Completions backend ships as an
+  example plugin.
+- Screening rubrics and contribution profiles (`screening.rubric`, `screening.profiles`,
+  `register_rubric`, `register_profile`).
+- Example plugins for every extension point under `paperglean/resources/plugins/`, and guides in
+  `docs/plugins.md`, `docs/embedding-providers.md`, `docs/llm-backends.md` and `docs/rubrics.md`.
+- Versioned database schema migrations: a database carries a schema version and upgrades
+  automatically when opened; an upgrade that has to rebuild tables first saves a
+  `paperglean.sqlite3.v<N>.bak` backup, and PaperGlean refuses to open a database written by a
+  newer version. See `docs/development/database.md`.
 - Support for Python 3.13 and 3.14 alongside 3.12.
 - Continuous integration on Linux and macOS for every supported Python version, running Ruff and
   the offline test suite.
 - Contributor guide, security policy, issue and pull-request templates, and this changelog.
 - Package metadata (project URLs, keywords and classifiers).
+
+### Changed
+
+- AI4Science is no longer part of the built-in screening prompt, which now targets machine
+  learning. To keep screening AI4Science papers as before, copy
+  `paperglean/resources/plugins/ai4science.py` to `user/shared/plugins/` and add
+  `screening: {profiles: [ai4science]}` to your settings; the prompt and schema are then identical
+  to the previous ones. Stored screenings are unaffected.
+- Daily run statistics record each feed under `feeds.<id>`; arXiv's former top-level `arxiv` entry
+  is now `feeds.arxiv`, and older runs are still read. `paperglean status` and the card page report
+  `feed_errors`.
+- `arxiv_window_days` applies to every feed. `quotas.explore` rejects feeds with an explicit
+  message, and `sources.arxiv` is rejected in favour of `arxiv_categories`.
+- `paperglean check` tests the LLM endpoint with a structured call through the configured backend,
+  and replaces the `Venues` line with one line per plugin.
+- `paperglean paper search --help` shows the source argument as `SOURCE` and lists the registered
+  sources in its help text.
+- Unknown keys under `embedding` in `settings.yaml` are rejected instead of ignored.
+- `oneoff/venue_quotas.py` only renames generic journal and conference queues; the `screenings`
+  rebuild and card-number repair it used to do are automatic.
+- `quality-review --json` adds `agreement.by_profile`, and `cards.schema.json` accepts any
+  non-empty classification.
+
+### Fixed
+
+- Changing the embedding provider, model, dimensions or Gemini `task_type` no longer mixes vectors
+  or carries research-map clusters across models; `paperglean check` and the daily run report how
+  many papers will be re-embedded.
+- A plugin that fails to import no longer leaves behind what it registered before the error.
+- The card server loads plugins before reading settings, so settings that name a plugin venue or
+  fetcher no longer stop it from starting.
 
 ## [0.1.0]
 
