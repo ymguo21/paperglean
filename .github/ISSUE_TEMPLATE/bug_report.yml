@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in PaperGlean does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please remove API keys, tokens, email addresses and other
+        personal data from anything you paste. Report security problems privately instead (see SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran (for example `uv run paperglean daily`) or what you asked your agent.
+      placeholder: |
+        1. uv run paperglean ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output
+      description: The error message or traceback, and the relevant part of `uv run paperglean check`.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: PaperGlean version or commit
+      description: Output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows (WSL)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: Output of `uv run python --version`.
+  - type: input
+    id: providers
+    attributes:
+      label: LLM and embedding providers
+      description: Which providers and models you use, if the problem involves screening or embeddings. Do not include keys.
