@@ -215,10 +215,7 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         from paperglean.daily import run_daily
         from paperglean.embed import create_embedding_client
 
-        if not args.force and not args.extra and db.conn.execute(
-            """SELECT 1 FROM runs WHERE job = 'daily' AND status = 'succeeded'
-               AND json_extract(stats_json, '$.run_date') = ? LIMIT 1""", (today.isoformat(),),
-        ).fetchone():
+        if not args.force and not args.extra and db.daily_completed(today):
             print(f"Daily already completed for {today}.")
             return 0
         stats = run_daily(

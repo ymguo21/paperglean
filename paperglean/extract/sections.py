@@ -1,10 +1,8 @@
 """Extract and cache paper sections for screening."""
 
-import json
 import re
 from collections.abc import Iterable
 from dataclasses import fields
-from sqlite3 import Row
 
 import httpx
 
@@ -76,36 +74,10 @@ def _extract_parts(
     )
 
 
-def _cached(row: Row) -> Extraction:
-    return Extraction(
-        paper_id=row["paper_id"],
-        method=ExtractionMethod(row["method"]) if row["method"] else None,
-        outline=tuple(json.loads(row["outline_json"])),
-        intro=row["intro"],
-        conclusion=row["conclusion"],
-        error=row["error"],
-    )
-
-
 def _save(db: Database, record: Extraction) -> Extraction:
-    with db.transaction() as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO extractions (
-                paper_id, method, outline_json, intro, conclusion, error
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT (paper_id) DO NOTHING
-            """,
-            (
-                record.paper_id, record.method, json.dumps(record.outline, ensure_ascii=False),
-                record.intro, record.conclusion, record.error,
-            ),
-        )
-        if not cursor.rowcount:
-            row = conn.execute(
-                "SELECT * FROM extractions WHERE paper_id = ?", (record.paper_id,)
-            ).fetchone()
-            return _cached(row)
+    with db.transaction():
+        if not db.insert_extraction(record):
+            return db.get_extraction(record.paper_id)
         if record.error:
             db.set_status(record.paper_id, Status.EXTRACT_FAILED, record.error)
     return record
@@ -152,9 +124,7 @@ def extract_paper(
     db: Database, client: httpx.Client, settings: Settings, paper_id: int,
 ) -> Extraction | None:
     """Return usable sections, caching them and permanent failures; None when unusable."""
-    row = db.conn.execute("SELECT * FROM extractions WHERE paper_id = ?", (paper_id,)).fetchone()
-    if row:
-        cached = _cached(row)
+    if (cached := db.get_extraction(paper_id)) is not None:
         return cached if cached.intro and not cached.error else None
     paper = db.get_paper(paper_id)
     if paper is None or paper.status != Status.EMBEDDED:

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from paperglean.feedback import CardNotFound, _card_paper_id
+from paperglean.feedback import CardNotFound
 from paperglean.paths import RESOURCES
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
 from paperglean.store.db import Database
@@ -18,29 +18,20 @@ _SVG = re.compile(r"```svg[^\n]*\n\s*(<svg\b.*?</svg>)\s*```|(<svg\b.*?</svg>)",
 
 
 def list_deep_reads(db: Database, profile: Profile, day: date | None = None, *, user_id: str) -> list[dict]:
-    query = """
-        SELECT s.run_date, s.card_no, s.paper_id, s.output_json,
-               p.title, p.url, p.arxiv_id, p.venue, p.paper_date,
-               f.deep_marked_at, f.deep_done_at
-        FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = f.paper_id
-        WHERE s.card_no IS NOT NULL AND f.deep_marked_at IS NOT NULL
-    """
-    if day is None:
-        query += " AND f.deep_done_at IS NULL"
-        params = ()
-    else:
+    marked_between = None
+    if day is not None:
         zone = ZoneInfo(profile.schedule.timezone)
-        params = tuple(
+        start, end = (
             datetime.combine(boundary, time.min, zone).astimezone(UTC)
             .isoformat(timespec="microseconds").replace("+00:00", "Z")
             for boundary in (day, day + timedelta(days=1))
         )
-        query += " AND f.deep_marked_at >= ? AND f.deep_marked_at < ?"
+        marked_between = start, end
 
     template = (RESOURCES / "deep_read_message.md").read_text(encoding="utf-8")
     language = OUTPUT_LANGUAGES[profile.output_language]
     items = []
-    for row in db.conn.execute(query + " ORDER BY f.deep_marked_at, s.paper_id", params):
+    for row in db.deep_read_rows(marked_between):
         output = json.loads(row["output_json"])
         item = {
             "ref": f"{row['run_date']}/{row['card_no']}",
@@ -76,17 +67,15 @@ def print_deep_reads(items: list[dict]) -> None:
 def archive_deep_read(
     db: Database, profile: Profile, ref: str, body: str, directory: Path, *, archived_at: date,
 ) -> Path:
-    paper_id = _card_paper_id(db.conn, ref)
+    paper_id = db.card_paper_id(ref)
     paper = db.get_paper(paper_id)
     if paper is None:
         raise CardNotFound(f"No card matches {ref}")
     if not body.strip():
         raise ValueError("Pass a Markdown note on stdin")
 
-    screening = db.conn.execute(
-        "SELECT topic_id, output_json FROM screenings WHERE paper_id = ?", (paper_id,)
-    ).fetchone()
-    output = json.loads(screening["output_json"])
+    topic_id, output_json = db.card_screening(paper_id)
+    output = json.loads(output_json)
     topics = {topic.id: topic.name for topic in profile.topics}
     metadata = {
         "title": paper.title,
@@ -95,7 +84,7 @@ def archive_deep_read(
         "year": paper.venue_year or paper.paper_date.year,
         "date": paper.paper_date,
         "url": paper.url,
-        "topic": topics.get(screening["topic_id"], "Other"),
+        "topic": topics.get(topic_id, "Other"),
         "contribution_type": output["classification"],
         "profile": output["profile"],
         "archived_at": archived_at,

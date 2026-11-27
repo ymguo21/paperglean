@@ -1,6 +1,5 @@
 """Cluster the paper pool into a research map and pick Explore papers cluster by cluster."""
 
-import json
 import logging
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
@@ -19,7 +18,8 @@ from paperglean.config import ConfigError, Settings
 from paperglean.gate import topic_seed_ids
 from paperglean.models import Paper
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
-from paperglean.store.db import Database, decode_vector, encode_vector, utc_now
+from paperglean.store.db import Database, decode_vector, encode_vector
+from paperglean.store.records import Cluster
 
 logger = logging.getLogger(__name__)
 
@@ -56,18 +56,15 @@ def _normalize(vectors: np.ndarray) -> np.ndarray:
 
 def _pool_vectors(db: Database, settings: Settings) -> tuple[np.ndarray, np.ndarray]:
     dim = settings.embedding["dimensions"]
-    rows = db.conn.execute(
-        "SELECT paper_id, vector FROM embeddings WHERE model = ? AND dim = ? ORDER BY paper_id",
-        (settings.embedding["space"], dim),
-    ).fetchall()
-    if not rows:
+    vectors = db.embedding_vectors(settings.embedding["space"], dim)
+    if not vectors:
         return np.empty(0, dtype=np.int64), np.empty((0, dim), dtype=np.float32)
-    ids = np.array([row["paper_id"] for row in rows], dtype=np.int64)
-    return ids, _normalize(np.stack([decode_vector(row["vector"], dim) for row in rows]))
+    ids = np.fromiter(vectors, dtype=np.int64, count=len(vectors))
+    return ids, _normalize(np.stack(list(vectors.values())))
 
 
 def has_map(db: Database) -> bool:
-    return db.conn.execute("SELECT 1 FROM clusters LIMIT 1").fetchone() is not None
+    return db.has_clusters()
 
 
 def ensure_map(db: Database, settings: Settings, today: date) -> dict[str, Any]:
@@ -76,14 +73,14 @@ def ensure_map(db: Database, settings: Settings, today: date) -> dict[str, Any]:
     minimum = 2 * settings.discovery.papers_per_cluster
     if len(ids) < minimum:
         return {"status": "too_small", "papers": len(ids), "minimum": minimum}
-    meta = db.conn.execute("SELECT * FROM research_map WHERE id = 1").fetchone()
+    meta = db.research_map()
     stale = (
         meta is None
         or not has_map(db)
-        or meta["embedding_model"] != settings.embedding["space"]
-        or meta["dim"] != settings.embedding["dimensions"]
-        or date.fromisoformat(meta["built_on"]) + timedelta(days=settings.discovery.rebuild_days) <= today
-        or len(ids) > meta["papers"] * GROWTH_REBUILD
+        or meta.embedding_model != settings.embedding["space"]
+        or meta.dim != settings.embedding["dimensions"]
+        or date.fromisoformat(meta.built_on) + timedelta(days=settings.discovery.rebuild_days) <= today
+        or len(ids) > meta.papers * GROWTH_REBUILD
     )
     if stale:
         clusters = _rebuild(db, settings, ids, vectors, today)
@@ -104,30 +101,16 @@ def _rebuild(db: Database, settings: Settings, ids: np.ndarray, vectors: np.ndar
     cluster_ids, cluster_labels = _stable_ids(db, centroids, settings.embedding["space"])
     keywords = _keywords(db, ids, members, len(centroids))
     sizes = np.bincount(members, minlength=len(centroids))
-    with db.transaction() as conn:
-        conn.execute("DELETE FROM paper_clusters")
-        conn.execute("DELETE FROM clusters")
-        conn.executemany(
-            "INSERT INTO clusters (id, area, size, centroid, keywords_json, label) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                (cluster_ids[index], int(areas[index]), int(sizes[index]), encode_vector(centroids[index]),
-                 json.dumps(keywords[index], ensure_ascii=False), cluster_labels[index])
-                for index in range(len(centroids))
-            ),
-        )
-        conn.executemany(
-            "INSERT INTO paper_clusters (paper_id, cluster_id) VALUES (?, ?)",
-            zip(ids.tolist(), (cluster_ids[member] for member in members.tolist())),
-        )
-        conn.execute(
-            """
-            INSERT INTO research_map (id, version, built_on, embedding_model, dim, papers)
-            VALUES (1, ?, ?, ?, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET version = excluded.version, built_on = excluded.built_on,
-                embedding_model = excluded.embedding_model, dim = excluded.dim, papers = excluded.papers
-            """,
-            (utc_now(), today.isoformat(), settings.embedding["space"], settings.embedding["dimensions"], len(ids)),
-        )
+    db.replace_research_map(
+        (
+            (cluster_ids[index], int(areas[index]), int(sizes[index]), encode_vector(centroids[index]),
+             keywords[index], cluster_labels[index])
+            for index in range(len(centroids))
+        ),
+        zip(ids.tolist(), (cluster_ids[member] for member in members.tolist())),
+        built_on=today, embedding_model=settings.embedding["space"], dim=settings.embedding["dimensions"],
+        papers=len(ids),
+    )
     return len(centroids)
 
 
@@ -139,21 +122,21 @@ def _areas(centroids: np.ndarray) -> np.ndarray:
 
 
 def _stable_ids(db: Database, centroids: np.ndarray, space: str) -> tuple[list[int], list[str | None]]:
-    previous = db.conn.execute("SELECT id, centroid, label FROM clusters ORDER BY id").fetchall()
+    previous = db.cluster_centroids()
     ids: list[int | None] = [None] * len(centroids)
     labels: list[str | None] = [None] * len(centroids)
     dim = centroids.shape[1]
-    meta = db.conn.execute("SELECT embedding_model FROM research_map WHERE id = 1").fetchone()
+    meta = db.research_map()
     # Centroids from another embedding space are unrelated even when their sizes match.
-    same_space = meta is None or meta["embedding_model"] == space
-    comparable = [row for row in previous if same_space and len(row["centroid"]) == 2 * dim]
+    same_space = meta is None or meta.embedding_model == space
+    comparable = [row for row in previous if same_space and len(row[1]) == 2 * dim]
     if comparable:
-        old = _normalize(np.stack([decode_vector(row["centroid"], dim) for row in comparable]))
+        old = _normalize(np.stack([decode_vector(centroid, dim) for _, centroid, _ in comparable]))
         similarity = centroids @ old.T
         for new, match in zip(*linear_sum_assignment(-similarity), strict=True):
             if similarity[new, match] >= MATCH_SIMILARITY:
-                ids[new], labels[new] = comparable[match]["id"], comparable[match]["label"]
-    next_id = max((row["id"] for row in previous), default=0) + 1
+                ids[new], labels[new] = comparable[match][0], comparable[match][2]
+    next_id = max((cluster_id for cluster_id, _, _ in previous), default=0) + 1
     for index, value in enumerate(ids):
         if value is None:
             ids[index] = next_id
@@ -166,7 +149,7 @@ def _keywords(db: Database, ids: np.ndarray, members: np.ndarray, count: int) ->
 
     Titles give more specific phrases than abstracts and take a fraction of the time.
     """
-    texts = {row[0]: row[1] for row in db.conn.execute("SELECT id, title FROM papers")}
+    texts = db.paper_titles()
     documents: list[list[str]] = [[] for _ in range(count)]
     for paper_id, member in zip(ids.tolist(), members.tolist(), strict=True):
         documents[member].append(texts.get(paper_id, ""))
@@ -200,24 +183,16 @@ def _keywords(db: Database, ids: np.ndarray, members: np.ndarray, count: int) ->
 
 
 def _assign_new(db: Database, ids: np.ndarray, vectors: np.ndarray) -> int:
-    assigned = {row[0] for row in db.conn.execute("SELECT paper_id FROM paper_clusters")}
+    assigned = db.clustered_paper_ids()
     pending = np.array([paper_id not in assigned for paper_id in ids.tolist()], dtype=bool)
     if not pending.any():
         return 0
-    rows = db.conn.execute("SELECT id, centroid FROM clusters ORDER BY id").fetchall()
+    rows = db.cluster_centroids()
     dim = vectors.shape[1]
-    cluster_ids = np.array([row["id"] for row in rows], dtype=np.int64)
-    centroids = _normalize(np.stack([decode_vector(row["centroid"], dim) for row in rows]))
+    cluster_ids = np.array([cluster_id for cluster_id, _, _ in rows], dtype=np.int64)
+    centroids = _normalize(np.stack([decode_vector(centroid, dim) for _, centroid, _ in rows]))
     members = cluster_ids[(vectors[pending] @ centroids.T).argmax(axis=1)].tolist()
-    with db.transaction() as conn:
-        conn.executemany(
-            "INSERT INTO paper_clusters (paper_id, cluster_id) VALUES (?, ?)",
-            zip(ids[pending].tolist(), members, strict=True),
-        )
-        conn.executemany(
-            "UPDATE clusters SET size = size + ? WHERE id = ?",
-            ((added, cluster_id) for cluster_id, added in Counter(members).items()),
-        )
+    db.add_cluster_members(ids[pending].tolist(), members)
     return len(members)
 
 
@@ -239,46 +214,26 @@ class ClusterState:
 
 
 def cluster_states(db: Database, profile: Profile) -> dict[int, ClusterState]:
-    clusters = db.conn.execute("SELECT id, area FROM clusters ORDER BY id").fetchall()
-    if not clusters:
+    area = db.cluster_areas()
+    if not area:
         return {}
     seeds = topic_seed_ids(db, profile)
     seed_ids = sorted(set().union(*seeds.values())) if seeds else []
-    seed_cluster = {}
-    for start in range(0, len(seed_ids), 500):
-        chunk = seed_ids[start:start + 500]
-        seed_cluster.update(db.conn.execute(
-            f"SELECT paper_id, cluster_id FROM paper_clusters WHERE paper_id IN ({', '.join('?' * len(chunk))})",
-            chunk,
-        ).fetchall())
-    area = {row["id"]: row["area"] for row in clusters}
+    seed_cluster = db.paper_clusters(seed_ids)
     cluster_topics, area_topics = defaultdict(set), defaultdict(set)
     for topic_id, ids in seeds.items():
         for paper_id in ids:
             if (cluster_id := seed_cluster.get(paper_id)) is not None:
                 cluster_topics[cluster_id].add(topic_id)
                 area_topics[area[cluster_id]].add(topic_id)
-    ratings = {
-        row["cluster_id"]: (row["liked"], row["disliked"])
-        for row in db.conn.execute(
-            """
-            SELECT pc.cluster_id, SUM(f.interest >= 4) AS liked, SUM(f.interest <= 2) AS disliked
-            FROM feedback f
-            JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
-            JOIN paper_clusters pc ON pc.paper_id = f.paper_id
-            WHERE f.interest IS NOT NULL
-            GROUP BY pc.cluster_id
-            """
-        )
-    }
+    ratings = db.cluster_ratings()
     states = {}
-    for row in clusters:
-        cluster_id = row["id"]
+    for cluster_id, cluster_area in area.items():
         seed_topics = tuple(sorted(cluster_topics[cluster_id]))
-        near_topics = tuple(sorted(area_topics[row["area"]]))
+        near_topics = tuple(sorted(area_topics[cluster_area]))
         liked, disliked = ratings.get(cluster_id, (0, 0))
         states[cluster_id] = ClusterState(
-            id=cluster_id, area=row["area"],
+            id=cluster_id, area=cluster_area,
             kind="core" if seed_topics else "adjacent" if near_topics else "far",
             seed_topics=seed_topics, near_topics=near_topics, liked=liked, disliked=disliked,
         )
@@ -301,19 +256,9 @@ class ExploreSelector:
         self.share = settings.discovery.adjacent_share
         self.include_core = not profile.paths["interest"]
         self.states = cluster_states(db, profile)
-        self.membership = dict(db.conn.execute("SELECT paper_id, cluster_id FROM paper_clusters").fetchall())
-        self.keywords = {
-            row["id"]: json.loads(row["keywords_json"])
-            for row in db.conn.execute("SELECT id, keywords_json FROM clusters")
-        }
-        self.used = {
-            row[0] for row in db.conn.execute(
-                """
-                SELECT pc.cluster_id FROM screenings s JOIN paper_clusters pc USING (paper_id)
-                WHERE s.run_date = ? AND s.path = 'explore'
-                """, (run_date.isoformat(),),
-            )
-        }
+        self.membership = db.paper_clusters()
+        self.keywords = db.cluster_keywords()
+        self.used = db.explore_clusters_used(run_date)
         self.rng = Random(f"explore:{run_date.isoformat()}:{len(self.used)}")
         self._similarities: dict[int, dict[int, float]] = {}
 
@@ -371,19 +316,13 @@ class ExploreSelector:
 
     def _centroid_similarity(self, cluster_id: int) -> dict[int, float]:
         if cluster_id not in self._similarities:
-            centroid = self.db.conn.execute("SELECT centroid FROM clusters WHERE id = ?", (cluster_id,)).fetchone()
-            rows = self.db.conn.execute(
-                """
-                SELECT e.paper_id, e.vector FROM paper_clusters pc
-                JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
-                WHERE pc.cluster_id = ?
-                """, (self.model, self.dim, cluster_id),
-            ).fetchall()
+            centroid = self.db.cluster_centroid(cluster_id)
+            rows = self.db.cluster_member_vectors(cluster_id, self.model, self.dim)
             similarity = {}
-            if centroid is not None and rows and len(centroid["centroid"]) == 2 * self.dim:
-                vectors = _normalize(np.stack([decode_vector(row["vector"], self.dim) for row in rows]))
-                values = vectors @ _normalize(decode_vector(centroid["centroid"], self.dim))
-                similarity = {row["paper_id"]: float(value) for row, value in zip(rows, values, strict=True)}
+            if centroid is not None and rows and len(centroid) == 2 * self.dim:
+                vectors = _normalize(np.stack([vector for _, vector in rows]))
+                values = vectors @ _normalize(decode_vector(centroid, self.dim))
+                similarity = {paper_id: float(value) for (paper_id, _), value in zip(rows, values, strict=True)}
             self._similarities[cluster_id] = similarity
         return self._similarities[cluster_id]
 
@@ -397,19 +336,13 @@ class ExploreSelector:
 
 def _central_titles(db: Database, settings: Settings, cluster_id: int) -> list[str]:
     dim = settings.embedding["dimensions"]
-    centroid = db.conn.execute("SELECT centroid FROM clusters WHERE id = ?", (cluster_id,)).fetchone()
-    rows = db.conn.execute(
-        """
-        SELECT p.title, e.vector FROM paper_clusters pc JOIN papers p ON p.id = pc.paper_id
-        JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
-        WHERE pc.cluster_id = ? ORDER BY pc.paper_id
-        """, (settings.embedding["space"], dim, cluster_id),
-    ).fetchall()
-    if centroid is None or not rows or len(centroid["centroid"]) != 2 * dim:
-        return [row["title"] for row in rows[:LABEL_TITLES]]
-    vectors = _normalize(np.stack([decode_vector(row["vector"], dim) for row in rows]))
-    order = np.argsort(-(vectors @ decode_vector(centroid["centroid"], dim)), kind="stable")
-    return [rows[index]["title"] for index in order[:LABEL_TITLES]]
+    centroid = db.cluster_centroid(cluster_id)
+    rows = db.cluster_member_titles(cluster_id, settings.embedding["space"], dim)
+    if centroid is None or not rows or len(centroid) != 2 * dim:
+        return [title for title, _ in rows[:LABEL_TITLES]]
+    vectors = _normalize(np.stack([vector for _, vector in rows]))
+    order = np.argsort(-(vectors @ decode_vector(centroid, dim)), kind="stable")
+    return [rows[index][0] for index in order[:LABEL_TITLES]]
 
 
 def label_clusters(
@@ -417,12 +350,7 @@ def label_clusters(
 ) -> dict[str, int]:
     """Name unlabeled clusters with the screening model; keywords stand in when this fails."""
     usage = {"labeled": 0, "failed": 0, "calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0}
-    pending = [
-        row["id"] for row in db.conn.execute(
-            f"SELECT id FROM clusters WHERE label IS NULL AND id IN ({', '.join('?' * len(ids))}) ORDER BY id",
-            ids,
-        )
-    ] if (ids := sorted(set(cluster_ids))) else []
+    pending = db.unlabeled_clusters(cluster_ids)
     if not pending:
         return usage
     from paperglean.llm import LLMError, LLMRequest, open_llm
@@ -437,9 +365,7 @@ def label_clusters(
     instructions = _LABEL_INSTRUCTIONS.format(language=OUTPUT_LANGUAGES[profile.output_language])
     with session:
         for cluster_id in pending:
-            keywords = json.loads(db.conn.execute(
-                "SELECT keywords_json FROM clusters WHERE id = ?", (cluster_id,)
-            ).fetchone()[0])
+            keywords = db.get_cluster_keywords(cluster_id)
             titles = _central_titles(db, settings, cluster_id)
             content = "\n".join(("Keywords: " + ", ".join(keywords), "Titles:", *(f"- {title}" for title in titles)))
             try:
@@ -460,7 +386,7 @@ def label_clusters(
                 logger.warning("Could not label cluster %d: %s", cluster_id, type(exc).__name__)
                 usage["failed"] += 1
                 continue
-            db.conn.execute("UPDATE clusters SET label = ? WHERE id = ?", (label, cluster_id))
+            db.set_cluster_label(cluster_id, label)
             usage["labeled"] += 1
     return usage
 
@@ -472,15 +398,7 @@ def _add_usage(usage: dict[str, int], used) -> None:
 
 
 def card_cluster_ids(db: Database, run_date: date) -> list[int]:
-    return [
-        row[0] for row in db.conn.execute(
-            """
-            SELECT DISTINCT json_extract(selection_json, '$.cluster.id') FROM screenings
-            WHERE run_date = ? AND passed = 1
-            AND json_extract(selection_json, '$.cluster.id') IS NOT NULL
-            """, (run_date.isoformat(),),
-        )
-    ]
+    return db.card_cluster_ids(run_date)
 
 
 def _hit_rate(ratings: list[int]) -> dict[str, int | float | None]:
@@ -490,34 +408,20 @@ def _hit_rate(ratings: list[int]) -> dict[str, int | float | None]:
 
 def discovery_report(db: Database) -> dict[str, Any]:
     """Summarize the research map and how well each Explore method finds papers you like."""
-    meta = db.conn.execute("SELECT * FROM research_map WHERE id = 1").fetchone()
+    meta = db.research_map()
     research_map = None
     if meta is not None:
-        clusters, areas = db.conn.execute("SELECT COUNT(*), COUNT(DISTINCT area) FROM clusters").fetchone()
+        clusters, areas = db.count_clusters_and_areas()
         research_map = {
-            "built_on": meta["built_on"], "embedding_model": meta["embedding_model"],
-            "papers": meta["papers"], "clusters": clusters, "areas": areas,
+            "built_on": meta.built_on, "embedding_model": meta.embedding_model,
+            "papers": meta.papers, "clusters": clusters, "areas": areas,
         }
     groups = defaultdict(list)
-    for row in db.conn.execute(
-        """
-        SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
-               json_extract(s.selection_json, '$.cluster.kind') AS kind, f.interest
-        FROM screenings s JOIN feedback f USING (paper_id)
-        WHERE s.path = 'explore' AND s.card_no IS NOT NULL AND f.interest IS NOT NULL
-        """
-    ):
-        groups[row["method"]].append(row["interest"])
-        if row["method"] == "cluster":
-            groups[f"cluster.{row['kind']}"].append(row["interest"])
-    liked_cards, liked_clusters = db.conn.execute(
-        """
-        SELECT COUNT(*), COUNT(DISTINCT pc.cluster_id) FROM feedback f
-        JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
-        LEFT JOIN paper_clusters pc ON pc.paper_id = f.paper_id
-        WHERE f.interest >= 4
-        """
-    ).fetchone()
+    for method, kind, interest in db.explore_ratings():
+        groups[method].append(interest)
+        if method == "cluster":
+            groups[f"cluster.{kind}"].append(interest)
+    liked_cards, liked_clusters = db.count_liked_cards_and_clusters()
     return {
         "map": research_map,
         "explore_hit_rate": {
@@ -551,18 +455,6 @@ def emerging(states: dict[int, ClusterState]) -> list[tuple[ClusterState, float]
     return sorted(found, key=lambda entry: (-entry[0].liked, -entry[1], entry[0].id))
 
 
-def _cluster_rows(db: Database, cluster_ids: Iterable[int]) -> dict[int, Any]:
-    ids = sorted(set(cluster_ids))
-    if not ids:
-        return {}
-    return {
-        row["id"]: row for row in db.conn.execute(
-            f"SELECT id, area, size, label, keywords_json FROM clusters WHERE id IN ({', '.join('?' * len(ids))})",
-            ids,
-        )
-    }
-
-
 def _rated_cards(db: Database, profile: Profile) -> list[dict[str, Any]]:
     names = {topic.id: topic.name for topic in profile.active_topics}
     return [
@@ -572,18 +464,7 @@ def _rated_cards(db: Database, profile: Profile) -> list[dict[str, Any]]:
             "topic_id": row["topic_id"] if row["topic_id"] in names else None,
             "topic": names.get(row["topic_id"], "Other"), "suggested_topic": row["suggested_topic"],
         }
-        for row in db.conn.execute(
-            """
-            SELECT pc.cluster_id, s.run_date, s.card_no, s.paper_id, s.path, s.topic_id, s.suggested_topic,
-                   f.interest, p.title, p.url
-            FROM feedback f
-            JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
-            JOIN paper_clusters pc ON pc.paper_id = f.paper_id
-            JOIN papers p ON p.id = f.paper_id
-            WHERE f.interest IS NOT NULL
-            ORDER BY f.interest DESC, s.run_date DESC, s.card_no
-            """
-        )
+        for row in db.rated_cluster_cards()
     ]
 
 
@@ -593,20 +474,13 @@ def _seed_ref(paper: Any) -> str:
 
 def _central_papers(db: Database, settings: Settings, cluster_id: int, exclude: set[int]) -> list[dict[str, Any]]:
     dim = settings.embedding["dimensions"]
-    centroid = db.conn.execute("SELECT centroid FROM clusters WHERE id = ?", (cluster_id,)).fetchone()
-    rows = db.conn.execute(
-        """
-        SELECT p.id, p.title, p.url, p.arxiv_id, p.venue, p.venue_year, p.paper_date, e.vector
-        FROM paper_clusters pc JOIN papers p ON p.id = pc.paper_id
-        JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
-        WHERE pc.cluster_id = ? ORDER BY p.id
-        """, (settings.embedding["space"], dim, cluster_id),
-    ).fetchall()
+    centroid = db.cluster_centroid(cluster_id)
+    rows = db.cluster_member_papers(cluster_id, settings.embedding["space"], dim)
     rows = [row for row in rows if row["id"] not in exclude]
-    if centroid is None or not rows or len(centroid["centroid"]) != 2 * dim:
+    if centroid is None or not rows or len(centroid) != 2 * dim:
         return []
-    similarity = _normalize(np.stack([decode_vector(row["vector"], dim) for row in rows])) @ _normalize(
-        decode_vector(centroid["centroid"], dim)
+    similarity = _normalize(np.stack([row["vector"] for row in rows])) @ _normalize(
+        decode_vector(centroid, dim)
     )
     return [
         {
@@ -618,8 +492,8 @@ def _central_papers(db: Database, settings: Settings, cluster_id: int, exclude: 
     ]
 
 
-def _cluster_entry(row: Any, liked: int | None = None) -> dict[str, Any]:
-    entry = {"cluster_id": row["id"], "label": row["label"], "keywords": json.loads(row["keywords_json"])}
+def _cluster_entry(cluster: Cluster, liked: int | None = None) -> dict[str, Any]:
+    entry = {"cluster_id": cluster.id, "label": cluster.label, "keywords": cluster.keywords}
     if liked is not None:
         entry["liked"] = liked
     return entry
@@ -627,9 +501,9 @@ def _cluster_entry(row: Any, liked: int | None = None) -> dict[str, Any]:
 
 def discover(db: Database, settings: Settings, profile: Profile, *, label: bool = True) -> dict[str, Any]:
     """Collect emerging interests, topics that may need splitting, and liked cards outside your topics."""
-    meta = db.conn.execute("SELECT built_on, papers FROM research_map WHERE id = 1").fetchone()
+    meta = db.research_map()
     report: dict[str, Any] = {
-        "map": dict(meta) if meta is not None and has_map(db) else None,
+        "map": {"built_on": meta.built_on, "papers": meta.papers} if meta is not None and has_map(db) else None,
         "emerging": [], "topic_spread": [], "other_liked": [], "labels": None,
     }
     if report["map"] is None:
@@ -664,7 +538,7 @@ def discover(db: Database, settings: Settings, profile: Profile, *, label: bool 
     if label:
         usage = label_clusters(db, settings, profile, referenced)
         report["labels"] = {key: usage[key] for key in ("labeled", "failed")}
-    rows = _cluster_rows(db, referenced)
+    rows = db.clusters_by_id(referenced)
 
     def card_view(card: dict[str, Any]) -> dict[str, Any]:
         return {key: card[key] for key in ("ref", "title", "url", "interest", "path", "topic", "suggested_topic")}
@@ -672,7 +546,7 @@ def discover(db: Database, settings: Settings, profile: Profile, *, label: bool 
     for state, mean in found:
         rated = by_cluster[state.id]
         report["emerging"].append({
-            **_cluster_entry(rows[state.id]), "kind": state.kind, "size": rows[state.id]["size"],
+            **_cluster_entry(rows[state.id]), "kind": state.kind, "size": rows[state.id].size,
             "near_topics": [names.get(topic, topic) for topic in state.near_topics],
             "liked": state.liked, "disliked": state.disliked, "posterior_mean": round(mean, 3),
             "screened_topics": dict(Counter(card["topic"] for card in rated if card["interest"] >= 4).most_common()),
@@ -697,18 +571,18 @@ def discover(db: Database, settings: Settings, profile: Profile, *, label: bool 
 
 def emerging_summary(db: Database, profile: Profile) -> dict[str, Any]:
     """Short emerging-interest list for the card page."""
-    meta = db.conn.execute("SELECT built_on FROM research_map WHERE id = 1").fetchone()
+    meta = db.research_map()
     if meta is None or not has_map(db):
         return {"map": None, "emerging": []}
     names = {topic.id: topic.name for topic in profile.topics}
     found = emerging(cluster_states(db, profile))
-    rows = _cluster_rows(db, (state.id for state, _ in found))
+    rows = db.clusters_by_id(state.id for state, _ in found)
     screened = defaultdict(Counter)
     for card in _rated_cards(db, profile):
         if card["interest"] >= 4 and card["topic_id"] is not None:
             screened[card["cluster_id"]][card["topic"]] += 1
     return {
-        "map": {"built_on": meta["built_on"]},
+        "map": {"built_on": meta.built_on},
         "emerging": [
             {**_cluster_entry(rows[state.id]), "kind": state.kind, "liked": state.liked, "disliked": state.disliked,
              "near_topics": [names.get(topic, topic) for topic in state.near_topics],

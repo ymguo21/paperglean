@@ -68,36 +68,12 @@ def first_feed_day(run_date: date) -> date:
 
 def _feed_since(db: Database, settings: Settings, feed_id: str, run_date: date) -> date:
     """Resume after the feed's last completed collection, or from an interrupted one, within the window."""
-    path = f"$.feeds.{feed_id}"
-    legacy = feed_id == "arxiv"
-    previous = db.conn.execute(
-        """
-        SELECT json_extract(stats_json, '$.run_date') AS run_date
-        FROM runs WHERE job IN ('daily', 'extra') AND run_date <= ?
-        AND (
-            json_extract(stats_json, ?) = 1
-            OR (? AND json_extract(stats_json, '$.feeds') IS NULL AND (
-                json_extract(stats_json, '$.arxiv.completed') = 1
-                OR (status = 'succeeded' AND json_extract(stats_json, '$.arxiv.error') IS NULL)
-            ))
-        )
-        ORDER BY id DESC LIMIT 1
-        """, (run_date.isoformat(), f"{path}.completed", legacy),
-    ).fetchone()
+    previous = db.feed_completed_on(feed_id, run_date)
     oldest_day = run_date - timedelta(days=settings.arxiv_window_days)
     if previous:
-        return max(oldest_day, date.fromisoformat(previous["run_date"]) - timedelta(days=1))
+        return max(oldest_day, date.fromisoformat(previous) - timedelta(days=1))
     first_day = first_feed_day(run_date)
-    interrupted_since = db.conn.execute(
-        """
-        SELECT MIN(COALESCE(
-            json_extract(stats_json, ?),
-            CASE WHEN ? AND json_extract(stats_json, '$.feeds') IS NULL
-                THEN json_extract(stats_json, '$.arxiv.since') END
-        )) FROM runs
-        WHERE job IN ('daily', 'extra') AND json_extract(stats_json, '$.run_date') <= ?
-        """, (f"{path}.since", legacy, run_date.isoformat()),
-    ).fetchone()[0]
+    interrupted_since = db.feed_interrupted_since(feed_id, run_date)
     if interrupted_since:
         first_day = max(oldest_day, min(first_day, date.fromisoformat(interrupted_since)))
     return first_day
@@ -309,9 +285,7 @@ def _dry_run(
 
 def ingest_list(db: Database) -> list[dict[str, Any]]:
     counts = Counter()
-    for bucket, name, year, papers in db.conn.execute(
-        "SELECT bucket, venue, venue_year, COUNT(*) FROM papers WHERE NOT seed_only GROUP BY bucket, venue, venue_year"
-    ):
+    for bucket, name, year, papers in db.venue_paper_counts():
         venue = venue_id_for(bucket, name)
         if venue is None:
             continue
@@ -320,13 +294,6 @@ def ingest_list(db: Database) -> list[dict[str, Any]]:
         elif year:
             counts[f"{venue}-{year}"] += papers
     return [
-        {"id": row["job"].removeprefix("ingest:"),
-         "papers": counts[row["job"].removeprefix("ingest:")],
-         "last_ingested_at": row["last_ingested_at"]}
-        for row in db.conn.execute(
-            """
-            SELECT job, MAX(finished_at) AS last_ingested_at FROM runs
-            WHERE job LIKE 'ingest:%' AND status = 'succeeded' GROUP BY job ORDER BY job
-            """
-        )
+        {"id": venue, "papers": counts[venue], "last_ingested_at": last_ingested_at}
+        for venue, last_ingested_at in db.ingest_runs()
     ]

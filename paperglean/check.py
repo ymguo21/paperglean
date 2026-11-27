@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 
 from paperglean.config import ConfigError, Settings
-from paperglean.models import Bucket
 from paperglean.embed import create_embedding_client, embedding_context
 from paperglean.embed import registry as embedding_registry
 from paperglean.embed.base import EmbeddingError, normalize_vectors
@@ -258,9 +257,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         configured = {venue for _, venue, _, _ in quota_queues(profile)} - feeds
         if configured:
             imported = {
-                venue_id_for(bucket, name) for bucket, name in db.conn.execute(
-                    "SELECT DISTINCT bucket, venue FROM papers WHERE bucket != ? AND seed_only = 0", (Bucket.FEED,)
-                )
+                venue_id_for(bucket, name) for bucket, name in db.imported_venues()
             }
             missing = configured - imported
             for spec in registry.venues():

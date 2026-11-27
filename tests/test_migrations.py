@@ -247,6 +247,53 @@ def test_a_newer_database_is_refused_without_changes(tmp_path):
     assert sorted(p.name for p in path.parent.iterdir()) == ["paperglean.sqlite3"]
 
 
+@pytest.mark.parametrize("name", SHAPES)
+def test_a_read_only_open_reads_an_older_schema_as_it_is(tmp_path, name):
+    path = tmp_path / "paperglean.sqlite3"
+    _build(path, SHAPES[name][0])
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    with Database.read_only(path) as db:
+        assert db.schema_version == 0
+        assert db.card_paper_id("2026-11-21/2") == 2
+        links = db.paper_links(1)
+        assert (links.title, links.arxiv_id, links.pdf_url) == ("Paper 1", None, None)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.conn.execute("DELETE FROM runs")
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    assert not backup_path(path, 0).exists()
+
+
+def test_card_lookup_reads_the_database_without_migrating_it(isolated_home):
+    from paperglean.papers.refs import Ref
+    from paperglean.paper_tools import card_lookup
+    from paperglean.paths import user_paths
+
+    path = user_paths("alice").db
+    path.parent.mkdir(parents=True)
+    _build(path, SHAPES["fresh 2e7d76a (read_at)"][0])
+    with closing(_open(path)) as conn:
+        conn.execute("UPDATE papers SET doi = '10.1/x', pdf_url = 'https://example.test/1.pdf' WHERE id = 1")
+
+    assert card_lookup(Ref("card", "2026-11-21/1"), "alice") == (
+        Ref("doi", "10.1/x"), {"doi": "10.1/x"}, "https://example.test/1.pdf",
+    )
+    with closing(_open(path)) as conn:
+        assert schema_version(conn) == 0
+
+
+def test_a_read_only_open_refuses_a_newer_schema(tmp_path):
+    path = tmp_path / "paperglean.sqlite3"
+    Database(path).close()
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(f"PRAGMA user_version = {DATABASE.latest + 1}")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    with pytest.raises(SchemaTooNewError, match=rf"version {DATABASE.latest + 1}.*up to {DATABASE.latest}"):
+        Database.read_only(path)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
 def _counting_schema(calls: list[int], *, fail_at: int | None = None, rewrites=(False, True, True)) -> Schema:
     def step(version: int):
         def apply(conn: sqlite3.Connection) -> None:
@@ -361,7 +408,8 @@ def test_concurrent_databases_migrate_an_old_file_once(tmp_path):
 
 
 def test_the_embedding_cache_is_versioned(isolated_home):
-    from paperglean.embed.service import _CACHE_SCHEMA, _embedding_cache
+    from paperglean.embed.service import _embedding_cache
+    from paperglean.store.embedding_cache import EMBEDDING_CACHE
     from paperglean.paths import shared_paths
 
     path = shared_paths().embeddings
@@ -373,19 +421,20 @@ def test_the_embedding_cache_is_versioned(isolated_home):
         conn.execute("INSERT INTO embeddings VALUES ('m', 1, 'abc', x'003c')")
         conn.commit()
     with _embedding_cache() as cache:
-        assert schema_version(cache) == _CACHE_SCHEMA.latest == 1
-        assert cache.execute("SELECT text_sha256 FROM embeddings").fetchall() == [("abc",)]
-        cache.execute("PRAGMA user_version = 2")
+        assert cache.schema_version == EMBEDDING_CACHE.latest == 1
+        assert cache.conn.execute("SELECT text_sha256 FROM embeddings").fetchall() == [("abc",)]
+        cache.conn.execute("PRAGMA user_version = 2")
     with pytest.raises(SchemaTooNewError, match="shared embedding cache"), _embedding_cache():
         pass
 
 
 def test_fresh_embedding_cache_starts_at_the_latest_version(isolated_home):
-    from paperglean.embed.service import _CACHE_SCHEMA, _embedding_cache
+    from paperglean.embed.service import _embedding_cache
+    from paperglean.store.embedding_cache import EMBEDDING_CACHE
 
     with _embedding_cache() as cache:
-        assert schema_version(cache) == _CACHE_SCHEMA.latest
-        assert cache.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert cache.schema_version == EMBEDDING_CACHE.latest
+        assert cache.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
 def test_venue_quotas_script_renames_generic_queues_after_the_migration(tmp_path):

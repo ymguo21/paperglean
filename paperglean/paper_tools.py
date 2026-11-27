@@ -4,8 +4,6 @@ paperglean/__init__.py registers PaperGlean as the paper tools' host.
 """
 
 import os
-import sqlite3
-from contextlib import closing
 
 from paperglean.config import Settings, load_settings
 from paperglean.papers.refs import Ref
@@ -28,21 +26,19 @@ def paper_service(user: str | None) -> PaperService:
 
 def card_lookup(ref: Ref, user: str | None) -> tuple[Ref, dict, str | None]:
     """Return a card's lookup ref, its stored IDs, and the PDF URL its listing gave."""
-    from paperglean.feedback import CardNotFound, _card_paper_id
+    from paperglean.feedback import CardNotFound
+    from paperglean.store.db import Database
 
     path = user_paths(user).db
     if not path.is_file():
         raise CardNotFound(f"No card matches {ref.value}")
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        paper_id = _card_paper_id(conn, ref.value)
-        row = conn.execute(
-            "SELECT arxiv_id, doi, openreview_id, title, pdf_url FROM papers WHERE id = ?", (paper_id,)
-        ).fetchone()
-    if row is None:
+    with Database.read_only(path) as db:
+        paper_id = db.card_paper_id(ref.value)
+        paper = db.paper_links(paper_id)
+    if paper is None:
         raise CardNotFound(f"No card matches {ref.value}")
-    ids = {kind: row[column] for kind, column in (
-        ("arxiv", "arxiv_id"), ("doi", "doi"), ("openreview", "openreview_id"),
-    ) if row[column]}
-    kind, value = next(iter(ids.items()), ("title", row["title"]))
-    return Ref(kind, value), ids, row["pdf_url"]
+    ids = {kind: value for kind, value in (
+        ("arxiv", paper.arxiv_id), ("doi", paper.doi), ("openreview", paper.openreview_id),
+    ) if value}
+    kind, value = next(iter(ids.items()), ("title", paper.title))
+    return Ref(kind, value), ids, paper.pdf_url

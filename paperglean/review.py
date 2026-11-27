@@ -41,15 +41,7 @@ def _agreement(pairs: list[tuple[int, int]]) -> dict:
 
 
 def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
-    rows = db.conn.execute(
-        """
-        SELECT s.*, p.title, p.url, p.paper_date, p.bucket, p.venue, p.venue_year, p.rating_mean,
-               f.interest, f.quality AS user_quality, f.note
-        FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = s.paper_id
-        WHERE s.card_no IS NOT NULL AND f.quality IS NOT NULL
-        ORDER BY s.run_date DESC, s.card_no
-        """
-    ).fetchall()
+    rows = db.quality_rated_cards()
     pairs, disagreements, new_topics, broad_topics = [], [], [], []
     # Grouped by the stored profile and classification strings, so screenings from any rubric or profile, current
     # or not, keep counting.
@@ -58,15 +50,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     cutoff = settings.llm.get("training_cutoff")
     model = settings.llm.get("model")
     active_topics = {topic.id for topic in profile.active_topics}
-    clusters = {
-        row["paper_id"]: {"id": row["id"], "label": row["label"], "keywords": json.loads(row["keywords_json"])}
-        for row in db.conn.execute(
-            """
-            SELECT pc.paper_id, c.id, c.label, c.keywords_json
-            FROM paper_clusters pc JOIN clusters c ON c.id = pc.cluster_id
-            """
-        )
-    }
+    clusters = db.paper_cluster_names()
     for row in rows:
         output = json.loads(row["output_json"])
         pair = row["quality"], row["user_quality"]
@@ -111,14 +95,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     suggestion = max(accuracy, key=lambda threshold: (accuracy[threshold], -abs(threshold - profile.tau_q)), default=None)
     simulated = None
     if suggestion is not None:
-        simulated = dict(db.conn.execute(
-            """
-            SELECT COUNT(card_no) AS published,
-                   COALESCE(SUM(card_no IS NOT NULL AND quality < ?), 0) AS fewer,
-                   COALESCE(SUM(reject_reason = 'low_quality' AND quality >= ?), 0) AS more
-            FROM screenings
-            """, (suggestion, suggestion),
-        ).fetchone())
+        simulated = db.quality_threshold_effect(suggestion)
         simulated["net_change"] = simulated["more"] - simulated["fewer"]
     return {
         "agreement": {
@@ -151,7 +128,7 @@ def status_report(
     recent = []
     daily_queues = {}
     tokens = {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0}
-    for row in db.conn.execute("SELECT * FROM runs WHERE job IN ('daily', 'extra') ORDER BY id DESC"):
+    for row in db.daily_runs():
         data = json.loads(row["stats_json"] or "{}")
         run = {key: row[key] for key in ("id", "job", "status", "started_at", "finished_at", "error")}
         if errors := feed_errors(data):
@@ -183,28 +160,16 @@ def status_report(
         missing = [entry["ref"] for entry in report["seeds"] if entry["status"] == "not_found"]
         if missing:
             missing_seeds[report["topic_id"]] = missing
-    capped = db.conn.execute(
-        "SELECT COUNT(*) FROM screenings WHERE score_capped = 1 AND run_date BETWEEN ? AND ?",
-        (cutoff, today.isoformat()),
-    ).fetchone()[0]
+    capped = db.count_capped_screenings(cutoff, today.isoformat())
     seeds = profile_seed_ids(db, profile) if profile is not None else frozenset()
-    pool = Counter(
-        row["bucket"] for row in db.conn.execute("SELECT id, bucket FROM papers WHERE status = 'embedded'")
-        if row["id"] not in seeds
-    )
+    pool = Counter(bucket for paper_id, bucket in db.embedded_paper_buckets() if paper_id not in seeds)
     return {
         "paths": profile.paths if profile is not None else None,
         "recent_runs": recent,
         "pool": dict(pool),
         "ingested_sources": ingest_list(db),
-        "statuses": dict(db.conn.execute("SELECT status, COUNT(*) FROM papers GROUP BY status")),
-        "rejected_and_failed": [dict(row) for row in db.conn.execute(
-            """
-            SELECT status, status_detail AS reason, COUNT(*) AS count FROM papers
-            WHERE status IN ('rejected', 'extract_failed', 'screen_failed')
-            GROUP BY status, status_detail ORDER BY status, count DESC
-            """
-        )],
+        "statuses": db.paper_status_counts(),
+        "rejected_and_failed": db.rejected_and_failed_counts(),
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
     }
