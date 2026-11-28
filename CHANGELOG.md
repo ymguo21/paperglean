@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-28
+
+First public release. PaperGlean's sources, providers and screening rubric become plugins, and the
+plugin API is versioned (`API_VERSION` 1) and kept backward compatible from here on.
+
 ### Added
 
 - `deep_read.explain_skill` and `deep_read.archive_skill` settings choose, per user, the skills a
@@ -125,7 +130,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.1.0]
 
-First public version.
+First version.
 
 ### Added
 
