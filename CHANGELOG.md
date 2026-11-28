@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- PaperGlean runs on Python 3.12 only (`requires-python = "==3.12.*"`), the version `uv sync`
+  installs; CI tests it on Linux and macOS and no longer tests 3.13 to 3.15. Nothing changes for
+  setups made with `uv sync`; an environment built with `uv sync --python 3.13` or later needs
+  `uv sync` again.
 - The deep-read explanation adds an `**Authors:**` header line after `**Paper:**`, reads the
   appendix only where the main text points, views at most three figures, and names in the score
   reason any part the score depends on that it could not read. `deep-read archive` requires the
