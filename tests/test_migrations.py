@@ -307,6 +307,41 @@ def _counting_schema(calls: list[int], *, fail_at: int | None = None, rewrites=(
     return Schema("test database", "CREATE TABLE t1 (x); CREATE TABLE t2 (x); CREATE TABLE t3 (x);", steps)
 
 
+def _labeled_database(path: Path, labels: dict[int, str | None]) -> None:
+    """A version 1 database whose research map has clusters with these labels."""
+    with closing(_open(path)) as conn:
+        migrate(conn, DATABASE, path, target=1)
+        conn.executemany(
+            "INSERT INTO clusters (id, area, size, centroid, label) VALUES (?, 0, 1, x'00', ?)", labels.items()
+        )
+
+
+def test_chinese_cluster_labels_are_cleared_for_english_relabeling(tmp_path, fresh_snapshot):
+    path = tmp_path / "paperglean.sqlite3"
+    _labeled_database(path, {
+        1: "LLM 安全对齐与越狱攻防", 2: "Speculative decoding for LLM inference", 3: None,
+        4: "Model merging（模型合并）", 5: "Bayesian optimization – théorie",
+    })
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest
+        assert schema_snapshot(db.conn) == fresh_snapshot
+        labels = dict(db.conn.execute("SELECT id, label FROM clusters").fetchall())
+    assert labels == {
+        1: None, 2: "Speculative decoding for LLM inference", 3: None, 4: None, 5: "Bayesian optimization – théorie",
+    }
+    assert backup_path(path, 1).exists()
+
+
+def test_english_cluster_labels_migrate_without_a_backup(tmp_path):
+    path = tmp_path / "paperglean.sqlite3"
+    _labeled_database(path, {1: "In-context learning theory", 2: None})
+    with Database(path) as db:
+        assert dict(db.conn.execute("SELECT id, label FROM clusters").fetchall()) == {
+            1: "In-context learning theory", 2: None,
+        }
+    assert not list(tmp_path.glob("*.bak"))
+
+
 def test_backup_before_the_first_rewriting_step_only(tmp_path):
     path = tmp_path / "data.sqlite3"
     with closing(_open(path)) as conn:

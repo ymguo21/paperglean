@@ -257,7 +257,7 @@ def label_new_clusters(run: DailyRun) -> None:
     """Name the research-map clusters behind today's cards and the emerging ones that have no label yet."""
     clusters = set(card_cluster_ids(run.db, run.run_date))
     clusters.update(state.id for state, _ in emerging(cluster_states(run.db, run.profile)))
-    labels = label_clusters(run.db, run.settings, run.profile, clusters)
+    labels = label_clusters(run.db, run.settings, clusters)
     run.stats.cluster_labels = {key: labels[key] for key in ("labeled", "failed")}
     run.stats.llm.add(labels)
 

@@ -1,13 +1,13 @@
 # Create a research profile
 
 1. Read [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml) for fields and defaults, or `user/<user_id>/profile.yaml` if it exists. Keep the draft separate until the user confirms the diff. Ask which `paths` to enable—Interest (topic-ranked) and Explore (journal/conference papers beyond topic ranking)—keeping at least one on.
-2. Ask which research topics to follow (Explore-only profiles may use `topics: []`). For each topic, ask what problems/methods belong, what adjacent work to exclude, and whether specific papers define the boundary. Draft a display `name`, a `description` with concrete inclusion boundaries, and a stable unique `id` (keep existing IDs). Use `active: true` and global gate defaults unless tuned.
-3. Ask for hard exclusions (`negative_constraints`) and what makes a contribution strong or weak in their field. Use the example's `quality_preferences.prefer` and `avoid` as starters and keep what the user endorses. Screening scores papers with the ML rubric by default; if much of the user's reading is AI for science (the scientific object and its evidence chain are central, judged against journal standards), offer to enable the bundled AI4Science profile, or another field's profile, as [Screening rubrics](../docs/rubrics.md) describes. That is a `screening.profiles` change in `user/<user_id>/settings.yaml`, not a profile field: show its diff separately.
+2. Ask which research topics to follow (Explore-only profiles may use `topics: []`). For each topic, ask what problems/methods belong, what adjacent work to exclude, and whether specific papers define the boundary. Draft a display `name`, a `description` with concrete inclusion boundaries, and a stable unique `id` (keep existing IDs). Write `name` and `description` in English whatever language you and the user are speaking; screening and the research map use them as research vocabulary. Use `active: true` and global gate defaults unless tuned.
+3. Ask for hard exclusions (`negative_constraints`) and what makes a contribution strong or weak in their field. Use the example's `quality_preferences.prefer` and `avoid` as starters and keep what the user endorses. Write both in English too. Screening scores papers with the ML rubric by default; if much of the user's reading is AI for science (the scientific object and its evidence chain are central, judged against journal standards), offer to enable the bundled AI4Science profile, or another field's profile, as [Screening rubrics](../docs/rubrics.md) describes. That is a `screening.profiles` change in `user/<user_id>/settings.yaml`, not a profile field: show its diff separately.
 4. Ask for card language, volume, and quality bar, offering these defaults:
 
    | Field | Default |
    |---|---|
-   | `output_language` | `en` (English) or `zh` (Simplified Chinese) |
+   | `output_language` | `en` (English) or `zh` (Simplified Chinese): the language of card text and deep reads only; topics, constraints and cluster labels stay in English |
    | `quotas.interest` | `{arxiv: 3, iclr: 1, neurips: 1, jmlr: 1}` per topic |
    | `quotas.explore` | `{iclr: 2, neurips: 2, jmlr: 1}` |
    | `tau_q` | 3 out of 5 |

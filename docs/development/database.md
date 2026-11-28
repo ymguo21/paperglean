@@ -21,7 +21,8 @@ versioning. Every normal open runs `migrate()` (`paperglean/store/migrations/eng
 
 Step 1 of the user database adopts unversioned files. It compares each table with the frozen
 version 1 schema (`baseline_v1.sql`), rebuilds the tables that differ, and creates any missing
-tables and indexes. Never edit `baseline_v1.sql`.
+tables and indexes. Never edit `baseline_v1.sql`. Step 2 clears cluster labels written in Chinese,
+from when labels followed `output_language`, so they are named again in English.
 
 ## Add a migration
 
@@ -36,7 +37,8 @@ tables and indexes. Never edit `baseline_v1.sql`.
 
    MIGRATIONS = (
        Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=...),
-       Migration(2, "Record paper language", _add_paper_language),
+       Migration(2, "Clear Chinese cluster labels", _clear_chinese_labels, rewrites_data=...),
+       Migration(3, "Record paper language", _add_paper_language),
    )
    ```
 
@@ -53,7 +55,7 @@ in the middle. For these, rebuild the table:
 ```python
 from paperglean.store.migrations import rebuild_table
 
-_SCREENINGS_V3 = """
+_SCREENINGS_V4 = """
 CREATE TABLE screenings (
     ...
 )
@@ -61,11 +63,11 @@ CREATE TABLE screenings (
 
 
 def _relax_quality_check(conn: sqlite3.Connection) -> None:
-    rebuild_table(conn, "screenings", _SCREENINGS_V3, fill={"new_column": "expression over old columns"})
+    rebuild_table(conn, "screenings", _SCREENINGS_V4, fill={"new_column": "expression over old columns"})
     conn.execute("CREATE INDEX ...")  # rebuilding drops the table's indexes
 
 
-Migration(3, "Relax the screening quality check", _relax_quality_check, rewrites_data=True)
+Migration(4, "Relax the screening quality check", _relax_quality_check, rewrites_data=True)
 ```
 
 `rebuild_table` copies every row, fills columns the old table lacks from `fill` or their

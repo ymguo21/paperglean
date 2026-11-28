@@ -28,6 +28,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml` (including initial creation and any follow-up fix after a check).
 - Never print, echo, or edit `user/shared/.env`. Name any variables that need attention and ask the user to update the file locally. Plugins may declare variables of their own; `paperglean check` names any that are unset.
 - On any PaperGlean command failure, run `paperglean check` first and diagnose from its output (or from `check`'s own diagnostics if it fails).
+- `output_language` sets the language of prose people read: card summaries, assessments and reasons, deep reads, and your replies in chat. Everything PaperGlean stores as research vocabulary stays in English: topic `id`, `name` and `description`, `negative_constraints`, `quality_preferences`, and cluster labels and keywords. When the user writes in Chinese, draft these fields in English and explain them in Chinese; do not add translated copies.
 - Databases upgrade their schema automatically when opened. If a command says the database has a newer schema version than this PaperGlean supports, ask the user to update the checkout; never edit the database.
 - A plugin is arbitrary Python that runs with the user's privileges. Before copying or installing one the user did not write, tell them so and get confirmation.
 - The user must run `paperglean openreview-login` in their own terminal and enter the 2FA code there.

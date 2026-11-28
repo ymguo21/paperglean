@@ -304,14 +304,14 @@ class FakeLLM:
 
 
 def test_labels_name_clusters_once_and_tolerate_failures(mapped, monkeypatch):
-    db, settings, profile, groups, _ = mapped
+    db, settings, _, groups, _ = mapped
     first, second = sorted(_clusters_of(db, groups["b1"]) | _clusters_of(db, groups["b2"]))[:2]
     client = FakeLLM(["  Protein   folding ", APIConnectionError(request=httpx.Request("POST", "https://x.test"))])
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = replace(settings, llm=replace(settings.llm, model="offline-model"), env={"LLM_API_KEY": "offline"})
     client.install(monkeypatch)
 
-    usage = label_clusters(db, settings, profile, [first, second, first])
+    usage = label_clusters(db, settings, [first, second, first])
     assert (usage["labeled"], usage["failed"], usage["calls"]) == (1, 1, 2)
     assert db.conn.execute("SELECT label FROM clusters WHERE id = ?", (first,)).fetchone()[0] == "Protein folding"
     assert db.conn.execute("SELECT label FROM clusters WHERE id = ?", (second,)).fetchone()[0] is None
@@ -319,18 +319,18 @@ def test_labels_name_clusters_once_and_tolerate_failures(mapped, monkeypatch):
     assert content.startswith("Keywords: ") and content.count("\n- ") == min(8, _size(db, first))
     assert client.requests[0] == {
         "model": "offline-model",
-        "input": [{"role": "developer", "content": _LABEL_INSTRUCTIONS.format(language="English")},
+        "input": [{"role": "developer", "content": _LABEL_INSTRUCTIONS},
                   {"role": "user", "content": content}],
         "text": {"format": {"type": "json_schema", "name": "cluster_label", "strict": True, "schema": _LABEL_SCHEMA}},
         "reasoning": {"effort": "low"},
         "store": False,
     }
 
-    assert label_clusters(db, settings, profile, [first]) == {
+    assert label_clusters(db, settings, [first]) == {
         "labeled": 0, "failed": 0, "calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0,
     }
     monkeypatch.undo()
-    no_key = label_clusters(db, replace(settings, env={}), profile, [second])
+    no_key = label_clusters(db, replace(settings, env={}), [second])
     assert no_key["failed"] == 1 and no_key["calls"] == 0
 
 

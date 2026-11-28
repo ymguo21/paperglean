@@ -124,7 +124,7 @@ The template is plain text with these placeholders, each filled once:
 
 | Placeholder | Filled with |
 |---|---|
-| `{output_language}` | The profile's output language, e.g. `English` |
+| `{output_language}` | The profile's output language, e.g. `English`. Use it only for prose fields people read; keep IDs, enum values and topic text as they are |
 | `{topics: id, name, description for each active topic}` | One `- id \| name \| description` line per active topic |
 | `{negative_constraints}` | One bullet per negative constraint, or `(none)` |
 | `{quality_preferences.prefer, one bullet per line}`, `{quality_preferences.avoid, one bullet per line}` | The researcher's preferences, or `(none)` |
