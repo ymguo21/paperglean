@@ -79,6 +79,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     deep_done.add_argument("ref")
     deep_archive = deep_actions.add_parser("archive", help="Archive a Markdown note supplied on stdin")
     deep_archive.add_argument("ref")
+    deep_archive.add_argument("--replace", action="store_true", help="Overwrite an existing note and its figures")
     web = commands.add_parser("web", help="Open the local card page")
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
@@ -245,9 +246,11 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         if args.deep_action == "done":
             _print_json(mark_deep_done(db, args.ref))
         elif args.deep_action == "archive":
-            print(archive_deep_read(db, profile, args.ref, sys.stdin.read(), paths.archive_dir, archived_at=today))
+            print(archive_deep_read(
+                db, profile, args.ref, sys.stdin.read(), paths.archive_dir, archived_at=today, replace=args.replace,
+            ))
         else:
-            items = list_deep_reads(db, profile, args.date, user_id=paths.user_id)
+            items = list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read)
             if args.json:
                 _print_json(items)
             else:

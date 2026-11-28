@@ -231,6 +231,8 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
     report("Search sources", True, f"{', '.join(settings.search_sources)} (default {settings.search_sources[0]})")
     report("LLM backend", True, _llm_backend(settings))
     report("Rubric", True, _rubric(settings))
+    report("Deep-read skills", True,
+           f"explain with {settings.deep_read.explain_skill}, archive with {settings.deep_read.archive_skill}")
     missing_llm = [name for name, present in llm_requirements if not present]
     if missing_llm:
         report("LLM endpoint", False, f"requires {', '.join(missing_llm)}")

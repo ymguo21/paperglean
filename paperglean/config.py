@@ -19,6 +19,7 @@ from paperglean.settings import ConfigError, merge, read_yaml
 from paperglean.settings import registry as sections
 
 if TYPE_CHECKING:
+    from paperglean.deep_read_settings import DeepReadSettings
     from paperglean.discovery_settings import DiscoverySettings
     from paperglean.embed.settings import EmbeddingSettings
     from paperglean.gate_settings import GateSettings
@@ -40,6 +41,7 @@ SECTION_MODULES = (
     "paperglean.fulltext_settings",
     "paperglean.search_settings",
     "paperglean.web_settings",
+    "paperglean.deep_read_settings",
 )
 
 
@@ -74,6 +76,7 @@ class Settings:
     fetch_order: tuple[str, ...]  # `fulltext.order`
     search_sources: tuple[str, ...]  # `search.sources`
     web_port: int  # `web.port`
+    deep_read: "DeepReadSettings"  # skills deep-read conversations use
     env: Mapping[str, str] = field(repr=False)
     warnings: tuple[str, ...] = ()  # ignored keys in settings.yaml, reported by `paperglean check`
 
