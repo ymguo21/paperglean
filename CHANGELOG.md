@@ -51,6 +51,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Cluster labels are always written in English, like topic names; `output_language` now changes
+  only card text and deep reads. Schema version 2 clears labels written in Chinese, so the next
+  daily run or `paperglean discover` names those clusters again in English.
 - A 429 or 5xx without `Retry-After` now holds each service for its own cooldown instead of
   60 seconds for all: Semantic Scholar, OpenReview and journal hosts 5 s, OpenAlex 2 s, arXiv
   still 60 s (plugin services: 60 s); a 429 with `RateLimit-Reset` waits for the window to reset.

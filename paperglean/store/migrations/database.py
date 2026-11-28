@@ -4,6 +4,7 @@ Version 0 is any database written before versioning. Add new steps to the end of
 update `paperglean/resources/schema.sql` to match; see docs/development/database.md.
 """
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -53,8 +54,26 @@ def _baseline(conn: sqlite3.Connection) -> None:
         conn.execute(create)
 
 
+# Chinese and fullwidth characters: CJK punctuation, ideographs, compatibility ideographs and fullwidth forms.
+_CJK = re.compile("[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def _chinese_labels(conn: sqlite3.Connection) -> list[int]:
+    """Clusters whose label was written in Chinese, when labels followed the profile's output language."""
+    rows = conn.execute("SELECT id, label FROM clusters WHERE label IS NOT NULL").fetchall()
+    return [cluster_id for cluster_id, label in rows if _CJK.search(label)]
+
+
+def _clear_chinese_labels(conn: sqlite3.Connection) -> None:
+    """Clear Chinese cluster labels so the next report names those clusters again, in English."""
+    conn.executemany("UPDATE clusters SET label = NULL WHERE id = ?", [(cluster_id,) for cluster_id in _chinese_labels(conn)])
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
+    Migration(
+        2, "Clear Chinese cluster labels", _clear_chinese_labels, rewrites_data=lambda conn: bool(_chinese_labels(conn)),
+    ),
 )
 
 DATABASE = Schema(
