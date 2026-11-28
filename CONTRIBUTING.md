@@ -138,5 +138,17 @@ Before you open a pull request, check that:
       included.
 - [ ] The change does not reformat or re-sort code it does not otherwise touch.
 
+### After you open a pull request
+
+1. CI runs lint and the tests on Linux and macOS. A first-time contributor's run waits until the
+   maintainer starts it.
+2. The maintainer's coding agent reviews the change against the checklist in
+   [docs/development/reviewing.md](docs/development/reviewing.md) and leaves comments. You can ask
+   your own agent to run the same review before you open the pull request.
+3. The maintainer reads the change and the review, then approves it or asks for changes. Reply to
+   each comment, push fixes as new commits (no force-push needed), and resolve the conversations.
+4. An approved pull request is squash-merged into `main`, so its commits become one commit whose
+   message follows the rules above.
+
 By contributing, you agree that your contribution is licensed under the project's
 [MIT License](LICENSE).

@@ -22,6 +22,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 | "Use another LLM provider" | [Explain or tune settings](playbooks/settings.md), [LLM backends](docs/llm-backends.md) |
 | "Score AI4Science papers" / "Add scoring guidance for my field" | [Screening rubrics](docs/rubrics.md) |
 | "Write a plugin" / "Install this plugin" | [Writing plugins](docs/plugins.md) |
+| "Review PR #12" / "Review my change before I open a PR" | [Reviewing pull requests](docs/development/reviewing.md) |
 
 ## Operating rules
 
@@ -82,7 +83,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive`, the defaults for `deep_read` in settings |
-| `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections) |
+| `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections, pull-request review) |
 | `paperglean/testing.py` | Helpers for testing plugins offline |
 
 ## CLI
