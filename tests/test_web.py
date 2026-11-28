@@ -17,6 +17,7 @@ from paperglean import web
 from paperglean.cards import local_date, read_cards
 from paperglean.cli import main
 from paperglean.config import load_settings
+from paperglean.deep_read import parse_note
 from paperglean.feedback import CardNotFound, write_feedback
 from paperglean.gate import _feedback as gate_feedback
 from paperglean.models import Bucket, SourceRecord
@@ -450,6 +451,7 @@ def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
 def _note(*, takeaway="A common representation makes calibrated observations comparable.", extra=""):
     return (
         "**Paper:** A Title · ICLR 2027 · https://arxiv.org/pdf/2611.12345v2\n"
+        "**Authors:** Ada Lovelace, Alan Turing, Grace Hopper et al.\n"
         "**Version:** arXiv v2 (2026-11-20), preprint, not peer-reviewed\n"
         "**Type:** Method (ml) · **Topic:** In-Context Learning\n\n"
         f"## Takeaway\n\n{takeaway}\n\n"
@@ -564,6 +566,7 @@ def test_deep_read_archive_omits_missing_identifiers(cards_db, capsys, monkeypat
 
 @pytest.mark.parametrize(("note", "message"), [
     ("A Markdown note", "must open with the explanation's header lines"),
+    (re.sub(r"\*\*Authors:\*\*[^\n]*\n", "", _note()), "must open with the explanation's header lines"),
     (_note().replace("## Evidence", "## Results"), "found: ## Takeaway, ## Background"),
     (_note(extra="\n## Idea card\n\n### Title\n\nX\n\n## Discussion notes\n\n- n\n"), "optionally"),
     (_note().replace("**Score:** 4/5", "Score 4/5"), "must be **Score:** <1-5>/5"),
@@ -576,6 +579,12 @@ def test_deep_read_archive_rejects_a_note_that_breaks_the_layout(cards_db, capsy
     assert main(["deep-read", "archive", REF]) == 1
     assert message in capsys.readouterr().err
     assert not paths.archive_dir.exists()
+
+
+def test_parse_note_reads_the_four_header_lines():
+    fields = parse_note(_note())
+    assert fields["version"] == "arXiv v2 (2026-11-20), preprint, not peer-reviewed"
+    assert (fields["classification"], fields["topic"]) == ("Method", "In-Context Learning")
 
 
 def test_deep_read_archive_reports_an_unknown_ref(cards_db, capsys, monkeypatch):

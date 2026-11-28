@@ -11,10 +11,11 @@ The only text you write is the discussion notes.
 ## Select
 
 - **Explanation:** the latest complete explanation in the conversation: it opens
-  with the `**Paper:**`, `**Version:**`, and `**Type:**` header lines, has the
-  headings `## Takeaway`, `## Background`, `## Core Idea`, `## How It Works`,
-  `## Evidence`, `## What Is Established`, and `## Where to Go Next` once each in
-  that order, and ends `## What Is Established` with the `**Score:**` line.
+  with the `**Paper:**`, `**Authors:**`, `**Version:**`, and `**Type:**` header
+  lines, has the headings `## Takeaway`, `## Background`, `## Core Idea`,
+  `## How It Works`, `## Evidence`, `## What Is Established`, and
+  `## Where to Go Next` once each in that order, and ends
+  `## What Is Established` with the `**Score:**` line.
   Without one, write nothing and say a complete explanation is needed first.
 - **Discussion notes:** what the discussion after that explanation established
   about this paper (rules below).

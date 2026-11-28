@@ -138,6 +138,7 @@ VERDICTS = (
     "wildcard", "reject", "watch",
 )
 _PAPER = re.compile(r"\*\*Paper:\*\*\s*(.+)")
+_AUTHORS = re.compile(r"\*\*Authors:\*\*\s*(.+)")
 _VERSION = re.compile(r"\*\*Version:\*\*\s*(.+)")
 _TYPE = re.compile(r"\*\*Type:\*\*\s*(.+?)\s*·\s*\*\*Topic:\*\*\s*(.+)")
 _PROFILE = re.compile(r"(.+?)\s*\(([^()]+)\)")
@@ -152,14 +153,16 @@ def parse_note(body: str) -> dict:
     Raises `ValueError` naming what is missing, so that the agent can fix the note and retry.
     """
     lines = body.strip().splitlines()
-    header = [line.strip() for line in lines if line.strip()][:3]
-    matches = [pattern.fullmatch(line) for pattern, line in zip((_PAPER, _VERSION, _TYPE), header, strict=False)]
-    if len(header) < 3 or not all(matches):
+    header = [line.strip() for line in lines if line.strip()][:4]
+    patterns = (_PAPER, _AUTHORS, _VERSION, _TYPE)
+    matches = [pattern.fullmatch(line) for pattern, line in zip(patterns, header, strict=False)]
+    if len(header) < 4 or not all(matches):
         raise ValueError(
             "The note must open with the explanation's header lines: **Paper:** <title> · <venue> <year> · <url>, "
-            "**Version:** <version>, and **Type:** <classification> (<profile>) · **Topic:** <topic>"
+            "**Authors:** <authors>, **Version:** <version>, and "
+            "**Type:** <classification> (<profile>) · **Topic:** <topic>"
         )
-    paper, version, kind = matches
+    paper, _, version, kind = matches
     url = paper[1].rsplit(" · ", 1)[-1].strip()
     classification, topic = kind[1].strip(), kind[2].strip()
     profile = None

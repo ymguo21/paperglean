@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The deep-read explanation adds an `**Authors:**` header line after `**Paper:**`, reads the
+  appendix only where the main text points, views at most three figures, and names in the score
+  reason any part the score depends on that it could not read. `deep-read archive` requires the
+  `**Authors:**` line, so a deep-read conversation started before this change needs a new complete
+  explanation before it can be archived; notes already archived are unaffected.
+
 ## [1.0.0] - 2026-11-28
 
 First public release. PaperGlean's sources, providers and screening rubric become plugins, and the
