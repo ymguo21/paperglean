@@ -80,7 +80,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/data/paperglean.sqlite3.v<N>.bak` | Automatic backup taken before a schema upgrade that rewrites tables |
 | `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
-| `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive` |
+| `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive`, the defaults for `deep_read` in settings |
 | `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections) |
 | `paperglean/testing.py` | Helpers for testing plugins offline |
 
@@ -101,7 +101,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D] [--json]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
-| `paperglean deep-read archive <ref>` | Agent | Read a Markdown note from stdin, add the card metadata, save SVG figures beside it, and print the archive path |
+| `paperglean deep-read archive <ref> [--replace]` | Agent | Read a deep-read note (explanation, discussion notes, idea card) from stdin, check its layout, add frontmatter from the card and the explanation, save SVG figures beside it, and print the archive path; an existing note is replaced only with `--replace` |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean gate-status` | Agent | Show interest gate and seed diagnostics, the research map, and Explore hit rates by selection method |
 | `paperglean quality-review [--json]` | Agent | Show quality agreement, threshold suggestion, and disagreements |

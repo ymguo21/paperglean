@@ -57,7 +57,8 @@ def test_system_values_are_not_user_settings():
     assert settings.pdf.timeout_seconds == 30
     assert settings.warnings == (
         "pdf is not a setting and is ignored (known top-level keys: arxiv_window_days, decision_overrides, "
-        "discovery, embedding, feeds, fulltext, gate, ingest, llm, screening, search, sources, try_factor, web)",
+        "deep_read, discovery, embedding, feeds, fulltext, gate, ingest, llm, screening, search, sources, try_factor, "
+        "web)",
         "llm.invalid_output_retries is not a setting and is ignored (known keys in llm: backend, options, reasoning, "
         "training_cutoff) (the model, key and endpoint go in user/shared/.env as LLM_MODEL, LLM_API_KEY and "
         "LLM_BASE_URL)",
@@ -94,6 +95,14 @@ def test_deep_merge_user_settings():
     assert settings.embedding.provider == "google" and settings.embedding.model == "other-embedding"
 
 
+def test_deep_read_skills_default_to_the_project_skills_and_accept_plugin_skills():
+    assert load_settings().deep_read.explain_skill == "paperglean-deep-read"
+    user_paths().user_settings.write_text("deep_read:\n  archive_skill: paper-reading:paper-archiver\n")
+    settings = load_settings()
+    assert settings.deep_read.explain_skill == "paperglean-deep-read"
+    assert settings.deep_read.archive_skill == "paper-reading:paper-archiver"
+
+
 def test_reject_invalid_user_override():
     user_paths().user_settings.write_text("gate:\n  C: 0\n")
     with pytest.raises(ConfigError, match=r"gate\.C"):
@@ -113,6 +122,8 @@ def test_removed_arxiv_setting_is_ignored():
         ("gate", "C", 0),
         ("gate", "n_background", -1),
         ("discovery", "adjacent_share", 2),
+        ("deep_read", "explain_skill", "two words"),
+        ("deep_read", "archive_skill", ""),
     ],
 )
 def test_reject_invalid_settings(tmp_path, section, key, value):

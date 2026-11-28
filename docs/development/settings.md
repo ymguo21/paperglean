@@ -19,6 +19,7 @@ registered section in turn; it knows no section's keys.
 | `fulltext` (`fetch_order`) | `paperglean/fulltext_settings.py` | fetcher names |
 | `search` (`search_sources`) | `paperglean/search_settings.py` | search source names |
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
+| `deep_read` | `paperglean/deep_read_settings.py` | `DeepReadSettings` |
 
 `Settings` also carries `pdf` (PDF download limits, fixed in `paperglean/papers/config.py`), `env`
 (credentials from `user/shared/.env`) and `warnings` (keys that were ignored).

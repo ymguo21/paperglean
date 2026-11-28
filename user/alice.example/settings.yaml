@@ -28,6 +28,11 @@ web:
 #   rubric: ml
 #   profiles: [ai4science]
 
+# Skills deep-read conversations use; any installed skill works, e.g. a Notion archiver from a plugin.
+# deep_read:
+#   explain_skill: paperglean-deep-read
+#   archive_skill: paperglean-archive
+
 # LLM protocol. The built-in backend is the OpenAI Responses API; plugins add others
 # (docs/llm-backends.md). The model, key and endpoint go in user/shared/.env.
 # llm:

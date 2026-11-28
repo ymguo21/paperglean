@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `deep_read.explain_skill` and `deep_read.archive_skill` settings choose, per user, the skills a
+  deep-read conversation is told to use (default: the project skills); the first message now also
+  names the archive skill, and `paperglean check` reports both.
 - Plugins can be installed as Python packages through the `paperglean.plugins` entry-point group
   (`paper_server.plugins` for the exported paper-server), in addition to files in
   `user/shared/plugins/`.
@@ -48,6 +51,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A 429 or 5xx without `Retry-After` now holds each service for its own cooldown instead of
+  60 seconds for all: Semantic Scholar, OpenReview and journal hosts 5 s, OpenAlex 2 s, arXiv
+  still 60 s (plugin services: 60 s); a 429 with `RateLimit-Reset` waits for the window to reset.
+  Semantic Scholar throttles keyed requests too and sends no `Retry-After`, so a search used to
+  stall for a minute per 429.
+- Deep-read archives keep the explanation verbatim and add `## Discussion notes` (Correction,
+  Insight and Score items) and an optional `## Idea card`, instead of a distilled note.
+  `paperglean deep-read archive` checks the layout, records the explanation's version,
+  classification, profile, research-area `topic`, final `score`, `status` (the idea card's verdict
+  or `Read`), `idea` and Takeaway `summary` in the frontmatter, keeps the PaperGlean topic as
+  `paperglean_topic`, and refuses to overwrite an existing note without `--replace`.
+- The deep-read skill re-checks the main numbers before scoring, rates from the audited evidence
+  rather than the paper's framing or the card, anchors each score value, and adds the cross-type
+  ML checks and the AI4Science claim discipline.
 - AI4Science is no longer part of the built-in screening prompt, which now targets machine
   learning. To keep screening AI4Science papers as before, copy
   `paperglean/resources/plugins/ai4science.py` to `user/shared/plugins/` and add

@@ -215,7 +215,7 @@ def test_s2_retries_twice_and_reports_status_without_credentials(remote, capsys,
     route = get(remote, f"{s2.GRAPH}/paper/search").respond(429)
     assert main(["paper", "search", "s2", "signal"]) == 1
     output = capsys.readouterr()
-    assert source_clock.waits == [60, 60] and route.call_count == 3
+    assert source_clock.waits == [5, 5] and route.call_count == 3
     assert len(output.err.splitlines()) == 1 and "HTTP 429" in output.err and "S2_API_KEY" in output.err
     assert output.out == ""
 

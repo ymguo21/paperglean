@@ -430,7 +430,8 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "problem", "idea", "contribution"):
         assert item[field] in item["prompt"]
     assert item["prompt"].startswith(
-        "Use the `paperglean-deep-read` skill to explain this paper. Write in Simplified Chinese."
+        "Use the `paperglean-deep-read` skill to explain this paper. Write in Simplified Chinese.\n"
+        "When I ask to archive this paper, use the `paperglean-archive` skill.\n\n"
     )
     assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]
     assert "Start by reading the paper itself" not in item["prompt"]
@@ -444,6 +445,23 @@ def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
     output = capsys.readouterr()
     assert "not marked for deep reading" in output.err
     assert not output.out
+
+
+def _note(*, takeaway="A common representation makes calibrated observations comparable.", extra=""):
+    return (
+        "**Paper:** A Title · ICLR 2027 · https://arxiv.org/pdf/2611.12345v2\n"
+        "**Version:** arXiv v2 (2026-11-20), preprint, not peer-reviewed\n"
+        "**Type:** Method (ml) · **Topic:** In-Context Learning\n\n"
+        f"## Takeaway\n\n{takeaway}\n\n"
+        "## Background\n\nBackground.\n\n"
+        "## Core Idea\n\nA toy case.\n\n```mermaid\nflowchart LR\n## not a heading\n```\n"
+        "Figure: The pipeline (schematic).\n\n"
+        "## How It Works\n\nSteps.\n\n"
+        "## Evidence\n\n- Table 1 holds.\n\n"
+        "## What Is Established\n\nProved and measured.\n\n**Score:** 4/5 — Base 4 (medium × high).\n\n"
+        "## Where to Go Next\n\n1. Why?\n"
+        f"{extra}"
+    )
 
 
 def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, isolated_home, capsys, monkeypatch):
@@ -467,18 +485,19 @@ def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, is
     assert main([*command, "done", REF]) == 0
     capsys.readouterr()
 
-    draft = (
-        "## First draft\n\n```svg\n<svg viewBox=\"0 0 10 10\"><rect/></svg>\n```\n\n"
-        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle/></svg>\n\nA note to replace.\n"
-    )
+    draft = _note(extra=(
+        "\n## Discussion notes\n\n- **Insight:** It works (Section 4).\n\n"
+        "```svg\n<svg viewBox=\"0 0 10 10\"><rect/></svg>\n```\n\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle/></svg>\n\nFigure: Toy geometry.\n"
+    ))
     monkeypatch.setattr("sys.stdin", StringIO(draft))
     assert main([*command, "archive", REF]) == 0
     destination = isolated_home / "alice" / "archive" / f"paper-{paper_id}.md"
     figures = destination.parent / f"paper-{paper_id}"
     assert capsys.readouterr().out == f"{destination}\n"
     assert destination.read_text(encoding="utf-8").endswith(
-        f"## First draft\n\n![Figure 1](paper-{paper_id}/figure-1.svg)\n\n"
-        f"![Figure 2](paper-{paper_id}/figure-2.svg)\n\nA note to replace.\n"
+        f"- **Insight:** It works (Section 4).\n\n![Figure 1](paper-{paper_id}/figure-1.svg)\n\n"
+        f"![Figure 2](paper-{paper_id}/figure-2.svg)\n\nFigure: Toy geometry.\n"
     )
     assert (figures / "figure-1.svg").read_text(encoding="utf-8") == (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>\n'
@@ -487,12 +506,18 @@ def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, is
         '<svg xmlns="http://www.w3.org/2000/svg"><circle/></svg>\n'
     )
 
-    body = (
-        "## Takeaway\n\nA common representation makes calibrated observations comparable.\n\n"
-        "## Discussion\n\nWe clarified that the comparison covers calibrated observations only.\n"
-    )
+    body = _note(extra=(
+        "\n## Discussion notes\n\n- **Score:** 4 → 3 — one seed only (Table 2).\n\n"
+        "## Idea card\n\n### Title\n\nSparse merging\n\n### Version\n\nv2\n\n"
+        "### Verdict\n\n**de-risk first** — the mechanism is untested.\n"
+    ))
     monkeypatch.setattr("sys.stdin", StringIO(body))
-    assert main([*command, "archive", str(paper_id)]) == 0
+    assert main([*command, "archive", str(paper_id)]) == 1
+    assert "already exists; pass --replace" in capsys.readouterr().err
+    assert len(list(figures.iterdir())) == 2
+
+    monkeypatch.setattr("sys.stdin", StringIO(body))
+    assert main([*command, "archive", str(paper_id), "--replace"]) == 0
     assert capsys.readouterr().out == f"{destination}\n"
     assert list(destination.parent.iterdir()) == [destination]
     assert not (isolated_home / "bob" / "archive").exists()
@@ -505,9 +530,16 @@ def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, is
         "year": 2027,
         "date": EARLIER,
         "url": "https://example.test/paper",
+        "pdf_url": "https://arxiv.org/pdf/2611.12345v2",
+        "version": "arXiv v2 (2026-11-20), preprint, not peer-reviewed",
+        "classification": "Method",
+        "profile": "ml",
         "topic": "In-Context Learning",
-        "contribution_type": "Scientific resource",
-        "profile": "ai4science",
+        "paperglean_topic": "In-Context Learning",
+        "score": 3,
+        "status": "de-risk first",
+        "idea": "Sparse merging",
+        "summary": "A common representation makes calibrated observations comparable.",
         "archived_at": DAY,
         "arxiv_id": "2611.12345",
         "doi": "10.1234/fixture",
@@ -516,16 +548,34 @@ def test_deep_read_archive_uses_database_metadata_and_replaces_note(cards_db, is
 
 
 def test_deep_read_archive_omits_missing_identifiers(cards_db, capsys, monkeypatch):
-    monkeypatch.setattr("sys.stdin", StringIO("A Markdown note"))
+    monkeypatch.setattr("sys.stdin", StringIO(_note().replace("https://arxiv.org/pdf/2611.12345v2", "Local")))
     assert main(["deep-read", "archive", f"{DAY}/2"]) == 0
     destination = Path(capsys.readouterr().out.strip())
     metadata = yaml.safe_load(destination.read_text(encoding="utf-8").split("---\n", 2)[1])
     assert metadata["venue"] == "arXiv"
     assert metadata["year"] == EARLIER.year
-    assert metadata["topic"] == "Other"
+    assert metadata["paperglean_topic"] == "Other"
+    assert metadata["score"] == 4
+    assert metadata["status"] == "Read"
     assert metadata["authors"] == []
-    assert "arxiv_id" not in metadata
-    assert "doi" not in metadata
+    for key in ("pdf_url", "idea", "arxiv_id", "doi"):
+        assert key not in metadata
+
+
+@pytest.mark.parametrize(("note", "message"), [
+    ("A Markdown note", "must open with the explanation's header lines"),
+    (_note().replace("## Evidence", "## Results"), "found: ## Takeaway, ## Background"),
+    (_note(extra="\n## Idea card\n\n### Title\n\nX\n\n## Discussion notes\n\n- n\n"), "optionally"),
+    (_note().replace("**Score:** 4/5", "Score 4/5"), "must be **Score:** <1-5>/5"),
+    (_note(takeaway=""), "## Takeaway is empty"),
+    (_note(extra="\n## Idea card\n\n### Title\n\nX\n"), "## Idea card needs ### Verdict"),
+])
+def test_deep_read_archive_rejects_a_note_that_breaks_the_layout(cards_db, capsys, monkeypatch, note, message):
+    paths, _, _ = cards_db
+    monkeypatch.setattr("sys.stdin", StringIO(note))
+    assert main(["deep-read", "archive", REF]) == 1
+    assert message in capsys.readouterr().err
+    assert not paths.archive_dir.exists()
 
 
 def test_deep_read_archive_reports_an_unknown_ref(cards_db, capsys, monkeypatch):

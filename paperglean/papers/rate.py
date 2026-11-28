@@ -30,6 +30,20 @@ SERVICES = {
         "proceedings.mlr.press", "api.crossref.org",
     }, 1),
 }
+# Seconds to hold a service after a 429 or 5xx that sends neither Retry-After nor, for a 429,
+# RateLimit-Reset. Semantic Scholar throttles keyed traffic too, sends neither header and
+# recovers within a few seconds. OpenReview counts 180 requests a minute and OpenAlex and
+# Crossref limit requests per second, so a short wait covers a 5xx or a burst; arXiv blocks
+# clients that retry quickly. Services a plugin adds use DEFAULT_COOLDOWN.
+COOLDOWNS = {
+    "arxiv_api": 60,
+    "arxiv_web": 60,
+    "s2": 5,
+    "openreview": 5,
+    "openalex": 2,
+    "journals": 5,
+}
+DEFAULT_COOLDOWN = 60
 _SERVICE_BY_HOST = {host: name for name, (hosts, _) in SERVICES.items() for host in hosts}
 ARXIV_HOSTS = SERVICES["arxiv_api"][0] | SERVICES["arxiv_web"][0]
 _log = logging.getLogger(__name__)
@@ -140,7 +154,20 @@ def record_cooldown(url: str | httpx.URL, status: int, headers: Mapping[str, str
         raise PacingError("arXiv", "HTTP 403; requests paused for at least six hours", 403)
     if retryable_status(status):
         delay = retry_after(headers.get("Retry-After"), now=now)
-        _extend_schedule(service, now + (60 if delay is None else delay))
+        if delay is None and status == 429:
+            delay = _window_reset(headers.get("RateLimit-Reset"))
+        if delay is None:
+            delay = COOLDOWNS.get(service, DEFAULT_COOLDOWN)
+        _extend_schedule(service, now + delay)
+
+
+def _window_reset(value: str | None) -> float | None:
+    """Seconds until the rate-limit window resets (IETF RateLimit-Reset, not an epoch time)."""
+    try:
+        seconds = float(value or "")
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds <= MAX_WAIT_SECONDS * 2 else None
 
 
 def _request_hook(request: httpx.Request) -> None:

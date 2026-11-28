@@ -52,7 +52,7 @@ def test_pacing_by_request_host(source_clock, service, first, second, interval):
     assert {path.stem for path in shared_paths().directory.glob("*.lock")} == {service}
 
 
-@pytest.mark.parametrize(("header", "seconds"), [("17", 17), (formatdate(130, usegmt=True), 30), (None, 60)])
+@pytest.mark.parametrize(("header", "seconds"), [("17", 17), (formatdate(130, usegmt=True), 30), (None, 5)])
 def test_http_cooldown_is_shared_and_only_moves_later(source_clock, header, seconds):
     url = f"{openreview.API_URL}/pdf"
     response_headers = {"Retry-After": header} if header else {}
@@ -66,6 +66,38 @@ def test_http_cooldown_is_shared_and_only_moves_later(source_clock, header, seco
         auth_client.post("/login")
         assert login.calls.last.request.headers["User-Agent"] == rate.USER_AGENT
         assert source_clock.waits == [seconds]
+
+
+@pytest.mark.parametrize(("service", "url", "seconds"), [
+    ("s2", s2.GRAPH, 5),
+    ("openreview", f"{openreview.API_URL}/notes", 5),
+    ("openalex", openalex.WORKS, 2),
+    ("journals", jmlr.BASE_URL, 5),
+    ("arxiv_api", arxiv.API_URL, 60),
+    ("arxiv_web", "https://arxiv.org/html/1", 60),
+    ("venue_paced", "https://plugin.example/list", rate.DEFAULT_COOLDOWN),
+])
+def test_cooldown_without_retry_after_depends_on_the_service(source_clock, service, url, seconds):
+    if service == "venue_paced":
+        rate.register_service(service, ["plugin.example"], 2.0)
+    with respx.mock as router, rate.source_client() as client:
+        router.get(url).respond(429)
+        assert client.get(url).status_code == 429
+    assert schedule(service) == source_clock.now + seconds
+
+
+@pytest.mark.parametrize(("status", "headers", "seconds"), [
+    (429, {"RateLimit-Reset": "42"}, 42),
+    (429, {"RateLimit-Reset": "42", "Retry-After": "7"}, 7),
+    (429, {"RateLimit-Reset": "1795852060"}, 5),
+    (503, {"RateLimit-Reset": "42"}, 5),
+])
+def test_a_429_waits_for_the_rate_limit_window(source_clock, status, headers, seconds):
+    url = f"{openreview.API_URL}/notes"
+    with respx.mock as router, rate.source_client() as client:
+        router.get(url).respond(status, headers=headers)
+        client.get(url)
+    assert schedule("openreview") == source_clock.now + seconds
 
 
 @pytest.mark.parametrize("url", [arxiv.API_URL, "https://arxiv.org/html/1"])
@@ -137,7 +169,7 @@ def test_openreview_auth_fallback_keeps_one_retry_budget(monkeypatch, source_clo
         with pytest.raises(SourceError, match="HTTP 503"):
             openreview_papers._notes("", {})
     assert [bool(call.request.headers.get("Authorization")) for call in route.calls] == [True, True, False, False]
-    assert source_clock.waits == [60, 1, 60]
+    assert source_clock.waits == [5, 1, 5]
 
 
 @pytest.mark.parametrize("entries_returned", [0, 1])

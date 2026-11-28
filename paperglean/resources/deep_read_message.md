@@ -1,4 +1,5 @@
-Use the `paperglean-deep-read` skill to explain this paper. Write in {output_language}.
+Use the `{explain_skill}` skill to explain this paper. Write in {output_language}.
+When I ask to archive this paper, use the `{archive_skill}` skill.
 
 Card (automatic screening; check it against the paper):
 Ref: {ref}
