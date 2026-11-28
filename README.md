@@ -2,49 +2,55 @@
 
 [![CI](https://github.com/ymguo21/paperglean/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ymguo21/paperglean/actions/workflows/ci.yml)
 
-**Turn the daily paper flood into calibrated reading cards and agent-guided deep reads.**
+**Hundreds of new papers a day. PaperGlean finds the few that matter to *your* research, screens
+them past the abstract, and hands the best to your coding agent for a deep read.**
 
-PaperGlean is a 100% local, personal research feed operated by your coding agent.
-Every day it pulls fresh preprints from arXiv alongside accepted papers from top
-conferences and journals, curates candidates around your taste, screens them
-using key sections, and presents concise reading cards on a local web page. Your
-ratings train tomorrow's feed and sharpen your quality bar—and marking any card
-for **Deep read** hands it straight to your coding agent for a dedicated
-full-paper Q&A conversation.
+Keeping up with a field is a second job. Keyword alerts can't tell your topic from its neighbours,
+abstracts oversell, recommenders won't say why they picked a paper, and reading one properly means
+juggling PDFs, chats and notes. PaperGlean turns that into one loop that runs on its own every
+morning and that you shape just by talking to your coding agent. Your paper pool, ratings and
+notes stay on your machine.
 
-## How it works
+## One loop, end to end
 
 ![How PaperGlean works](docs/how-it-works.jpg)
 
-1. **Collect into one local library.** Fresh arXiv preprints are pulled
-   automatically every day (plugins can add other daily feeds). Accepted conference papers (ICLR, NeurIPS, ICML,
-   COLT) and journal articles (JMLR, Nature Machine Intelligence) join the same
-   local SQLite pool under `user/<user_id>/data/` whenever you ask.
-2. **Curate for taste and discovery.** Each active **Interest** topic learns
-   your taste from your seed papers and, over time, your past ratings. A
-   companion **Explore** path sparks discovery beyond your usual topics: it
-   groups the pool into a weekly **research map** of clusters and draws one
-   paper per cluster, favoring clusters near your topics and those whose cards
-   you rated highly. You can set per-venue quotas for each Interest topic and
-   for Explore, or turn off either path in your profile.
-3. **Screen with lightweight section parsing.** The **Section Extractor** finds
-   the full text the same way deep reading does (by default arXiv HTML, then a
-   PDF from arXiv, the venue, OpenReview, OpenAlex, or Semantic Scholar; the
-   order is configurable and plugins can add sources) and keeps
-   only the outline, introduction, and conclusion—reading past the abstract
-   without full-document overhead. The **LLM
-   Screener** then distills a plain-language **gist** and **Problem / Idea /
-   Contribution** breakdown, giving a **1–5 quality score** with a rationale
-   guided by the contribution type and your preferences (major soundness
-   concerns cap the score at 2).
-4. **Read, calibrate, and deep-dive with your agent.** Browse your cards on a
-   local page with Light, Sage, Warm, and Dark themes. Mark cards **Read** to
-   track progress, rate **Interest** and **Quality** (1–5), or leave notes—your
-   interest ratings train tomorrow's feed, while your quality ratings sharpen
-   your quality bar. Click a card's **Interest** score to see why it was
-   recommended: its topic rank, the closest seeds and rated cards, its Explore
-   cluster, and whether screening agreed with the topic. Click **Deep read** on any card to start a dedicated
-   full-paper Q&A chat with your coding agent (one chat per paper).
+1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
+   from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
+   join the same local pool whenever you ask.
+2. **Rank.** Each research topic learns your taste from its seed papers and then from your
+   ratings. An **Explore** queue looks beyond your topics: it maps the pool into weekly research
+   clusters and draws from each, favouring clusters near your topics and those you rate highly.
+3. **Screen.** PaperGlean fetches the full text, reads the introduction and conclusion, and writes
+   a one-line gist, a **Problem / Idea / Contribution** breakdown and a **1–5 quality score** with
+   its reasons, judged against your own quality preferences.
+4. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
+   you've read, and click a score to see why a paper was recommended. Every rating trains
+   tomorrow's ranking and sharpens your quality bar.
+5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
+   conversation that explains the paper, checks its evidence and answers your questions. Say
+   *"Archive this"* to save the explanation, your discussion notes and any idea it sparked as a
+   Markdown note.
+
+Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
+citations and fetch any paper's full text and figures with the same tools.
+
+## Make it yours
+
+Tell your agent what you want and it edits your profile and settings, showing each change for
+your approval first. No YAML by hand.
+
+| Shape | What you can change |
+|---|---|
+| **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
+| **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
+| **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings |
+| **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
+| **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
+| **Your stack** | Your LLM provider, Gemini or local embeddings, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
+
+Not sure where to start? Ask *"What settings can I tune?"*, or *"Find emerging interests"* to
+turn the clusters you keep rating highly into new topics.
 
 ## Quick start
 
@@ -99,7 +105,7 @@ You operate PaperGlean by talking to your coding agent. It follows the
 |---|---|---|
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
-| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Distills the explanation and discussion into a Markdown note with PaperGlean metadata for later Notion import. |
+| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note with PaperGlean metadata. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
 | **Find emerging interests** | *"Find emerging interests."* | Lists research-map clusters outside your topics whose cards you keep rating highly, and helps turn one into a topic. |
