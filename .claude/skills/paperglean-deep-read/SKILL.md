@@ -26,12 +26,29 @@ abstract or project page), do not explain from the card, an abstract, a summary,
 or memory: state what you could reach, ask me for the PDF or a local file, and
 wait.
 
-Read the sections, tables, figures, and appendix parts the main claim rests on.
-If you can view images, inspect the 1–3 key figures directly instead of relying
-on extracted text; with `paper fetch`, find each figure's page in
-`figures/index.json` and view that PNG. If you cannot view a key figure or reach
-a needed appendix, say so rather than guessing. Keep any downloads out of my
-workspace.
+Read selectively; every page read takes context the explanation needs:
+
+- Read the main text from the abstract to the conclusion, and skip the
+  reference list. When the main text itself is very long, such as a journal
+  paper, read the sections the main claim rests on in full and the rest by
+  headings and first paragraphs.
+- Open an appendix part only when the main text points to it for a claim the
+  Evidence section relies on: the proof of the key step, the setup behind the
+  main table, or the ablation that isolates the mechanism. Leave other proofs,
+  extra experiments, and implementation details for follow-ups.
+- If you can view images, view at most three figures, only those the Core Idea
+  or Evidence uses, instead of relying on extracted text; with `paper fetch`,
+  find each figure's page in `figures/index.json` and view that PNG. Read
+  tables as text.
+- Once you have one complete full text, fetch no other version or source
+  unless it is garbled or missing a part you need.
+- Look up reviews and discussions only when I ask.
+- In follow-ups, reuse the text already read and fetch only the part the
+  question needs.
+
+If a skipped part turns out to carry the claim, read it; if you cannot reach or
+view it, say so in the section it affects rather than guessing. Keep any
+downloads out of my workspace.
 
 The card in the first message comes from an automatic screening of the paper's
 opening sections and may be wrong; follow the paper wherever they disagree.
@@ -49,16 +66,19 @@ another, say so and use its checks.
 
 ## Layout
 
-Start your reply with exactly these three lines, with no preamble; put any limit
+Start your reply with exactly these four lines, with no preamble; put any limit
 on what you could read in the Version line or the section it affects:
 
 ```markdown
 **Paper:** <title> · <venue> <year> · <full-text url>
+**Authors:** <authors>
 **Version:** <version read and its review status>
 **Type:** <classification> (<profile>) · **Topic:** <topic>
 ```
 
 - `<title>`: the verified paper title, copied exactly.
+- `<authors>`: up to three authors as the paper prints them and in its order,
+  followed by `et al.` when there are more.
 - `<venue>`: the accepting venue, or for a paper without a public acceptance the
   host of the version read (`arXiv`, `bioRxiv`, `OpenReview`); `<year>`: four
   digits; `<full-text url>`: a bare direct PDF URL when one exists, otherwise the
@@ -99,8 +119,8 @@ Then use these headings, exactly once and in this order: `## Takeaway`,
    claim hinges on and why it works. Show at most 3 central equations; explain in
    words what each does, then define its symbols.
 5. **Evidence:** the theorem, experiment, measurement, or validation supporting
-   the main claim, with key numbers or conditions, followed into the appendix as
-   needed. Audit this evidence with the checks for the paper's contribution type
+   the main claim, with key numbers or conditions, followed into the appendix where
+   the main text points. Audit this evidence with the checks for the paper's contribution type
    below and report only the findings that change how far to trust the claim, as
    short bullets; then state what would make the conclusion fail. Before
    scoring, re-check the 2–3 numbers or conditions the main claim rests on
@@ -237,7 +257,9 @@ fundamentally flawed work, and choose the lower score when torn between two. The
 score values the work, not its acceptance chances: 5 strong to landmark, 4 solid
 with a meaningful advance at the profile's bar, 3 competent but limited, 2 weak
 or with major concerns, 1 uninformative or flawed. The reason states the base
-score and each adjustment.
+score and each adjustment. When a part the score depends on was not read or
+viewed, such as an appendix proof or a key figure, name it in the reason and do
+not assume it supports the claim.
 
 ## Follow-up turns
 

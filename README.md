@@ -118,7 +118,7 @@ You operate PaperGlean by talking to your coding agent. It follows the
 
 - Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
-- Save a deep-read note with `uv run paperglean --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. The note is an explanation in the deep-read layout (three header lines, seven sections and a score line), optionally followed by `## Discussion notes` and `## Idea card`; the command checks the layout, adds frontmatter, saves inline SVG figures beside the note and prints the saved path. Add `--replace` to overwrite an earlier note.
+- Save a deep-read note with `uv run paperglean --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. The note is an explanation in the deep-read layout (four header lines, seven sections and a score line), optionally followed by `## Discussion notes` and `## Idea card`; the command checks the layout, adds frontmatter, saves inline SVG figures beside the note and prints the saved path. Add `--replace` to overwrite an earlier note.
 - Choose other skills for deep reading and archiving, such as your own explainer or a Notion archiver, with `deep_read` in `user/<user_id>/settings.yaml`.
 
 ### Deploy the paper tools as an MCP server
