@@ -16,11 +16,13 @@ uv sync
 ```
 
 `uv sync` installs the package with the `dev` dependency group (pytest, respx, ruff and the MCP SDK
-used by the paper-server tests). The repository pins Python 3.12 in `.python-version`; PaperGlean
-also supports Python 3.13 and 3.14, and CI tests all three on Linux and macOS. To try another
-version, run `uv sync --python 3.13`. On Python 3.13 and later, `uv sync` compiles `editdistance` (a
-dependency of `openreview-py` that has no wheels for those versions yet), so a C++ compiler must be
-installed.
+used by the paper-server tests). PaperGlean supports Python 3.12 and newer, with no upper limit.
+The repository pins Python 3.12 in `.python-version`, so `uv sync` installs it by default: it is the
+newest version on which every dependency installs without compiling. On Python 3.13 and later, `uv sync` compiles
+`editdistance` (a dependency of `openreview-py` that has no wheels for those versions yet), so a C++
+compiler must be installed; to try one, run `uv sync --python 3.14`. CI tests 3.12, 3.13 and 3.14 on
+Linux and macOS, and the newest release (3.15) on Linux without blocking a merge. Once
+`editdistance` ships newer wheels, the default moves to the newest fully supported version.
 
 PaperGlean runs on Linux and macOS. On Windows, use WSL (see "Platform support" in the
 [README](README.md)).

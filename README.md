@@ -54,8 +54,9 @@ turn the clusters you keep rating highly into new topics.
 
 ## Quick start
 
-You need Python 3.12 (3.13 and 3.14 also work), [uv](https://docs.astral.sh/uv/), an LLM provider that
-supports the OpenAI Responses API, and a Gemini API key for embeddings. Other LLM
+You need [uv](https://docs.astral.sh/uv/), which installs Python for you (3.12 by default; any
+Python 3.12 or newer works), an LLM provider that supports the OpenAI Responses API, and a Gemini
+API key for embeddings. Other LLM
 protocols and embedding providers, including local servers, are covered under
 [Extending PaperGlean](#extending-paperglean).
 
