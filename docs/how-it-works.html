@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<!--
+  Source of docs/how-it-works.png, the README diagram. A fixed 1440x720 canvas.
+  To update the PNG: serve this file over http://127.0.0.1 (for example
+  `python3 -m http.server --directory docs`), print it to PDF from Chromium
+  (the @page rule makes one 1440x720 page), and rasterize that page at
+  2880x1440, for example with PyMuPDF at zoom 2880 / page width in points.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1440, initial-scale=1.0" />
+<title>How PaperGlean Works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    width: 1440px;
+    height: 720px;
+    overflow: hidden;
+    background: #f8fafd;
+  }
+
+  body {
+    position: relative;
+    width: 1440px;
+    height: 720px;
+    overflow: hidden;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: #f7fafe;
+    background-image:
+      radial-gradient(ellipse 600px 400px at 8% 6%, rgba(59, 130, 246, 0.06), transparent 70%),
+      radial-gradient(ellipse 520px 380px at 92% 88%, rgba(99, 102, 241, 0.05), transparent 70%),
+      linear-gradient(to right, rgba(148, 163, 184, 0.13) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.13) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+  }
+
+  /* Full-canvas SVG connector layer */
+  .connectors {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 720px;
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  /* Header */
+  .header {
+    position: absolute;
+    top: 22px;
+    left: 34px;
+    right: 34px;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 10;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .app-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #3b6ef6 0%, #244ed2 100%);
+    box-shadow: 0 6px 16px rgba(37, 78, 210, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .title-group h1 {
+    font-size: 25px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: #0b1324;
+  }
+
+  .title-group p {
+    margin-top: 3px;
+    font-size: 13.5px;
+    font-weight: 450;
+    color: #475569;
+    letter-spacing: -0.005em;
+  }
+
+  .top-pill {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 16px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid #e2e8f0;
+    border-radius: 999px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+    gap: 14px;
+  }
+
+  .top-pill-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #1e293b;
+    white-space: nowrap;
+  }
+
+  .top-pill-divider {
+    width: 1px;
+    height: 14px;
+    background: #e2e8f0;
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-blue { background: #2563eb; }
+  .dot-violet { background: #7c3aed; }
+  .dot-green { background: #16a34a; }
+
+  /* Stage headers */
+  .stage-header {
+    position: absolute;
+    top: 98px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 10;
+  }
+
+  .stage-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 21px;
+    padding: 0 7px;
+    border-radius: 6px;
+    background: #eef4ff;
+    border: 1px solid #d7e5ff;
+    color: #2563eb;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+
+  .stage-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.085em;
+    color: #475569;
+  }
+
+  /* Shared card styles */
+  .card {
+    position: absolute;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.03),
+      0 8px 24px rgba(15, 23, 42, 0.055);
+    z-index: 10;
+  }
+
+  .card-centered {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    justify-content: center;
+    padding: 18px 16px;
+  }
+
+  .card-left {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 18px 18px;
+  }
+
+  .icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .icon-slate {
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    color: #334155;
+  }
+
+  .icon-blue {
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
+    color: #2563eb;
+  }
+
+  .icon-violet {
+    background: #f5f3ff;
+    border: 1px solid #e9d5ff;
+    color: #7c3aed;
+  }
+
+  .card-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+  }
+
+  .card-sub {
+    margin-top: 6px;
+    font-size: 12.5px;
+    font-weight: 450;
+    color: #334155;
+    line-height: 1.42;
+  }
+
+  /* Column 01 cards */
+  .card-daily {
+    left: 34px;
+    top: 142px;
+    width: 186px;
+    height: 164px;
+  }
+
+  .card-venues {
+    left: 34px;
+    top: 328px;
+    width: 186px;
+    height: 176px;
+  }
+
+  .mini-chip {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 11px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #eff5ff;
+    border: 1px solid #d8e6fd;
+    color: #284b8c;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  /* Local paper pool cylinder card */
+  .card-pool {
+    left: 246px;
+    top: 252px;
+    width: 78px;
+    height: 140px;
+    border-radius: 14px;
+    padding: 14px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 10px;
+    background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+    border: 1px solid #d7e3f4;
+    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.08);
+  }
+
+  .pool-label {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.25;
+  }
+
+  /* Column 02 RANK cards */
+  .card-interest {
+    left: 376px;
+    top: 138px;
+    width: 186px;
+    height: 170px;
+    border-top: 3px solid #2563eb;
+    background: linear-gradient(180deg, #ffffff 68%, #f5f9ff 100%);
+    box-shadow:
+      0 1px 2px rgba(37, 99, 235, 0.04),
+      0 10px 26px rgba(37, 99, 235, 0.09);
+  }
+
+  .card-explore {
+    left: 376px;
+    top: 330px;
+    width: 186px;
+    height: 178px;
+    border-top: 3px solid #7c3aed;
+    background: linear-gradient(180deg, #ffffff 66%, #faf6ff 100%);
+    box-shadow:
+      0 1px 2px rgba(124, 58, 237, 0.04),
+      0 10px 26px rgba(124, 58, 237, 0.09);
+    justify-content: flex-start;
+    padding-top: 16px;
+  }
+
+  .cluster-viz {
+    margin-top: 10px;
+    width: 136px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+
+  /* Column 03 SCREEN cards */
+  .card-reader {
+    left: 598px;
+    top: 138px;
+    width: 188px;
+    height: 162px;
+  }
+
+  .card-screener {
+    left: 598px;
+    top: 328px;
+    width: 188px;
+    height: 180px;
+  }
+
+  /* Column 04 READ & RATE paper card mockup */
+  .card-read-outer {
+    left: 820px;
+    top: 138px;
+    width: 354px;
+    height: 370px;
+    border-radius: 18px;
+    padding: 12px;
+    background: #eef3fa;
+    border: 1px solid #dce5f2;
+    box-shadow:
+      0 2px 4px rgba(15, 23, 42, 0.04),
+      0 12px 30px rgba(15, 23, 42, 0.08);
+  }
+
+  .paper-card {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    overflow: hidden;
+    padding: 15px 15px 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  }
+
+  .paper-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3.5px;
+    background: #16a34a;
+  }
+
+  .paper-tags {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .tag-rank {
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    color: #334155;
+  }
+
+  .tag-topic {
+    background: #eff6ff;
+    border: 1px solid #d5e6ff;
+    color: #1d4ed8;
+  }
+
+  .paper-title {
+    margin-top: 9px;
+    font-size: 15px;
+    font-weight: 750;
+    color: #0b1324;
+    line-height: 1.24;
+    letter-spacing: -0.015em;
+  }
+
+  .ext-arrow {
+    display: inline-block;
+    font-size: 13px;
+    font-weight: 500;
+    color: #64748b;
+    margin-left: 2px;
+  }
+
+  .paper-gist {
+    margin-top: 9px;
+    padding-left: 9px;
+    border-left: 2.5px solid #2563eb;
+    font-size: 11.7px;
+    font-weight: 500;
+    color: #1e293b;
+    line-height: 1.35;
+  }
+
+  .paper-rows {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5.5px;
+  }
+
+  .paper-row {
+    display: grid;
+    grid-template-columns: 76px 1fr;
+    align-items: baseline;
+    column-gap: 6px;
+  }
+
+  .row-key {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #64748b;
+    text-transform: uppercase;
+  }
+
+  .row-val {
+    font-size: 11.2px;
+    font-weight: 500;
+    color: #1e293b;
+    line-height: 1.32;
+  }
+
+  .paper-actions {
+    margin-top: 11px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .btn {
+    height: 33px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12.8px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .btn-read {
+    background: #eefbf3;
+    border: 1.2px solid #86efac;
+    color: #15803d;
+  }
+
+  .btn-deep {
+    background: linear-gradient(180deg, #3b6ef6 0%, #2552d6 100%);
+    border: 1px solid #244fd0;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(37, 82, 214, 0.28);
+  }
+
+  .paper-divider {
+    margin-top: 10px;
+    height: 1px;
+    background: #edf2f7;
+  }
+
+  .rating-section {
+    margin-top: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .rating-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .rating-label {
+    font-size: 12.8px;
+    font-weight: 550;
+    color: #1e293b;
+    width: 68px;
+  }
+
+  .rating-boxes {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .rbox {
+    width: 29px;
+    height: 25px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    font-size: 12.2px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .rbox-active {
+    background: #3062e8;
+    border-color: #2552d6;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(37, 82, 214, 0.3);
+  }
+
+  /* Column 05 DEEP-READ & KEEP cards */
+  .card-deepread {
+    left: 1214px;
+    top: 138px;
+    width: 192px;
+    height: 162px;
+  }
+
+  .card-archive {
+    left: 1214px;
+    top: 328px;
+    width: 192px;
+    height: 180px;
+  }
+
+  /* Green feedback pill labels */
+  .fb-pill {
+    position: absolute;
+    height: 26px;
+    padding: 0 13px;
+    border-radius: 999px;
+    background: #eafbf0;
+    border: 1px solid #9ae6b4;
+    color: #166534;
+    font-size: 11.8px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(22, 163, 74, 0.08);
+    z-index: 25;
+  }
+
+  .fb-pill-quality {
+    left: 768px;
+    top: 529px;
+  }
+
+  .fb-pill-interest {
+    left: 631px;
+    top: 571px;
+  }
+
+  /* Speech bubble above bottom band */
+  .speech-bubble {
+    position: absolute;
+    left: 44px;
+    top: 604px;
+    height: 25px;
+    padding: 0 11px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #d5e2f2;
+    color: #1e293b;
+    font-size: 11.5px;
+    font-weight: 550;
+    display: inline-flex;
+    align-items: center;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    z-index: 25;
+  }
+
+  .speech-bubble::after {
+    content: "";
+    position: absolute;
+    left: 22px;
+    bottom: -5px;
+    width: 8px;
+    height: 8px;
+    background: #ffffff;
+    border-right: 1px solid #d5e2f2;
+    border-bottom: 1px solid #d5e2f2;
+    transform: rotate(45deg);
+  }
+
+  /* Bottom band */
+  .bottom-band {
+    position: absolute;
+    left: 34px;
+    right: 34px;
+    top: 636px;
+    height: 62px;
+    border-radius: 15px;
+    background: linear-gradient(180deg, #f1f6fe 0%, #e9f1fc 100%);
+    border: 1px solid #d3e1f4;
+    box-shadow: 0 3px 14px rgba(15, 23, 42, 0.045);
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 10;
+  }
+
+  .bottom-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .agent-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: #ffffff;
+    border: 1px solid #d5e2f2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #334155;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  }
+
+  .bottom-title {
+    font-size: 18px;
+    font-weight: 800;
+    color: #0b1324;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+
+  .chips-row {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+  }
+
+  .config-chip {
+    height: 35px;
+    padding: 0 15px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #d7e2f0;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #0f172a;
+    white-space: nowrap;
+  }
+
+  .config-chip svg {
+    color: #334155;
+    flex-shrink: 0;
+  }
+</style>
+<style>@page{size:1440px 720px;margin:0}html,body{margin:0!important}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}</style></head>
+<body>
+
+  <!-- Header -->
+  <header class="header">
+    <div class="brand">
+      <div class="app-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 4.5A2.5 2.5 0 0 1 8.5 2h6.8L19.5 6.2V18.5A2.5 2.5 0 0 1 17 21H8.5A2.5 2.5 0 0 1 6 18.5v-14Z" fill="rgba(255,255,255,0.14)"/>
+          <path d="M15 2v4.5h4.5"/>
+          <path d="M9.5 10.5h6"/>
+          <path d="M9.5 14h6"/>
+          <path d="M9.5 17.2h3.8"/>
+        </svg>
+      </div>
+      <div class="title-group">
+        <h1>How PaperGlean Works</h1>
+        <p>Hundreds of new papers a day. The few that matter to your research.</p>
+      </div>
+    </div>
+
+    <div class="top-pill">
+      <span class="top-pill-item"><span class="dot dot-blue"></span>Runs on your machine</span>
+      <span class="top-pill-divider"></span>
+      <span class="top-pill-item"><span class="dot dot-violet"></span>Agent-operated</span>
+      <span class="top-pill-divider"></span>
+      <span class="top-pill-item"><span class="dot dot-green"></span>Learns from every rating</span>
+    </div>
+  </header>
+
+  <!-- Stage Headers -->
+  <div class="stage-header" style="left: 34px;"><span class="stage-num">01</span><span class="stage-label">COLLECT</span></div>
+  <div class="stage-header" style="left: 376px;"><span class="stage-num">02</span><span class="stage-label">RANK</span></div>
+  <div class="stage-header" style="left: 598px;"><span class="stage-num">03</span><span class="stage-label">SCREEN</span></div>
+  <div class="stage-header" style="left: 820px;"><span class="stage-num">04</span><span class="stage-label">READ &amp; RATE</span></div>
+  <div class="stage-header" style="left: 1214px;"><span class="stage-num">05</span><span class="stage-label">DEEP-READ &amp; KEEP</span></div>
+
+  <!-- 01 COLLECT -->
+  <div class="card card-left card-daily">
+    <div class="icon-box icon-slate" style="margin-bottom: 11px;">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <path d="M14 2v6h6"/>
+        <path d="M8 13h8"/>
+        <path d="M8 17h5"/>
+      </svg>
+    </div>
+    <div class="card-title">Daily feeds</div>
+    <div class="card-sub">arXiv every morning</div>
+    <span class="mini-chip">+ your feeds</span>
+  </div>
+
+  <div class="card card-left card-venues">
+    <div class="icon-box icon-slate" style="margin-bottom: 10px;">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5v-13Z"/>
+        <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5v-13Z"/>
+      </svg>
+    </div>
+    <div class="card-title">Conferences &amp; Journals</div>
+    <div class="card-sub">ICLR &middot; NeurIPS &middot;<br/>ICML &middot; JMLR</div>
+    <span class="mini-chip">+ any venue</span>
+  </div>
+
+  <!-- Local paper pool -->
+  <div class="card card-pool">
+    <div class="icon-box icon-blue" style="width: 34px; height: 34px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="5.5" rx="7.5" ry="3"/>
+        <path d="M4.5 5.5v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V5.5"/>
+        <path d="M4.5 12v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V12"/>
+      </svg>
+    </div>
+    <div class="pool-label">Local<br/>paper<br/>pool</div>
+  </div>
+
+  <!-- 02 RANK -->
+  <div class="card card-centered card-interest">
+    <div class="icon-box icon-blue" style="margin-bottom: 11px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <circle cx="12" cy="12" r="5"/>
+        <circle cx="12" cy="12" r="1.7" fill="currentColor"/>
+      </svg>
+    </div>
+    <div class="card-title">Interest</div>
+    <div class="card-sub">Your topics, learned<br/>from seed papers<br/>and your ratings</div>
+  </div>
+
+  <div class="card card-centered card-explore">
+    <div class="icon-box icon-violet" style="margin-bottom: 10px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" fill="rgba(124,58,237,0.16)"/>
+      </svg>
+    </div>
+    <div class="card-title">Explore</div>
+    <div class="card-sub">A weekly research<br/>map of the field</div>
+    <!-- Cluster-dot illustration -->
+    <svg class="cluster-viz" viewBox="0 0 136 30" fill="none">
+      <!-- Left cluster (violet) -->
+      <circle cx="16" cy="14" r="3" fill="#7c3aed" opacity="0.88"/>
+      <circle cx="24" cy="9" r="2.4" fill="#8b5cf6" opacity="0.75"/>
+      <circle cx="23" cy="20" r="2.7" fill="#6d28d9" opacity="0.85"/>
+      <circle cx="32" cy="15" r="2.1" fill="#a78bfa" opacity="0.8"/>
+      <circle cx="14" cy="22" r="1.9" fill="#a78bfa" opacity="0.65"/>
+      <!-- Center cluster (indigo/violet) -->
+      <circle cx="62" cy="17" r="3.1" fill="#6366f1" opacity="0.85"/>
+      <circle cx="70" cy="11" r="2.5" fill="#7c3aed" opacity="0.8"/>
+      <circle cx="72" cy="22" r="2.6" fill="#818cf8" opacity="0.82"/>
+      <circle cx="55" cy="10" r="2" fill="#a78bfa" opacity="0.72"/>
+      <circle cx="79" cy="16" r="2.1" fill="#6366f1" opacity="0.7"/>
+      <circle cx="66" cy="4.5" r="1.8" fill="#94a3b8" opacity="0.65"/>
+      <!-- Right cluster (slate-indigo) -->
+      <circle cx="107" cy="12" r="2.6" fill="#64748b" opacity="0.75"/>
+      <circle cx="115" cy="18" r="2.8" fill="#818cf8" opacity="0.8"/>
+      <circle cx="122" cy="11" r="2.2" fill="#94a3b8" opacity="0.78"/>
+      <circle cx="104" cy="21" r="2.1" fill="#94a3b8" opacity="0.7"/>
+      <circle cx="114" cy="8" r="1.9" fill="#a78bfa" opacity="0.68"/>
+      <circle cx="124" cy="19" r="1.8" fill="#cbd5e1" opacity="0.9"/>
+    </svg>
+  </div>
+
+  <!-- 03 SCREEN -->
+  <div class="card card-centered card-reader">
+    <div class="icon-box icon-slate" style="margin-bottom: 12px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <path d="M14 2v6h6"/>
+        <path d="M8 12h8"/>
+        <path d="M8 15.5h8"/>
+        <path d="M8 19h5"/>
+      </svg>
+    </div>
+    <div class="card-title">Full-text reader</div>
+    <div class="card-sub">Reads past the<br/>abstract</div>
+  </div>
+
+  <div class="card card-centered card-screener">
+    <div class="icon-box icon-slate" style="margin-bottom: 11px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l1.7 4.7L18.5 9.5l-4.8 1.8L12 16l-1.7-4.7-4.8-1.8 4.8-1.8L12 3z"/>
+        <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/>
+        <path d="M5.5 16l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5z"/>
+      </svg>
+    </div>
+    <div class="card-title">LLM screener</div>
+    <div class="card-sub">Gist &middot; Problem / Idea /<br/>Contribution &middot;<br/>Quality 1&ndash;5</div>
+  </div>
+
+  <!-- 04 READ & RATE -->
+  <div class="card card-read-outer">
+    <div class="paper-card">
+      <div>
+        <div class="paper-tags">
+          <span class="tag tag-rank">#1 &middot; Interest</span>
+          <span class="tag tag-topic">RL Theory</span>
+        </div>
+
+        <div class="paper-title">
+          Sharp Sample Complexity for Offline Preference Learning<span class="ext-arrow">&#8599;</span>
+        </div>
+
+        <div class="paper-gist">
+          Calibrated pessimism achieves minimax-optimal regret from offline comparisons.
+        </div>
+
+        <div class="paper-rows">
+          <div class="paper-row">
+            <span class="row-key">PROBLEM</span>
+            <span class="row-val">Offline RLHF bounds loosen under partial coverage.</span>
+          </div>
+          <div class="paper-row">
+            <span class="row-key">IDEA</span>
+            <span class="row-val">Reweight with calibrated bounds.</span>
+          </div>
+          <div class="paper-row">
+            <span class="row-key">CONTRIBUTION</span>
+            <span class="row-val">Matching upper &amp; lower rates.</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="paper-actions">
+          <div class="btn btn-read">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+            Read
+          </div>
+          <div class="btn btn-deep">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+            </svg>
+            Deep read
+          </div>
+        </div>
+
+        <div class="paper-divider"></div>
+
+        <div class="rating-section">
+          <div class="rating-row">
+            <span class="rating-label">Interest</span>
+            <div class="rating-boxes">
+              <span class="rbox">1</span>
+              <span class="rbox">2</span>
+              <span class="rbox">3</span>
+              <span class="rbox">4</span>
+              <span class="rbox rbox-active">5</span>
+            </div>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">Quality</span>
+            <div class="rating-boxes">
+              <span class="rbox">1</span>
+              <span class="rbox">2</span>
+              <span class="rbox">3</span>
+              <span class="rbox rbox-active">4</span>
+              <span class="rbox">5</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 05 DEEP-READ & KEEP -->
+  <div class="card card-centered card-deepread">
+    <div class="icon-box icon-slate" style="margin-bottom: 12px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/>
+        <line x1="8.5" y1="8.5" x2="16.5" y2="8.5"/>
+        <line x1="8.5" y1="12" x2="14" y2="12"/>
+      </svg>
+    </div>
+    <div class="card-title">Agent deep read</div>
+    <div class="card-sub">Full-paper Q&amp;A with<br/>your coding agent</div>
+  </div>
+
+  <div class="card card-centered card-archive">
+    <div class="icon-box icon-slate" style="margin-bottom: 11px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="4.5" rx="1"/>
+        <path d="M5 8.5v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-10"/>
+        <line x1="9.5" y1="13" x2="14.5" y2="13"/>
+      </svg>
+    </div>
+    <div class="card-title">Archive</div>
+    <div class="card-sub">Explanation, notes and<br/>idea card saved as<br/>Markdown</div>
+  </div>
+
+  <!-- Feedback Loop Pill Labels -->
+  <div class="fb-pill fb-pill-quality">Quality ratings sharpen your quality bar</div>
+  <div class="fb-pill fb-pill-interest">Interest ratings train tomorrow&rsquo;s ranking</div>
+
+  <!-- Bottom Band Speech Bubble -->
+  <div class="speech-bubble">Just tell your agent.</div>
+
+  <!-- Bottom Band -->
+  <section class="bottom-band">
+    <div class="bottom-left">
+      <div class="agent-badge">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/>
+          <circle cx="9.5" cy="9.5" r="0.9" fill="currentColor"/>
+          <circle cx="12.5" cy="9.5" r="0.9" fill="currentColor"/>
+          <circle cx="15.5" cy="9.5" r="0.9" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="bottom-title">Make it yours</div>
+    </div>
+
+    <div class="chips-row">
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="6" x2="20" y2="6"/>
+          <line x1="4" y1="12" x2="20" y2="12"/>
+          <line x1="4" y1="18" x2="20" y2="18"/>
+          <circle cx="9" cy="6" r="2" fill="#ffffff"/>
+          <circle cx="15" cy="12" r="2" fill="#ffffff"/>
+          <circle cx="10" cy="18" r="2" fill="#ffffff"/>
+        </svg>
+        Topics &amp; seeds
+      </div>
+
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7 17V7"/>
+          <polyline points="4 10 7 7 10 10"/>
+          <path d="M17 7v10"/>
+          <polyline points="14 14 17 17 20 14"/>
+        </svg>
+        Quotas per venue
+      </div>
+
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 4l5 5L8 21H3v-5L15 4z"/>
+          <line x1="12" y1="7" x2="17" y2="12"/>
+        </svg>
+        Quality bar
+      </div>
+
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <line x1="7" y1="9" x2="17" y2="9"/>
+          <line x1="7" y1="13" x2="13" y2="13"/>
+          <line x1="7" y1="16.5" x2="11" y2="16.5"/>
+        </svg>
+        Field rubric
+      </div>
+
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M3.5 9.5h17"/>
+          <path d="M3.5 14.5h17"/>
+          <path d="M12 3a13 13 0 0 1 0 18"/>
+          <path d="M12 3a13 13 0 0 0 0 18"/>
+        </svg>
+        Sources &amp; feeds
+      </div>
+
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="7" width="10" height="10" rx="2"/>
+          <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>
+        </svg>
+        LLM &amp; embeddings
+      </div>
+
+      <div class="config-chip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H19v18H7.5A2.5 2.5 0 0 0 5 22V4.5z"/>
+          <path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19"/>
+        </svg>
+        Deep-read skills
+      </div>
+    </div>
+  </section>
+
+  <!-- SVG Arrows & Feedback Loops -->
+  <svg class="connectors" viewBox="0 0 1440 720" fill="none">
+    <defs>
+      <marker id="arrow-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+        <path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" stroke="#8596ab" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+        <path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" stroke="#3b68c8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M1.5 1.5 L8.5 5 L1.5 8.5" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <!-- 01 Daily feeds -> Local paper pool -->
+    <path d="M 220 224 C 234 224, 232 308, 244 308" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+    <!-- 01 Conferences & Journals -> Local paper pool -->
+    <path d="M 220 416 C 234 416, 232 336, 244 336" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+
+    <!-- Local paper pool -> 02 Interest (enters upper-left at y=210, well above green feedback arrow at y=278) -->
+    <path d="M 324 294 C 339 294, 336 210, 354 210 L 373 210" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+    <!-- Local paper pool -> 02 Explore -->
+    <path d="M 324 350 C 339 350, 336 418, 354 418 L 373 418" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+
+    <!-- 02 Interest -> 03 Full-text reader -->
+    <path d="M 562 219 L 595 219" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+    <!-- 02 Explore -> joins into 03 Full-text reader -->
+    <path d="M 562 419 L 571 419 Q 580 419 580 410 L 580 228 Q 580 219 589 219 L 595 219" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round"/>
+
+    <!-- 03 Full-text reader -> 03 LLM screener -->
+    <path d="M 692 300 L 692 325" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+
+    <!-- 03 LLM screener -> 04 READ & RATE -->
+    <path d="M 786 418 C 804 418, 800 322, 817 322" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+
+    <!-- 04 Deep read button -> 05 Agent deep read -->
+    <path d="M 1146 387 L 1185 387 Q 1194 387 1194 378 L 1194 228 Q 1194 219 1203 219 L 1211 219" stroke="#3b68c8" stroke-width="1.85" stroke-linecap="round" marker-end="url(#arrow-blue)"/>
+
+    <!-- 05 Agent deep read -> 05 Archive -->
+    <path d="M 1310 300 L 1310 325" stroke="#8596ab" stroke-width="1.75" stroke-linecap="round" marker-end="url(#arrow-gray)"/>
+
+    <!-- Feedback loop 1 (Quality [4] -> 03 LLM screener) -->
+    <path d="M 1095 481 L 1095 532 Q 1095 542 1085 542 L 702 542 Q 692 542 692 532 L 692 511"
+          stroke="#15803d" stroke-width="1.9" stroke-dasharray="5.5 4" stroke-linecap="round"
+          marker-end="url(#arrow-green)"/>
+
+    <!-- Feedback loop 2 (Interest [5] -> 02 Interest card, entering from lower-left at (373, 278)) -->
+    <!-- Subtle halo where the vertical riser crosses the gray Explore arrow at (358, 418) -->
+    <path d="M 358 410 L 358 426" stroke="#f7fafe" stroke-width="6"/>
+    <path d="M 1146 436 L 1174 436 Q 1184 436 1184 446 L 1184 574 Q 1184 584 1174 584 L 368 584 Q 358 584 358 574 L 358 288 Q 358 278 368 278 L 373 278"
+          stroke="#15803d" stroke-width="1.9" stroke-dasharray="5.5 4" stroke-linecap="round"
+          marker-end="url(#arrow-green)"/>
+  </svg>
+
+</body>
+</html>

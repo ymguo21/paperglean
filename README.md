@@ -13,7 +13,7 @@ notes stay on your machine.
 
 ## One loop, end to end
 
-![How PaperGlean works](docs/how-it-works.jpg)
+![How PaperGlean works](docs/how-it-works.png)
 
 1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
