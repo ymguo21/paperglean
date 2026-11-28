@@ -28,9 +28,9 @@ notes stay on your machine.
    you've read, and click a score to see why a paper was recommended. Every rating trains
    tomorrow's ranking and sharpens your quality bar.
 5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
-   conversation that explains the paper, checks its evidence and answers your questions. Say
-   *"Archive this"* to save the explanation, your discussion notes and any idea it sparked as a
-   Markdown note.
+   conversation that explains the paper, checks its main claim, answers your questions and audits
+   the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
+   and any idea it sparked as a Markdown note.
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.

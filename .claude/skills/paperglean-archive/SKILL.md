@@ -13,9 +13,9 @@ The only text you write is the discussion notes.
 - **Explanation:** the latest complete explanation in the conversation: it opens
   with the `**Paper:**`, `**Authors:**`, `**Version:**`, and `**Type:**` header
   lines, has the headings `## Takeaway`, `## Background`, `## Core Idea`,
-  `## How It Works`, `## Evidence`, `## What Is Established`, and
+  `## How It Works`, `## Results`, `## Assessment`, and
   `## Where to Go Next` once each in that order, and ends
-  `## What Is Established` with the `**Score:**` line.
+  `## Assessment` with the `**Score:**` line.
   Without one, write nothing and say a complete explanation is needed first.
 - **Discussion notes:** what the discussion after that explanation established
   about this paper (rules below).

@@ -18,6 +18,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reason any part the score depends on that it could not read. `deep-read archive` requires the
   `**Authors:**` line, so a deep-read conversation started before this change needs a new complete
   explanation before it can be archived; notes already archived are unaffected.
+- The deep-read explanation aims at quick understanding. It reads only what understanding and a
+  few core checks on the main claim need (at most two appendix parts), and lets the paper's
+  difficulty set its length instead of a word target. `## Evidence` and `## What Is Established`
+  become `## Results` (how to read the main result) and `## Assessment` (importance and evidence
+  verdicts, at most three caveats, what would make the claim fail, and the score line). The full
+  evidence audit runs only when asked in a follow-up. `deep-read archive` requires the new
+  headings, so a deep-read conversation started before this change needs a new complete
+  explanation before it can be archived; notes already archived are unaffected.
 
 ## [1.0.0] - 2026-11-28
 

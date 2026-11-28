@@ -129,7 +129,7 @@ def archive_deep_read(
 # The note layout the deep-read skills write: the explanation (header and seven sections), then
 # optional discussion notes and idea card.
 SECTIONS = (
-    "Takeaway", "Background", "Core Idea", "How It Works", "Evidence", "What Is Established", "Where to Go Next",
+    "Takeaway", "Background", "Core Idea", "How It Works", "Results", "Assessment", "Where to Go Next",
 )
 EXTRA_SECTIONS = ("Discussion notes", "Idea card")
 # Idea-card verdicts, longest first so that a label is not matched by a shorter one inside it.
@@ -183,10 +183,10 @@ def parse_note(body: str) -> dict:
     summary = content["Takeaway"].strip()
     if not summary:
         raise ValueError("## Takeaway is empty")
-    established = [line for line in content["What Is Established"].splitlines() if line.strip()]
-    score = _SCORE.match(established[-1].strip()) if established else None
+    assessment = [line for line in content["Assessment"].splitlines() if line.strip()]
+    score = _SCORE.match(assessment[-1].strip()) if assessment else None
     if score is None:
-        raise ValueError("The last line of ## What Is Established must be **Score:** <1-5>/5 — <reason>")
+        raise ValueError("The last line of ## Assessment must be **Score:** <1-5>/5 — <reason>")
     final = int(score[1])
     for line in content.get("Discussion notes", "").splitlines():
         if rescore := _RESCORE.match(line):

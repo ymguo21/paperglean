@@ -459,8 +459,10 @@ def _note(*, takeaway="A common representation makes calibrated observations com
         "## Core Idea\n\nA toy case.\n\n```mermaid\nflowchart LR\n## not a heading\n```\n"
         "Figure: The pipeline (schematic).\n\n"
         "## How It Works\n\nSteps.\n\n"
-        "## Evidence\n\n- Table 1 holds.\n\n"
-        "## What Is Established\n\nProved and measured.\n\n**Score:** 4/5 — Base 4 (medium × high).\n\n"
+        "## Results\n\nTable 1 compares the method with the strongest baseline.\n\n"
+        "## Assessment\n\n**Importance:** medium — Extends prior work.\n"
+        "**Evidence:** adequate — Matched baselines.\n\n- **Would fail if:** the gain vanished at matched compute.\n\n"
+        "Proved and measured.\n\n**Score:** 4/5 — Base 4 (medium × high).\n\n"
         "## Where to Go Next\n\n1. Why?\n"
         f"{extra}"
     )
@@ -567,7 +569,8 @@ def test_deep_read_archive_omits_missing_identifiers(cards_db, capsys, monkeypat
 @pytest.mark.parametrize(("note", "message"), [
     ("A Markdown note", "must open with the explanation's header lines"),
     (re.sub(r"\*\*Authors:\*\*[^\n]*\n", "", _note()), "must open with the explanation's header lines"),
-    (_note().replace("## Evidence", "## Results"), "found: ## Takeaway, ## Background"),
+    (_note().replace("## Results", "## Evidence"), "found: ## Takeaway, ## Background"),
+    (_note().replace("## Assessment", "## What Is Established"), "found: ## Takeaway, ## Background"),
     (_note(extra="\n## Idea card\n\n### Title\n\nX\n\n## Discussion notes\n\n- n\n"), "optionally"),
     (_note().replace("**Score:** 4/5", "Score 4/5"), "must be **Score:** <1-5>/5"),
     (_note(takeaway=""), "## Takeaway is empty"),
