@@ -56,6 +56,9 @@ plugin API is versioned (`API_VERSION` 1) and kept backward compatible from here
 
 ### Changed
 
+- PaperGlean supports Python 3.12 and newer without an upper limit (it stopped at 3.14);
+  `uv sync` still installs 3.12 by default. CI also tests Python 3.15, without blocking merges.
+  `liteparse` may be any 2.x from 2.19 (locked at 2.21.4).
 - Cluster labels are always written in English, like topic names; `output_language` now changes
   only card text and deep reads. Schema version 2 clears labels written in Chinese, so the next
   daily run or `paperglean discover` names those clusters again in English.
