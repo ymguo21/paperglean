@@ -122,7 +122,7 @@ def test_seed_title_falls_back_to_semantic_scholar_with_key(arxiv_feed, source_c
     )]
     record = resolve_seed("title: Sample paper", s2_api_key="secret")
 
-    assert route.call_count == 2 and source_clock.waits == [60, 60, 60]
+    assert route.call_count == 2 and source_clock.waits == [5, 5, 5]
     assert route.calls[0].request.headers["x-api-key"] == "secret"
     assert route.calls[0].request.url.params["query"] == "Sample paper"
     assert record.source == "semantic_scholar"

@@ -48,6 +48,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A 429 or 5xx without `Retry-After` now holds each service for its own cooldown instead of
+  60 seconds for all: Semantic Scholar, OpenReview and journal hosts 5 s, OpenAlex 2 s, arXiv
+  still 60 s (plugin services: 60 s); a 429 with `RateLimit-Reset` waits for the window to reset.
+  Semantic Scholar throttles keyed requests too and sends no `Retry-After`, so a search used to
+  stall for a minute per 429.
 - AI4Science is no longer part of the built-in screening prompt, which now targets machine
   learning. To keep screening AI4Science papers as before, copy
   `paperglean/resources/plugins/ai4science.py` to `user/shared/plugins/` and add
