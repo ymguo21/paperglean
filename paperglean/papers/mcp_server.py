@@ -1,8 +1,8 @@
 """Serve the paper tools over the Model Context Protocol.
 
 One server covers search, metadata, citation expansion and full text. `fetch` downloads a
-paper once into a cache directory; later calls page through that copy and return rendered
-figure pages from it without downloading again.
+paper once into a cache directory; later calls read sections of that copy by its outline and
+return rendered figure pages from it without downloading again.
 """
 
 import functools
@@ -21,17 +21,20 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 
 from . import search_sources
+from . import sections as paper_sections
 from .config import PaperSettings
 from .fetchers import fetcher_description, registered_fetchers, validate_order
 from .host import card_lookup, state_dir
-from .listing import record_dict
+from .listing import record_dict, review_status
 from .locks import lock_directory
 from .refs import accepted_refs, parse_ref
 from .service import Listing, PaperService
 
 CACHE_DAYS = 7  # arXiv and venue PDFs rarely change within a week; a newer version needs refresh=True
-DEFAULT_CHARS = 30_000  # about 7,500 tokens: a section or two per call, well under client result limits
-MAX_CHARS = 100_000
+# Claude Code saves an MCP result over 25,000 tokens to a file instead of showing it; math-heavy Markdown
+# runs about 2.5 characters per token, so 40,000 characters (summary included) stays safely under it.
+RESULT_CHARS = 40_000
+LIST_ROOM = 2_000  # room kept in each result for the lists of returned and remaining section ids
 MAX_PAGES = 4  # rendered pages are large images; a few per call keeps each result readable
 
 
@@ -56,8 +59,8 @@ show only for a paper that did not come from a listing.
 {default}. To cover several sources, call search once per source in parallel.
 - show: the record of one known paper, from an identifier, a URL or its exact title.
 - citations, references, similar: expand from papers you already have, through Semantic Scholar.
-- fetch: a paper's full text as Markdown, in parts, with an index of its figures. It tries, in order: \
-{chain}.
+- fetch: a paper's full text as Markdown, read by section from its outline, with an index of its figures. \
+It tries, in order: {chain}.
 
 Refs: every tool that takes a paper accepts {accepted_refs(cards=card_lookup() is not None)}. Prefer an \
 identifier from a result's ids, such as arxiv:2212.07677, or its url; use title:"..." only with the exact title.
@@ -82,22 +85,30 @@ With no useful results, try fewer or different keywords, or another source."""
 def fetch_description(order: tuple[str, ...]) -> str:
     """The `fetch` tool's description for this full-text chain."""
     chain = ", ".join(f"{fetcher_description(name)} ({name})" for name in order)
-    return f"""Read a paper's full text as Markdown, in parts. Sources are tried in this order until one \
-has the paper: {chain}.
+    return f"""Read a paper's full text as Markdown, section by section. Sources are tried in this order until \
+one has the paper: {chain}.
 
-The first call downloads and caches the paper, then returns a JSON summary (title, ids, text_source, \
-total_chars, next_offset, figures, failures) followed by the first max_chars characters of text. To keep \
-reading, pass offset=next_offset until next_offset is null; these calls read the cached copy. A part is \
-{DEFAULT_CHARS:,} characters by default (about 7,500 tokens); raise max_chars up to {MAX_CHARS:,} to read a \
-paper in fewer calls.
+The first call downloads and caches the paper; later calls read that copy. A call with sections=["main"] \
+returns a JSON summary (title, ids, venue, decision and status, text_source, sizes, figures, failures), the \
+outline, and the main text from the front matter on, as far as it fits. A call without sections returns the \
+same summary and outline with the front matter (title block and abstract) and the introduction, for choosing \
+what to read. Each outline line gives a section's id, title, kind (front, main, back, references, appendix) \
+and size.
 
-figures lists each figure's page and caption. Pass pages (up to {MAX_PAGES} page numbers from it) to get \
-those rendered pages as images instead of text, from the same cached copy. failures names the sources \
-that did not have the paper and why.
+Other calls pass next_sections, outline ids (3, 3.2, B.1), ranges (2..5) or part ids (B.2#2) as sections and \
+return a short summary and the text. main is the front matter through the conclusion, without back matter, \
+references or appendix; the reference list comes only when its id, references, is asked for.
+
+Each result stays under about {RESULT_CHARS:,} characters, cut at section boundaries; next_sections lists what \
+was asked for but not yet returned (after the first call, the rest of the main text). A section longer than \
+{paper_sections.PART_CHARS:,} characters is read in parts named id#2, id#3 and so on.
+
+figures lists each figure's page and caption. Pass pages (up to {MAX_PAGES} page numbers from it) instead of \
+sections to get those rendered pages as images, from the same cached copy. failures names the sources that \
+did not have the paper and why.
 
 Set refresh to download the paper again, for example after a new version. Pass via to try only the named \
 sources in that order (it may name one outside the chain above); later calls for that copy pass the same via."""
-
 
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
@@ -201,6 +212,32 @@ def _figures(directory: Path) -> list[dict]:
     ]
 
 
+def outline_lines(outline: paper_sections.Outline) -> list[str]:
+    """One line per section, indented by level: id, title, kind and size."""
+    return [
+        f"{'  ' * (section.level - 1)}{section.id}  {section.title} ({section.kind}, {chars:,} chars)"
+        for section in outline.sections
+        for chars in [outline.entry(section)["chars"]]
+    ]
+
+
+def read_sections(
+    outline: paper_sections.Outline, request: list[str] | None, summary: dict, *, limit: int = RESULT_CHARS,
+) -> list[str]:
+    """The JSON summary and the text for a request, within `limit` characters together.
+
+    With no request, read the front matter and introduction and name the rest of the main text next.
+    """
+    header = len(json.dumps(summary, ensure_ascii=False, indent=2))
+    selection = paper_sections.read(outline, request, limit - header - LIST_ROOM)
+    summary.update({
+        "sections": selection.sections,
+        "next_sections": selection.next_sections or None,
+        "chars": selection.chars,
+    })
+    return [json.dumps(summary, ensure_ascii=False, indent=2), selection.text]
+
+
 def build_server(
     service: PaperService, cache_root: Path | None = None, *, settings: PaperSettings | None = None,
 ) -> MCPServer:
@@ -257,8 +294,10 @@ def build_server(
     @_reported
     def fetch(
         ref: PaperRef,
-        offset: Annotated[int, Field(description="Character to start from: 0, then the previous call's next_offset.")] = 0,
-        max_chars: Annotated[int, Field(description=f"Characters of text to return, 1 to {MAX_CHARS}.")] = DEFAULT_CHARS,
+        sections: Annotated[list[str] | None, Field(
+            description="main, outline ids (3, B.1), ranges (2..5) or part ids (B.2#2); omit for the outline with "
+                        "the front matter and introduction.",
+        )] = None,
         pages: Annotated[list[int] | None, Field(
             description=f"Page numbers from the figure index, at most {MAX_PAGES}; returns images instead of text.",
         )] = None,
@@ -267,22 +306,12 @@ def build_server(
             description="Full-text sources to try instead of the default chain, in order.",
         )] = None,
     ) -> list[str | Image]:
-        if offset < 0:
-            raise ValueError("offset must be zero or more")
-        if not 1 <= max_chars <= MAX_CHARS:
-            raise ValueError(f"max_chars must be between 1 and {MAX_CHARS}")
+        if sections and pages:
+            raise ValueError("Pass sections or pages, not both")
         directory, downloaded = cache.get(ref, refresh=refresh, via=via)
         meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
         figures = _figures(directory)
-        summary = {
-            "ref": ref,
-            "title": meta.get("title"),
-            "ids": meta.get("ids"),
-            "text_source": meta.get("text_source"),
-            "figure_source": meta.get("figure_source"),
-            "failures": meta.get("failures") or {},
-            "cached": not downloaded,
-        }
+        summary = {"ref": ref, "title": meta.get("title"), "cached": not downloaded}
         if pages:
             if len(pages) > MAX_PAGES:
                 raise ValueError(f"Ask for at most {MAX_PAGES} pages per call")
@@ -300,15 +329,22 @@ def build_server(
             return [json.dumps(summary, ensure_ascii=False, indent=2), *images]
 
         text = (directory / "paper.md").read_text(encoding="utf-8")
-        chunk = text[offset:offset + max_chars]
-        end = offset + len(chunk)
-        summary.update({
-            "total_chars": len(text),
-            "offset": offset,
-            "next_offset": end if end < len(text) else None,
-        })
-        if offset == 0:
-            summary["figures"] = figures
-        return [json.dumps(summary, ensure_ascii=False, indent=2), chunk]
+        outline = paper_sections.outline(text, title=meta.get("title") or "")
+        if not sections or any(str(item).strip() == "main" for item in sections):
+            summary.update({  # either way of starting gets the full summary and the outline
+                "ids": meta.get("ids"),
+                "venue": meta.get("venue"),
+                "decision": meta.get("decision"),
+                "status": review_status(meta),
+                "text_source": meta.get("text_source"),
+                "figure_source": meta.get("figure_source"),
+                "total_chars": len(text),
+                "total_tokens": paper_sections.tokens(len(text)),
+                "main_chars": outline.to_dict()["main_chars"],
+                "failures": meta.get("failures") or {},
+                "figures": figures,
+                "outline": outline_lines(outline),
+            })
+        return read_sections(outline, sections, summary)
 
     return server

@@ -1,4 +1,4 @@
-"""Find a paper's full text for screening and deep reading, and render its figure pages.
+"""Find a paper's full text for screening and deep reading, outline it, and render its figure pages.
 
 The fetchers in `fetchers` each try one source; settings (`fetch_order`) pick which run and in what order.
 """
@@ -24,6 +24,7 @@ from .locks import lock_directory
 from .models import SourceRecord
 from .pdf import figure_index, page_markdown, pdf_parser, render_figures
 from .rate import source_client
+from .sections import outline
 
 __all__ = [
     "Document", "FetchContext", "documents", "fetch", "fetch_order", "http_client", "is_transient", "read_documents",
@@ -120,7 +121,9 @@ def _write_output(directory: Path, markdown: str, metadata: dict, parser, docume
             for number, image in images.items():
                 (figures / f"page-{number}.png").write_bytes(image)
             (figures / "index.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        (pending / "paper.md").write_text(markdown.rstrip() + "\n", encoding="utf-8")
+        text = markdown.rstrip() + "\n"
+        (pending / "paper.md").write_text(text, encoding="utf-8")
+        (pending / "outline.json").write_text(outline(text, title=metadata.get("title") or "").to_json(), encoding="utf-8")
         (pending / "meta.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         previous = directory / "figures"
         if previous.is_dir() and not previous.is_symlink():
@@ -129,7 +132,7 @@ def _write_output(directory: Path, markdown: str, metadata: dict, parser, docume
             previous.unlink(missing_ok=True)
         if pages:
             figures.replace(previous)
-        for filename in ("paper.md", "meta.json"):
+        for filename in ("paper.md", "outline.json", "meta.json"):
             (pending / filename).replace(directory / filename)
 
 

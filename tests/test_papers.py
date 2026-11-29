@@ -357,7 +357,15 @@ def test_card_fetch_uses_venue_pdf_from_pool(remote, capsys, tmp_path):
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == meta["figure_source"] == "venue_pdf"
     assert venue.call_count == 1
-    assert capsys.readouterr().out.strip() == str(target.resolve())
+    output = capsys.readouterr().out
+    assert output.splitlines()[0] == str(target.resolve())
+    assert "  1           main" in output and "Main text (front matter through the conclusion): lines 1-" in output
+    outline = json.loads((target / "outline.json").read_text())
+    assert [(entry["id"], entry["kind"]) for entry in outline["sections"]] == [
+        ("front", "front"), ("1", "main"), ("2", "main"), ("3", "main"), ("references", "references"),
+    ]
+    lines = (target / "paper.md").read_text().split("\n")
+    assert lines[outline["sections"][1]["lines"][0] - 1].endswith("1 Introduction")
 
 
 def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, monkeypatch):
@@ -417,7 +425,7 @@ def test_fetch_html_downloads_pdf_for_figures_and_stops(remote, capsys, tmp_path
 
     monkeypatch.setattr(fulltext, "pdf_parser", Parser)
     assert main(["paper", "fetch", "arxiv:1706.03762", "--out", str(target)]) == 0
-    assert capsys.readouterr().out.strip() == str(target.resolve())
+    assert capsys.readouterr().out.splitlines()[0] == str(target.resolve())
     assert arxiv_pdf.call_count == 1 and rendered == [2]
     assert (target / "paper.md").read_text() == "# Paper body\n"
     assert (target / "keep.txt").is_file()
@@ -450,7 +458,7 @@ def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path, monk
     assert "authorization" not in arxiv_search.calls.last.request.headers
     assert "authorization" not in redirected.calls.last.request.headers
     assert remote.calls.last.request.url.host == "files.example.test"
-    assert capsys.readouterr().out.strip() == str(target.resolve())
+    assert capsys.readouterr().out.splitlines()[0] == str(target.resolve())
 
 
 @pytest.mark.parametrize(("status", "venue_url"), [
@@ -506,7 +514,7 @@ def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys,
     assert data["text_source"] == "arxiv_html" and data["figure_source"] is None
     assert data["failures"]["figures"] == "no usable PDF"
     assert not (tmp_path / "figures").exists()
-    assert capsys.readouterr().out.strip() == str(tmp_path.resolve())
+    assert capsys.readouterr().out.splitlines()[0] == str(tmp_path.resolve())
 
 
 def test_fetch_reports_every_failed_text_step(remote, capsys, tmp_path):

@@ -7,8 +7,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `paperglean paper fetch` writes `outline.json` beside `paper.md` and prints the review status and
+  the paper's outline: each section's id (its number, such as `3` or `B.1`, else a short name), kind
+  (`front`, `main`, `back`, `references` or `appendix`), line range in `paper.md` and size, and the
+  line ranges of the main text. `--sections <id>...` prints chosen sections (ids, ranges such as
+  `2..5`, or `main`), reading the copy already in `--out DIR` when there is one.
+
 ### Changed
 
+- The paper-server `fetch` tool reads a paper by section instead of by character offset. A call with
+  `sections=["main"]` returns the summary (now with venue, decision and review status), the outline,
+  and the main text from the front matter on, as far as it fits; a call without sections returns the
+  same summary and outline with only the front matter and introduction, to choose what to read.
+  Later calls pass outline ids, ranges, parts of a long section (`B.2#2`) or `next_sections`. Every
+  result stays under about 40,000 characters, cut at section boundaries, and `next_sections` names
+  what is left; the reference list comes only when asked for. The `offset` and `max_chars` arguments
+  are gone, so clients and skills that pass them must switch to `sections`; re-export paper-server
+  (`paperglean mcp export`) to deploy it. The exported project now also depends on `markdown-it-py`.
+- Screening, `paper fetch` and the paper-server `fetch` tool find a paper's sections with one shared
+  parser (`paperglean/papers/sections.py`). What screening sends to the LLM is unchanged except for
+  papers that number all-caps headings with Roman numerals (`I. INTRODUCTION`, `II. METHOD`): their
+  `I.` heading was taken for a running author line and dropped, so the introduction was missed; it is
+  now a section heading.
+- The deep-read skill reads `paper.md` by outline line range (main text, at most two appendix parts,
+  at most one result from a cited paper when a core check needs it), takes the review status from
+  `paper fetch`, computes toy numbers with the Python standard library only, and writes display math
+  with each `$$` on its own line. Its score follows Paper Explainer's recalibration: a solid paper
+  with medium originality and significance scores 4, a 5 needs no soundness deduction, scope limits
+  normal for the contribution type bear on significance rather than soundness, and a reason names the
+  deciding point instead of choosing the lower score when torn.
 - PaperGlean runs on Python 3.12 only (`requires-python = "==3.12.*"`), the version `uv sync`
   installs; CI tests it on Linux and macOS and no longer tests 3.13 to 3.15. Nothing changes for
   setups made with `uv sync`; an environment built with `uv sync --python 3.13` or later needs

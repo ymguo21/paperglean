@@ -25,6 +25,7 @@ DISTRIBUTIONS = {
     "httpx": "httpx",
     "liteparse": "liteparse",
     "lxml": "lxml",
+    "markdown_it": "markdown-it-py",
     "mcp": "mcp",
     "mcp_types": "mcp",
     "pydantic": "pydantic",

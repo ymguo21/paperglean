@@ -48,6 +48,28 @@ def record_dict(record: SourceRecord) -> dict:
     }
 
 
+def review_status(data: dict) -> str:
+    """What a record says about peer review, from its OpenReview decision or venue; never more than that.
+
+    OpenReview keeps "Submitted to <venue>" on public submissions that were rejected, so that wording means
+    under review or not accepted.
+    """
+    decision = (data.get("decision") or "").strip()
+    lowered = decision.casefold()
+    if "withdraw" in lowered:
+        return "withdrawn"
+    if "reject" in lowered:
+        return "rejected"
+    if lowered.startswith("submitted to") or "under review" in lowered:
+        return "submitted (under review, or not accepted)"
+    if decision:
+        return "accepted"
+    venue = (data.get("venue") or "").strip()
+    if venue and "arxiv" not in venue.casefold():
+        return "published"
+    return "preprint (no venue or decision found)"
+
+
 def print_results(records: list[SourceRecord], notices: list[str]) -> None:
     for notice in notices:
         print(f"Notice: {notice}")

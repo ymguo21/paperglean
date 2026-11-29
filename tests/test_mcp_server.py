@@ -10,14 +10,22 @@ import pytest
 pytest.importorskip("mcp")
 
 from paperglean.models import Bucket, SourceRecord
-from paperglean.papers.mcp_server import FetchCache, build_server
+from paperglean.papers.mcp_server import RESULT_CHARS, FetchCache, build_server
 from paperglean.papers.service import Listing
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+FRONT = "# A Paper\n\nAda Author\n\n###### Abstract\n\nAn abstract.\n\n"
+INTRO = "## 1 Introduction\n\nWhy it matters.\n\n"
+DETAILS = "### 2.1 Details\n\nThe details.\n\n"
+CONCLUSION = "## 3 Conclusion\n\nIt works.\n\n"
+MAIN = "## 2 Method\n\nHow it works.\n\n" + DETAILS + CONCLUSION
+REFERENCES = "## References\n\n- [1] A cited paper.\n\n"
+APPENDIX = "## Appendix A Proofs\n\nThe proof.\n"
+PAPER = FRONT + INTRO + MAIN + REFERENCES + APPENDIX
 
 
 class FakeService:
-    def __init__(self, text: str = "abcdefghij" * 10):
+    def __init__(self, text: str = PAPER):
         self.text = text
         self.fetches: list[str] = []
         self.searches: list[tuple] = []
@@ -27,8 +35,8 @@ class FakeService:
         (out / "figures").mkdir(parents=True, exist_ok=True)
         (out / "paper.md").write_text(self.text, encoding="utf-8")
         (out / "meta.json").write_text(json.dumps({
-            "title": "A Paper", "ids": {"arxiv": ref.value}, "text_source": "arxiv_html",
-            "figure_source": "arxiv_pdf", "failures": {},
+            "title": "A Paper", "ids": {"arxiv": ref.value}, "venue": "ICLR", "decision": "ICLR 2026 Poster",
+            "text_source": "arxiv_html", "figure_source": "arxiv_pdf", "failures": {},
         }), encoding="utf-8")
         (out / "figures" / "index.json").write_text(json.dumps([
             {"figure": "Figure 1", "page": 3, "caption": "The method.", "file": "figures/page-3.png"},
@@ -66,21 +74,93 @@ def test_tools_are_listed_read_only():
     assert "pages" in tools["fetch"].input_schema["properties"]
 
 
-def test_fetch_pages_text_and_reuses_the_cached_copy(setup):
+def test_fetch_without_sections_returns_summary_outline_front_and_introduction(setup):
     service, server = setup
-    first = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "max_chars": 40}))
+    first = texts(call(server, "fetch", {"ref": "arxiv:2212.07677"}))
     summary = json.loads(first[0])
-    assert first[1] == service.text[:40]
-    assert (summary["offset"], summary["next_offset"], summary["total_chars"]) == (0, 40, 100)
+    assert first[1] == FRONT + INTRO
+    assert (summary["sections"], summary["next_sections"]) == (["front", "1"], ["2", "3"])
+    assert (summary["status"], summary["decision"], summary["venue"]) == ("accepted", "ICLR 2026 Poster", "ICLR")
+    assert summary["total_chars"] == len(PAPER) and summary["chars"] == len(FRONT + INTRO)
+    assert summary["main_chars"] == len(FRONT + INTRO + MAIN)
+    assert summary["outline"] == [
+        f"front  Front matter (front, {len(FRONT)} chars)",
+        f"1  Introduction (main, {len(INTRO)} chars)",
+        f"2  Method (main, {len(MAIN) - len(CONCLUSION)} chars)",
+        f"  2.1  Details (main, {len(DETAILS)} chars)",
+        f"3  Conclusion (main, {len(CONCLUSION)} chars)",
+        f"references  References (references, {len(REFERENCES)} chars)",
+        f"A  Proofs (appendix, {len(APPENDIX)} chars)",
+    ]
     assert summary["figures"] == [{"figure": "Figure 1", "page": 3, "caption": "The method."}]
     assert summary["cached"] is False
 
-    last = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "offset": 80, "max_chars": 40}))
-    summary = json.loads(last[0])
-    assert last[1] == service.text[80:]
-    assert summary["next_offset"] is None and summary["cached"] is True
-    assert "figures" not in summary
+
+def test_fetch_sections_reads_the_cached_copy_by_outline_id(setup):
+    service, server = setup
+    call(server, "fetch", {"ref": "arxiv:2212.07677"})
+
+    def read(*ids):
+        result = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "sections": list(ids)}))
+        return json.loads(result[0]), result[1]
+
+    summary, text = read("main")
+    assert text == FRONT + INTRO + MAIN and summary["next_sections"] is None  # no references or appendix
+    assert summary["sections"] == ["front", "1", "2", "3"] and summary["cached"] is True
+    assert summary["outline"][1] == f"1  Introduction (main, {len(INTRO)} chars)"  # main also starts a reading
+    assert summary["status"] == "accepted" and summary["figures"]
+    lean = read("2")[0]
+    assert set(lean) == {"ref", "title", "cached", "sections", "next_sections", "chars"}
+    assert set(read("main", "A")[0]) > {"outline", "status"}
+    assert read("2.1")[1] == DETAILS
+    assert read("2..3")[1] == MAIN
+    assert read("1..A")[1] == INTRO + MAIN + "[…]\n\n" + APPENDIX  # ranges skip the reference list
+    assert read("references")[1] == REFERENCES
+    assert read("A", "1")[0]["sections"] == ["1", "A"]  # always in reading order
     assert service.fetches == ["arxiv:2212.07677"]
+
+
+def test_fetch_results_stay_under_the_cap_and_name_what_is_left(tmp_path):
+    titles = ["Introduction", *(f"Part {number}" for number in range(2, 9))]
+    body = "".join(f"## {n} {t}\n\n" + ("Word " * 3_000 + "\n\n") * 2 for n, t in enumerate(titles, start=1))
+    long = "## 9 Long proof\n\n" + ("Step " * 2_000 + "\n\n") * 12
+    service = FakeService(FRONT + body + long + "## 10 Conclusion\n\nDone.\n")
+    server = build_server(cache_root=tmp_path, service=service)
+
+    def read(arguments):
+        result = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", **arguments}))
+        assert len(result[0]) + len(result[1]) <= RESULT_CHARS
+        return json.loads(result[0]), result[1]
+
+    summary, text = read({})
+    assert summary["sections"] == ["front", "1"] and summary["next_sections"][:2] == ["2", "3"]
+    assert summary["next_sections"][-1] == "10" and text.startswith(FRONT)
+    summary, text = read({"sections": ["main"]})  # 30,000-character sections: only front and 1 fit with the outline
+    assert summary["sections"] == ["front", "1"] and "outline" in summary and text.startswith(FRONT)
+    pieces, request, seen = [], ["main"], []
+    while request:
+        summary, text = read({"sections": request})
+        assert summary["sections"], "every result returns at least one section"
+        seen += summary["sections"]
+        pieces.append(text)
+        request = summary["next_sections"]
+    assert len(pieces) > 2 and "9#1" in seen and "9#2" in seen and seen[-1] == "10"
+    assert "[9 continued, part 2 of" in "".join(pieces)
+    assert "".join(pieces).replace("[…]\n\n", "").count("Step ") == 24_000
+
+
+@pytest.mark.parametrize("arguments, message", [
+    ({"sections": ["Z"]}, "No section 'Z'"),
+    ({"sections": ["3..1"]}, "runs backwards"),
+    ({"sections": ["2#5"]}, "2 has parts #1 to #1"),
+    ({"sections": ["1"], "pages": [3]}, "sections or pages"),
+])
+def test_bad_section_requests_reach_the_client(setup, arguments, message):
+    _, server = setup
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    with pytest.raises(ToolError, match=message):
+        call(server, "fetch", {"ref": "arxiv:2212.07677", **arguments})
 
 
 def test_fetch_pages_returns_cached_figure_images_and_names_missing_pages(setup):
@@ -120,7 +200,7 @@ def test_fetch_via_keeps_its_own_cached_copy(tmp_path):
     server = build_server(cache_root=tmp_path, service=service)
     call(server, "fetch", {"ref": "arxiv:2212.07677"})
     call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"]})
-    call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"], "offset": 10})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"], "sections": ["2"]})
     assert service.vias == [None, ["openalex_pdf", "s2_pdf"]]
     cache = FetchCache(service, tmp_path)
     assert cache.directory("arxiv:2212.07677") != cache.directory("arxiv:2212.07677", ("openalex_pdf", "s2_pdf"))
@@ -140,8 +220,6 @@ def test_distinct_refs_get_distinct_cache_directories(tmp_path):
 
 @pytest.mark.parametrize("arguments, message", [
     ({"ref": "arxiv:2212.07677", "pages": [1, 2, 3, 4, 5]}, "at most 4 pages"),
-    ({"ref": "arxiv:2212.07677", "offset": -1}, "offset"),
-    ({"ref": "arxiv:2212.07677", "max_chars": 0}, "max_chars"),
     ({"ref": "not a ref"}, "Accepted"),
 ])
 def test_bad_fetch_arguments_reach_the_client_as_tool_errors(setup, arguments, message):
@@ -198,8 +276,8 @@ def test_default_settings_offer_the_default_sources_and_describe_the_default_cha
     assert "or a card reference YYYY-MM-DD/N. Prefer an identifier" in server.instructions  # PaperGlean has cards
     assert f"Sources: {SOURCES}." in search.description
     assert fetch.description.startswith(
-        "Read a paper's full text as Markdown, in parts. Sources are tried in this order until one has the paper: "
-        "arXiv HTML (arxiv_html), arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF "
+        "Read a paper's full text as Markdown, section by section. Sources are tried in this order until one has the "
+        "paper: arXiv HTML (arxiv_html), arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF "
         "(openreview_pdf), open-access PDF found by OpenAlex (openalex_pdf), open-access PDF found by Semantic "
         "Scholar (s2_pdf).\n")
     for tool in anyio.run(server.list_tools):
@@ -207,7 +285,8 @@ def test_default_settings_offer_the_default_sources_and_describe_the_default_cha
         assert all(entry.get("description") for entry in tool.input_schema["properties"].values()), tool.name
     via = fetch.input_schema["properties"]["via"]
     assert via["anyOf"][0] == {"items": {"enum": FETCHERS, "type": "string"}, "type": "array"} and via["default"] is None
-    assert set(fetch.input_schema["properties"]) == {"ref", "offset", "max_chars", "pages", "refresh", "via"}
+    assert set(fetch.input_schema["properties"]) == {"ref", "sections", "pages", "refresh", "via"}
+    assert "40,000 characters" in fetch.description and "max_chars" not in fetch.description
 
 
 def test_configured_sources_and_chain_shape_the_tools_including_plugins(tmp_path):
@@ -233,8 +312,8 @@ def test_configured_sources_and_chain_shape_the_tools_including_plugins(tmp_path
     assert "It tries, in order: the example library's PDF, arXiv PDF.\n" in server.instructions
     assert "Semantic Scholar (broad)" not in server.instructions and "OpenAlex (broad" not in server.instructions
     assert fetch.description.startswith(
-        "Read a paper's full text as Markdown, in parts. Sources are tried in this order until one has the paper: "
-        "the example library's PDF (example_library_pdf), arXiv PDF (arxiv_pdf).\n")
+        "Read a paper's full text as Markdown, section by section. Sources are tried in this order until one has the "
+        "paper: the example library's PDF (example_library_pdf), arXiv PDF (arxiv_pdf).\n")
     assert fetch.input_schema["properties"]["via"]["anyOf"][0]["items"]["enum"] == [*FETCHERS, "example_library_pdf"]
 
     call(server, "search", {"query": "graph networks"})

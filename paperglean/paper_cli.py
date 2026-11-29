@@ -6,9 +6,13 @@ import re
 from pathlib import Path
 
 from paperglean.paper_tools import paper_service
-from paperglean.papers.listing import print_record, print_results, record_dict
+from paperglean.papers import sections
+from paperglean.papers.listing import print_record, print_results, record_dict, review_status
 from paperglean.papers.refs import ACCEPTED_REFS, parse_ref
 from paperglean.papers.service import SORTS
+
+# Claude Code shortens Bash output past 30,000 characters, so printed sections stop before that.
+PRINT_CHARS = 25_000
 
 _ACTIONS = {
     "search": "Search one source for papers by keywords",
@@ -16,7 +20,7 @@ _ACTIONS = {
     "citations": "List papers that cite this paper",
     "references": "List papers cited by this paper",
     "similar": "Find papers from positive and negative examples",
-    "fetch": "Save full text and render PDF figure pages",
+    "fetch": "Save full text, its outline and rendered PDF figure pages",
 }
 
 
@@ -56,6 +60,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             command.add_argument("--via", metavar="NAME", action="append",
                                  help="Use only this full-text fetcher; repeat to try several in order "
                                       "(default: fulltext.order in settings)")
+            command.add_argument("--sections", metavar="ID", nargs="+",
+                                 help="Print these sections: outline ids (3, B.1), ranges (2..5), part ids "
+                                      f"(B.2#2) or main, up to {PRINT_CHARS:,} characters. With --out naming a "
+                                      "directory that already holds a fetched copy, read that copy instead of "
+                                      "downloading again")
         if name in {"search", "similar", "citations", "references"}:
             default_sort = "citations" if name in {"citations", "references"} else "relevance"
             pool = 1000 if name in {"citations", "references"} else 100
@@ -81,9 +90,7 @@ def run(args: argparse.Namespace) -> int:
         _json({**shown.data, "notices": shown.notices}) if args.json else print_record(shown.data, shown.notices)
         return 0
     if action == "fetch":
-        destination, _ = service.fetch(parse_ref(args.ref), args.out, via=args.via)
-        _json({"directory": str(destination)}) if args.json else print(destination)
-        return 0
+        return _fetch(service, args)
     if action == "search":
         listing = service.search(args.source, args.keywords, **common)
     elif action == "similar":
@@ -96,4 +103,45 @@ def run(args: argparse.Namespace) -> int:
         _json({"results": [record_dict(record) for record in listing.results], "notices": listing.notices})
     else:
         print_results(listing.results, listing.notices)
+    return 0
+
+
+def _fetch(service, args: argparse.Namespace) -> int:
+    out = args.out
+    if args.sections and out and (out / "paper.md").is_file() and (out / "meta.json").is_file():
+        destination = out.resolve()
+    else:
+        destination, _ = service.fetch(parse_ref(args.ref), out, via=args.via)
+    text = (destination / "paper.md").read_text(encoding="utf-8")
+    meta = json.loads((destination / "meta.json").read_text(encoding="utf-8"))
+    outline = sections.outline(text, title=meta.get("title") or "")
+    if args.sections:
+        selection = sections.read(outline, args.sections, PRINT_CHARS)
+        if args.json:
+            _json({"directory": str(destination), "sections": selection.sections,
+                   "next_sections": selection.next_sections, "text": selection.text})
+        else:
+            print(f"{destination}\nSections: {' '.join(selection.sections) or '(none fit)'}\n")
+            print(selection.text.rstrip())
+            if selection.next_sections:
+                print(f"\nNext sections: {' '.join(selection.next_sections)}")
+        return 0
+    data = outline.to_dict()
+    if args.json:
+        _json({"directory": str(destination), "status": review_status(meta), "outline": data})
+        return 0
+    print(destination)
+    print(f"Title: {meta.get('title')}")
+    print(f"Status: {review_status(meta)}" + (f" ({meta['decision']})" if meta.get("decision") else ""))
+    print(f"Text: {meta.get('text_source')}, {data['chars']:,} characters (~{data['tokens']:,} tokens)")
+    print("\nOutline (outline.json; lines count from 1, inclusive):")
+    width = max((len(section.id) + 2 * (section.level - 1) for section in outline.sections), default=2)
+    for section in outline.sections:
+        entry = outline.entry(section)
+        label = "  " * (section.level - 1) + section.id
+        lines = f"{entry['lines'][0]}-{entry['lines'][1]}"
+        print(f"  {label:<{width}}  {section.kind:<10} {lines:>11}  {entry['chars']:>7,}  {section.title}")
+    ranges = ", ".join(f"{start}-{end}" for start, end in data["main_lines"])
+    print(f"\nMain text (front matter through the conclusion): lines {ranges or 'none'}, "
+          f"{data['main_chars']:,} characters")
     return 0

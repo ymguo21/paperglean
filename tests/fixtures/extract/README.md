@@ -9,3 +9,10 @@ The arXiv pages use the [Creative Commons Attribution 4.0 International license]
 
 [`make_pdf.py`](make_pdf.py) generates the synthetic PDF in memory for the
 LiteParse test. The fixture and generator use the repository's MIT license.
+
+[`screening/`](screening/) holds short synthetic Markdown papers shaped like PaperGlean's PDF and
+journal conversions (numbered and unnumbered headings, appendix before or after the references, no
+references, run-in headings). [`screening_parity.json`](screening_parity.json) records what the
+screening extractor read from every case in `tests/test_screening_parity.py` before the shared section
+parser existed; that test keeps screening's LLM input unchanged. These files use the repository's MIT
+license.

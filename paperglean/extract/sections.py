@@ -11,12 +11,11 @@ from paperglean.models import Extraction, ExtractionMethod, Paper, PaperMetadata
 from paperglean.papers.download import ExtractionError
 from paperglean.papers.fulltext import documents, is_transient
 from paperglean.papers.refs import arxiv_id
+from paperglean.papers.sections import is_conclusion
 from paperglean.store.db import Database
 
 
 _SECTION_NUMBER = re.compile(r"^(?:\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z])(?:[.)])?\s+")
-_CONCLUSION = re.compile(r"conclusions?|discussion|concluding remarks|summary", re.IGNORECASE)
-_HEADING_JOIN = re.compile(r"\band\b|[,&:;/–—]", re.IGNORECASE)
 
 
 def _section_text(parts: Iterable[str]) -> str:
@@ -61,7 +60,7 @@ def _extract_parts(
     conclusion_index = next(
         (
             index for index in reversed(range(len(titles)))
-            if any(_CONCLUSION.fullmatch(part.strip()) for part in _HEADING_JOIN.split(titles[index]))
+            if is_conclusion(titles[index])
         ),
         None,
     )

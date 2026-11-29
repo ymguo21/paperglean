@@ -159,9 +159,10 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     try:
         shown = json.loads(call("show", {"ref": args.ref}).content[0].text)
         report["show"] = {"title": shown.get("title"), "notices": shown.get("notices")}
-        fetched = call("fetch", {"ref": args.ref, "max_chars": 500, "refresh": True})
+        fetched = call("fetch", {"ref": args.ref, "refresh": True})
         summary = json.loads(fetched.content[0].text)
         report["fetch"] = {key: summary.get(key) for key in ("text_source", "figure_source", "total_chars", "failures")}
+        report["fetch"]["sections"] = len(summary.get("outline") or [])
         figures = summary.get("figures") or []
         report["fetch"]["figures"] = len(figures)
         if figures:
