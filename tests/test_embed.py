@@ -10,12 +10,9 @@ import numpy as np
 import pytest
 import respx
 
-from paperglean.config import ConfigError, load_settings
-from paperglean.embed import create_embedding_client
-from paperglean.embed import registry as embedding_registry
+from paperglean.config import load_settings
 from paperglean.embed.base import BATCH_SIZE, EmbeddingError
 from paperglean.embed.google import GoogleEmbeddingClient
-from paperglean.embed.openai import OpenAIEmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.paths import shared_paths
@@ -25,7 +22,6 @@ GOOGLE_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/"
     "gemini-embedding-001:batchEmbedContents"
 )
-OPENAI_URL = "https://api.openai.com/v1/embeddings"
 
 
 @respx.mock
@@ -62,35 +58,6 @@ def test_google_batches_retries_and_normalizes(monkeypatch):
     assert requests[2][0]["content"]["parts"] == [{"text": texts[-1]}]
     assert route.calls[0].request.headers["x-goog-api-key"] == "test-key"
     assert client.embed([]).shape == (0, 768)
-
-
-@respx.mock
-def test_openai_factory_and_response_order():
-    settings = load_settings()
-    settings = replace(
-        settings,
-        embedding=replace(
-            settings.embedding, provider="openai", model="text-embedding-3-small", dimensions=2,
-            options=embedding_registry.get("openai").validate_options({}),
-        ),
-        env={"EMBED_API_KEY": "test-key"},
-    )
-    route = respx.post(OPENAI_URL).respond(200, json={"data": [
-        {"index": 1, "embedding": [0, 9]},
-        {"index": 0, "embedding": [8, 0]},
-    ]})
-
-    client = create_embedding_client(settings)
-
-    assert isinstance(client, OpenAIEmbeddingClient)
-    np.testing.assert_array_equal(client.embed(["first", "second"]), [[1, 0], [0, 1]])
-    assert json.loads(route.calls[0].request.content) == {
-        "model": "text-embedding-3-small", "input": ["first", "second"],
-        "encoding_format": "float", "dimensions": 2,
-    }
-    assert route.calls[0].request.headers["authorization"] == "Bearer test-key"
-    with pytest.raises(ConfigError, match="EMBED_API_KEY"):
-        create_embedding_client(replace(settings, env={}))
 
 
 @respx.mock

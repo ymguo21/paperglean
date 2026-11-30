@@ -85,7 +85,7 @@ plugin API is versioned (`API_VERSION` 1) and kept backward compatible from here
 - OpenAlex as a built-in search source (`openalex`), `openalex:<W id>` refs and openalex.org URLs,
   and OpenAlex as a fallback when resolving `doi:` and `title:` refs.
 - Embedding providers as plugins (`@embedding_provider`), `embedding.dimensions`, per-provider
-  `embedding.options`, and keyless OpenAI-compatible servers through `EMBED_BASE_URL`.
+  `embedding.options`, and `EMBED_BASE_URL` for a relay of the Gemini API.
 - An LLM backend registry (`llm.backend`, `llm.options.<backend>`, `@llm_backend`). The built-in
   backend is the OpenAI Responses API; an OpenAI-compatible Chat Completions backend ships as an
   example plugin.

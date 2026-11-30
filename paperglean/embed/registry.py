@@ -1,4 +1,4 @@
-"""Registry of embedding providers: the built-in google and openai, and any added by plugins."""
+"""Registry of embedding providers: the built-in google, and any added by plugins."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from paperglean.embed.base import EmbeddingClient
 from paperglean.papers import plugins as _plugins
 
 PROVIDER_NAME = re.compile(r"[a-z][a-z0-9_]*")
-BUILTIN_ORDER = ("google", "openai")
+BUILTIN_ORDER = ("google",)
 KIND = "embedding provider"  # how registrations are named in plugin records and `check`
 _EMPTY: Mapping[str, Any] = MappingProxyType({})
 
@@ -50,7 +50,7 @@ class EmbeddingProvider:
     are labelled with their values when they differ from the defaults, so changing one re-embeds
     the pool instead of mixing vectors. `needs_api_key=False` lets the provider run without
     `EMBED_API_KEY` (its factory then receives `api_key=None`); a function of the
-    `EmbeddingContext` decides per configuration, as `openai` does for servers at `EMBED_BASE_URL`.
+    `EmbeddingContext` decides per configuration, such as needing a key only without `EMBED_BASE_URL`.
     `env` names extra environment variables the provider reads from `ctx.env`.
     """
 
@@ -81,8 +81,7 @@ class EmbeddingProvider:
     def space(self, model: str, options: Mapping[str, Any]) -> str:
         """The label stored with this provider's vectors; vectors with different labels never mix.
 
-        google and openai keep the bare model name, the label used before providers were
-        pluggable, so existing pools stay valid. Plugin providers prefix their name.
+        The built-in google provider uses the bare model name; plugin providers prefix their name.
         """
         label = model if self.origin == "builtin" and self.name in BUILTIN_ORDER else f"{self.name}:{model}"
         if self.vector_options:
@@ -114,14 +113,10 @@ def _ensure_builtins() -> None:
     global _builtins_loaded
     if not _builtins_loaded:
         _builtins_loaded = True
-        from paperglean.embed import google, openai
+        from paperglean.embed import google
 
         register(EmbeddingProvider(
             name="google", factory=google.create, options=google.options, vector_options=("task_type",),
-        ))
-        register(EmbeddingProvider(
-            name="openai", factory=openai.create, options=openai.options, needs_api_key=openai.needs_api_key,
-            vector_options=("extra_body",),
         ))
 
 
