@@ -16,7 +16,6 @@ from paperglean.config import ConfigError, load_settings
 from paperglean.discovery import _stable_ids
 from paperglean.embed import create_embedding_client, registry
 from paperglean.embed.google import GoogleEmbeddingClient
-from paperglean.embed.openai import OpenAIEmbeddingClient
 from paperglean.embed.registry import EmbeddingContext, EmbeddingProvider, embedding_provider
 from paperglean.embed.service import describe_backlog, embed_pending, embedding_backlog
 from paperglean.models import Bucket, SourceRecord, Status
@@ -66,13 +65,12 @@ def _paper(db: Database, index: int) -> int:
 # Registry
 
 
-def test_builtins_are_registered_providers():
-    assert registry.names()[:2] == ["google", "openai"]
+def test_google_is_the_builtin_provider():
+    assert registry.names()[0] == "google"
+    assert [provider.name for provider in registry.providers() if provider.origin == "builtin"] == ["google"]
     google = registry.get("google")
-    assert google.origin == "builtin" and google.requires_api_key(_context()) is True
-    openai = registry.get("openai")
-    assert openai.requires_api_key(_context()) is True
-    assert openai.requires_api_key(_context(base_url="http://localhost:11434/v1")) is False
+    assert google.requires_api_key(_context()) is True
+    assert google.requires_api_key(_context(base_url="https://relay.example.org/v1beta")) is True
 
 
 def _context(**changes) -> EmbeddingContext:
@@ -102,14 +100,11 @@ def test_register_rejects_duplicates_and_malformed_names():
 
 
 def test_space_labels_keep_builtin_names_and_separate_everything_else():
-    google, openai = registry.get("google"), registry.get("openai")
+    google = registry.get("google")
     model = "gemini-embedding-001"
     assert google.space(model, google.validate_options({})) == model
     clustering = google.validate_options({"task_type": "CLUSTERING"})
     assert google.space(model, clustering) == f"{model} (task_type=CLUSTERING)"
-    assert openai.space("m", openai.validate_options({"send_dimensions": False})) == "m"
-    extra = openai.validate_options({"extra_body": {"task": "classification", "b": 1}})
-    assert openai.space("m", extra) == 'm (extra_body={"b": 1, "task": "classification"})'
     plugin = registry.register(EmbeddingProvider(name="other", factory=lambda ctx: None, origin="/x/other.py"))
     assert plugin.space("gemini-embedding-001", {}) == "other:gemini-embedding-001"
 
@@ -117,7 +112,7 @@ def test_space_labels_keep_builtin_names_and_separate_everything_else():
 # Settings
 
 
-def test_existing_settings_keep_identical_requests_and_storage(monkeypatch):
+def test_google_settings_send_the_documented_request(monkeypatch):
     _user_settings("embedding:\n  provider: google\n  model: gemini-embedding-001\n")
     monkeypatch.setenv("EMBED_API_KEY", "test-key")
     settings = load_settings()
@@ -137,26 +132,10 @@ def test_existing_settings_keep_identical_requests_and_storage(monkeypatch):
     assert route.calls[0].request.headers["x-goog-api-key"] == "test-key"
 
 
-def test_openai_settings_without_options_send_the_same_request(monkeypatch):
-    _user_settings("embedding:\n  provider: openai\n  model: text-embedding-3-small\n")
-    monkeypatch.setenv("EMBED_API_KEY", "test-key")
-    settings = load_settings()
-    assert settings.embedding.space == "text-embedding-3-small"
-    with respx.mock:
-        route = respx.post("https://api.openai.com/v1/embeddings").respond(
-            json={"data": [{"index": 0, "embedding": [1.0] + [0.0] * 767}]}
-        )
-        create_embedding_client(settings).embed(["text"])
-    assert json.loads(route.calls[0].request.content) == {
-        "model": "text-embedding-3-small", "input": ["text"], "encoding_format": "float", "dimensions": 768,
-    }
-    assert route.calls[0].request.headers["authorization"] == "Bearer test-key"
-
-
 def test_unknown_provider_lists_registered_names_and_failed_plugins():
     venue_registry.load_plugins(_plugins(broken="raise ImportError('no module named voyage')\n"))
     _user_settings("embedding:\n  provider: voyage\n")
-    with pytest.raises(ConfigError, match=r"must be one of google, openai \(got 'voyage'\) \(plugins failed to load: "
+    with pytest.raises(ConfigError, match=r"must be one of google \(got 'voyage'\) \(plugins failed to load: "
                                           r"broken\.py: ImportError"):
         load_settings()
 
@@ -164,8 +143,6 @@ def test_unknown_provider_lists_registered_names_and_failed_plugins():
 @pytest.mark.parametrize(("text", "message"), [
     ("embedding:\n  options:\n    google: {task: x}\n", r"embedding\.options\.google: unknown options task"),
     ("embedding:\n  options:\n    google: {task_type: lower}\n", r"task_type must be a Gemini task type"),
-    ("embedding:\n  options:\n    openai: {extra_body: {model: x}}\n", r"extra_body cannot set model"),
-    ("embedding:\n  options:\n    openai: {send_dimensions: 'no'}\n", r"send_dimensions must be true or false"),
     ("embedding:\n  options:\n    gogle: {}\n", r"Unknown embedding provider in embedding\.options: 'gogle'"),
     ("embedding:\n  options: [google]\n", r"embedding\.options must be a mapping"),
     ("embedding:\n  dimensions: 0\n", r"embedding\.dimensions must be an integer"),
@@ -178,34 +155,32 @@ def test_invalid_embedding_settings_are_rejected(text, message):
         load_settings()
 
 
-def test_provider_options_and_dimensions_reach_the_client(monkeypatch):
+def test_provider_options_dimensions_and_base_url_reach_the_client(monkeypatch):
     _user_settings("""\
         embedding:
-          provider: openai
-          model: nomic-embed-text
+          model: gemini-embedding-001
           dimensions: 3
           options:
-            openai: {send_dimensions: false, extra_body: {truncate: true}}
+            google: {task_type: CLUSTERING}
     """)
-    monkeypatch.setenv("EMBED_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("EMBED_API_KEY", "test-key")
+    monkeypatch.setenv("EMBED_BASE_URL", "https://relay.example.org/v1beta/")
     settings = load_settings()
-    assert settings.embedding.space == 'nomic-embed-text (extra_body={"truncate": true})'
+    assert settings.embedding.space == "gemini-embedding-001 (task_type=CLUSTERING)"
     client = create_embedding_client(settings)
-    assert isinstance(client, OpenAIEmbeddingClient)
     with respx.mock:
-        route = respx.post("http://localhost:11434/v1/embeddings").respond(
-            json={"data": [{"index": 0, "embedding": [0, 3, 4]}]}
-        )
+        route = respx.post(
+            "https://relay.example.org/v1beta/models/gemini-embedding-001:batchEmbedContents"
+        ).respond(json={"embeddings": [{"values": [0, 3, 4]}]})
         np.testing.assert_allclose(client.embed(["text"]), [[0, 0.6, 0.8]])
-    assert json.loads(route.calls[0].request.content) == {
-        "truncate": True, "model": "nomic-embed-text", "input": ["text"], "encoding_format": "float",
+    assert json.loads(route.calls[0].request.content)["requests"][0] == {
+        "model": "models/gemini-embedding-001", "content": {"parts": [{"text": "text"}]},
+        "taskType": "CLUSTERING", "outputDimensionality": 3,
     }
-    assert "authorization" not in route.calls[0].request.headers
 
 
-def test_openai_without_key_or_server_names_the_key(monkeypatch):
-    _user_settings("embedding:\n  provider: openai\n  model: text-embedding-3-small\n")
-    with pytest.raises(ConfigError, match="Set EMBED_API_KEY to use the openai embedding provider"):
+def test_google_without_key_names_the_key(monkeypatch):
+    with pytest.raises(ConfigError, match="Set EMBED_API_KEY to use the google embedding provider"):
         create_embedding_client(load_settings())
 
 

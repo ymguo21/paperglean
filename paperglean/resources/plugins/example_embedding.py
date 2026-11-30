@@ -17,9 +17,7 @@ it into `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/shared/plugins/`) 
     EMBED_API_KEY=                         # only for a server behind a token
 
 `paperglean check` names the provider, tests it with one request and reports the file if
-importing it fails. TEI also serves the OpenAI-compatible route, so the built-in `openai`
-provider with `EMBED_BASE_URL=http://localhost:8080/v1` works too; this file shows how to write a
-provider for a service whose API differs.
+importing it fails.
 
 Rules for providers:
 - The factory receives an `EmbeddingContext` (model, dimensions, api_key, base_url, validated

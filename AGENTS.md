@@ -18,7 +18,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 | "Archive this" in a deep-read conversation | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
 | "Calibrate quality" | [Quality review](playbooks/quality-review.md) |
 | "What settings can I tune?" / "Adjust my quotas / quality bar" | [Explain or tune settings](playbooks/settings.md) |
-| "Use a local or different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |
+| "Use a different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |
 | "Use another LLM provider" | [Explain or tune settings](playbooks/settings.md), [LLM backends](docs/llm-backends.md) |
 | "Score AI4Science papers" / "Add scoring guidance for my field" | [Screening rubrics](docs/rubrics.md) |
 | "Write a plugin" / "Install this plugin" | [Writing plugins](docs/plugins.md) |

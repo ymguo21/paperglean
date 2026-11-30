@@ -30,15 +30,12 @@ discovery:
 # Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
 # (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.
 embedding:
-  provider: google                 # google, openai (any OpenAI-compatible server), or a plugin provider
+  provider: google                 # google (Gemini), or a plugin provider
   model: gemini-embedding-001      # EMBED_MODEL in .env overrides this
   dimensions: 768                  # vector size requested from the provider
   options:                         # per provider; only the selected provider's options are used
     google:
       task_type: CLASSIFICATION    # Gemini task type
-    openai:
-      send_dimensions: true        # false for servers or models that reject the `dimensions` field
-      extra_body: {}               # extra request fields some servers accept, e.g. {task: classification}
 
 # The model itself is LLM_MODEL in .env; keys and endpoints are LLM_API_KEY and LLM_BASE_URL (docs/llm-backends.md).
 llm:

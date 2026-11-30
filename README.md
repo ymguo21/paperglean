@@ -47,7 +47,7 @@ your approval first. No YAML by hand.
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
-| **Your stack** | Your LLM provider, Gemini or local embeddings, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
+| **Your stack** | Your LLM provider, the Gemini embedding model, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
 
 Not sure where to start? Ask *"What settings can I tune?"*, or *"Find emerging interests"* to
 turn the clusters you keep rating highly into new topics.
@@ -56,8 +56,7 @@ turn the clusters you keep rating highly into new topics.
 
 You need [uv](https://docs.astral.sh/uv/), which installs the Python PaperGlean runs on (3.12) for
 you, an LLM provider that supports the OpenAI Responses API, and a Gemini
-API key for embeddings. Other LLM
-protocols and embedding providers, including local servers, are covered under
+API key for embeddings. Other LLM protocols are covered under
 [Extending PaperGlean](#extending-paperglean).
 
 ```sh
@@ -73,10 +72,12 @@ ID, endpoint defaults, and an embedding model.
 
 | Variable | Value |
 |---|---|
-| `LLM_API_KEY` | Key for your LLM provider |
+| `LLM_API_KEY` | Required. Key for your LLM provider |
 | `LLM_MODEL` | Required. Model ID from your LLM provider |
-| `LLM_BASE_URL` | Responses API base URL for your LLM provider. Defaults to the OpenAI API |
-| `EMBED_API_KEY` | Gemini key from [Google AI Studio](https://aistudio.google.com/apikey). Not needed when `embedding.provider` is `openai` and `EMBED_BASE_URL` points at a local OpenAI-compatible server |
+| `LLM_BASE_URL` | Required. Responses API base URL for your LLM provider; the template has the OpenAI API |
+| `EMBED_API_KEY` | Required. Gemini key from [Google AI Studio](https://aistudio.google.com/apikey) |
+| `EMBED_MODEL` | Optional. Gemini embedding model; the template has `gemini-embedding-001`. Changing it re-embeds your paper pool over the next runs |
+| `EMBED_BASE_URL` | Optional. Gemini API base URL, or a relay for it; the template has Google's endpoint |
 | `OPENREVIEW_USERNAME`, `OPENREVIEW_PASSWORD` | Optional. Your [OpenReview](https://openreview.net) account for conference ingest and PDF downloads during screening and deep reading |
 | `S2_API_KEY` | Optional. Raises the [Semantic Scholar](https://www.semanticscholar.org/product/api) limit for `paperglean paper` and seed title resolution |
 | `OPENALEX_API_KEY` | Optional. [OpenAlex](https://openalex.org) API key used for OpenAlex search and when looking up open-access PDFs |
@@ -169,7 +170,6 @@ entry-point group; [docs/plugins.md](docs/plugins.md) is the author's guide.
 | A source collected every day, like arXiv | A feed plugin | [Plugins](docs/plugins.md#feeds) |
 | Another place to find a paper's PDF or text | A full-text fetcher | [Plugins](docs/plugins.md) |
 | Another index for `paperglean paper search` | A search source; PubMed ships as the optional plugin `pubmed_search.py` | [Plugins](docs/plugins.md#search-sources) |
-| Another embedding service or a local model | An embedding provider, or the built-in `openai` provider with `EMBED_BASE_URL` | [Embedding providers](docs/embedding-providers.md) |
 | An LLM provider that does not speak the Responses API | An LLM backend | [LLM backends](docs/llm-backends.md) |
 | Scoring guidance for another field | A contribution profile or a whole rubric | [Screening rubrics](docs/rubrics.md) |
 
