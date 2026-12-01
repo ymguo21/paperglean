@@ -5,6 +5,8 @@ from datetime import date
 from typing import Any
 
 from paperglean.store.base import StoreBase
+from paperglean.store.feedback import DISLIKED, ENGAGED
+from paperglean.store.research_map import PASSED_OVER
 
 # A card counts as unread until its feedback row says otherwise.
 UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
@@ -153,23 +155,33 @@ class ScreeningQueries(StoreBase):
         ).fetchone()[0]
 
     def explore_gate_observations(self) -> list[tuple[int, float]]:
-        """(liked, gate score) for Explore cards rated 1, 2, 4 or 5 that have a gate score."""
+        """(engaged, gate score) for Explore cards with a gate score that were engaged, disliked or passed over.
+
+        Positives are `ENGAGED` cards; negatives are `DISLIKED` and `PASSED_OVER` ones.
+        """
         return [(row["liked"], row["gate_score"]) for row in self.conn.execute(
-            """
-            SELECT f.interest >= 4 AS liked, s.gate_score
+            f"""
+            SELECT CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS liked, s.gate_score
             FROM feedback f JOIN screenings s USING (paper_id)
-            WHERE s.path = 'explore' AND s.gate_score IS NOT NULL AND f.interest IN (1, 2, 4, 5)
+            WHERE s.path = 'explore' AND s.gate_score IS NOT NULL
+              AND (COALESCE({ENGAGED}, 0) OR COALESCE({DISLIKED}, 0) OR {PASSED_OVER})
             """
         ).fetchall()]
 
-    def explore_ratings(self) -> list[tuple[str, str | None, int]]:
-        """(selection method, cluster kind, interest) for every Interest-rated Explore card."""
-        return [(row["method"], row["kind"], row["interest"]) for row in self.conn.execute(
-            """
+    def explore_ratings(self) -> list[tuple[str, str | None, bool]]:
+        """(selection method, cluster kind, engaged) for every Explore card the user responded to.
+
+        A card counts once it is marked read, has an Interest rating, or is engaged (a deep mark without a
+        rating); it is engaged by `ENGAGED`.
+        """
+        return [(row["method"], row["kind"], bool(row["engaged"])) for row in self.conn.execute(
+            f"""
             SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
-                   json_extract(s.selection_json, '$.cluster.kind') AS kind, f.interest
+                   json_extract(s.selection_json, '$.cluster.kind') AS kind,
+                   CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged
             FROM screenings s JOIN feedback f USING (paper_id)
-            WHERE s.path = 'explore' AND s.card_no IS NOT NULL AND f.interest IS NOT NULL
+            WHERE s.path = 'explore' AND s.card_no IS NOT NULL
+              AND (f.read = 1 OR f.interest IS NOT NULL OR COALESCE({ENGAGED}, 0))
             """
         )]
 

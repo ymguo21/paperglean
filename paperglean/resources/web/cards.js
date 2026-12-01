@@ -537,11 +537,23 @@ function whyPanel(card) {
     const cluster = why.cluster;
     const detail = row("Cluster", node("strong", "", clusterName(cluster)));
     const near = cluster.near_topics.length ? `near ${cluster.near_topics.join(", ")}` : "near your topics";
-    detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : "outside your topics' areas"}`));
+    // Cards recorded before kinds came from gate scores have no interest_share or passed_over (null).
+    const share = cluster.interest_share;
+    const far = share == null ? "outside your topics' areas" : "far from your topics";
+    detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : far}`));
+    if (share != null) {
+      const fits = node("span", "why-muted", ` · ${Math.round(share * 100)}% of its papers fit your topics`);
+      fits.title = "Share of the cluster's papers that a topic gate scores at 0.5 or more";
+      detail.append(fits);
+    }
     if (cluster.label && cluster.keywords.length) detail.append(node("span", "why-keywords", cluster.keywords.join(" · ")));
-    row("History", cluster.liked || cluster.disliked
-      ? `Earlier cards from this cluster: ${cluster.liked} rated 4–5, ${cluster.disliked} rated 1–2`
-      : "No rated cards from this cluster yet");
+    const passed = cluster.passed_over ?? 0;
+    const history = row("History", cluster.liked || cluster.disliked || passed
+      ? `Earlier cards from this cluster: ${cluster.liked} liked, ${cluster.disliked} rated 1–2`
+        + (passed ? `, ${passed} read and passed over` : "")
+      : "No feedback on cards from this cluster yet");
+    history.title = "Liked: rated 4–5, or marked for deep reading without a rating. "
+      + "Feedback on nearby clusters in the same area also counts, at half weight";
   } else {
     row("Pick", `Newest ${card.venue} papers (no research map yet)`);
   }

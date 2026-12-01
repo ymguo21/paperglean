@@ -95,7 +95,10 @@ def why_line(why: dict) -> str:
         near = ""
         if cluster["kind"] == "adjacent" and cluster["near_topics"]:
             near = f" near {', '.join(cluster['near_topics'])}"
-        parts.append(f"Explore {cluster['kind']} cluster \"{name}\"{near}")
+        # Cards recorded before kinds came from gate scores have no share.
+        share = cluster.get("interest_share")
+        fits = f" ({share:.0%} of its papers fit your topics)" if share is not None else ""
+        parts.append(f"Explore {cluster['kind']} cluster \"{name}\"{near}{fits}")
     else:
         parts.append("Explore pick from the newest papers")
     for neighbor in why["neighbors"][:1]:

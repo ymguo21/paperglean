@@ -16,6 +16,9 @@ from paperglean.daily import run_daily
 from paperglean.discovery import (
     _LABEL_INSTRUCTIONS,
     _LABEL_SCHEMA,
+    AREA_SHARE,
+    PASSED_OVER_WEIGHT,
+    PRIORS,
     ExploreSelector,
     cluster_states,
     discover,
@@ -27,10 +30,11 @@ from paperglean.discovery import (
     print_discover,
 )
 from paperglean.feedback import write_feedback
+from paperglean.gate import GateModels, _TopicModel, load_models
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.paths import RESOURCES
 from paperglean.profile import load_profile
-from paperglean.store.db import Database
+from paperglean.store.db import Database, encode_vector
 from paperglean.why import Evidence
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,7 +103,7 @@ def _size(db, cluster):
 
 def _card(
     db, paper_id, *, path="explore", card_no, selection=None, interest=None, topic_id=None, queue_topic=None,
-    run_date=DAY,
+    run_date=DAY, read=None, deep=None, gate_score=None,
 ):
     queue = f"{path}.iclr"
     db.conn.execute(
@@ -108,11 +112,12 @@ def _card(
                                 output_json, quality, topic_id, passed, card_no, selection_json)
         VALUES (?, ?, ?, ?, ?, ?, 'fixture', 'hash', ?, 4, ?, 1, ?, ?)
         """,
-        (paper_id, run_date.isoformat(), path, queue, queue_topic, 0.8 if path == "interest" else None,
+        (paper_id, run_date.isoformat(), path, queue, queue_topic,
+         gate_score if gate_score is not None else 0.8 if path == "interest" else None,
          json.dumps(OUTPUT), topic_id, card_no, json.dumps(selection) if selection else None),
     )
-    if interest is not None:
-        write_feedback(db, f"{run_date}/{card_no}", interest=interest)
+    if interest is not None or read is not None or deep is not None:
+        write_feedback(db, f"{run_date}/{card_no}", interest=interest, read=read, deep=deep)
 
 
 class MeanSampler:
@@ -211,6 +216,136 @@ def test_cluster_roles_follow_topic_seeds_and_areas(mapped):
         states[cluster].near_topics == ("t_alpha",)
         for group in ("a2", "a3") for cluster in _clusters_of(db, groups[group])
     )
+
+
+def _hand_map(db, settings, layout, titles=None):
+    """Store a research map with the given clusters: {cluster id: (area, [paper vectors])}; return member ids.
+
+    `titles` names chosen papers by (cluster id, index), such as a seed's title.
+    """
+    titles = titles or {}
+    members, rows, placed = {}, [], []
+    for cluster_id, (area, vectors) in layout.items():
+        members[cluster_id] = [
+            _add(db, settings, titles.get((cluster_id, index), f"Paper {cluster_id}.{index}"), vector)
+            for index, vector in enumerate(vectors)
+        ]
+        rows.append((cluster_id, area, len(vectors), encode_vector(np.mean(vectors, axis=0)), [], None))
+        placed.extend((paper_id, cluster_id) for paper_id in members[cluster_id])
+    db.replace_research_map(rows, placed, built_on=DAY, embedding_model=settings.embedding.space, dim=DIM,
+                            papers=len(placed))
+    return members
+
+
+def _gates(settings, **axes):
+    """Topic gates that score 1 on their axis at probability ~0.99 and 0 at ~0.01; 0.5 on it scores exactly 0.5."""
+    return GateModels(model_version="v", embedding_model=settings.embedding.space, topics={
+        topic: _TopicModel(10.0 * np.eye(DIM)[axis], -5.0) for topic, axis in axes.items()
+    })
+
+
+def _hand_layout():
+    background, alpha, beta, edge = np.eye(DIM)[0], np.eye(DIM)[2], np.eye(DIM)[3], 0.5 * np.eye(DIM)[2]
+    return {
+        # Area 0. Core: 3 alpha and 1 beta papers of 10 (share 0.4).
+        1: (0, [alpha] * 3 + [beta] + [background] * 6),
+        # Adjacent: one paper exactly at probability 0.5 of 10 (0.1, above the map's 6 / 80 = 0.075).
+        2: (0, [edge] + [background] * 9),
+        # Area 1. Far though some papers fit: 1 of 20 (0.05) is below the map's share.
+        3: (1, [beta] + [background] * 19),
+        # Far: nothing fits.
+        4: (1, [background] * 40),
+    }
+
+
+def test_cluster_kinds_follow_gate_interest_shares():
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    with Database(":memory:") as db:
+        # A t_alpha seed in the far cluster: seeds no longer decide the kind once gates are trained.
+        _hand_map(db, settings, _hand_layout(), titles={(3, 5): "Alpha seed 2"})
+
+        states = cluster_states(db, profile, _gates(settings, t_alpha=2, t_beta=3))
+        assert {cluster: state.kind for cluster, state in states.items()} == {
+            1: "core", 2: "adjacent", 3: "far", 4: "far",
+        }
+        assert {cluster: state.interest_share for cluster, state in states.items()} == {
+            1: 0.4, 2: 0.1, 3: 0.05, 4: 0.0,
+        }
+        assert states[1].topic_shares == (("t_alpha", 0.3), ("t_beta", 0.1))
+        assert states[1].near_topics == ("t_alpha", "t_beta")
+        assert states[2].near_topics == ("t_alpha",) and states[3].near_topics == ("t_beta",)
+        assert states[4].near_topics == ()
+        assert states[3].seed_topics == ("t_alpha",)
+
+        # Without gates, or with gates from another embedding space, the seed-and-area rule applies.
+        for models in (None, replace(_gates(settings, t_alpha=2), embedding_model="other-space")):
+            fallback = cluster_states(db, profile, models)
+            assert {cluster: state.kind for cluster, state in fallback.items()} == {
+                1: "far", 2: "far", 3: "core", 4: "adjacent",
+            }
+            assert fallback[4].near_topics == ("t_alpha",) and fallback[4].interest_share is None
+
+
+def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_across_an_area():
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    with Database(":memory:") as db:
+        members = _hand_map(db, settings, _hand_layout())
+        numbers = iter(range(1, 100))
+
+        def card(paper_id, **feedback):
+            _card(db, paper_id, card_no=next(numbers), run_date=DAY - timedelta(days=1), **feedback)
+
+        # Cluster 1: two liked (one by a deep mark alone), one disliked though deep-marked, two passed over.
+        card(members[1][0], interest=5)
+        card(members[1][1], deep=True)
+        card(members[1][2], interest=2, deep=True)
+        card(members[1][3], read=True)
+        card(members[1][4], interest=3, read=True)
+        # Not passed over: rated 3 but never marked read, and a card with no feedback.
+        card(members[1][5], interest=3)
+        card(members[1][6])
+        # Cluster 2: one liked, one passed over. Cluster 3, in the other area: one disliked.
+        card(members[2][0], interest=4, read=True)
+        card(members[2][1], read=True)
+        card(members[3][0], interest=1)
+        assert db.cluster_ratings() == {1: (2, 1, 2), 2: (1, 0, 1), 3: (0, 1, 0)}
+
+        states = cluster_states(db, profile, _gates(settings, t_alpha=2, t_beta=3))
+        adjacent = states[2]
+        assert (adjacent.liked, adjacent.disliked, adjacent.passed_over) == (1, 0, 1)
+        assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (2, 1, 2)
+        alpha, beta = PRIORS["adjacent"]
+        assert adjacent.posterior("adjacent") == pytest.approx((
+            alpha + 1 + AREA_SHARE * 2,
+            beta + PASSED_OVER_WEIGHT * 1 + AREA_SHARE * (1 + PASSED_OVER_WEIGHT * 2),
+        ))
+        assert adjacent.posterior("adjacent") == pytest.approx((4.0, 3.5))
+        # Area 1 sees nothing of area 0; cluster 4 takes half of cluster 3's dislike.
+        assert states[3].posterior("far") == pytest.approx((1.0, 3.0))
+        assert states[4].posterior("far") == pytest.approx((1.0, 2.5))
+
+        selector = ExploreSelector(db, settings, profile, DAY, models=_gates(settings, t_alpha=2, t_beta=3))
+        selector.rng = MeanSampler(0.0)
+        papers = [db.get_paper(paper_id) for cluster in (2, 4) for paper_id in members[cluster][2:]]
+        (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
+        assert info == {
+            "id": 2, "kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1, "disliked": 0, "passed_over": 1,
+            "interest_share": 0.1, "keywords": [],
+        }
+
+
+def test_scoring_the_map_is_one_pass_over_the_stored_vectors(monkeypatch):
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    with Database(":memory:") as db:
+        _hand_map(db, settings, _hand_layout())
+        calls = []
+        original = Database.clustered_vectors
+        monkeypatch.setattr(Database, "clustered_vectors", lambda self, *args: calls.append(args) or original(self, *args))
+        cluster_states(db, profile, _gates(settings, t_alpha=2, t_beta=3))
+        assert calls == [(settings.embedding.space, DIM)]
 
 
 @pytest.mark.parametrize(("coin", "share", "kinds"), [(0.0, 1.0, {"adjacent"}), (0.99, 0.0, {"far"})])
@@ -389,6 +524,31 @@ def test_cards_explain_recorded_and_older_selections(mapped):
     assert explore["screening"]["queue_topic_id"] is None and explore["screening"]["queue_topic"] is None
 
 
+def test_cards_show_a_clusters_interest_share_when_recorded(mapped):
+    db, _, profile, groups, _ = mapped
+    db.finish_run(db.start_run("daily"), stats={"run_date": DAY.isoformat()})
+    old_paper, new_paper = groups["b1"][0], groups["a2"][0]
+    old_cluster, new_cluster = min(_clusters_of(db, [old_paper])), min(_clusters_of(db, [new_paper]))
+    _card(db, old_paper, card_no=1, selection={
+        "method": "cluster", "venue": "iclr", "neighbors": [],
+        "cluster": {"id": old_cluster, "kind": "far", "near_topics": [], "liked": 0, "disliked": 0, "keywords": []},
+    })
+    _card(db, new_paper, card_no=2, selection={
+        "method": "cluster", "venue": "iclr", "neighbors": [],
+        "cluster": {"id": new_cluster, "kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1, "disliked": 0,
+                    "passed_over": 2, "interest_share": 0.083, "keywords": ["transformer expressivity"]},
+    })
+    cards = read_cards(db, profile, DAY)
+    Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text())).validate(cards)
+    old, new = (card["why"] for card in cards["cards"])
+    assert (old["cluster"]["interest_share"], old["cluster"]["passed_over"]) == (None, None)
+    assert (new["cluster"]["interest_share"], new["cluster"]["passed_over"]) == (0.083, 2)
+    assert why_line(old) == f'Explore far cluster "{", ".join(old["cluster"]["keywords"][:3])}"'
+    assert why_line(new) == (
+        'Explore adjacent cluster "transformer expressivity" near Topic Alpha (8% of its papers fit your topics)'
+    )
+
+
 def test_why_line_names_the_queue_and_where_screening_placed_an_adjacent_card():
     why = {
         "method": "interest", "pool": 98, "neighbors": [], "cluster": None,
@@ -460,8 +620,12 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert interest[0]["neighbors"] and interest[0]["neighbors"][0]["kind"] == "seed"
         assert all(why["method"] == "cluster" for why in explore)
         assert len({why["cluster"]["id"] for why in explore}) == 3
-        states = cluster_states(db, profile)
+        # The run sorted clusters with the gates it trained, so their kinds come from interest shares.
+        states = cluster_states(db, profile, load_models(tmp_path / "gate"))
+        assert all(state.interest_share is not None for state in states.values())
         assert all(states[why["cluster"]["id"]].kind != "core" for why in explore)
+        assert all(why["cluster"]["interest_share"] == round(states[why["cluster"]["id"]].interest_share, 3)
+                   and why["cluster"]["passed_over"] == 0 for why in explore)
 
         print_cards(cards)
         printed = capsys.readouterr().out
@@ -469,14 +633,23 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert printed.count("Adjacent · ") == 1
         assert printed.count("adjacent: from In-Context Learning's queue, screening placed it outside your topics") == 1
 
-        explore_ref = next(card["ref"] for card in cards if card["path"] == "explore")
-        write_feedback(db, explore_ref, interest=5)
+        liked_ref, deep_ref, read_ref = (card["ref"] for card in cards if card["path"] == "explore")
+        write_feedback(db, liked_ref, interest=5)
         report = discovery_report(db)
         assert report["map"]["papers"] >= 120 and report["map"]["clusters"] >= 6
         assert report["explore_hit_rate"]["cluster"]["rated"] == 1
         assert report["explore_hit_rate"]["cluster"]["hit_rate"] == 1.0
         assert report["explore_hit_rate"]["random"] == {"rated": 0, "liked": 0, "hit_rate": None}
         assert report["liked_cards"] == report["liked_clusters"] == 1
+
+        # A deep mark alone is engagement, and a card only marked read is a miss; both count as responses.
+        write_feedback(db, deep_ref, deep=True)
+        write_feedback(db, read_ref, read=True)
+        report = discovery_report(db)
+        cluster = report["explore_hit_rate"]["cluster"]
+        assert (cluster["rated"], cluster["liked"], cluster["hit_rate"]) == (3, 2, 2 / 3)
+        assert cluster["adjacent"]["rated"] + cluster["far"]["rated"] == 3
+        assert report["liked_cards"] == report["liked_clusters"] == 2
 
 
 def _largest(db, papers):
@@ -539,7 +712,8 @@ def test_discover_reports_emerging_spread_and_other_liked(mapped, monkeypatch):
     assert set(entries) == {far} | spread_clusters
     entry = entries[far]
     assert entry["label"] == "Perturbation response" and entry["kind"] == "far"
-    assert (entry["liked"], entry["disliked"], entry["posterior_mean"]) == (2, 0, 0.6)
+    # Far prior Beta(1, 2), its own 2 likes, and half the 3 likes elsewhere in its area: Beta(4.5, 2).
+    assert (entry["liked"], entry["disliked"], entry["posterior_mean"]) == (2, 0, 0.692)
     assert entry["screened_topics"] == {"Other": 2}
     assert all(entries[cluster]["screened_topics"] == {"Topic Alpha": 2} for cluster in spread_clusters)
     assert [card["interest"] for card in entry["rated_cards"]] == [5, 5]
