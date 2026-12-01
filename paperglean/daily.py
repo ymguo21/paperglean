@@ -30,7 +30,7 @@ from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, p
 from paperglean.pipeline.state import RunStats
 from paperglean.profile import Profile
 from paperglean.screen.llm import ScreeningError, screen_paper
-from paperglean.select import select_candidates, slot_key
+from paperglean.select import RoundQuota, select_candidates, slot_key
 from paperglean.sources import registry
 from paperglean.sources.ingest import PluginFailure, collect_feed
 from paperglean.papers.openreview_auth import OpenReviewAuthError, cached_token
@@ -86,6 +86,8 @@ class DailyRun:
     stats: RunStats
     run_id: int
     force: bool = False
+    # An extra round's one queue (`daily --extra --quota`), filled instead of the profile's quotas.
+    quota: RoundQuota | None = None
 
     def checkpoint(self) -> None:
         """Store the statistics so far, so the run's row keeps what was done if the process dies."""
@@ -106,27 +108,34 @@ def _carried_queues(row: dict[str, Any]) -> Mapping[str, Mapping[str, Any]]:
 
 def open_run(
     db: Database, settings: Settings, profile: Profile, run_date: date, *, force: bool, extra: bool,
+    quota: RoundQuota | None = None,
 ) -> DailyRun | None:
     """Start today's daily run or extra round, or return None when today's daily run already succeeded.
 
-    An extra round before today's daily run succeeded runs as the daily run. Every run closes the daily and
-    extra runs left running by a process that died, and carries failure counts over from the day's previous run.
+    An extra round before today's daily run succeeded runs as the daily run; an extra round with a `quota`
+    refuses to, since it fills only one queue. Every run closes the daily and extra runs left running by a
+    process that died, and carries failure counts over from the day's previous run.
     """
     day = run_date.isoformat()
     prior_runs = db.runs_of_day(run_date)
     has_daily_success = any(row["job"] == "daily" and row["status"] == "succeeded" for row in prior_runs)
+    if quota is not None and not (extra and has_daily_success):
+        raise RuntimeError(
+            f"--quota adds an extra round after today's daily run, which has not succeeded for {day}; "
+            "run `paperglean daily` first"
+        )
     if not force and not extra and has_daily_success:
         return None
     # An extra round only makes sense after today's daily run; before that it is the daily run.
     extra = extra and has_daily_success
     settings.require_llm_model()
     prior_queues = _carried_queues(prior_runs[-1]) if prior_runs else {}
-    stats = RunStats.start(day, settings.feeds, open_queues(profile, prior_queues))
+    stats = RunStats.start(day, settings.feeds, open_queues(profile, prior_queues, quota))
     # The run lock is held, so any other running daily or extra row belongs to a process that died.
     for row in db.running_daily_runs():
         db.close_interrupted_run(row["id"], _INTERRUPTED[row["job"]])
     run_id = db.start_run("extra" if extra else "daily")
-    return DailyRun(db, settings, profile, run_date, extra, stats, run_id, force=force and not extra)
+    return DailyRun(db, settings, profile, run_date, extra, stats, run_id, force=force and not extra, quota=quota)
 
 
 def collect_feeds(run: DailyRun) -> None:
@@ -196,7 +205,9 @@ def plan_round(run: DailyRun) -> QueuePlan:
 
 def pick_candidates(run: DailyRun, scores: list[PoolScore], plan: QueuePlan) -> list[Candidate]:
     """Fill each slot's queue with up to its try budget of candidates, in screening order."""
-    return select_candidates(run.db, run.settings, run.profile, scores, run.run_date, remaining=plan.remaining)
+    return select_candidates(
+        run.db, run.settings, run.profile, scores, run.run_date, remaining=plan.remaining, only=run.quota,
+    )
 
 
 def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePlan) -> None:
@@ -272,9 +283,9 @@ def publish_cards(run: DailyRun) -> None:
 def _run(
     db: Database, settings: Settings, profile: Profile, client: EmbeddingClient,
     run_date: date, *, force: bool, extra: bool, gate_dir: Path,
-    seed_resolver: Callable[[str], SourceRecord | None],
+    seed_resolver: Callable[[str], SourceRecord | None], quota: RoundQuota | None = None,
 ) -> dict | None:
-    run = open_run(db, settings, profile, run_date, force=force, extra=extra)
+    run = open_run(db, settings, profile, run_date, force=force, extra=extra, quota=quota)
     if run is None:
         return None
     try:
@@ -299,8 +310,9 @@ def _run(
 def run_daily(
     db: Database, settings: Settings, profile: Profile, client: EmbeddingClient,
     run_date: date, *, force: bool = False, extra: bool = False, gate_dir: Path | None = None,
-    seed_resolver: Callable[[str], SourceRecord | None] | None = None,
+    seed_resolver: Callable[[str], SourceRecord | None] | None = None, quota: RoundQuota | None = None,
 ) -> dict | None:
+    """Run today's daily pass, or an extra round with `extra`; `quota` limits an extra round to one queue."""
     if seed_resolver is None:
         seed_resolver = partial(
             resolve_seed,
@@ -315,4 +327,4 @@ def run_daily(
         except BlockingIOError:
             raise RuntimeError("A daily run is already active") from None
         return _run(db, settings, profile, client, run_date, force=force, extra=extra,
-                    gate_dir=gate_dir, seed_resolver=seed_resolver)
+                    gate_dir=gate_dir, seed_resolver=seed_resolver, quota=quota)

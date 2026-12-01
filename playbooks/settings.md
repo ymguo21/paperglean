@@ -6,7 +6,7 @@
    - **Daily volume** (`quotas` in `profile.yaml`): the maximum cards per venue.
      - `quotas.interest` applies to each active topic. A topic's own `quota` replaces it entirely: venues it does not list get zero, and `quota: {}` gives that topic no Interest cards.
      - `quotas.explore` applies per conference or journal; unlisted venues get no Explore cards.
-     - A day's maximum is the sum of every active topic's quotas plus the Explore quotas; each `paperglean daily --extra` adds one more round of the same size. Fewer cards appear when papers miss the quality bar or a venue runs out.
+     - A day's maximum is the sum of every active topic's quotas plus the Explore quotas; each `paperglean daily --extra` adds one more round of the same size, or with `--quota` (see [Cards](cards.md)) one round for a single venue without changing the quotas. Fewer cards appear when papers miss the quality bar or a venue runs out.
      - Interest picks each topic's top-ranked papers in a venue even when none is closely related, so list only venues relevant to that topic in its `quota`.
    - **Quality bar** (`tau_q` in `profile.yaml`, 1–5): minimum score to become a card (higher = fewer, stricter; lower = wider coverage).
    - **Sources & schedule** (`arxiv_categories`, `schedule` in `profile.yaml`): daily arXiv categories and run time.

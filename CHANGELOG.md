@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `paperglean daily --extra --quota <interest|explore>.<venue>=N` adds a round of cards from one
+  venue only, without editing the profile: N Interest cards for each active topic (or for one topic
+  with `--topic <topic_id>`), or N Explore cards. It runs after today's daily run has succeeded.
+
 - `paperglean paper fetch` writes `outline.json` beside `paper.md` and prints the review status and
   the paper's outline: each section's id (its number, such as `3` or `B.1`, else a short name), kind
   (`front`, `main`, `back`, `references` or `appendix`), line range in `paper.md` and size, and the

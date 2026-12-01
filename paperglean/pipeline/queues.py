@@ -6,16 +6,18 @@ from typing import Any
 
 from paperglean.pipeline.state import CARRIED_COUNTERS, QueueStats
 from paperglean.profile import Profile
-from paperglean.select import quota_queues, slot_key
+from paperglean.select import RoundQuota, quota_queues, slot_key
 
 
-def open_queues(profile: Profile, prior: Mapping[str, Mapping[str, Any]]) -> dict[str, QueueStats]:
-    """Counters for every slot the profile's quotas define, carrying failures over from `prior`.
+def open_queues(
+    profile: Profile, prior: Mapping[str, Mapping[str, Any]], only: RoundQuota | None = None,
+) -> dict[str, QueueStats]:
+    """Counters for every slot the profile's quotas define (or `only` does), carrying failures over from `prior`.
 
-    `prior` is the `queues` entry of the day's previous run; slots no longer in the profile are dropped.
+    `prior` is the `queues` entry of the day's previous run; slots this run does not fill are dropped.
     """
     queues = {}
-    for _, _, queue, quotas in quota_queues(profile):
+    for _, _, queue, quotas in quota_queues(profile, only):
         for topic, quota in quotas.items():
             slot = slot_key(queue, topic)
             queues[slot] = QueueStats.open(quota, prior.get(slot))
