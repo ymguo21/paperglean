@@ -74,6 +74,12 @@ names.
   (the CLI prints "Daily already completed"). `--force` runs the daily pass again.
 - `--extra` is an extra round only once today's daily run has succeeded; before that it runs as
   the daily run (`job = 'daily'`).
+- `--extra --quota <interest|explore>.<venue>=N [--topic ID]` (a `RoundQuota`, validated by
+  `select.round_quota`) is an extra round that opens only that queue's slots instead of the
+  profile's: `explore.<venue>`, or `interest.<venue>/<topic_id>` for `--topic` or else for each active
+  topic, each with quota N. It does not depend on `paths`. Before today's daily run has succeeded it
+  fails without writing a row, rather than running as the daily run. Its statistics list only its
+  slots, so the next run of the day carries failure counts over only for those.
 - Every run (daily, forced or extra) closes every other `running` row of job `daily` or `extra`,
   of any date, as `failed` with the error `Interrupted daily run` or `Interrupted extra round`. The
   run lock guarantees no other daily or extra run of the user is alive, so such a row belongs to a

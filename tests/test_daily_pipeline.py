@@ -17,11 +17,13 @@ from paperglean.daily import FILLED_NOTICE, run_daily
 from paperglean.feedback import write_feedback
 from paperglean.gate import explore_auc, gate_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
+from paperglean.models import Path as PathKind
 from paperglean.papers.errors import SourceError
 from paperglean.paths import RESOURCES, shared_paths, user_paths
 from paperglean.profile import Schedule, load_profile
 from paperglean.review import quality_review, status_report
 from paperglean.schedule import render_units
+from paperglean.select import RoundQuota
 from paperglean.sources import registry
 from paperglean.sources.ingest import collect_feed, ingest, ingest_list
 from paperglean.papers.openreview_auth import OpenReviewAuthError
@@ -408,6 +410,53 @@ def test_status_counts_only_on_topic_cards_toward_a_quota_and_reads_older_runs(t
     }
 
 
+def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_path):
+    settings, profile = inputs
+    topic, = profile.active_topics
+    profile = replace(
+        profile, paths={"interest": True, "explore": True},
+        topics=(topic, replace(topic, id="t_second")),
+        quotas={"interest": {"arxiv": 1}, "explore": {"jmlr": 1}},
+    )
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+
+    def extract(_db, _client, _settings, paper_id):
+        return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
+
+    def screen(paper, _extraction, active_profile, _settings):
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active_profile.hash, output=output)
+
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", extract)
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    gate_dir = tmp_path / "gate"
+    with Database(":memory:") as db:
+        for number in range(6):
+            db.upsert_paper(_record(f"arXiv {number}"))
+            db.upsert_paper(_record(f"Journal {number}", Bucket.JOURNAL, venue="JMLR"))
+        interest = RoundQuota(PathKind.INTEREST, "jmlr", 2, "t_second")
+        with pytest.raises(RuntimeError, match="run `paperglean daily` first"):
+            run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
+        assert db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+        run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+        assert len(read_cards(db, profile, DAY)["cards"]) == 3
+
+        stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
+        assert set(stats["queues"]) == {"interest.jmlr/t_second"}
+        assert stats["queues"]["interest.jmlr/t_second"]["cards"] == 2
+        explore = RoundQuota(PathKind.EXPLORE, "jmlr", 1)
+        stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=explore)
+        assert set(stats["queues"]) == {"explore.jmlr"}
+        assert stats["queues"]["explore.jmlr"]["cards"] == 2
+        assert [tuple(row) for row in db.conn.execute("""
+            SELECT queue, queue_topic, COUNT(*) FROM screenings WHERE card_no > 3
+            GROUP BY queue, queue_topic ORDER BY queue
+        """)] == [("explore.jmlr", None, 1), ("interest.jmlr", "t_second", 2)]
+        assert len(read_cards(db, profile, DAY)["cards"]) == 6
+        jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
+        assert jobs == ["daily", "extra", "extra"]
+
+
 @pytest.mark.parametrize("removed", [{}, {"arxiv": 0}])
 def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeypatch, tmp_path, removed):
     settings, profile = inputs
@@ -707,3 +756,16 @@ def test_render_scheduling_templates():
     assert "run paperglean --user alice daily" in agent["ProgramArguments"][-1]
     assert agent["EnvironmentVariables"] == {"PAPERGLEAN_HOME": str(paths.home)}
     assert agent["StandardErrorPath"] == str(paths.logs_dir / "daily.err.log")
+
+
+@pytest.mark.parametrize(("argv", "message"), [
+    (["daily", "--quota", "interest.jmlr=3"], "--quota needs --extra"),
+    (["daily", "--extra", "--topic", "t_icl"], "--topic needs --quota"),
+])
+def test_daily_quota_options_need_an_extra_round(argv, message, capsys):
+    from paperglean.cli import main
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err

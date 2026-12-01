@@ -6,7 +6,7 @@
    - **Daily volume** (`quotas` in `profile.yaml`): the on-topic cards per venue a slot aims for.
      - `quotas.interest` applies to each active topic. A topic's own `quota` replaces it entirely: venues it does not list get zero, and `quota: {}` gives that topic no Interest cards.
      - `quotas.explore` applies per conference or journal; unlisted venues get no Explore cards.
-     - A day aims at the sum of every active topic's quotas plus the Explore quotas; each `paperglean daily --extra` adds one more round of the same size. Fewer cards appear when papers miss the quality bar or a venue runs out.
+     - A day aims at the sum of every active topic's quotas plus the Explore quotas; each `paperglean daily --extra` adds one more round of the same size, or with `--quota` (see [Cards](cards.md)) one round for a single venue without changing the quotas. Fewer cards appear when papers miss the quality bar or a venue runs out.
      - An Interest card that screening places under another topic, or outside the topics, is an *adjacent* card: it is still shown, but it does not count toward the quota of the topic whose queue picked it, so that topic keeps screening for on-topic papers until it has shown as many adjacent cards as its quota. A topic can therefore show up to twice its quota per venue in a round (its quota of on-topic cards plus as many adjacent ones); `try_factor` still caps how many papers it screens.
      - Interest picks each topic's top-ranked papers in a venue even when none is closely related, so list only venues relevant to that topic in its `quota`.
    - **Quality bar** (`tau_q` in `profile.yaml`, 1–5): minimum score to become a card (higher = fewer, stricter; lower = wider coverage).

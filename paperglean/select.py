@@ -1,7 +1,9 @@
 """Select and order the interest and exploration candidate queues."""
 
+import re
 from collections import defaultdict, deque
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from random import Random
 from typing import Any
@@ -27,7 +29,56 @@ def slot_key(queue: str, queue_topic: str | None) -> str:
     return queue if queue_topic is None else f"{queue}/{queue_topic}"
 
 
-def quota_queues(profile: Profile) -> Iterator[tuple[Path, str, str, dict[str | None, int]]]:
+@dataclass(frozen=True)
+class RoundQuota:
+    """The one queue an extra round fills instead of the profile's quotas (`daily --extra --quota`).
+
+    An Interest quota applies to `topic`, or to each active topic when `topic` is None, as in the profile.
+    """
+
+    path: Path
+    venue: str
+    quota: int
+    topic: str | None = None
+
+
+_ROUND_QUOTA = re.compile(r"(interest|explore)\.([^=\s]+)=(\d+)")
+
+
+def round_quota(value: str, topic: str | None, profile: Profile) -> RoundQuota:
+    """Validate `--quota <interest|explore>.<venue>=N` and `--topic` against the venue registry and profile."""
+    match = _ROUND_QUOTA.fullmatch(value)
+    if match is None or int(match[3]) < 1:
+        raise ValueError(f"--quota must be interest.<venue>=N or explore.<venue>=N with N >= 1, not {value!r}")
+    path, venue, quota = Path(match[1]), match[2], int(match[3])
+    spec = registry.get(venue)
+    if spec is None:
+        raise ValueError(f"Unknown venue in --quota: {venue!r}{registry.plugin_hint()}")
+    if path == Path.EXPLORE:
+        if spec.bucket == Bucket.FEED:
+            raise ValueError(f"--quota explore.{venue}: {venue!r} is a daily feed, and feeds have no Explore queue")
+        if topic is not None:
+            raise ValueError("--topic applies only to an interest quota")
+    else:
+        active = [item.id for item in profile.active_topics]
+        if not active:
+            raise ValueError("--quota interest needs at least one active topic")
+        if topic is not None and topic not in active:
+            raise ValueError(f"--topic {topic!r} is not an active topic; active topics: {', '.join(active)}")
+    return RoundQuota(path, venue, quota, topic)
+
+
+def quota_queues(
+    profile: Profile, only: RoundQuota | None = None,
+) -> Iterator[tuple[Path, str, str, dict[str | None, int]]]:
+    """Each queue's path, venue, name and quota per topic (None for Explore); `only` replaces the profile's."""
+    if only is not None:
+        if only.path == Path.INTEREST:
+            topics = [only.topic] if only.topic else [topic.id for topic in profile.active_topics]
+            yield Path.INTEREST, only.venue, f"interest.{only.venue}", dict.fromkeys(topics, only.quota)
+        else:
+            yield Path.EXPLORE, only.venue, f"explore.{only.venue}", {None: only.quota}
+        return
     if profile.paths["interest"]:
         topics = [(topic.id, profile.topic_quota(topic)) for topic in profile.active_topics]
         for venue in (spec.id for spec in registry.venues()):
@@ -43,9 +94,9 @@ def quota_queues(profile: Profile) -> Iterator[tuple[Path, str, str, dict[str | 
 
 def select_candidates(
     db: Database, settings: Settings, profile: Profile, scores: Sequence[PoolScore],
-    run_date: date, *, remaining: dict[str, int] | None = None,
+    run_date: date, *, remaining: dict[str, int] | None = None, only: RoundQuota | None = None,
 ) -> list[Candidate]:
-    """Build disjoint in-memory queues in screening order."""
+    """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`."""
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)
     screened_ids = db.screened_paper_ids()
@@ -73,10 +124,12 @@ def select_candidates(
     candidates = []
     chosen = set()
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
+    queues = list(quota_queues(profile, only))
     explorer = (
-        ExploreSelector(db, settings, profile, run_date) if profile.paths["explore"] and has_map(db) else None
+        ExploreSelector(db, settings, profile, run_date)
+        if any(path == Path.EXPLORE for path, *_ in queues) and has_map(db) else None
     )
-    for path, venue, queue, quotas in quota_queues(profile):
+    for path, venue, queue, quotas in queues:
         limits = {
             topic: quota * settings.try_factor if remaining is None else remaining[slot_key(queue, topic)]
             for topic, quota in quotas.items()
