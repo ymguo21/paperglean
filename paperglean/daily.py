@@ -19,7 +19,7 @@ from typing import Any
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
 from paperglean.decide import decide
-from paperglean.discovery import card_cluster_ids, cluster_states, emerging, ensure_map, label_clusters
+from paperglean.discovery import card_cluster_ids, ensure_map, label_clusters
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
@@ -268,10 +268,8 @@ def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePla
 
 
 def label_new_clusters(run: DailyRun) -> None:
-    """Name the research-map clusters behind today's cards and the emerging ones that have no label yet."""
-    clusters = set(card_cluster_ids(run.db, run.run_date))
-    clusters.update(state.id for state, _ in emerging(cluster_states(run.db, run.profile)))
-    labels = label_clusters(run.db, run.settings, clusters)
+    """Name the research-map clusters behind today's cards that have no label yet."""
+    labels = label_clusters(run.db, run.settings, card_cluster_ids(run.db, run.run_date))
     run.stats.cluster_labels = {key: labels[key] for key in ("labeled", "failed")}
     run.stats.llm.add(labels)
 

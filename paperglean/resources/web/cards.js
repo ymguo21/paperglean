@@ -813,20 +813,30 @@ function renderReadingProgress() {
   $("deep-milestone-meter").style.width = `${Math.min(100, (100 * totalDeep) / deepGoal)}%`;
 }
 
+const RELATIONS = {
+  new: () => "new topic",
+  part_of_topic: topic => `uncovered part of ${topic}`,
+  broaden_topic: topic => `would broaden ${topic}`,
+};
+
 function renderDiscovery() {
   const discovery = summary.discovery;
   const list = $("discovery-list");
   const note = $("discovery-note");
   const found = discovery.emerging;
-  $("discovery-meta").textContent = discovery.map ? (found.length ? `${found.length} emerging` : "None yet") : "No map yet";
+  const other = discovery.other ?? 0;
+  const drafted = discovery.source === "llm";
+  let meta = "No map yet";
+  if (discovery.map) meta = found.length ? `${found.length} ${drafted ? "proposed" : "grouped"}` : "None yet";
+  $("discovery-meta").textContent = meta;
   list.replaceChildren(...found.map(entry => {
     const item = node("li");
-    const name = node("span", "discovery-name", clusterName({ ...entry, id: entry.cluster_id }));
-    name.title = entry.keywords.join(" · ");
-    const parts = [`${entry.liked} liked`];
-    if (entry.disliked) parts.push(`${entry.disliked} disliked`);
-    if (entry.within_topic) parts.push(`screened as ${entry.within_topic}`);
-    else parts.push(entry.near_topics.length ? `near ${entry.near_topics.join(", ")}` : "outside your topics' areas");
+    const titles = entry.cards.map(card => card.title);
+    const name = node("span", "discovery-name", entry.name || titles[0]);
+    name.title = entry.reason || titles.join("\n");
+    const parts = [`${entry.cards.length} cards`];
+    if (entry.relation) parts.push(RELATIONS[entry.relation](entry.related_topic));
+    else parts.push("not yet named");
     item.append(name, node("span", "discovery-detail", parts.join(" · ")));
     return item;
   }));
@@ -834,7 +844,11 @@ function renderDiscovery() {
   if (!discovery.map) {
     note.textContent = "The research map is built on the next daily run once the pool is large enough.";
   } else if (!found.length) {
-    note.textContent = "Clusters outside your topics appear here after you rate two of their cards 4–5.";
+    note.textContent = other
+      ? `${other} card${other === 1 ? "" : "s"} you liked sit outside your topics. Ask your agent to “Find emerging interests”.`
+      : "Cards you rate 4–5 or mark for deep reading outside your topics are grouped here into possible topics.";
+  } else if (!drafted) {
+    note.textContent = "Ask your agent to “Find emerging interests” to name these groups and preview them as topics.";
   } else {
     note.textContent = "Ask your agent to turn one into a topic, e.g. “Find emerging interests”.";
   }

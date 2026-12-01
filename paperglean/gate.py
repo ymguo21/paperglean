@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -18,6 +18,7 @@ from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
 from paperglean.config import Settings
+from paperglean.gate_settings import GateSettings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
 from paperglean.models import Paper, PoolScore, SourceRecord, Status
@@ -297,6 +298,29 @@ def _train_topic(
         },
     }
     return model, report
+
+
+def fit_preview_gate(
+    paper_ids: Iterable[int], vectors: dict[int, np.ndarray], gate: GateSettings, *, exclude: Iterable[int] = (),
+) -> _TopicModel:
+    """Fit a gate for a topic that does not exist yet, with the given papers standing in for its seeds.
+
+    Each paper with a vector is a positive of weight `gate.w_seed`. The background is sampled and weighted as
+    `_train_topic` samples it: up to `gate.n_background` papers drawn with `Random(0)` from the other vectors
+    (not the positives, not `exclude`), together weighing as much as the positives. Raises GateTrainingError
+    when none of the papers has a vector.
+    """
+    positive_ids = sorted({paper_id for paper_id in paper_ids if paper_id in vectors})
+    if not positive_ids:
+        raise GateTrainingError("None of the papers has an embedding")
+    positives = [_Example(paper_id, 1, gate.w_seed) for paper_id in positive_ids]
+    excluded = set(positive_ids) | set(exclude)
+    background_pool = [paper_id for paper_id in sorted(vectors) if paper_id not in excluded]
+    background_ids = Random(0).sample(background_pool, min(gate.n_background, len(background_pool)))
+    weight = gate.w_seed * len(positives) / len(background_ids) if background_ids else 0.0
+    background = [_Example(paper_id, 0, weight) for paper_id in background_ids]
+    topic = Topic(id="preview", name="preview", description="", seeds=(), quota=None, active=True, gate=gate)
+    return _fit(topic, positives + background, vectors)
 
 
 def _write_artifact(path: Path, content: str) -> None:
