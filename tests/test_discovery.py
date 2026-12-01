@@ -16,6 +16,7 @@ from paperglean.daily import run_daily
 from paperglean.discovery import (
     _LABEL_INSTRUCTIONS,
     _LABEL_SCHEMA,
+    AREA_MAX_EVIDENCE,
     AREA_SHARE,
     PASSED_OVER_WEIGHT,
     PRIORS,
@@ -290,6 +291,7 @@ def test_cluster_kinds_follow_gate_interest_shares():
 def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_across_an_area():
     settings = _settings()
     profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    gates = _gates(settings, t_alpha=2, t_beta=3)
     with Database(":memory:") as db:
         members = _hand_map(db, settings, _hand_layout())
         numbers = iter(range(1, 100))
@@ -297,7 +299,7 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         def card(paper_id, **feedback):
             _card(db, paper_id, card_no=next(numbers), run_date=DAY - timedelta(days=1), **feedback)
 
-        # Cluster 1: two liked (one by a deep mark alone), one disliked though deep-marked, two passed over.
+        # Core cluster 1: two liked (one by a deep mark alone), one disliked though deep-marked, two passed over.
         card(members[1][0], interest=5)
         card(members[1][1], deep=True)
         card(members[1][2], interest=2, deep=True)
@@ -306,15 +308,28 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         # Not passed over: rated 3 but never marked read, and a card with no feedback.
         card(members[1][5], interest=3)
         card(members[1][6])
-        # Cluster 2: one liked, one passed over. Cluster 3, in the other area: one disliked.
+        # Adjacent cluster 2: one liked, one passed over.
         card(members[2][0], interest=4, read=True)
         card(members[2][1], read=True)
-        card(members[3][0], interest=1)
-        assert db.cluster_ratings() == {1: (2, 1, 2), 2: (1, 0, 1), 3: (0, 1, 0)}
+        # Far cluster 3, in the other area: 10 liked, 2 disliked, 4 passed over.
+        for index in range(16):
+            card(members[3][index], interest=5 if index < 10 else 1 if index < 12 else None, read=True)
+        assert db.cluster_ratings() == {1: (2, 1, 2), 2: (1, 0, 1), 3: (10, 2, 4)}
 
-        states = cluster_states(db, profile, _gates(settings, t_alpha=2, t_beta=3))
+        # With the Interest path on, Explore does not sample core cluster 1, so its cards stay out of the area.
+        interest_on = replace(profile, paths={"interest": True, "explore": True})
+        states = cluster_states(db, interest_on, gates)
         adjacent = states[2]
         assert (adjacent.liked, adjacent.disliked, adjacent.passed_over) == (1, 0, 1)
+        assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (0, 0, 0)
+        assert adjacent.posterior("adjacent") == pytest.approx((2 + 1, 2 + PASSED_OVER_WEIGHT))
+        # The core cluster sees the adjacent one's cards, which do not change what Explore samples.
+        assert (states[1].area_liked, states[1].area_passed_over) == (1, 1)
+
+        # With it off, Explore samples core clusters too, and cluster 1 shares its cards at full AREA_SHARE:
+        # n = 2 + 1 + 0.5 * 2 = 4 observations, AREA_SHARE * n = 2 is within AREA_MAX_EVIDENCE.
+        interest_off = replace(profile, paths={"interest": False, "explore": True})
+        adjacent = cluster_states(db, interest_off, gates)[2]
         assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (2, 1, 2)
         alpha, beta = PRIORS["adjacent"]
         assert adjacent.posterior("adjacent") == pytest.approx((
@@ -322,11 +337,17 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
             beta + PASSED_OVER_WEIGHT * 1 + AREA_SHARE * (1 + PASSED_OVER_WEIGHT * 2),
         ))
         assert adjacent.posterior("adjacent") == pytest.approx((4.0, 3.5))
-        # Area 1 sees nothing of area 0; cluster 4 takes half of cluster 3's dislike.
-        assert states[3].posterior("far") == pytest.approx((1.0, 3.0))
-        assert states[4].posterior("far") == pytest.approx((1.0, 2.5))
 
-        selector = ExploreSelector(db, settings, profile, DAY, models=_gates(settings, t_alpha=2, t_beta=3))
+        # The cap binds in area 1: n = 10 + 2 + 0.5 * 4 = 14 and AREA_SHARE * n = 7, so the weight drops to
+        # AREA_MAX_EVIDENCE / n and the area adds exactly AREA_MAX_EVIDENCE observations to cluster 4.
+        far, busy = states[4], states[3]
+        weight = AREA_MAX_EVIDENCE / 14
+        assert far.posterior("far") == pytest.approx((1 + 10 * weight, 2 + 4 * weight))
+        assert sum(far.posterior("far")) == pytest.approx(sum(PRIORS["far"]) + AREA_MAX_EVIDENCE)
+        # A cluster's own cards always count in full.
+        assert busy.posterior("far") == pytest.approx((1 + 10, 2 + 2 + PASSED_OVER_WEIGHT * 4))
+
+        selector = ExploreSelector(db, settings, interest_on, DAY, models=gates)
         selector.rng = MeanSampler(0.0)
         papers = [db.get_paper(paper_id) for cluster in (2, 4) for paper_id in members[cluster][2:]]
         (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())

@@ -35,15 +35,19 @@ PRIORS = {"adjacent": (2.0, 2.0), "far": (1.0, 2.0)}
 # A card marked read but neither engaged with nor rated 1-2 counts as this much of a failure: the natural zero
 # reward, but weaker evidence than an explicit dislike.
 PASSED_OVER_WEIGHT = 0.5
-# Feedback on the other clusters of a cluster's area adds to its posterior at this weight. An area holds about
-# `CLUSTERS_PER_AREA` clusters, so one engaged card nudges each of its neighbours instead of moving one cluster.
-# With ~140 eligible clusters and ~11 Explore cards a day, per-cluster posteriors stayed at their priors.
+# Feedback on the other clusters Explore samples in a cluster's area adds to its posterior at this weight. An area
+# holds about `CLUSTERS_PER_AREA` clusters, so one engaged card nudges each of its neighbours instead of moving one
+# cluster: with ~140 eligible clusters and ~11 Explore cards a day, per-cluster posteriors stayed at their priors.
 AREA_SHARE = 0.5
+# The area term is a prior of bounded strength: past this many weighted observations its weight shrinks so it never
+# counts for more, and a cluster's own cards decide. Without the cap, an area's ~30 Interest cards a day would make
+# its posteriors sharp within weeks and turn Thompson sampling into a fixed ranking of the user's existing topics.
+AREA_MAX_EVIDENCE = 4.0
 # With trained gates, a paper counts toward its cluster's interest share when its best topic probability is at
 # least `INTEREST_PROBABILITY`, and a cluster is core when that share is at least `CORE_INTEREST_SHARE`.
 # Measured on two users: seed clusters had shares from 0.86 down to 0.03 and some seedless clusters reached 0.28,
-# so seeds alone do not mark where interest lies; Explore cards from clusters in the middle band were read far
-# more often (3 of 3) than those from low-share clusters (4 of 18).
+# so seeds alone do not mark where interest lies. Of the Explore cards the user read, those from middle-band
+# clusters were engaged with far more often (3 of 3) than those from low-share clusters (4 of 18).
 INTEREST_PROBABILITY = 0.5
 CORE_INTEREST_SHARE = 0.2
 _STOP_WORDS = sorted(ENGLISH_STOP_WORDS | {
@@ -215,8 +219,9 @@ class ClusterState:
     """How a cluster relates to the user's topics and to feedback on cards from it and its area.
 
     `liked`, `disliked` and `passed_over` count the cluster's own published cards (engaged, rated 1-2, read and
-    neither); the `area_` counts sum the other clusters of its area. `interest_share` and `topic_shares` are set
-    when the kind came from trained gates (see `cluster_states`), and are None otherwise.
+    neither); the `area_` counts sum the other clusters of its area that Explore samples (all but core ones while
+    the Interest path is on). `interest_share` and `topic_shares` are set when the kind came from trained gates
+    (see `cluster_states`), and are None otherwise.
     """
 
     id: int
@@ -236,11 +241,19 @@ class ClusterState:
     def posterior(self, kind: str) -> tuple[float, float]:
         """Beta(alpha, beta) on engaging with a card from this cluster, with `kind`'s prior (see `ExploreSelector`)."""
         alpha, beta = PRIORS[kind]
+        area_failures = self.area_disliked + PASSED_OVER_WEIGHT * self.area_passed_over
+        weight = area_weight(self.area_liked + area_failures)
         return (
-            alpha + self.liked + AREA_SHARE * self.area_liked,
-            beta + self.disliked + PASSED_OVER_WEIGHT * self.passed_over
-            + AREA_SHARE * (self.area_disliked + PASSED_OVER_WEIGHT * self.area_passed_over),
+            alpha + self.liked + weight * self.area_liked,
+            beta + self.disliked + PASSED_OVER_WEIGHT * self.passed_over + weight * area_failures,
         )
+
+
+def area_weight(evidence: float) -> float:
+    """The weight of an area's feedback, `evidence` weighted observations, so it adds at most `AREA_MAX_EVIDENCE`."""
+    if AREA_SHARE * evidence <= AREA_MAX_EVIDENCE:
+        return AREA_SHARE
+    return AREA_MAX_EVIDENCE / evidence
 
 
 @dataclass(frozen=True)
@@ -296,6 +309,9 @@ def cluster_states(
     `near_topics` are the topics behind the share, strongest first. Without models, or when they do not match
     the map's embedding space, a cluster holding topic seeds is core, one sharing an area with a core cluster is
     adjacent and the rest are far, with `near_topics` the topics seeded in its area.
+
+    The area counts leave out core clusters while the Interest path is on: Explore does not sample them, and
+    their Interest cards would otherwise outweigh the Explore evidence of their neighbours.
     """
     area = db.cluster_areas()
     if not area:
@@ -310,20 +326,12 @@ def cluster_states(
                 cluster_topics[cluster_id].add(topic_id)
                 area_topics[area[cluster_id]].add(topic_id)
     shares = _interest_shares(db, models) if models is not None else None
-    ratings = db.cluster_ratings()
-    area_totals = defaultdict(lambda: np.zeros(3, dtype=np.int64))
-    for cluster_id, counts in ratings.items():
-        if cluster_id in area:
-            area_totals[area[cluster_id]] += counts
-    states = {}
+    kinds = {}
     for cluster_id, cluster_area in area.items():
-        seed_topics = tuple(sorted(cluster_topics[cluster_id]))
-        own = ratings.get(cluster_id, (0, 0, 0))
-        others = area_totals[cluster_area] - own
         if shares is None:
             interest_share = topic_shares = None
             near_topics = tuple(sorted(area_topics[cluster_area]))
-            kind = "core" if seed_topics else "adjacent" if near_topics else "far"
+            kind = "core" if cluster_topics[cluster_id] else "adjacent" if near_topics else "far"
         else:
             interest_share = shares.clusters.get(cluster_id, 0.0)
             topic_shares = shares.topics.get(cluster_id, ())
@@ -333,9 +341,24 @@ def cluster_states(
                 else "adjacent" if 0 < interest_share and interest_share >= shares.whole_map
                 else "far"
             )
+        kinds[cluster_id] = (kind, near_topics, interest_share, topic_shares)
+    ratings = db.cluster_ratings()
+    # The area counts cover the clusters Explore samples: core ones only when the Interest path is off.
+    sampled = {
+        cluster_id for cluster_id, (kind, *_) in kinds.items() if kind != "core" or not profile.paths["interest"]
+    }
+    area_totals = defaultdict(lambda: np.zeros(3, dtype=np.int64))
+    for cluster_id, counts in ratings.items():
+        if cluster_id in sampled:
+            area_totals[area[cluster_id]] += counts
+    states = {}
+    for cluster_id, cluster_area in area.items():
+        kind, near_topics, interest_share, topic_shares = kinds[cluster_id]
+        own = ratings.get(cluster_id, (0, 0, 0))
+        others = area_totals[cluster_area] - (own if cluster_id in sampled else (0, 0, 0))
         states[cluster_id] = ClusterState(
-            id=cluster_id, area=cluster_area, kind=kind, seed_topics=seed_topics, near_topics=near_topics,
-            liked=own[0], disliked=own[1], passed_over=own[2],
+            id=cluster_id, area=cluster_area, kind=kind, seed_topics=tuple(sorted(cluster_topics[cluster_id])),
+            near_topics=near_topics, liked=own[0], disliked=own[1], passed_over=own[2],
             area_liked=int(others[0]), area_disliked=int(others[1]), area_passed_over=int(others[2]),
             interest_share=interest_share, topic_shares=topic_shares,
         )
@@ -349,15 +372,19 @@ class ExploreSelector:
     draws its kind with `adjacent_share`, then takes the best untried cluster of that kind by a sample from its
     Beta posterior. A day uses each cluster at most once until no untried cluster has an eligible paper.
 
-    A cluster's posterior pools its own feedback with a share of its area's (`ClusterState.posterior`):
+    A cluster's posterior pools its own feedback with a bounded share of its area's (`ClusterState.posterior`):
 
-        alpha = prior_alpha + liked + AREA_SHARE * area_liked
+        n     = area_liked + area_disliked + PASSED_OVER_WEIGHT * area_passed_over
+        w     = AREA_SHARE * min(1, AREA_MAX_EVIDENCE / (AREA_SHARE * n))      (w = AREA_SHARE when n = 0)
+        alpha = prior_alpha + liked + w * area_liked
         beta  = prior_beta + disliked + PASSED_OVER_WEIGHT * passed_over
-                + AREA_SHARE * (area_disliked + PASSED_OVER_WEIGHT * area_passed_over)
+                + w * (area_disliked + PASSED_OVER_WEIGHT * area_passed_over)
 
     where `liked` counts engaged cards (rated 4-5, or deep-marked without a rating), `disliked` cards rated 1-2,
     `passed_over` cards marked read that are neither, and the `area_` counts are those of the other clusters in
-    the same area. The prior is `PRIORS[kind]`.
+    the same area that Explore samples (core clusters only when the Interest path is off). The area thus adds
+    `w * n <= AREA_MAX_EVIDENCE` observations, and a cluster's own cards always count in full. The prior is
+    `PRIORS[kind]`.
     """
 
     def __init__(

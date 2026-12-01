@@ -553,7 +553,7 @@ function whyPanel(card) {
         + (passed ? `, ${passed} read and passed over` : "")
       : "No feedback on cards from this cluster yet");
     history.title = "Liked: rated 4–5, or marked for deep reading without a rating. "
-      + "Feedback on nearby clusters in the same area also counts, at half weight";
+      + "Feedback on nearby Explore clusters in the same area also counts a little, at most as much as four cards";
   } else {
     row("Pick", `Newest ${card.venue} papers (no research map yet)`);
   }
