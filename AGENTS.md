@@ -29,7 +29,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml` (including initial creation and any follow-up fix after a check).
 - Never print, echo, or edit `user/shared/.env`. Name any variables that need attention and ask the user to update the file locally. Plugins may declare variables of their own; `paperglean check` names any that are unset.
 - On any PaperGlean command failure, run `paperglean check` first and diagnose from its output (or from `check`'s own diagnostics if it fails).
-- `output_language` sets the language of prose people read: card summaries, assessments and reasons, deep reads, and your replies in chat. Everything PaperGlean stores as research vocabulary stays in English: topic `id`, `name` and `description`, `negative_constraints`, `quality_preferences`, and cluster labels and keywords. When the user writes in Chinese, draft these fields in English and explain them in Chinese; do not add translated copies.
+- `output_language` sets the language of prose people read: card summaries, assessments and reasons, deep reads, and your replies in chat. Everything PaperGlean stores as research vocabulary stays in English: topic `id`, `name` and `description`, `negative_constraints`, `quality_preferences`, cluster labels and keywords, and theme names and descriptions. When the user writes in Chinese, draft these fields in English and explain them in Chinese; do not add translated copies.
 - Databases upgrade their schema automatically when opened. If a command says the database has a newer schema version than this PaperGlean supports, ask the user to update the checkout; never edit the database.
 - A plugin is arbitrary Python that runs with the user's privileges. Before copying or installing one the user did not write, tell them so and get confirmation.
 - The user must run `paperglean openreview-login` in their own terminal and enter the 2FA code there.
@@ -80,7 +80,8 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
 | `user/<user_id>/data/` | Database, gate reports, and logs |
 | `user/<user_id>/data/paperglean.sqlite3.v<N>.bak` | Automatic backup taken before a schema upgrade that rewrites tables |
-| `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status |
+| `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status: what it learned from, seed recovery, screening agreement |
+| `user/<user_id>/data/topic-themes.json` | Topic themes `paperglean discover` drafted, with their cache key and the embedding calibration the card page reuses |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive`, the defaults for `deep_read` in settings |
 | `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections, pull-request review) |
@@ -105,9 +106,9 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
 | `paperglean deep-read archive <ref> [--replace]` | Agent | Read a deep-read note (explanation, discussion notes, idea card) from stdin, check its layout, add frontmatter from the card and the explanation, save SVG figures beside it, and print the archive path; an existing note is replaced only with `--replace` |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
-| `paperglean gate-status` | Agent | Show interest gate and seed diagnostics, the research map, and Explore hit rates by selection method |
+| `paperglean gate-status` | Agent | Show each topic's interest gate (what it learned from, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
 | `paperglean quality-review [--json]` | Agent | Show quality agreement, threshold suggestion, and disagreements |
-| `paperglean discover [--json]` | Agent | List emerging interests from the research map, spread topics, and liked cards outside your topics |
+| `paperglean discover [--json] [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose gate needs attention |
 | `paperglean status` | Agent | Show recent runs, pool counts, and processing diagnostics |
 | `paperglean schedule install\|status\|remove` | Agent | Install, inspect, or remove the user's daily schedule |
 | `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide; its search sources and full-text chain are set with `PAPER_SEARCH_SOURCES` and `PAPER_FETCH_ORDER` |

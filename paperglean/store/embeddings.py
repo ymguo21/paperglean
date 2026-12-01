@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable
 from datetime import date
-from typing import Any
 
 import numpy as np
 
@@ -104,23 +103,6 @@ class EmbeddingQueries(StoreBase):
                 WHERE pc.cluster_id = ? ORDER BY pc.paper_id
                 """, (model, dim, cluster_id),
             )
-        ]
-
-    def cluster_member_papers(self, cluster_id: int, model: str, dim: int) -> list[dict[str, Any]]:
-        """A cluster's members that have a vector in the space, by paper id.
-
-        Each row has the paper's id, title, url, arxiv_id, venue, venue_year and paper_date, and its
-        decoded `vector`.
-        """
-        return [
-            {**row, "vector": decode_vector(row["vector"], dim)} for row in map(dict, self.conn.execute(
-                """
-                SELECT p.id, p.title, p.url, p.arxiv_id, p.venue, p.venue_year, p.paper_date, e.vector
-                FROM paper_clusters pc JOIN papers p ON p.id = pc.paper_id
-                JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
-                WHERE pc.cluster_id = ? ORDER BY p.id
-                """, (model, dim, cluster_id),
-            ))
         ]
 
     def most_common_embedding_space(self) -> tuple[str, int] | None:
