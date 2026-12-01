@@ -127,6 +127,13 @@ class CardHandler(BaseHTTPRequestHandler):
         with Database(self.server.db_path) as db:
             return read_cards(db, profile, day or local_date(profile), unread=unread)
 
+    def _language(self) -> str:
+        """The profile's `output_language`, for the page's few translated labels; English if the profile fails."""
+        try:
+            return load_profile(self.server.profile_path, self.server.gate).output_language
+        except (ConfigError, OSError):
+            return "en"
+
     def do_GET(self) -> None:
         try:
             target = self._request_url()
@@ -146,6 +153,7 @@ class CardHandler(BaseHTTPRequestHandler):
                 body = (RESOURCES / "web" / name).read_bytes()
                 if target.path == "/":
                     body = body.replace(b"__PAPERGLEAN_TOKEN__", self.server.token.encode("ascii"))
+                    body = body.replace(b"__PAPERGLEAN_LANGUAGE__", self._language().encode("ascii"))
                 self._reply(200, body, media_type)
             else:
                 self._error(404, "Page not found")

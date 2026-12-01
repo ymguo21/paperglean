@@ -71,6 +71,8 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
 def print_cards(cards: list[dict]) -> None:
     for card in cards:
         label = "Explore · " if card["path"] == "explore" else ""
+        if card["why"]["screening"]["adjacent"]:
+            label = "Adjacent · "
         interest = "—" if card["interest"] is None else f"{card['interest']:.1f}"
         print(f"{card['ref']}  {label}{card['title']}  [{interest} interest, {card['quality']} quality]")
         print(f"  {card['gist']}")
@@ -99,6 +101,8 @@ def why_line(why: dict) -> str:
     for neighbor in why["neighbors"][:1]:
         source = "seed" if neighbor["kind"] == "seed" else f"rated {neighbor['interest']}"
         parts.append(f"closest: {neighbor['title']} ({source}, {neighbor['similarity']:.2f})")
-    if why["screening"]["matches"] is False:
-        parts.append(f"screening placed it under {why['screening']['topic']}")
+    screening = why["screening"]
+    if screening["adjacent"]:
+        placed = f"under {screening['topic']}" if screening["topic_id"] else "outside your topics"
+        parts.append(f"adjacent: from {screening['queue_topic']}'s queue, screening placed it {placed}")
     return "; ".join(parts)

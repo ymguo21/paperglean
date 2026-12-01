@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from paperglean.config import load_settings
-from paperglean.daily import DailyRun, open_run, screen_candidates
+from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, screen_candidates
 from paperglean.models import Bucket, Candidate, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.models import Path as QueuePath
 from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
@@ -71,6 +71,15 @@ def test_open_queues_carries_failures_over_from_the_days_previous_run(inputs):
     assert queues["interest.jmlr/t_icl"] == QueueStats(quota=1)
 
 
+def test_open_queues_accepts_a_previous_run_stored_before_adjacent_was_counted(inputs):
+    _, profile = inputs
+    prior = {key: value for key, value in QueueStats(quota=2, screen_failed=1, cards=2).to_json().items()
+             if key != "adjacent"}
+    queues = open_queues(profile, {SLOT: prior})
+    assert queues[SLOT] == QueueStats(quota=2, screen_failed=1)
+    assert queues[SLOT].adjacent == 0
+
+
 def test_daily_plan_spends_what_is_left_of_the_days_try_budget():
     queues = {
         "partly_used": QueueStats(quota=2, screened=1, screen_failed=1, extract_failed=1, cards=1),
@@ -92,6 +101,25 @@ def test_extra_plan_asks_for_quota_more_cards_with_a_fresh_budget():
     assert plan == QueuePlan(targets={"filled": 4, "short": 1}, remaining={"filled": 6, "short": 3})
 
 
+def test_adjacent_cards_do_not_count_toward_the_daily_target():
+    queues = {
+        "short": QueueStats(quota=2, screened=3, cards=3, adjacent=2),
+        "filled": QueueStats(quota=2, screened=3, cards=3, adjacent=1),
+        "all_adjacent": QueueStats(quota=1, screened=3, cards=3, adjacent=3),
+    }
+    assert [entry.on_topic for entry in queues.values()] == [1, 2, 0]
+    plan = plan_queues(queues, 3, extra=False)
+    assert plan.targets == {"short": 2, "filled": 2, "all_adjacent": 1}
+    # The try budget is unchanged: adjacent cards keep a slot open, but only within `quota * try_factor`.
+    assert plan.remaining == {"short": 3, "filled": 0, "all_adjacent": 0}
+
+
+def test_extra_plan_asks_for_quota_more_on_topic_cards():
+    queues = {"mixed": QueueStats(quota=2, screened=4, cards=4, adjacent=1)}
+    plan = plan_queues(queues, 3, extra=True)
+    assert plan == QueuePlan(targets={"mixed": 5}, remaining={"mixed": 6})
+
+
 def test_run_stats_keep_the_stored_key_order():
     stats = RunStats.start("2026-11-21", ("arxiv",), {SLOT: QueueStats(quota=2)})
     assert list(stats.to_json()) == [
@@ -99,7 +127,7 @@ def test_run_stats_keep_the_stored_key_order():
     ]
     assert list(stats.to_json()["queues"][SLOT]) == [
         "candidates", "extracted", "extract_failed", "screened", "screen_failed", "rejected_negative",
-        "rejected_low_quality", "cards", "permanent_extract_failed", "quota",
+        "rejected_low_quality", "cards", "permanent_extract_failed", "quota", "adjacent",
     ]
     stats.research_map = {"status": "too_small"}
     assert stats.to_json()["discovery"] == {"map": {"status": "too_small"}}
@@ -211,7 +239,7 @@ def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2):
         outcome = outcomes.get(paper.title)
         if isinstance(outcome, Exception):
             raise outcome
-        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=OUTPUT,
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=outcome or OUTPUT,
                          tokens_in=10, tokens_cached=2, tokens_out=1)
 
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
@@ -257,3 +285,58 @@ def test_candidate_loop_stops_after_three_outages_in_a_row(inputs, monkeypatch):
         assert (entry.screen_failed, entry.screened, entry.extract_failed) == (0, 1, 1)
         assert all(db.find_paper_by_title(f"Down {n}").status == Status.EMBEDDED for n in range(1, 6))
         assert _stored(db, run)["llm_unavailable"] == 5
+
+
+def _placed(topic_id):
+    """The matched screening output, placed under `topic_id` (None for outside the topics)."""
+    return {**OUTPUT, "topic": {**OUTPUT["topic"], "topic_id": topic_id}}
+
+
+def test_candidate_loop_keeps_screening_past_adjacent_cards(inputs, monkeypatch):
+    titles = ["Near 1", "Good 1", "Near 2", "Good 2", "Spare"]
+    outcomes = {"Near 1": _placed(None), "Near 2": _placed("t_inactive")}
+    with Database(":memory:") as db:
+        run, extracted, loop = _screen_loop(monkeypatch, inputs, db, titles, outcomes)
+        loop()
+        entry = run.stats.queues[SLOT]
+        # Both adjacent cards are published, and the slot stops only at its second on-topic card.
+        assert extracted == titles[:4]
+        assert (entry.screened, entry.cards, entry.adjacent, entry.on_topic) == (4, 4, 2, 2)
+        assert _stored(db, run)["queues"][SLOT]["adjacent"] == 2
+
+
+def _insert(db, title, *, path="interest", queue_topic="t_icl", topic_id="t_icl", passed=True):
+    paper_id = db.upsert_paper(_record(title))
+    db.insert_screening(
+        paper_id=paper_id, run_date=DAY, path=path, queue=f"{path}.arxiv", queue_topic=queue_topic, queue_pos=1,
+        gate_score=None, gate_topic_id=None, llm_model="offline", profile_hash="hash", output=OUTPUT, quality=4,
+        score_capped=False, topic_id=topic_id, suggested_topic=None, passed=passed,
+        reject_reason=None if passed else "low_quality", tokens_in=0, tokens_cached=0, tokens_out=0, selection=None,
+    )
+
+
+def test_screening_counts_count_passed_interest_screenings_outside_the_queue_topic():
+    with Database(":memory:") as db:
+        _insert(db, "On topic")
+        _insert(db, "Other topic", topic_id="t_inactive")
+        _insert(db, "No topic", topic_id=None)
+        _insert(db, "Rejected elsewhere", topic_id=None, passed=False)
+        _insert(db, "Explore", path="explore", queue_topic=None, topic_id="t_icl")
+        _insert(db, "Explore outside", path="explore", queue_topic=None, topic_id=None)
+        counts = {row["queue"]: row for row in db.screening_counts(DAY)}
+    assert (counts["interest.arxiv"]["cards"], counts["interest.arxiv"]["adjacent"]) == (3, 2)
+    assert (counts["explore.arxiv"]["cards"], counts["explore.arxiv"]["adjacent"]) == (2, 0)
+
+
+@pytest.mark.parametrize(("placed", "notice"), [("t_icl", True), (None, False)])
+def test_forced_run_is_filled_only_by_on_topic_cards(inputs, caplog, placed, notice):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        run = open_run(db, settings, profile, DAY, force=True, extra=False)
+        _insert(db, "On topic")
+        _insert(db, "Second", topic_id=placed)
+        plan = plan_round(run)
+    entry = run.stats.queues[SLOT]
+    assert (entry.cards, entry.adjacent) == (2, 0 if notice else 1)
+    assert plan.remaining[SLOT] == (0 if notice else 4)
+    assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is notice
