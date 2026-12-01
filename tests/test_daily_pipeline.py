@@ -212,9 +212,8 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
 
 def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path, capsys):
     settings, profile = inputs
-    # The screenings place every paper outside the topics, so its cards are adjacent and never fill the slot;
-    # a try budget of one per quota slot keeps the run to the two papers this test follows.
-    settings = replace(settings, try_factor=1)
+    # The screenings place every paper outside the topics, so its cards are adjacent: the slot stops at its
+    # adjacent cap (the quota, 2), after the two papers this test follows.
     calls = []
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
     quality = output["quality"]
@@ -322,9 +321,8 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         topics=(topic, replace(topic, id="t_second", quota={"arxiv": 1})),
         quotas={"interest": {"arxiv": 1}, "explore": {"jmlr": 1}},
     )
-    # Screening places every paper under t_icl, so t_second's cards are adjacent and never fill its slot; a try
-    # budget of one per quota card bounds that slot to one candidate per round.
-    settings = replace(settings, try_factor=1)
+    # Screening places every paper under t_icl, so t_second's cards are adjacent; its slot stops at one adjacent
+    # card per round (its quota) rather than spending its whole try budget.
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     quality = output["quality"]
     screened = []

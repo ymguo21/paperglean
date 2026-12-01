@@ -450,11 +450,11 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
             {"date": DAY.isoformat(), "status": "done", "cards": cards})
         interest = [card["why"] for card in cards if card["path"] == "interest"]
         explore = [card["why"] for card in cards if card["path"] == "explore"]
-        # Screening places every paper outside the topics, so the Interest cards are adjacent: they never fill the
-        # slot, which screens its whole try budget (quota 1 x try_factor 3).
-        assert len(interest) == 3 and len(explore) == 3
-        assert all(why["screening"]["adjacent"] and why["screening"]["queue_topic_id"] == "t_icl" for why in interest)
-        assert stats["queues"]["interest.iclr/t_icl"]["adjacent"] == 3
+        # Screening places every paper outside the topics, so the Interest card is adjacent: it does not fill the
+        # slot, which stops at its adjacent cap (the quota, 1) with try budget left.
+        assert len(interest) == 1 and len(explore) == 3
+        assert interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
+        assert stats["queues"]["interest.iclr/t_icl"]["adjacent"] == 1
         assert interest[0]["recorded"] and interest[0]["topics"][0]["id"] == "t_icl"
         assert interest[0]["topics"][0]["rank"] == 1 and interest[0]["pool"] == 120
         assert interest[0]["neighbors"] and interest[0]["neighbors"][0]["kind"] == "seed"
@@ -466,8 +466,8 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         print_cards(cards)
         printed = capsys.readouterr().out
         assert "Why: In-Context Learning #1 of 120" in printed
-        assert printed.count("Adjacent · ") == 3
-        assert printed.count("adjacent: from In-Context Learning's queue, screening placed it outside your topics") == 3
+        assert printed.count("Adjacent · ") == 1
+        assert printed.count("adjacent: from In-Context Learning's queue, screening placed it outside your topics") == 1
 
         explore_ref = next(card["ref"] for card in cards if card["path"] == "explore")
         write_feedback(db, explore_ref, interest=5)
