@@ -161,7 +161,7 @@ def test_train_gate_ranks_seed_clusters_and_records_feedback(tmp_path):
         assert report["seeds"][-1] == {"ref": "title: Missing seed", "status": "not_found"}
         assert report["hyperparameters"] == {
             "C": 2.0, "penalty": "l2", "n_background": 100, "w_seed": 1.5,
-            "w_pos": {4: 1.0, 5: 3.0}, "w_neg": {1: 2.0, 2: 1.0}, "w_deep": 1.0, "w_mismatch": 0.3,
+            "w_pos": {4: 1.0, 5: 3.0}, "w_neg": {1: 2.0, 2: 1.0}, "w_deep": 1.0, "w_mismatch": 0.0,
             "w_background": 22.5 / 8,
         }
         assert [paper["paper_id"] for paper in report["positives"]["feedback_papers"]] == positive_ids
@@ -368,7 +368,7 @@ def test_deep_marks_are_positives_and_screening_disagreements_weak_negatives(tmp
         _screened(db, explore, "t_alpha", None, path="explore", gate_topic="t_beta", feedback=False)
         candidates = [_paper(db, f"Candidate {index}", model_name, [0.5, 0.5]) for index in range(3)]
 
-        train_gate(db, settings, _beta_only(settings), SeedEmbedder(), lambda ref: None, tmp_path)
+        train_gate(db, settings, _beta_only(settings, w_mismatch=0.3), SeedEmbedder(), lambda ref: None, tmp_path)
         report = yaml.safe_load((tmp_path / "t_beta.yaml").read_text())
         [status] = gate_status(tmp_path)
 
@@ -411,6 +411,14 @@ def test_deep_marks_are_positives_and_screening_disagreements_weak_negatives(tmp
         assert report["negatives"]["background"] == 3 + len(candidates)
         assert report["metrics"]["screening"]["mismatched"] == 11
 
+        # The bundled default leaves mismatch negatives off and keeps deep positives.
+        assert (settings.gate.w_mismatch, settings.gate.w_deep) == (0.0, 1.0)
+        train_gate(db, settings, _beta_only(settings), SeedEmbedder(), lambda ref: None, tmp_path)
+        report = yaml.safe_load((tmp_path / "t_beta.yaml").read_text())
+        assert (report["positives"]["deep"], report["negatives"]["mismatch"]) == (5, 0)
+        assert report["negatives"]["mismatch_papers"] == []
+        assert gate_status(tmp_path)[0]["mismatch_negatives"] == 0
+
 
 def test_explicit_auc_ignores_mismatch_negatives(tmp_path):
     settings = load_settings()
@@ -422,7 +430,7 @@ def test_explicit_auc_ignores_mismatch_negatives(tmp_path):
         for index in range(5):
             _screened(db, _paper(db, f"Liked {index}", model_name, [-1, 0.1]), "t_beta", "t_beta", interest=5)
             _screened(db, _paper(db, f"Mismatch {index}", model_name, [1, 0]), "t_alpha", "t_beta", interest=3)
-        train_gate(db, settings, _beta_only(settings), SeedEmbedder(), lambda ref: None, tmp_path)
+        train_gate(db, settings, _beta_only(settings, w_mismatch=0.3), SeedEmbedder(), lambda ref: None, tmp_path)
         report = yaml.safe_load((tmp_path / "t_beta.yaml").read_text())
 
     assert (report["positives"]["feedback"], report["negatives"]["mismatch"]) == (5, 5)
@@ -492,15 +500,15 @@ def test_gate_settings_add_new_weights_to_older_files(tmp_path):
     user_paths().user_settings.write_text("gate:\n  C: 10\n  w_neg: {1: 3.0, 2: 1.0}\n")
     settings = load_settings()
     assert (settings.gate.C, settings.gate.w_neg[1]) == (10.0, 3.0)
-    assert (settings.gate.w_deep, settings.gate.w_mismatch) == (1.0, 0.3)
+    assert (settings.gate.w_deep, settings.gate.w_mismatch) == (1.0, 0.0)
 
-    profile_text = PROFILE_FILE.read_text().replace("      n_background: 100\n", "      w_mismatch: 0\n      w_deep: 2\n")
+    profile_text = PROFILE_FILE.read_text().replace("      n_background: 100\n", "      w_mismatch: 0.2\n      w_deep: 0\n")
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(profile_text)
     alpha, beta = load_profile(profile_file, settings.gate).topics
-    assert (alpha.gate.w_deep, alpha.gate.w_mismatch, alpha.gate.C) == (2.0, 0.0, 2.0)
-    assert (beta.gate.w_deep, beta.gate.w_mismatch) == (1.0, 0.3)
+    assert (alpha.gate.w_deep, alpha.gate.w_mismatch, alpha.gate.C) == (0.0, 0.2, 2.0)
+    assert (beta.gate.w_deep, beta.gate.w_mismatch) == (1.0, 0.0)
 
-    profile_file.write_text(profile_text.replace("w_deep: 2", "w_deep: -1"))
+    profile_file.write_text(profile_text.replace("w_deep: 0", "w_deep: -1"))
     with pytest.raises(ConfigError, match=r"t_alpha\.gate\.w_deep"):
         load_profile(profile_file, settings.gate)
