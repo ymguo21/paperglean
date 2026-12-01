@@ -189,7 +189,7 @@ def plan_round(run: DailyRun) -> QueuePlan:
     _refresh_screening_counts(run.db, run.stats)
     plan = plan_queues(run.stats.queues, run.settings.try_factor, extra=run.extra)
     queues = run.stats.queues
-    if run.force and queues and all(entry.cards >= plan.targets[slot] for slot, entry in queues.items()):
+    if run.force and queues and all(plan.done(slot, entry) for slot, entry in queues.items()):
         _log.warning(FILLED_NOTICE)
     return plan
 
@@ -200,7 +200,7 @@ def pick_candidates(run: DailyRun, scores: list[PoolScore], plan: QueuePlan) -> 
 
 
 def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePlan) -> None:
-    """Extract and screen candidates in order, skipping those whose slot has reached its target.
+    """Extract and screen candidates in order, skipping those whose slot is done (`QueuePlan.done`).
 
     Candidates are spares, so full text is fetched only while a slot still needs cards. Every outcome is
     checkpointed. A provider outage leaves the paper eligible; after `MAX_TRANSIENT_FAILURES` outages in a
@@ -212,7 +212,7 @@ def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePla
         for candidate in candidates:
             slot = slot_key(candidate.queue, candidate.queue_topic)
             entry = stats.queues[slot]
-            if entry.cards >= plan.targets[slot]:
+            if plan.done(slot, entry):
                 continue
             entry.candidates += 1
             extraction = extract_paper(db, http, run.settings, candidate.paper_id)

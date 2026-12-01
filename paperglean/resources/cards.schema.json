@@ -100,12 +100,15 @@
         "screening": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["topic_id", "topic", "matches", "reason"],
+          "required": ["topic_id", "topic", "matches", "reason", "adjacent", "queue_topic_id", "queue_topic"],
           "properties": {
             "topic_id": {"type": ["string", "null"]},
             "topic": {"type": "string"},
             "matches": {"type": ["boolean", "null"]},
-            "reason": {"type": "string"}
+            "reason": {"type": "string"},
+            "adjacent": {"type": "boolean"},
+            "queue_topic_id": {"type": ["string", "null"]},
+            "queue_topic": {"type": ["string", "null"]}
           }
         }
       }

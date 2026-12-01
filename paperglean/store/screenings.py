@@ -42,13 +42,15 @@ class ScreeningQueries(StoreBase):
     def screening_counts(self, run_date: date) -> list[dict[str, Any]]:
         """A day's screenings per queue and topic.
 
-        Each row has queue, queue_topic, screened, cards, rejected_negative and rejected_low_quality.
+        Each row has queue, queue_topic, screened, cards, rejected_negative, rejected_low_quality and adjacent: the
+        passed Interest screenings whose topic is not the queue's (another topic or none), 0 for Explore.
         """
         return [dict(row) for row in self.conn.execute(
             """
             SELECT queue, queue_topic, COUNT(*) AS screened, SUM(passed) AS cards,
                    SUM(reject_reason IS 'negative') AS rejected_negative,
-                   SUM(reject_reason IS 'low_quality') AS rejected_low_quality
+                   SUM(reject_reason IS 'low_quality') AS rejected_low_quality,
+                   SUM(path = 'interest' AND passed = 1 AND topic_id IS NOT queue_topic) AS adjacent
             FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
             """, (run_date.isoformat(),),
         )]

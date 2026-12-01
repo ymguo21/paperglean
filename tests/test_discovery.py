@@ -10,7 +10,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from openai import APIConnectionError
 
-from paperglean.cards import print_cards, read_cards
+from paperglean.cards import print_cards, read_cards, why_line
 from paperglean.config import ConfigError, load_settings
 from paperglean.daily import run_daily
 from paperglean.discovery import (
@@ -379,12 +379,32 @@ def test_cards_explain_recorded_and_older_selections(mapped):
     assert recorded["neighbors"][0]["topic"] == "Topic Alpha"
     assert recorded["screening"] == {
         "topic_id": None, "topic": "Other", "matches": False, "reason": OUTPUT["topic"]["reason"],
+        "adjacent": True, "queue_topic_id": "t_alpha", "queue_topic": "Topic Alpha",
     }
     assert not legacy["recorded"] and legacy["method"] == "interest"
-    assert legacy["screening"]["matches"] is True
+    assert legacy["screening"]["matches"] is True and legacy["screening"]["adjacent"] is False
     assert legacy["neighbors"] and {neighbor["kind"] for neighbor in legacy["neighbors"]} == {"seed"}
     assert explore["cluster"]["label"] == "Protein folding" and explore["cluster"]["keywords"] == ["protein structure"]
-    assert explore["screening"]["matches"] is None
+    assert explore["screening"]["matches"] is None and explore["screening"]["adjacent"] is False
+    assert explore["screening"]["queue_topic_id"] is None and explore["screening"]["queue_topic"] is None
+
+
+def test_why_line_names_the_queue_and_where_screening_placed_an_adjacent_card():
+    why = {
+        "method": "interest", "pool": 98, "neighbors": [], "cluster": None,
+        "topics": [{"id": "t_alpha", "name": "Topic Alpha", "score": 0.9, "rank": 2}],
+        "screening": {"topic_id": "t_alpha", "topic": "Topic Alpha", "matches": True, "reason": "Fits.",
+                      "adjacent": False, "queue_topic_id": "t_alpha", "queue_topic": "Topic Alpha"},
+    }
+    assert why_line(why) == "Topic Alpha #2 of 98"
+    placed = {**why["screening"], "topic_id": "t_beta", "topic": "Topic Beta", "matches": False, "adjacent": True}
+    assert why_line({**why, "screening": placed}) == (
+        "Topic Alpha #2 of 98; adjacent: from Topic Alpha's queue, screening placed it under Topic Beta"
+    )
+    outside = {**placed, "topic_id": None, "topic": "Other"}
+    assert why_line({**why, "screening": outside}).endswith(
+        "adjacent: from Topic Alpha's queue, screening placed it outside your topics"
+    )
 
 
 def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp_path, capsys):
@@ -430,7 +450,11 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
             {"date": DAY.isoformat(), "status": "done", "cards": cards})
         interest = [card["why"] for card in cards if card["path"] == "interest"]
         explore = [card["why"] for card in cards if card["path"] == "explore"]
+        # Screening places every paper outside the topics, so the Interest card is adjacent: it does not fill the
+        # slot, which stops at its adjacent cap (the quota, 1) with try budget left.
         assert len(interest) == 1 and len(explore) == 3
+        assert interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
+        assert stats["queues"]["interest.iclr/t_icl"]["adjacent"] == 1
         assert interest[0]["recorded"] and interest[0]["topics"][0]["id"] == "t_icl"
         assert interest[0]["topics"][0]["rank"] == 1 and interest[0]["pool"] == 120
         assert interest[0]["neighbors"] and interest[0]["neighbors"][0]["kind"] == "seed"
@@ -440,7 +464,10 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert all(states[why["cluster"]["id"]].kind != "core" for why in explore)
 
         print_cards(cards)
-        assert "Why: In-Context Learning #1 of 120" in capsys.readouterr().out
+        printed = capsys.readouterr().out
+        assert "Why: In-Context Learning #1 of 120" in printed
+        assert printed.count("Adjacent · ") == 1
+        assert printed.count("adjacent: from In-Context Learning's queue, screening placed it outside your topics") == 1
 
         explore_ref = next(card["ref"] for card in cards if card["path"] == "explore")
         write_feedback(db, explore_ref, interest=5)

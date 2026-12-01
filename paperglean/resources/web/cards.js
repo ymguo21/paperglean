@@ -1,6 +1,9 @@
 "use strict";
 
 const token = document.querySelector('meta[name="paperglean-token"]').content;
+// The profile's output_language; the page's chrome stays English apart from the few labels below.
+const language = document.querySelector('meta[name="paperglean-language"]')?.content === "zh" ? "zh" : "en";
+const ADJACENT_LABEL = { en: "Adjacent", zh: "相邻" }[language];
 const $ = id => document.getElementById(id);
 const elements = {
   previous: $("previous"), next: $("next"), viewDate: $("view-date"), viewCount: $("view-count"),
@@ -427,6 +430,7 @@ function renderCard(card) {
 
   const chips = node("div", "chips");
   chips.append(node("span", card.topic_id ? "chip topic" : "chip other", card.topic));
+  if (card.why.screening.adjacent) chips.append(adjacentTag(card.why.screening));
   chips.append(node("span", "chip kind", card.classification));
   if (card.why.cluster) {
     const cluster = node("span", "chip cluster", clusterName(card.why.cluster));
@@ -494,6 +498,15 @@ function renderCard(card) {
   return article;
 }
 
+function adjacentTag(screening) {
+  const tag = node("span", "chip adjacent", ADJACENT_LABEL);
+  tag.lang = language;
+  const placed = screening.topic_id ? `under ${screening.topic}` : "outside your topics";
+  tag.title = `From the ${screening.queue_topic} queue; screening placed it ${placed}, `
+    + `so it does not count toward ${screening.queue_topic}'s quota`;
+  return tag;
+}
+
 function clusterName(cluster) {
   return cluster.label || cluster.keywords.slice(0, 3).join(", ") || `Cluster ${cluster.id}`;
 }
@@ -551,10 +564,13 @@ function whyPanel(card) {
   }
 
   const screening = why.screening;
-  if (screening.matches === false) {
-    const selected = why.topics[0]?.name;
-    row("Screening", "Placed under ", node("strong", "", screening.topic),
-      selected ? ` instead of ${selected} — ${screening.reason}` : ` — ${screening.reason}`).classList.add("why-warn");
+  if (screening.adjacent) {
+    const placed = screening.topic_id
+      ? ["Placed under ", node("strong", "", screening.topic)]
+      : ["Placed outside your topics"];
+    const from = node("span", "why-muted", ` · from the ${screening.queue_topic} queue, not counted toward its quota`);
+    const detail = row("Screening", adjacentTag(screening), " ", ...placed, from, ` — ${screening.reason}`);
+    detail.classList.add("why-adjacent");
   } else {
     row("Screening", node("strong", "", screening.topic), ` — ${screening.reason}`);
   }

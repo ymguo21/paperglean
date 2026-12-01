@@ -88,13 +88,24 @@ names.
 
 ### Queue targets and try budgets
 
-`plan_round` refreshes `screened`, `cards`, `rejected_negative` and `rejected_low_quality` from all
-of the day's screenings, then `plan_queues` sets, per slot:
+`plan_round` refreshes `screened`, `cards`, `rejected_negative`, `rejected_low_quality` and
+`adjacent` from all of the day's screenings, then `plan_queues` sets, per slot:
 
-| Run | Target (cards at which the slot stops) | Remaining tries |
-|---|---|---|
-| Daily, or `--force` | `quota` | `quota * try_factor - (screened + screen_failed + extract_failed)`, at least 0; 0 when the slot already has `quota` cards |
-| Extra round | `cards + quota` | `quota * try_factor` |
+| Run | Target (on-topic cards at which the slot stops) | Adjacent cap (adjacent cards at which the slot stops) | Remaining tries |
+|---|---|---|---|
+| Daily, or `--force` | `quota` | `quota` | `quota * try_factor - (screened + screen_failed + extract_failed)`, at least 0; 0 when the slot is done |
+| Extra round | `cards - adjacent + quota` | `adjacent + quota` | `quota * try_factor` |
+
+A slot's progress toward its target is its on-topic cards, `cards - adjacent` (`QueueStats.on_topic`).
+An adjacent card is a passed Interest screening whose `topic_id` is not its `queue_topic` (another
+topic, or none): screening placed the paper outside the topic whose queue picked it. It is still
+published as a card, but it does not fill that topic's slot, so the slot keeps screening for an
+on-topic paper, until the round has given it `quota` adjacent cards. A slot is *done* when it
+reaches its target or its adjacent cap, whichever comes first (`QueuePlan.done`, used by
+`plan_queues`, `screen_candidates` and the `FILLED_NOTICE` check), so a round shows at most
+`2 * quota` cards per slot. The try budget applies on top and does not change, so a slot never
+makes more LLM calls than `quota * try_factor` per day (or per extra round). Explore slots have no
+queue topic and count no adjacent cards, so only their target stops them.
 
 `pick_candidates` passes the remaining tries to `select_candidates`, which returns at most that many
 candidates per slot as spares.
@@ -105,7 +116,8 @@ Two consequences are intended:
   run of the day does not carry over (only permanent failures do). A temporary failure should not
   use up the day's budget, and the paper is tried again.
 - `--force` re-runs today's daily pass against the daily quotas, and `cards` counts the whole day.
-  On a day whose queues are already filled it screens nothing new. `plan_round` then logs one
+  On a day whose slots are all done (each has its on-topic cards or its adjacent cap) it screens
+  nothing new. `plan_round` then logs one
   warning (`FILLED_NOTICE`) that today's quotas are already filled and that `paperglean daily
   --extra` adds another round. The CLI configures no logging handler, so the warning appears on
   stderr, and a scheduled run writes it to `daily.err.log`. Stdout and the stored statistics are
@@ -115,7 +127,8 @@ Two consequences are intended:
 
 `screen_candidates` walks the candidates in order:
 
-1. A candidate whose slot has reached its target is skipped without fetching anything.
+1. A candidate whose slot is done (`QueuePlan.done`: `on_topic` has reached the target, or
+   `adjacent` the adjacent cap) is skipped without fetching anything.
 2. `candidates` is counted, and the full text is extracted. A failed extraction counts
    `extract_failed`, and also `permanent_extract_failed` when the paper's status became
    `extract_failed` (a retryable failure leaves the paper eligible).
@@ -184,8 +197,9 @@ A `queues` entry, in stored order:
 | `cards` | Of the day's screenings, passed |
 | `permanent_extract_failed` | Papers whose extraction failed for good, carried over through the day |
 | `quota` | The slot's quota |
+| `adjacent` | Of the day's `cards`, Interest cards that screening placed under another topic or none; they do not count toward `quota` (always 0 for Explore). Missing from runs stored before it was added |
 
-Readers: `review.status_report` (recent runs, `queues`, `llm`), `summary.read_summary` and
+Readers: `review.status_report` (recent runs, `queues`, including `adjacent` when stored, `llm`), `summary.read_summary` and
 `sources.ingest.feed_errors` (`feeds.<id>.error`), `sources.ingest._feed_since` (`feeds.<id>.since`
 and `completed`), `cards` and the CLI's "already completed" check (`run_date`). Runs stored before
 feeds became an extension point keep arXiv's entry under a top-level `arxiv` key; the readers

@@ -725,6 +725,20 @@ kbd {
   color: var(--faint);
 }
 
+.chip.adjacent {
+  background: transparent;
+  border-color: var(--topic-border);
+  border-style: dashed;
+  color: var(--topic-text);
+}
+
+.why-adjacent .chip.adjacent {
+  height: 18px;
+  padding: 0 7px;
+  font-size: 11px;
+  vertical-align: 1px;
+}
+
 .chip.kind {
   border-radius: 6px;
   padding: 0 8px;
@@ -991,11 +1005,6 @@ button.score[aria-expanded="true"]::after {
   color: var(--muted);
   font: 500 12px/1.4 var(--mono);
   font-variant-numeric: tabular-nums;
-}
-
-.why-warn,
-.why-warn strong {
-  color: var(--warn);
 }
 
 .why-note {

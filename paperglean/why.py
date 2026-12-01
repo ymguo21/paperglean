@@ -133,6 +133,9 @@ class WhyReader:
                 "near_topics": [self.names.get(topic, topic) for topic in cluster["near_topics"]],
             }
         screened_topic = row["topic_id"] if row["topic_id"] in self.active else None
+        queue_topic = row["queue_topic"] if row["path"] == "interest" else None
+        # The stored ids decide, as in the daily run's `adjacent` count, even if a topic was deactivated since.
+        matches = row["topic_id"] == queue_topic if queue_topic else None
         return {
             "recorded": recorded,
             "method": selection["method"],
@@ -151,8 +154,12 @@ class WhyReader:
             "screening": {
                 "topic_id": screened_topic,
                 "topic": self.names[screened_topic] if screened_topic else "Other",
-                "matches": screened_topic == row["queue_topic"] if row["path"] == "interest" and row["queue_topic"]
-                else None,
+                "matches": matches,
                 "reason": output["topic"]["reason"],
+                # An Interest card that screening placed outside its queue's topic: still a card, but it does not
+                # count toward that topic's quota.
+                "adjacent": matches is False,
+                "queue_topic_id": queue_topic,
+                "queue_topic": self.names.get(queue_topic, queue_topic) if queue_topic else None,
             },
         }

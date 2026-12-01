@@ -186,9 +186,28 @@ def test_cards_use_active_topic_names_and_other(server):
     assert [(card["topic_id"], card["topic"]) for card in cards] == [
         ("t_icl", "In-Context Learning"), (None, "Other"),
     ]
+    assert [card["why"]["screening"]["adjacent"] for card in cards] == [False, True]
+    assert cards[1]["why"]["screening"]["queue_topic"] == "In-Context Learning"
     _, _, body = request(server, "GET", f"/api/cards?date={EARLIER}")
     card, = json.loads(body)["cards"]
     assert (card["topic_id"], card["topic"]) == (None, "Other")
+    # Placed under a topic that is no longer active: still adjacent to the queue's topic.
+    assert card["why"]["screening"]["adjacent"] is True
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_page_carries_the_profiles_output_language(cards_db, language):
+    paths, settings, _ = cards_db
+    paths.profile.write_text(paths.profile.read_text().replace("output_language: en", f"output_language: {language}"))
+    with serve_cards(paths, settings) as server:
+        status, _, page = request(server, "GET", "/")
+        assert status == 200
+        assert f'<meta name="paperglean-language" content="{language}">'.encode() in page
+        # A profile broken after the server started leaves the page in English; the card data reports the error.
+        paths.profile.write_text("topics: [")
+        status, _, page = request(server, "GET", "/")
+        assert status == 200
+        assert b'<meta name="paperglean-language" content="en">' in page
 
 
 def test_summary(server, cards_db, monkeypatch):
