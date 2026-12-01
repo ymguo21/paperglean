@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -5,9 +6,9 @@ import numpy as np
 import pytest
 
 from paperglean.config import load_settings
-from paperglean.models import Bucket, DecisionType, PoolScore, SourceRecord, Status
+from paperglean.models import Bucket, DecisionType, Path, PoolScore, SourceRecord, Status
 from paperglean.profile import load_profile
-from paperglean.select import select_candidates
+from paperglean.select import RoundQuota, round_quota, select_candidates
 from paperglean.store.db import Database
 
 TODAY = date(2026, 11, 21)
@@ -196,3 +197,40 @@ def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
         assert db.get_paper(expired.paper_id).status == Status.EMBEDDED
         candidates = select_candidates(db, settings, profile, [], TODAY)
         assert _queue_titles(db, candidates, "explore.iclr") == ["Eventually a conference paper"]
+
+
+def test_round_quota_reads_one_queue_and_rejects_the_rest():
+    settings = load_settings()
+    profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    topic = profile.active_topics[0].id
+    assert round_quota("interest.jmlr=3", topic, profile) == RoundQuota(Path.INTEREST, "jmlr", 3, topic)
+    assert round_quota("explore.iclr=2", None, profile) == RoundQuota(Path.EXPLORE, "iclr", 2)
+    for value, topic_id, message in [
+        ("jmlr=3", None, "interest.<venue>=N"),
+        ("interest.jmlr=0", None, "N >= 1"),
+        ("interest.nowhere=1", None, "Unknown venue"),
+        ("explore.arxiv=1", None, "daily feed"),
+        ("explore.jmlr=1", topic, "only to an interest quota"),
+        ("interest.jmlr=1", "t_missing", "not an active topic"),
+    ]:
+        with pytest.raises(ValueError, match=re.escape(message)):
+            round_quota(value, topic_id, profile)
+
+
+def test_round_quota_replaces_the_profile_queues():
+    settings = replace(load_settings(), try_factor=1)
+    profile = replace(
+        load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate),
+        paths={"interest": True, "explore": False},
+        quotas={"interest": {"arxiv": 1, "jmlr": 1}, "explore": {}},
+    )
+    with Database(":memory:") as db:
+        scores = _selection_fixture(db)
+        interest = select_candidates(db, settings, profile, scores, TODAY,
+                                     only=RoundQuota(Path.INTEREST, "jmlr", 2))
+        assert {(candidate.queue, candidate.queue_topic) for candidate in interest} == {("interest.jmlr", "t_icl")}
+        assert _queue_titles(db, interest, "interest.jmlr") == ["High-score oldest journal", "High-score older journal"]
+        # An Explore round runs even when the profile's Explore path is off.
+        explore = select_candidates(db, settings, profile, scores, TODAY, only=RoundQuota(Path.EXPLORE, "jmlr", 1))
+        assert [(candidate.queue, candidate.path) for candidate in explore] == [("explore.jmlr", Path.EXPLORE)]
+        assert _queue_titles(db, explore, "explore.jmlr") == ["Newer journal"]

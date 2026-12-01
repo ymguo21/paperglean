@@ -44,6 +44,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     daily_mode = daily.add_mutually_exclusive_group()
     daily_mode.add_argument("--force", action="store_true")
     daily_mode.add_argument("--extra", action="store_true", help="Append another round of cards today")
+    daily.add_argument("--quota", metavar="PATH.VENUE=N",
+                       help="With --extra: fill only this queue, such as interest.jmlr=3 or explore.jmlr=3 "
+                            "(Interest: N per active topic)")
+    daily.add_argument("--topic", metavar="ID", help="With --quota interest.<venue>=N: only this topic")
     ingestion = commands.add_parser("ingest", help="Add a conference, journal or feed to the pool")
     sources = ingestion.add_subparsers(dest="source", required=True)
     venue = sources.add_parser("venue", help="Ingest one edition of a conference")
@@ -104,6 +108,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     mcp_export.add_argument("directory", type=Path, help="New directory, or an earlier export to refresh")
     mcp_export.add_argument("--no-lock", action="store_true", help="Skip `uv lock` in the exported project")
     args = parser.parse_args(argv)
+    if args.command == "daily":
+        if args.quota and not args.extra:
+            parser.error("--quota needs --extra")
+        if args.topic and not args.quota:
+            parser.error("--topic needs --quota interest.<venue>=N")
     if args.command == "mcp":
         from paperglean.paper_server_export import export
 
@@ -215,13 +224,16 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
     if command == "daily":
         from paperglean.daily import run_daily
         from paperglean.embed import create_embedding_client
+        from paperglean.select import round_quota
+
+        quota = round_quota(args.quota, args.topic, profile) if args.quota else None
 
         if not args.force and not args.extra and db.daily_completed(today):
             print(f"Daily already completed for {today}.")
             return 0
         stats = run_daily(
             db, settings, profile, create_embedding_client(settings), today,
-            force=args.force, extra=args.extra, gate_dir=paths.gate_dir,
+            force=args.force, extra=args.extra, gate_dir=paths.gate_dir, quota=quota,
         )
         if stats is None:
             print(f"Daily already completed for {today}.")
