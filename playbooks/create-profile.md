@@ -23,6 +23,6 @@
 9. Run `paperglean daily`, open and summarize the cards via [Cards](cards.md), and inspect the trained gate per [Seed research](seed-research.md).
    - On failure: run `paperglean check`, fix the cause, and check `paperglean status` for run/queue details.
    - If no cards appear, check run completion and candidate availability. Use [Add a venue](add-venue.md) to import papers for journal and conference quotas.
-10. After the first run and card review, run `paperglean schedule install`, then `paperglean schedule status`. Verify registration and report the configured time and time zone.
+10. After the first run and card review, run `paperglean schedule install`, then `paperglean check`. Verify that the Schedule line reports it registered and give the configured time and time zone.
     - On failure: run `paperglean check`, then inspect the scheduler error. On Linux hosts that must run without an active login, check whether systemd lingering is enabled.
     - Whenever the schedule changes: confirm the profile diff, run `paperglean check`, and reinstall the schedule.

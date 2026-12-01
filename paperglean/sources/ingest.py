@@ -116,19 +116,21 @@ def _backfill_start(today: date, years: int) -> date:
         return today.replace(year=target_year, day=28)
 
 
-def venue_spec(kind: str, venue_id: str) -> VenueSpec:
-    """The registered venue for `paperglean ingest <kind> <id>`, or a ValueError listing the choices."""
-    buckets = {"venue": Bucket.CONFERENCE, "journal": Bucket.JOURNAL, "feed": Bucket.FEED}
-    if kind not in buckets:
-        raise ValueError(f"Unknown ingestion kind {kind!r}")
-    bucket = buckets[kind]
+def venue_spec(venue_id: str, *, year: int | None = None, since: date | None = None) -> VenueSpec:
+    """The registered conference, journal or feed for `paperglean ingest <id>`.
+
+    Raises a ValueError listing the ids for an unknown one, or naming the option that fits its kind:
+    `year` picks a conference edition, `since` a journal's or feed's start date.
+    """
     spec = registry.get(venue_id)
-    if spec is not None and spec.bucket == bucket:
-        return spec
-    label = {"venue": "Venue", "journal": "Journal", "feed": "Feed"}[kind]
-    choices = ", ".join(spec.id for spec in registry.venues() if spec.bucket == bucket)
-    detail = f"; {venue_id} is a {spec.bucket}, run `paperglean ingest {spec.kind} {venue_id}`" if spec else ""
-    raise ValueError(f"{label} must be one of {choices}{detail}{registry.plugin_hint() if spec is None else ''}")
+    if spec is None:
+        choices = ", ".join(spec.id for spec in registry.venues())
+        raise ValueError(f"Unknown venue {venue_id!r}; choose one of {choices}{registry.plugin_hint()}")
+    if spec.bucket == Bucket.CONFERENCE and since is not None:
+        raise ValueError(f"{spec.name} is a conference: choose an edition with --year, not --since")
+    if spec.bucket != Bucket.CONFERENCE and year is not None:
+        raise ValueError(f"{spec.name} is a {spec.kind}: start from a date with --since, not --year")
+    return spec
 
 
 class PluginFailure(RuntimeError):
@@ -160,11 +162,11 @@ def _guarded_records(spec: VenueSpec, records: Iterable[SourceRecord]) -> Iterat
 
 
 def _context(
-    db: Database, settings: Settings, kind: str, venue_id: str,
+    db: Database, settings: Settings, venue_id: str,
     *, today: date, year: int | None, since: date | None, limit: int | None, profile: Profile | None = None,
 ) -> tuple[IngestContext, str]:
     """Resolve the venue, edition or start date; return the context and the run's id."""
-    spec = venue_spec(kind, venue_id)
+    spec = venue_spec(venue_id, year=year, since=since)
     if spec.bucket == Bucket.FEED:
         options = feed_options(spec, settings, profile)
     else:
@@ -213,7 +215,7 @@ def _records(ctx: IngestContext) -> Iterator[SourceRecord]:
 
 
 def ingest(
-    db: Database, settings: Settings, client: EmbeddingClient | None, kind: str, source_id: str,
+    db: Database, settings: Settings, client: EmbeddingClient | None, source_id: str,
     *, today: date, year: int | None = None, since: date | None = None, limit: int | None = None,
     dry_run: bool = False, profile: Profile | None = None,
 ) -> dict[str, Any]:
@@ -224,9 +226,9 @@ def ingest(
     and return them with their decision counts, without writing to the database or embedding.
     """
     if dry_run:
-        return _dry_run(db, settings, kind, source_id, today=today, year=year, since=since,
+        return _dry_run(db, settings, source_id, today=today, year=year, since=since,
                         limit=DRY_RUN_LIMIT if limit is None else limit, profile=profile)
-    ctx, edition = _context(db, settings, kind, source_id, today=today, year=year, since=since, limit=limit,
+    ctx, edition = _context(db, settings, source_id, today=today, year=year, since=since, limit=limit,
                             profile=profile)
     run_id = db.start_run(f"ingest:{edition}")
     stats = {
@@ -252,10 +254,10 @@ def ingest(
 
 
 def _dry_run(
-    db: Database, settings: Settings, kind: str, source_id: str,
+    db: Database, settings: Settings, source_id: str,
     *, today: date, year: int | None, since: date | None, limit: int, profile: Profile | None = None,
 ) -> dict[str, Any]:
-    ctx, edition = _context(db, settings, kind, source_id, today=today, year=year, since=since, limit=limit,
+    ctx, edition = _context(db, settings, source_id, today=today, year=year, since=since, limit=limit,
                             profile=profile)
     try:
         records = list(_records(ctx))

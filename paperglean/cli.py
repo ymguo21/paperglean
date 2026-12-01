@@ -48,37 +48,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                        help="With --extra: fill only this queue, such as interest.jmlr=3 or explore.jmlr=3 "
                             "(Interest: N per active topic)")
     daily.add_argument("--topic", metavar="ID", help="With --quota interest.<venue>=N: only this topic")
-    ingestion = commands.add_parser("ingest", help="Add a conference, journal or feed to the pool")
-    sources = ingestion.add_subparsers(dest="source", required=True)
-    venue = sources.add_parser("venue", help="Ingest one edition of a conference")
-    venue.add_argument("id", help="Conference id, such as iclr, icml, neurips, colt or one you added")
-    venue.add_argument("--year", type=int, help="Edition year (default: newest; the latest five are supported)")
-    venue.add_argument("--limit", type=_limit)
-    venue.add_argument("--dry-run", action="store_true",
-                       help="Print a few fetched records (default --limit 5) without changing the pool")
-    journal = sources.add_parser("journal", help="Ingest new articles of a journal")
-    journal.add_argument("id", help="Journal id, such as jmlr, natmi or one you added")
-    journal.add_argument("--since", type=_date_arg)
-    journal.add_argument("--limit", type=_limit)
-    journal.add_argument("--dry-run", action="store_true",
-                         help="Print a few fetched records (default --limit 5) without changing the pool")
-    feed = sources.add_parser("feed", help="Try or backfill a daily feed outside the daily run")
-    feed.add_argument("id", help="Feed id, such as arxiv or one you added")
-    feed.add_argument("--since", type=_date_arg, help="Earliest date (default: the recency window, arxiv_window_days)")
-    feed.add_argument("--limit", type=_limit)
-    feed.add_argument("--dry-run", action="store_true",
-                      help="Print a few fetched records (default --limit 5) without changing the pool")
-    sources.add_parser("list")
-    cards = commands.add_parser("cards", help="Read published cards")
+    ingestion = commands.add_parser(
+        "ingest", help="Add a conference edition, new journal articles or a feed's recent papers to the pool",
+    )
+    ingestion.add_argument("id", help="Venue id, such as iclr, jmlr, arxiv or one a plugin added")
+    ingestion.add_argument("--year", type=int,
+                           help="Conference edition (default: newest; the latest five are supported)")
+    ingestion.add_argument("--since", type=_date_arg,
+                           help="Journal or feed start date (default: a journal resumes where it left off, "
+                                "a feed covers the recency window)")
+    ingestion.add_argument("--limit", type=_limit)
+    ingestion.add_argument("--dry-run", action="store_true",
+                           help="Print a few fetched records (default --limit 5) without changing the pool")
+    cards = commands.add_parser("cards", help="Print published cards as JSON")
     card_filter = cards.add_mutually_exclusive_group()
     card_filter.add_argument("--date", type=_date_arg)
     card_filter.add_argument("--unread", action="store_true")
-    cards.add_argument("--json", action="store_true")
     deep_read = commands.add_parser("deep-read", help="Manage deep-reading conversations and notes")
     deep_actions = deep_read.add_subparsers(dest="deep_action", required=True)
     deep_list = deep_actions.add_parser("list", help="List cards marked for deep reading")
     deep_list.add_argument("--date", type=_date_arg, help="Include all marks made on this date in the profile time zone")
-    deep_list.add_argument("--json", action="store_true")
     deep_done = deep_actions.add_parser("done", help="Record that a deep-reading conversation started")
     deep_done.add_argument("ref")
     deep_archive = deep_actions.add_parser("archive", help="Archive a Markdown note supplied on stdin")
@@ -89,19 +78,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     web_filter.add_argument("--date", type=_date_arg)
     web_filter.add_argument("--unread", action="store_true")
     commands.add_parser("gate-status", help="Show the latest interest models")
-    quality = commands.add_parser("quality-review", help="Review user and model quality ratings")
-    quality.add_argument("--json", action="store_true")
+    commands.add_parser("quality-review", help="Review user and model quality ratings")
     discover = commands.add_parser(
         "discover", help="Propose topics from cards you engaged with outside your topics, and flag topics to refine",
     )
-    discover.add_argument("--json", action="store_true")
     discover.add_argument(
         "--no-llm", action="store_true",
         help="Make no LLM call: reuse drafted themes when the cards and topics are unchanged, else group by embedding",
     )
     commands.add_parser("status", help="Report runs, pool and queues")
-    schedule = commands.add_parser("schedule", help="Manage the daily user schedule")
-    schedule.add_argument("action", choices=("install", "status", "remove"))
+    schedule = commands.add_parser(
+        "schedule", help="Install or remove the daily user schedule (`paperglean check` reports it)",
+    )
+    schedule.add_argument("action", choices=("install", "remove"))
     commands.add_parser("openreview-login", help="Sign in and cache an OpenReview token")
     from paperglean import paper_cli
 
@@ -198,21 +187,16 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
     command = args.command
     if command == "ingest":
         from paperglean.embed import create_embedding_client
-        from paperglean.sources.ingest import ingest, ingest_list, venue_spec
+        from paperglean.models import Bucket
+        from paperglean.sources.ingest import ingest, venue_spec
 
-        if args.source == "list":
-            _print_json(ingest_list(db))
-        else:
-            venue_spec(args.source, args.id)
-            # A feed reads the profile for arXiv's categories; without a profile it uses the defaults.
-            profile = (
-                load_profile(paths.profile, settings.gate) if args.source == "feed" and paths.profile.exists() else None
-            )
-            client = None if args.dry_run else create_embedding_client(settings)
-            _print_json(ingest(db, settings, client, args.source, args.id,
-                               today=date.today(), year=getattr(args, "year", None),
-                               since=getattr(args, "since", None), limit=args.limit, dry_run=args.dry_run,
-                               profile=profile))
+        spec = venue_spec(args.id, year=args.year, since=args.since)
+        # A feed reads the profile for arXiv's categories; without a profile it uses the defaults.
+        feed = spec.bucket == Bucket.FEED
+        profile = load_profile(paths.profile, settings.gate) if feed and paths.profile.exists() else None
+        client = None if args.dry_run else create_embedding_client(settings)
+        _print_json(ingest(db, settings, client, args.id, today=date.today(), year=args.year, since=args.since,
+                           limit=args.limit, dry_run=args.dry_run, profile=profile))
         return 0
     if command == "gate-status":
         from paperglean.discovery import discovery_report
@@ -248,19 +232,11 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         else:
             _print_json(stats)
     elif command == "cards":
-        from paperglean.cards import print_cards, read_cards
+        from paperglean.cards import read_cards
 
-        payload = read_cards(db, profile, args.date or today, unread=args.unread)
-        if args.json:
-            _print_json(payload)
-        elif payload["status"] == "pending":
-            print(f"Daily is pending for {payload['date']}.")
-        elif not payload["cards"]:
-            print("No cards found.")
-        else:
-            print_cards(payload["cards"])
+        _print_json(read_cards(db, profile, args.date or today, unread=args.unread))
     elif command == "deep-read":
-        from paperglean.deep_read import archive_deep_read, list_deep_reads, print_deep_reads
+        from paperglean.deep_read import archive_deep_read, list_deep_reads
         from paperglean.feedback import mark_deep_done
 
         if args.deep_action == "done":
@@ -270,30 +246,18 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
                 db, profile, args.ref, sys.stdin.read(), paths.archive_dir, archived_at=today, replace=args.replace,
             ))
         else:
-            items = list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read)
-            if args.json:
-                _print_json(items)
-            else:
-                print_deep_reads(items)
+            _print_json(list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read))
     elif command == "quality-review":
         from paperglean.review import quality_review
 
-        report = quality_review(db, settings, profile)
-        if not args.json and not report["agreement"]["overall"]["count"]:
-            print("No cards with quality feedback yet.")
-        else:
-            _print_json(report)
+        _print_json(quality_review(db, settings, profile))
     elif command == "discover":
-        from paperglean.discovery import discover, print_discover
+        from paperglean.discovery import discover
 
-        report = discover(
+        _print_json(discover(
             db, settings, profile, label=not args.no_llm, today=today, gate_dir=paths.gate_dir,
             themes_path=paths.topic_themes,
-        )
-        if args.json:
-            _print_json(report)
-        else:
-            print_discover(report)
+        ))
     elif command == "status":
         from paperglean.review import status_report
 

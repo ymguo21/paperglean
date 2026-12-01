@@ -432,13 +432,13 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
         write_feedback(db, f"{EARLIER}/1", deep=True)
     assert main(["deep-read", "done", f"{EARLIER}/1"]) == 0
     assert json.loads(capsys.readouterr().out)["deep_done_at"] == local_end
-    assert main(["deep-read", "list", "--json"]) == 0
+    assert main(["deep-read", "list"]) == 0
     pending = json.loads(capsys.readouterr().out)
     assert [card["ref"] for card in pending] == [f"{DAY}/2", REF]
     assert [card["deep_marked_at"] for card in pending] == [first, local_end]
     assert all(card["deep_done_at"] is None for card in pending)
 
-    assert main(["deep-read", "list", "--date", str(DAY), "--json"]) == 0
+    assert main(["deep-read", "list", "--date", str(DAY)]) == 0
     item, = json.loads(capsys.readouterr().out)
     assert item["ref"] == f"{EARLIER}/1"
     assert item["paper_id"] == 3
@@ -456,8 +456,6 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]
     assert "Start by reading the paper itself" not in item["prompt"]
     assert f"\nContribution type: {item['classification']} ({item['profile']})\n" in item["prompt"]
-    assert main(["deep-read", "list", "--date", str(DAY)]) == 0
-    assert f"{item['title']}  [Done]" in capsys.readouterr().out
 
 
 def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
@@ -711,11 +709,6 @@ def test_idle_shutdown_counts_from_latest_request(cards_db, monkeypatch):
 
 
 def test_cards_cli_shows_the_quality_reason(cards_db, capsys):
-    lines = json.loads((FIXTURES / "screen" / "suggested.json").read_text())
-    reason = lines["quality"]["reason"]
-    assert main(["cards", "--date", str(DAY), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["cards"][0]["reason"] == reason
+    reason = json.loads((FIXTURES / "screen" / "suggested.json").read_text())["quality"]["reason"]
     assert main(["cards", "--date", str(DAY)]) == 0
-    text = capsys.readouterr().out.splitlines()
-    contribution_index = text.index(f"  {lines['summary']['contribution']}")
-    assert text[contribution_index + 1] == f"  Quality reason: {reason}"
+    assert json.loads(capsys.readouterr().out)["cards"][0]["reason"] == reason

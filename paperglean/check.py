@@ -270,7 +270,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
             for spec in registry.venues():
                 if spec.id in missing:
                     report(f"Venue {spec.id}", False,
-                           f"No imported papers. Run `paperglean ingest {spec.kind} {spec.id}`.", warning=True)
+                           f"No imported papers. Run `paperglean ingest {spec.id}`.", warning=True)
         _report_feeds(settings, profile, report)
 
     if profile is None or (profile.active_topics and not embedding_ok):

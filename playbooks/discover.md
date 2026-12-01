@@ -1,6 +1,6 @@
 # Discover emerging interests
 
-1. Run `paperglean discover --json`. If `map` is null, say the research map builds on the next daily run once the pool is large enough, and stop.
+1. Run `paperglean discover`. If `map` is null, say the research map builds on the next daily run once the pool is large enough, and stop.
    - The command makes at most one LLM call to draft themes, and only when the cards outside your topics or the active topics changed since the last draft; it also names unlabeled clusters in `topic_spread`. `drafts.source` says where the themes came from: `llm` (drafted now), `cache` (the earlier draft still applies), `embedding` (no draft: the LLM was unavailable or `--no-llm` was given and the draft is out of date, so the groups are unnamed), or null (fewer than two candidate cards).
    - Theme names, descriptions, and cluster labels are English research vocabulary: quote them as they are and explain them in the user's language in chat. `reason` is already in the profile's `output_language`.
 2. Summarize in chat, largest theme first:

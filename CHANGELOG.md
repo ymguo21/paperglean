@@ -19,8 +19,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   none, weak negatives for the topic that picked them. It is off because on two users' data it cost
   seed recovery on broad topics without a measurable gain.
 - `paperglean gate-status` reports each topic's seed recovery: every seed is left out in turn and
-  ranked among all embedded papers, screened or not (`seed_median_rank`, `seed_recall_at_50`). It also reports how often
-  screening disagreed with the topic's Interest picks (`screened`, `mismatch_rate`) and an
+  ranked among all embedded papers, screened or not (`seed_median_rank`, `seed_recall_at_50`). It
+  also reports how often screening disagreed with the topic's Interest picks (`screened`,
+  `mismatch_rate`) and an
   `attention` list (`seeds_poorly_recovered`, `screening_often_disagrees`) for topics that need more
   seeds, a narrower description or a split. Older gate reports show these as empty until the next
   daily run.
@@ -45,7 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   came from, but it no longer uses up the quota of the topic whose queue picked it, so that topic
   keeps looking for on-topic papers. A topic stops once it has its quota of on-topic cards or, in
   that round, as many adjacent cards as its quota, so it shows at most twice its quota per venue in
-  a round; `try_factor` still caps how many papers it screens. `paperglean cards --json` adds
+  a round; `try_factor` still caps how many papers it screens. `paperglean cards` adds
   `why.screening.adjacent`, `queue_topic_id` and `queue_topic`; `runs.stats_json` records `adjacent`
   per queue slot, and `paperglean status` counts a slot as filled only by its on-topic cards.
 - Explore sorts research-map clusters by how many of their papers your trained topic gates score at
@@ -58,11 +59,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without rating or deep-marking it as a partial miss for its cluster; it is off because an
   unmarked card is not a dislike unless you mark everything you like. `paperglean gate-status`
   Explore hit rates and the Explore gate AUC count the same signals.
-- `paperglean discover --json`: `emerging` now lists themes instead of research-map clusters,
+- `paperglean discover`: `emerging` now lists themes instead of research-map clusters,
   `central_papers` is replaced by each theme's `preview.seed_candidates`, and `other_liked` is a flat
   list of cards. The card page's Discovery list shows the themes, or unnamed embedding groups until
   `discover` names them. The daily run no longer labels emerging clusters, only the clusters behind
   the day's cards.
+- The agent-facing CLI is smaller. Scripts and notes that use the old forms must switch:
+  - `paperglean ingest venue|journal|feed <id>` is now `paperglean ingest <id>`; the id tells which
+    kind it is. `--year` applies only to a conference and `--since` only to a journal or feed; the
+    wrong one is an error.
+  - `paperglean ingest list` is gone; `paperglean status` reports the same list under
+    `ingested_sources`.
+  - `cards`, `deep-read list`, `discover` and `quality-review` always print JSON, and their
+    `--json` option is gone, as is their plain-text output.
+  - `paperglean schedule status` is gone; `paperglean check` reports whether the schedule is
+    registered, with its time and time zone.
+- `AGENTS.md` splits the CLI table into daily commands and setup and maintenance commands.
 - The paper-server `fetch` tool reads a paper by section instead of by character offset. A call with
   `sections=["main"]` returns the summary (now with venue, decision and review status), the outline,
   and the main text from the front matter on, as far as it fits; a call without sections returns the

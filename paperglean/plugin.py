@@ -346,7 +346,7 @@ def feed(
     Every daily run that lists the id in the user's `feeds` setting calls `fetch` with `ctx.since`
     (the day after the feed's last completed collection, within the recency window) and
     `ctx.today`; yield the papers published in between. A failing feed is reported and the run
-    goes on. `paperglean ingest feed <id> --dry-run` tries it. The arguments are as for `journal`.
+    goes on. `paperglean ingest <id> --dry-run` tries it. The arguments are as for `journal`.
     """
     return _decorator(Bucket.FEED, id, name=name, hosts=hosts, options=options, editions=None,
                       default_decision=None, env=env)

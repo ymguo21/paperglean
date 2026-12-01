@@ -245,7 +245,7 @@ def test_check_lists_plugins_and_warns_about_unset_variables_without_values(monk
         fetchers.unregister_fetcher("set_pdf")
     output = capsys.readouterr().out
     assert f"PASS Plugin {directory / 'lib.py'} — registered fetcher lib_pdf" in output
-    assert "PASS Plugin paperglean-colm 0.3.1 (entry point colm) — registered venue colm (venue)" in output
+    assert "PASS Plugin paperglean-colm 0.3.1 (entry point colm) — registered venue colm (conference)" in output
     assert (f"WARN Plugin {directory / 'lib.py'} — LIB_API_KEY is not set (fetcher lib_pdf declares it); "
             f"add it to {shared_paths().env_file} or the environment") in output
     assert "SET_API_KEY is not set" not in output
@@ -273,7 +273,7 @@ def test_cli_ingests_a_venue_from_an_installed_package(installed, capsys):
     ''')
     route = respx.get("https://feed.example/list").respond(json=["one", "two"])
     shared_paths().env_file.write_text(f"FEED_KEY={SECRET}\n")
-    assert cli.main(["ingest", "journal", "feedj", "--dry-run", "--since", "2026-01-01"]) == 0
+    assert cli.main(["ingest", "feedj", "--dry-run", "--since", "2026-01-01"]) == 0
     output = json.loads(capsys.readouterr().out)
     assert output["fetched"] == 2 and output["origin"] == "paperglean-feeds 1.0 (entry point feeds)"
     assert route.calls.last.request.headers["X-Key"] == SECRET
