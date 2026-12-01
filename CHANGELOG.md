@@ -19,7 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   none, weak negatives for the topic that picked them. It is off because on two users' data it cost
   seed recovery on broad topics without a measurable gain.
 - `paperglean gate-status` reports each topic's seed recovery: every seed is left out in turn and
-  ranked among the pool (`seed_median_rank`, `seed_recall_at_50`). It also reports how often
+  ranked among all embedded papers, screened or not (`seed_median_rank`, `seed_recall_at_50`). It also reports how often
   screening disagreed with the topic's Interest picks (`screened`, `mismatch_rate`) and an
   `attention` list (`seeds_poorly_recovered`, `screening_often_disagrees`) for topics that need more
   seeds, a narrower description or a split. Older gate reports show these as empty until the next
