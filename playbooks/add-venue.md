@@ -4,15 +4,15 @@
 
    | User request | Command |
    |---|---|
-   | ICLR 2026 | `paperglean ingest venue iclr --year 2026` |
-   | NeurIPS 2025 | `paperglean ingest venue neurips --year 2025` |
-   | ICML (newest) | `paperglean ingest venue icml` |
-   | COLT 2026 | `paperglean ingest venue colt --year 2026` |
-   | JMLR | `paperglean ingest journal jmlr` |
-   | Nature Machine Intelligence | `paperglean ingest journal natmi` |
+   | ICLR 2026 | `paperglean ingest iclr --year 2026` |
+   | NeurIPS 2025 | `paperglean ingest neurips --year 2025` |
+   | ICML (newest) | `paperglean ingest icml` |
+   | COLT 2026 | `paperglean ingest colt --year 2026` |
+   | JMLR | `paperglean ingest jmlr` |
+   | Nature Machine Intelligence | `paperglean ingest natmi` |
 
-   For several years, run one command per year. If a year is outside the supported range, the command names the range; report it. Check existing ingests with `paperglean ingest list`. Use `--dry-run` to preview a few records (default 5, or `--limit N`) without touching the pool, and `--limit N` for a small trial ingest. Journals accept `--since YYYY-MM-DD`; omitted, they resume from recorded progress (first run uses `ingest.journal_backfill_years`).
-2. Run the ingest and review new-paper counts, normalized decision counts, and raw conference label distributions. Re-runs can pick up newly published papers. If zero papers are added, compare against `paperglean ingest list` and verify whether the source has published accepted papers or new articles.
+   For several years, run one command per year. If a year is outside the supported range, the command names the range; report it. `paperglean status` lists existing ingests under `ingested_sources`. Use `--dry-run` to preview a few records (default 5, or `--limit N`) without touching the pool, and `--limit N` for a small trial ingest. Journals take `--since YYYY-MM-DD` instead of `--year`; omitted, they resume from recorded progress (first run uses `ingest.journal_backfill_years`).
+2. Run the ingest and review new-paper counts, normalized decision counts, and raw conference label distributions. Re-runs can pick up newly published papers. If zero papers are added, compare against `ingested_sources` in `paperglean status` and verify whether the source has published accepted papers or new articles.
 3. Verify conference tier mappings. By default, accepted OpenReview labels containing `oral` or `spotlight` map to those tiers, other accepted labels map to `poster`, and COLT maps to `untiered`. If a raw label lands in the wrong tier, verify its meaning in the venue's published results, then propose adding the exact label and target tier under that edition in `user/<user_id>/settings.yaml` (preserving existing entries; create the file if needed). Show the diff and get confirmation before writing:
 
    ```yaml
@@ -49,7 +49,7 @@ Ask whether to add the venue to `quotas.explore`, to the `quotas.interest` defau
 A feed is collected by every `paperglean daily` run, like arXiv, rather than ingested on request. Its papers stay eligible for `arxiv_window_days` after publication, fill Interest quotas only (feeds have no Explore queue), and then age out.
 
 1. Find or write the feed. A feed plugin uses `@feed` from `paperglean.plugin`; copy [`paperglean/resources/plugins/example_feed.py`](../paperglean/resources/plugins/example_feed.py) into `user/shared/plugins/<id>.py` and adapt it (author's guide: [docs/plugins.md](../docs/plugins.md#feeds)). `fetch(ctx)` yields `Record(...)`s published from `ctx.since` to `ctx.today` through `ctx.client`, with every host in `hosts`. Test it offline with `paperglean.testing.run_feed`. For an installed package, confirm the user trusts it before `uv pip install`.
-2. Run `paperglean check`, then `paperglean ingest feed <id> --dry-run` and compare titles and dates against the source. `--since YYYY-MM-DD --limit N` adds a trial or backfill to the pool (default start: `arxiv_window_days` ago) without changing the daily run's progress; `paperglean ingest feed arxiv --dry-run` previews arXiv with the profile's `arxiv_categories`.
+2. Run `paperglean check`, then `paperglean ingest <id> --dry-run` and compare titles and dates against the source. `--since YYYY-MM-DD --limit N` adds a trial or backfill to the pool (default start: `arxiv_window_days` ago) without changing the daily run's progress; `paperglean ingest arxiv --dry-run` previews arXiv with the profile's `arxiv_categories`.
 3. Propose the settings and profile changes together, show the diffs and get confirmation before writing:
 
    ```yaml
@@ -60,4 +60,4 @@ A feed is collected by every `paperglean daily` run, like arXiv, rather than ing
    ```
 
    Add `<id>` to `quotas.interest` (or to topics' `quota` mappings). Never to `quotas.explore`, which rejects feeds. `paperglean check` warns when a quota names a feed that `feeds` does not enable, and when an enabled feed has no Interest quota.
-4. After the next daily run, check `paperglean status`: a feed that failed is named with its error under `feed_errors` in `recent_runs`, while the run and the other feeds go on, and the next run retries it from the same date. On failure, run `paperglean check`.
+4. After the next daily run, check `paperglean status`: a feed that failed is named with its error under `feed_errors` in `recent_runs`, while the run and the other feeds go on, and the next run retries it from the same date. Once the cause is fixed, `paperglean daily --force` retries it today and fills only the slots still short of their quota. On failure, run `paperglean check`.

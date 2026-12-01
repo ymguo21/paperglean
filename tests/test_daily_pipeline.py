@@ -10,7 +10,7 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from paperglean.cards import print_cards, read_cards
+from paperglean.cards import read_cards
 from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
 from paperglean.daily import FILLED_NOTICE, run_daily
@@ -212,7 +212,7 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
         assert queue["screened"] == 0
 
 
-def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path, capsys):
+def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
     # The screenings place every paper outside the topics, so its cards are adjacent: the slot stops at its
     # adjacent cap (the quota, 2), after the two papers this test follows.
@@ -254,10 +254,6 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         assert [card["ref"] for card in cards["cards"]] == [f"{DAY}/1", f"{DAY}/2"]
         gist = output["summary"]["gist"]
         assert cards["cards"][0]["gist"] == gist
-        print_cards(cards["cards"])
-        lines = capsys.readouterr().out.splitlines()
-        assert "Paper 1" in lines[0]
-        assert lines[1].strip() == gist
         write_feedback(db, f"{DAY}/1", interest=5, quality=2, note="Too routine")
         write_feedback(db, "2", interest=0)
         write_feedback(db, f"{DAY}/2", quality=5, interest=5)
@@ -501,7 +497,7 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
 
 
 @pytest.mark.parametrize("topics", ["none", "short", "mixed"])
-def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypatch, tmp_path, capsys, topics):
+def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypatch, tmp_path, topics):
     settings, profile = inputs
     (topic,) = profile.topics
     short_topic = replace(topic, id="t_short", seeds=topic.seeds[:4])
@@ -544,8 +540,6 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
             assert all(card["interest"] is None for card in cards["cards"])
             assert not (gate_dir / "models").exists()
             assert all(row["gate_topic_id"] is None for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
-            print_cards(cards["cards"])
-            assert "[— interest," in capsys.readouterr().out
 
 
 def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypatch, tmp_path, caplog):
@@ -618,7 +612,7 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
     monkeypatch.setattr("paperglean.sources.pmlr.PmlrAdapter", Adapter)
     monkeypatch.setattr("paperglean.sources.pmlr.editions", lambda *_: [2026, 2025])
     with Database(tmp_path / "db.sqlite") as db:
-        assert ingest(db, settings, Embeddings(), "venue", "colt", today=DAY, year=2025, limit=1) == {
+        assert ingest(db, settings, Embeddings(), "colt", today=DAY, year=2025, limit=1) == {
             "since": None, "embedded": 1, "embedding_cache_hits": 0, "embedding_retries": 0,
             "fetched": 1, "added": 1,
             "decision_types": {"oral": 1}, "decision_raw": {"Unusual": 1},
@@ -626,7 +620,7 @@ def test_ingest_is_incremental_and_embeds_and_counts_raw_labels(inputs, monkeypa
         paper = db.find_paper_by_title("Conference title")
         assert paper.status == Status.EMBEDDED
         assert paper.decision_type == DecisionType.ORAL
-        rerun = ingest(db, settings, Embeddings(), "venue", "colt", today=DAY, year=2025, limit=1)
+        rerun = ingest(db, settings, Embeddings(), "colt", today=DAY, year=2025, limit=1)
         assert (rerun["added"], rerun["embedded"], rerun["decision_raw"]) == (0, 0, {"Unusual": 1})
         assert ingest_list(db) == [{
             "id": "colt-2025", "papers": 1,
@@ -654,12 +648,12 @@ def test_openreview_ingest_defaults_to_newest_edition_and_supports_five(inputs, 
     monkeypatch.setattr("paperglean.sources.openreview.OpenReviewAdapter", Adapter)
     today = date(2026, 11, 22)
     with Database(tmp_path / "db.sqlite") as db:
-        assert ingest(db, settings, Embeddings(), "venue", "iclr", today=today)["added"] == 1
-        assert ingest(db, settings, Embeddings(), "venue", "iclr", today=today, year=2022)["added"] == 1
+        assert ingest(db, settings, Embeddings(), "iclr", today=today)["added"] == 1
+        assert ingest(db, settings, Embeddings(), "iclr", today=today, year=2022)["added"] == 1
         with pytest.raises(ValueError, match="ICLR ingest supports 2022–2026"):
-            ingest(db, settings, Embeddings(), "venue", "iclr", today=today, year=2021)
+            ingest(db, settings, Embeddings(), "iclr", today=today, year=2021)
         with pytest.raises(ValueError, match="ICLR 2027 has no accepted papers yet; the newest is 2026"):
-            ingest(db, settings, Embeddings(), "venue", "iclr", today=today, year=2027)
+            ingest(db, settings, Embeddings(), "iclr", today=today, year=2027)
     assert editions == ["iclr-2026", "iclr-2022"]
 
 
@@ -674,9 +668,9 @@ def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch)
 
     monkeypatch.setattr("paperglean.sources.jmlr.JmlrAdapter", Adapter)
     with Database(tmp_path / "db.sqlite") as db:
-        ingest(db, settings, Embeddings(), "journal", "jmlr", today=DAY)
+        ingest(db, settings, Embeddings(), "jmlr", today=DAY)
         last = date.fromisoformat(db.last_successful_run("ingest:jmlr")["finished_at"][:10])
-        ingest(db, settings, Embeddings(), "journal", "jmlr", today=DAY)
+        ingest(db, settings, Embeddings(), "jmlr", today=DAY)
     assert dates == [date(2023, 11, 21), last + timedelta(days=1)]
 
 

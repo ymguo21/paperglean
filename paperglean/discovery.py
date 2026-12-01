@@ -16,7 +16,7 @@ from sklearn.decomposition import PCA
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, CountVectorizer
 
 from paperglean.config import ConfigError, Settings
-from paperglean.emerging import PREVIEW_SCORE, find_themes, themes_summary, topic_health
+from paperglean.emerging import find_themes, themes_summary, topic_health
 from paperglean.gate import GateModels, topic_seed_ids
 from paperglean.models import Paper
 from paperglean.paths import user_paths
@@ -687,62 +687,3 @@ def emerging_summary(db: Database, profile: Profile, themes_path: Path) -> dict[
     summary = themes_summary(db, profile, themes_path)
     return {"map": {"built_on": meta.built_on}, "source": summary["source"], "emerging": summary["themes"],
             "other": summary["other"]}
-
-
-def _name(entry: dict[str, Any]) -> str:
-    return entry["label"] or ", ".join(entry["keywords"][:3]) or f"cluster {entry['cluster_id']}"
-
-
-_RELATIONS = {"new": "new topic", "part_of_topic": "uncovered part of {}", "broaden_topic": "would broaden {}"}
-
-
-def _engagement(card: dict[str, Any]) -> str:
-    return f"Interest {card['interest']}" if card["interest"] is not None else "deep-marked"
-
-
-def _print_theme(entry: dict[str, Any]) -> None:
-    count = f"{len(entry['cards'])} cards"
-    if entry["name"] is None:
-        print(f"Group (no LLM draft): {entry['cards'][0]['title']}  [{count}]")
-    else:
-        relation = _RELATIONS[entry["relation"]].format(entry["related_topic"] or entry["related_topic_id"])
-        print(f"Theme: {entry['name']}  [{relation}; {count}]")
-        print(f"  {entry['description']}")
-        if entry["reason"]:
-            print(f"  Why: {entry['reason']}")
-    for card in entry["cards"]:
-        print(f"  {card['ref']}  {_engagement(card)}  {card['title']}")
-    if (cohesion := entry["cohesion"]) is not None:
-        where = f", above {cohesion['percentile']:g}% of random pairs" if cohesion["percentile"] is not None else ""
-        print(f"  Cohesion: mean cosine {cohesion['mean_cosine']:.2f}{where}")
-    if (preview := entry["preview"]) is not None:
-        rough = ", rough" if preview["rough"] else ""
-        print(f"  Preview (gate from {preview['papers']} papers{rough}): {preview['pool_matches']} pool papers score "
-              f"{PREVIEW_SCORE} or more, {preview['recent_feed_matches']} of them feed papers from the last "
-              f"{preview['window_days']} days")
-        for paper in preview["seed_candidates"][:3]:
-            print(f"  seed candidate  {paper['seed_ref']}  ({paper['score']:.2f})")
-    if entry["near_topics"]:
-        near = ", ".join(f"{topic['topic']} ({topic['probability']:.2f})" for topic in entry["near_topics"])
-        print(f"  Near topics: {near}")
-
-
-def print_discover(report: dict[str, Any]) -> None:
-    if report["map"] is None:
-        print("No research map yet. The next daily run builds it once the pool is large enough.")
-        return
-    if not (report["emerging"] or report["topic_spread"] or report["other_liked"] or report["topic_health"]):
-        print("No emerging interests yet. Rate Explore cards 4–5, or mark them for deep reading, to surface them.")
-    for entry in report["emerging"]:
-        _print_theme(entry)
-    for entry in report["topic_spread"]:
-        clusters = "; ".join(f"{_name(cluster)} ({cluster['liked']})" for cluster in entry["clusters"])
-        print(f"Spread: {entry['topic']} liked cards span {entry['areas']} areas: {clusters}")
-    for entry in report["topic_health"]:
-        rate = entry["mismatch_rate"]
-        details = [f"median seed rank {entry['seed_median_rank']:g}" if entry["seed_median_rank"] is not None else None,
-                   f"mismatch rate {rate:.0%}" if rate is not None else None]
-        shown = "; ".join(detail for detail in details if detail)
-        print(f"Topic health: {entry['topic']}: {', '.join(entry['attention'])}" + (f" ({shown})" if shown else ""))
-    for card in report["other_liked"]:
-        print(f"Other engaged: {card['ref']}  {_engagement(card)}  {card['title']}")

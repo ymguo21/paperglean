@@ -61,14 +61,6 @@ def list_deep_reads(
     return items
 
 
-def print_deep_reads(items: list[dict]) -> None:
-    if not items:
-        print("No cards marked for deep reading in this view.")
-    for item in items:
-        status = "Done" if item["deep_done_at"] else "Marked"
-        print(f"{item['ref']}  {item['title']}  [{status}]")
-
-
 def archive_deep_read(
     db: Database, profile: Profile, ref: str, body: str, directory: Path, *, archived_at: date, replace: bool = False,
 ) -> Path:

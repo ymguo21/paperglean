@@ -384,23 +384,23 @@ def test_ingest_feed_tries_and_backfills_without_touching_daily_progress(tmp_pat
     directory = shared_paths().plugins
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "preprints.py").write_text(PREPRINTS_PLUGIN)
-    assert cli.main(["ingest", "feed", "preprints", "--dry-run"]) == 0
+    assert cli.main(["ingest", "preprints", "--dry-run"]) == 0
     preview = json.loads(capsys.readouterr().out)
     assert route.calls[0].request.url.params["from"] == str(date.today() - timedelta(days=7))
     assert preview["id"] == "preprints" and preview["origin"].endswith("preprints.py")
     settings = replace(load_settings(), embedding=replace(load_settings().embedding, dimensions=2))
     with Database(tmp_path / "db.sqlite") as db:
-        stats = ingest(db, settings, Embeddings(), "feed", "preprints", today=TODAY, since=date(2026, 11, 1))
+        stats = ingest(db, settings, Embeddings(), "preprints", today=TODAY, since=date(2026, 11, 1))
         assert stats["added"] == 3 and stats["since"] == "2026-11-01"
         assert [row["job"] for row in db.conn.execute("SELECT job FROM runs")] == ["ingest:preprints"]
         assert ingest_list(db)[0]["id"] == "preprints" and ingest_list(db)[0]["papers"] == 3
-    assert cli.main(["ingest", "feed", "jmlr"]) == 1
-    assert "Feed must be one of arxiv, preprints; jmlr is a journal" in capsys.readouterr().err
+    assert cli.main(["ingest", "preprints", "--year", "2025"]) == 1
+    assert "Preprints is a feed: start from a date with --since, not --year" in capsys.readouterr().err
 
 
 def test_ingest_feed_arxiv_uses_profile_categories(arxiv, tmp_path):
     profile = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", load_settings(shared_only=True).gate)
     profile = replace(profile, arxiv_categories=("q-bio.GN",))
     with Database(tmp_path / "db.sqlite") as db:
-        preview = ingest(db, load_settings(), None, "feed", "arxiv", today=TODAY, dry_run=True, profile=profile)
+        preview = ingest(db, load_settings(), None, "arxiv", today=TODAY, dry_run=True, profile=profile)
     assert preview["since"] == "2026-11-20" and arxiv.requests == [(("q-bio.GN",), date(2026, 11, 20), TODAY)]

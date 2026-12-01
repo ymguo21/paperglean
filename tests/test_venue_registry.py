@@ -156,7 +156,7 @@ def test_openreview_factory_uses_its_venue_id_template_and_overrides(monkeypatch
     settings = _settings()
     assert registry.get("colm").origin.endswith("test_venue_registry.py")
     with Database(tmp_path / "db.sqlite") as db:
-        stats = ingest(db, settings, Embeddings(), "venue", "colm", today=TODAY)
+        stats = ingest(db, settings, Embeddings(), "colm", today=TODAY)
         assert stats["decision_types"] == {"spotlight": 1, "poster": 1, "oral": 1}
         assert db.find_paper_by_title("Paper a").venue == "COLM"
         assert db.find_paper_by_title("Paper a").venue_year == 2025
@@ -183,8 +183,8 @@ def test_pmlr_family_matches_its_volume_titles_and_applies_overrides(tmp_path):
     settings = _settings()
     with Database(tmp_path / "db.sqlite") as db:
         with pytest.raises(ValueError, match="AISTATS ingest supports 2021–2025"):
-            ingest(db, settings, Embeddings(), "venue", "aistats", today=TODAY, year=2020)
-        stats = ingest(db, settings, Embeddings(), "venue", "aistats", today=TODAY)
+            ingest(db, settings, Embeddings(), "aistats", today=TODAY, year=2020)
+        stats = ingest(db, settings, Embeddings(), "aistats", today=TODAY)
         paper = db.find_paper_by_title(
             "Optimistic Q-learning for average reward and episodic reinforcement learning extended abstract"
         )
@@ -220,7 +220,7 @@ def test_crossref_journal_skips_missing_abstracts_and_filters_by_date(tmp_path):
     register(crossref_journal("jair", "JAIR", "1076-9757", types=["journal-article", "proceedings-article"]))
     settings = _settings()
     with Database(tmp_path / "db.sqlite") as db:
-        stats = ingest(db, settings, Embeddings(), "journal", "jair", today=TODAY, since=date(2026, 1, 1))
+        stats = ingest(db, settings, Embeddings(), "jair", today=TODAY, since=date(2026, 1, 1))
         new = db.find_paper_by_title("A new result")
         assert db.find_paper_by_title("Old") is None
         assert db.find_paper_by_title("No abstract") is None
@@ -234,7 +234,7 @@ def test_crossref_journal_skips_missing_abstracts_and_filters_by_date(tmp_path):
     assert (params["sort"], params["order"]) == ("published", "desc")
 
     with Database(tmp_path / "limited.sqlite") as db:
-        stats = ingest(db, settings, Embeddings(), "journal", "jair", today=TODAY, since=date(2026, 1, 1), limit=1)
+        stats = ingest(db, settings, Embeddings(), "jair", today=TODAY, since=date(2026, 1, 1), limit=1)
     assert stats["added"] == 1 and "skipped_no_abstract" not in stats
 
 
@@ -336,7 +336,7 @@ def test_plugin_journal_registers_paces_and_ingests(tmp_path, source_clock):
     assert spec.origin == str(directory / "good.py") and spec.bucket == Bucket.JOURNAL
     assert rate.SERVICES["venue_goodj"] == ({"good.example"}, 1.5)
     with Database(tmp_path / "db.sqlite") as db:
-        stats = ingest(db, _settings(), Embeddings(), "journal", "goodj", today=TODAY, since=date(2026, 1, 1))
+        stats = ingest(db, _settings(), Embeddings(), "goodj", today=TODAY, since=date(2026, 1, 1))
         paper = db.find_paper_by_title("Plugin paper one")
         assert db.find_paper_by_title("Plugin paper old") is None
         assert ingest_list(db) == [{"id": "goodj", "papers": 2,
@@ -361,9 +361,9 @@ def test_plugin_conference_editions_and_generic_overrides(tmp_path):
     assert registry.get("plugconf").origin == __file__
     _user_settings("decision_overrides:\n  plugconf-2025: {Long talk: oral}\n")
     with Database(tmp_path / "db.sqlite") as db:
-        stats = ingest(db, _settings(), Embeddings(), "venue", "plugconf", today=TODAY, year=2025)
+        stats = ingest(db, _settings(), Embeddings(), "plugconf", today=TODAY, year=2025)
         talk = db.find_paper_by_title("Talk 2025")
-        default = ingest(db, _settings(), Embeddings(), "venue", "plugconf", today=TODAY)
+        default = ingest(db, _settings(), Embeddings(), "plugconf", today=TODAY)
     assert stats["decision_types"] == {"oral": 1, "poster": 1}
     assert (talk.venue, talk.venue_year, talk.decision_type) == ("PlugConf", 2025, DecisionType.ORAL)
     assert default["decision_types"] == {"untiered": 1, "poster": 1}
@@ -381,7 +381,7 @@ def test_plugin_fetch_errors_name_the_venue_and_file(tmp_path):
     registry.load_plugins(directory)
     with Database(tmp_path / "db.sqlite") as db:
         with pytest.raises(RuntimeError, match=r"Venue failing \(plugin .*failing\.py\) failed: KeyError"):
-            ingest(db, _settings(), Embeddings(), "journal", "failing", today=TODAY)
+            ingest(db, _settings(), Embeddings(), "failing", today=TODAY)
         run = db.conn.execute("SELECT job, status, error FROM runs").fetchone()
     assert (run["job"], run["status"]) == ("ingest:failing", "failed")
     assert "failing.py" in run["error"]
@@ -410,7 +410,7 @@ def test_broken_plugin_is_reported_by_check_while_others_work(monkeypatch, capsy
     output = capsys.readouterr().out
     assert f"FAIL Plugin {directory / 'a_broken.py'} — RuntimeError: boom" in output
     assert f"PASS Plugin {directory / 'good.py'} — registered venue goodj (journal)" in output
-    assert "WARN Venue goodj — No imported papers. Run `paperglean ingest journal goodj`." in output
+    assert "WARN Venue goodj — No imported papers. Run `paperglean ingest goodj`." in output
 
 
 def test_unknown_ids_in_settings_mention_failed_plugins():
@@ -435,7 +435,7 @@ def test_example_plugin_loads_and_yields_records(tmp_path):
     assert registry.load_plugins(Path(str(RESOURCES / "plugins"))) == []
     assert rate.SERVICES["venue_example_journal"] == ({"journal.example.org"}, 1.0)
     with Database(tmp_path / "db.sqlite") as db:
-        preview = ingest(db, _settings(), None, "journal", "example_journal", today=TODAY, dry_run=True)
+        preview = ingest(db, _settings(), None, "example_journal", today=TODAY, dry_run=True)
     assert preview["records"] == [{
         "title": "Feed paper", "date": "2026-11-02", "url": "https://journal.example.org/a/1", "pdf_url": None,
         "decision_raw": None, "decision_type": None,
@@ -453,7 +453,7 @@ def test_example_plugin_loads_and_yields_records(tmp_path):
 def test_cli_dry_run_loads_plugins_and_writes_nothing(capsys):
     respx.get("https://good.example/list.json").respond(json=GOOD_ITEMS)
     _plugins(good=GOOD_PLUGIN)
-    assert cli.main(["ingest", "journal", "goodj", "--dry-run", "--since", "2026-01-01"]) == 0
+    assert cli.main(["ingest", "goodj", "--dry-run", "--since", "2026-01-01"]) == 0
     output = json.loads(capsys.readouterr().out)
     assert output["id"] == "goodj" and output["fetched"] == 2
     assert [record["title"] for record in output["records"]] == ["Plugin paper one", "Plugin paper two"]
@@ -470,14 +470,15 @@ def test_dry_run_defaults_to_five_records_and_applies_overrides(tmp_path):
     respx.get("https://good.example/list.json").respond(json=items)
     registry.load_plugins(_plugins(good=GOOD_PLUGIN))
     with Database(tmp_path / "db.sqlite") as db:
-        preview = ingest(db, _settings(), None, "journal", "goodj", today=TODAY, dry_run=True)
+        preview = ingest(db, _settings(), None, "goodj", today=TODAY, dry_run=True)
         assert db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
     assert preview["fetched"] == 5 and preview["since"] == "2023-11-22"
 
 
 @pytest.mark.parametrize(("argv", "message"), [
-    (["ingest", "venue", "nope"], "Venue must be one of iclr, icml, neurips, colt"),
-    (["ingest", "journal", "iclr"], "Journal must be one of jmlr, natmi; iclr is a conference"),
+    (["ingest", "nope"], "Unknown venue 'nope'; choose one of "),
+    (["ingest", "iclr", "--since", "2026-01-01"], "ICLR is a conference: choose an edition with --year, not --since"),
+    (["ingest", "jmlr", "--year", "2025"], "JMLR is a journal: start from a date with --since, not --year"),
 ])
 def test_cli_rejects_unknown_ids_with_the_registered_list(capsys, argv, message):
     assert cli.main(argv) == 1

@@ -18,8 +18,8 @@ server's listing, and enable it for a user:
 
 Then try it without changing the pool:
 
-    paperglean ingest feed example_feed --dry-run
-    paperglean ingest feed example_feed --since 2026-11-01 --limit 20   # a small trial or backfill
+    paperglean ingest example_feed --dry-run
+    paperglean ingest example_feed --since 2026-11-01 --limit 20   # a small trial or backfill
 
 Rules for feeds:
 - Yield the papers published from `ctx.since` to `ctx.today`. `ctx.since` is the day after the

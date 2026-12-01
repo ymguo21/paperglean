@@ -1,6 +1,6 @@
 # Deep-read marked papers
 
-1. Run `paperglean deep-read list --json`. If the user names a day, add `--date YYYY-MM-DD` (for today's marks, use the current date in the profile's `schedule.timezone`). If empty, say so and stop.
+1. Run `paperglean deep-read list`. If the user names a day, add `--date YYYY-MM-DD` (for today's marks, use the current date in the profile's `schedule.timezone`). If empty, say so and stop.
 2. For each paper, start a separate top-level Orca conversation in this repository with the same agent you are running as (Claude Code or Codex), using the item's `prompt` as the first message. The prompt names the skills set in `deep_read` (by default the `paperglean-deep-read` and `paperglean-archive` project skills) and carries the language, card, card reference, and user ID. Ensure the user can open and continue the conversation.
 3. After each conversation starts, run `paperglean deep-read done <ref>` and tell the user where to find it.
 4. If you cannot launch new conversations, ask the user how to start the agent per paper and follow their instructions. Keep explanations in those conversations, and mark each done only after its conversation starts.

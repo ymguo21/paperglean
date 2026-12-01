@@ -89,27 +89,32 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 
 ## CLI
 
+Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLEAN_USER`). Report commands print JSON.
+
+### Daily use
+
 | Command | Runner | Purpose |
 |---|---|---|
-| `paperglean --user <user_id> <command>` | Agent / user | Select user (overrides `PAPERGLEAN_USER`) |
-| `paperglean user add <user_id>` | Agent / user | Create user directory and assign web port |
-| `paperglean user list` | Agent / user | List users, web ports, and profile presence |
-| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and scheduler |
-| `paperglean daily [--force \| --extra [--quota <interest\|explore>.<venue>=N [--topic ID]]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train gate, screen candidates, emit cards (`--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one venue's Interest or Explore queue, `--topic` to one topic for Interest) |
-| `paperglean ingest venue <id> [--year Y] [--limit N] [--dry-run]` | Agent | Ingest accepted papers from one edition of a conference (built-in: iclr, icml, neurips, colt; default newest; the latest five are supported). `--dry-run` previews records without touching the pool |
-| `paperglean ingest journal <id> [--since D] [--limit N] [--dry-run]` | Agent | Ingest journal papers (built-in: jmlr, natmi), optionally from date `D` |
-| `paperglean ingest feed <id> [--since D] [--limit N] [--dry-run]` | Agent | Try or backfill a daily feed outside the daily run (default: the recency window) |
-| `paperglean ingest list` | Agent | List ingested venues, journals and feeds, paper counts, and last ingest times |
+| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and whether the daily schedule is registered |
+| `paperglean daily [--force \| --extra [--quota <interest\|explore>.<venue>=N [--topic ID]]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train gate, screen candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one venue's Interest or Explore queue, `--topic` to one topic for Interest) |
 | `paperglean web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
-| `paperglean cards [--date D \| --unread] [--json]` | Agent | List cards for today, date `D`, or unread across dates |
-| `paperglean deep-read list [--date D] [--json]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
+| `paperglean cards [--date D \| --unread]` | Agent | List cards for today, date `D`, or unread across dates |
+| `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
 | `paperglean deep-read archive <ref> [--replace]` | Agent | Read a deep-read note (explanation, discussion notes, idea card) from stdin, check its layout, add frontmatter from the card and the explanation, save SVG figures beside it, and print the archive path; an existing note is replaced only with `--replace` |
+| `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
+| `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), and processing diagnostics |
 | `paperglean gate-status` | Agent | Show each topic's interest gate (what it learned from, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
-| `paperglean quality-review [--json]` | Agent | Show quality agreement, threshold suggestion, and disagreements |
-| `paperglean discover [--json] [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose gate needs attention |
-| `paperglean status` | Agent | Show recent runs, pool counts, and processing diagnostics |
-| `paperglean schedule install\|status\|remove` | Agent | Install, inspect, or remove the user's daily schedule |
+| `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose gate needs attention |
+| `paperglean quality-review` | Agent | Show quality agreement, threshold suggestion, and disagreements |
+
+### Setup and maintenance
+
+| Command | Runner | Purpose |
+|---|---|---|
+| `paperglean user add <user_id>` | Agent / user | Create user directory and assign web port |
+| `paperglean user list` | Agent / user | List users, web ports, and profile presence |
+| `paperglean schedule install\|remove` | Agent | Install or remove the user's daily schedule; `check` reports whether it is registered |
 | `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide; its search sources and full-text chain are set with `PAPER_SEARCH_SOURCES` and `PAPER_FETCH_ORDER` |
 | `paperglean openreview-login` | User | Sign in interactively with 2FA and cache shared OpenReview token |

@@ -37,11 +37,11 @@ def test_check_warns_when_a_configured_venue_has_only_seeds(monkeypatch, capsys)
         assert check.run_check(db, settings, paths, REPO_ROOT)
         warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARN Venue")]
         assert warnings == [
-            "WARN Venue iclr — No imported papers. Run `paperglean ingest venue iclr`.",
-            "WARN Venue jmlr — No imported papers. Run `paperglean ingest journal jmlr`.",
+            "WARN Venue iclr — No imported papers. Run `paperglean ingest iclr`.",
+            "WARN Venue jmlr — No imported papers. Run `paperglean ingest jmlr`.",
         ]
 
         db.upsert_paper(conference)
         assert check.run_check(db, settings, paths, REPO_ROOT)
         warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARN Venue")]
-        assert warnings == ["WARN Venue jmlr — No imported papers. Run `paperglean ingest journal jmlr`."]
+        assert warnings == ["WARN Venue jmlr — No imported papers. Run `paperglean ingest jmlr`."]

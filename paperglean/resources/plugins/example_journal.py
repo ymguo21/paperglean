@@ -11,8 +11,8 @@ id and name, and point `feed_url` at the journal's feed:
 
 Then try it without changing the pool, and ingest:
 
-    paperglean ingest journal example_journal --dry-run
-    paperglean ingest journal example_journal --limit 20
+    paperglean ingest example_journal --dry-run
+    paperglean ingest example_journal --limit 20
 
 The venue id can now appear in profile quotas (`quotas.explore.example_journal: 1`).
 `paperglean check` lists the venue and reports the file if importing it fails.

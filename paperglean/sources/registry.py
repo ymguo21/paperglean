@@ -88,8 +88,8 @@ class VenueSpec:
 
     @property
     def kind(self) -> str:
-        """The `paperglean ingest` subcommand for this venue."""
-        return {Bucket.CONFERENCE: "venue", Bucket.JOURNAL: "journal"}.get(self.bucket, "feed")
+        """`conference`, `journal` or `feed`, as messages name the venue's kind."""
+        return {Bucket.CONFERENCE: "conference", Bucket.JOURNAL: "journal"}.get(self.bucket, "feed")
 
     def validate_options(self, raw: Mapping[str, Any] | None) -> Mapping[str, Any]:
         raw = {} if raw is None else raw

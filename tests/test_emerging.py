@@ -1,5 +1,4 @@
 import json
-import re
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -12,7 +11,7 @@ import yaml
 from openai import APIConnectionError
 
 from paperglean.config import load_settings
-from paperglean.discovery import discover, emerging_summary, ensure_map, print_discover
+from paperglean.discovery import discover, emerging_summary, ensure_map
 from paperglean.emerging import (
     _THEME_SCHEMA,
     calibrate,
@@ -370,29 +369,23 @@ def test_the_card_page_shows_cached_themes_or_embedding_groups_without_an_llm(po
     assert all(entry["name"] is None for entry in summary["emerging"])
 
 
-def test_discover_prints_themes_groups_health_and_other_cards(pool, monkeypatch, capsys):
+def test_discover_reports_the_theme_its_grounding_topic_health_and_other_cards(pool, monkeypatch):
     refs = _engaged(pool)
     _write_gate(pool.gate_dir, [0.0] * DIM)
     FakeLLM({"themes": [_theme(refs["b2"], relation="part_of_topic", related="t_beta")]}).install(monkeypatch)
     report = discover(pool.db, pool.settings, pool.profile, today=DAY, gate_dir=pool.gate_dir, themes_path=pool.themes)
-    print_discover(report)
-    text = capsys.readouterr().out
-    lines = text.splitlines()
-    assert lines[0] == "Theme: Single-cell perturbation response prediction  [uncovered part of Topic Beta; 3 cards]"
-    assert lines[1] == "  Predicting how cells respond to genetic or chemical perturbations."
-    assert lines[2].startswith("  Why: ")
-    assert f"  {refs['b2'][2]}  deep-marked  " in text and f"  {refs['b2'][0]}  Interest 5  " in text
-    assert "  Cohesion: mean cosine 1.00, above " in text
-    assert re.search(r"\n  Preview \(gate from 3 papers, rough\): \d+ pool papers score 0\.5 or more, "
-                     r"3 of them feed papers from the last 7 days\n", text)
-    assert text.count("  seed candidate  ") == 3
-    assert "Topic health: Topic Alpha: seeds_poorly_recovered (median seed rank 80)" in text
-    assert f"Other engaged: {refs['b3'][0]}  Interest 4  " in text
+    json.dumps(report)  # the command prints the report as JSON
 
-    report["emerging"] = [{**report["emerging"][0], "name": None, "relation": None, "related_topic": None,
-                           "description": None, "reason": None, "near_topics": []}]
-    report["topic_health"] = report["other_liked"] = []
-    print_discover(report)
-    assert capsys.readouterr().out.startswith("Group (no LLM draft): ")
-    print_discover({**report, "emerging": []})
-    assert "No emerging interests yet" in capsys.readouterr().out
+    (theme,) = report["emerging"]
+    assert theme["name"] == "Single-cell perturbation response prediction"
+    assert (theme["relation"], theme["related_topic"], theme["source"]) == ("part_of_topic", "Topic Beta", "llm")
+    assert [card["ref"] for card in theme["cards"]] == refs["b2"]
+    assert [(card["interest"], card["deep_marked"]) for card in theme["cards"]][::2] == [(5, False), (None, True)]
+    assert theme["cohesion"]["mean_cosine"] == pytest.approx(1.0, abs=0.01)
+    preview = theme["preview"]
+    assert (preview["papers"], preview["rough"], preview["recent_feed_matches"], preview["window_days"]) == (3, True, 3, 7)
+    assert preview["pool_matches"] >= 3 and len(preview["seed_candidates"]) >= 3
+    (health,) = report["topic_health"]
+    assert (health["topic"], health["attention"], health["seed_median_rank"]) == (
+        "Topic Alpha", ["seeds_poorly_recovered"], 80)
+    assert [(card["ref"], card["interest"]) for card in report["other_liked"]] == [(refs["b3"][0], 4)]

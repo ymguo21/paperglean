@@ -66,7 +66,7 @@ def fetch(ctx):
 - Feed papers follow arXiv's rules: they stay eligible for `arxiv_window_days` after publication and then age out, they fill Interest quotas (`quotas.interest.<id>`, or a topic's `quota`), and a later journal or conference record of the same paper takes it over. Feeds have no Explore queue: Explore orders papers by an editorial signal (journal acceptance or a conference tier) that a feed does not have, so `quotas.explore.<feed id>` is rejected.
 - Papers are matched by title. When two feeds yield the same paper, the feed that stored it first keeps it (and its Interest queue); the other only fills identifiers the paper lacks, such as `arxiv_id` or `doi`.
 - A feed that raises is reported under its id in the run's `feeds` statistics and in `paperglean status`; the other feeds and the run go on, and the next run retries from the same `since`.
-- Try a feed with `paperglean ingest feed <id> --dry-run`, then `--since YYYY-MM-DD --limit N` for a trial or a backfill. This adds papers to the pool but leaves the daily run's progress alone.
+- Try a feed with `paperglean ingest <id> --dry-run`, then `--since YYYY-MM-DD --limit N` for a trial or a backfill. This adds papers to the pool but leaves the daily run's progress alone.
 - In the database every feed's papers have bucket `arxiv` (`Bucket.FEED` is the same value as `Bucket.ARXIV`): arXiv was the only feed when that column was defined, and keeping the value spared rewriting every stored paper. arXiv's papers have no `venue`; other feeds' papers store the feed's name there.
 
 Start from [`example_feed.py`](../paperglean/resources/plugins/example_feed.py) (a paged JSON listing with options), and test it with `run_feed` below.

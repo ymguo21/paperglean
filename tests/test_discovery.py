@@ -10,7 +10,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from openai import APIConnectionError
 
-from paperglean.cards import print_cards, read_cards, why_line
+from paperglean.cards import read_cards
 from paperglean.config import ConfigError, load_settings
 from paperglean.daily import run_daily
 from paperglean.discovery import (
@@ -26,7 +26,6 @@ from paperglean.discovery import (
     emerging_summary,
     ensure_map,
     label_clusters,
-    print_discover,
 )
 from paperglean.feedback import write_feedback
 from paperglean.gate import GateModels, _TopicModel, load_models
@@ -587,31 +586,9 @@ def test_cards_show_a_clusters_interest_share_when_recorded(mapped):
     old, new = (card["why"] for card in cards["cards"])
     assert (old["cluster"]["interest_share"], old["cluster"]["passed_over"]) == (None, None)
     assert (new["cluster"]["interest_share"], new["cluster"]["passed_over"]) == (0.083, 2)
-    assert why_line(old) == f'Explore far cluster "{", ".join(old["cluster"]["keywords"][:3])}"'
-    assert why_line(new) == (
-        'Explore adjacent cluster "transformer expressivity" near Topic Alpha (8% of its papers fit your topics)'
-    )
 
 
-def test_why_line_names_the_queue_and_where_screening_placed_an_adjacent_card():
-    why = {
-        "method": "interest", "pool": 98, "neighbors": [], "cluster": None,
-        "topics": [{"id": "t_alpha", "name": "Topic Alpha", "score": 0.9, "rank": 2}],
-        "screening": {"topic_id": "t_alpha", "topic": "Topic Alpha", "matches": True, "reason": "Fits.",
-                      "adjacent": False, "queue_topic_id": "t_alpha", "queue_topic": "Topic Alpha"},
-    }
-    assert why_line(why) == "Topic Alpha #2 of 98"
-    placed = {**why["screening"], "topic_id": "t_beta", "topic": "Topic Beta", "matches": False, "adjacent": True}
-    assert why_line({**why, "screening": placed}) == (
-        "Topic Alpha #2 of 98; adjacent: from Topic Alpha's queue, screening placed it under Topic Beta"
-    )
-    outside = {**placed, "topic_id": None, "topic": "Other"}
-    assert why_line({**why, "screening": outside}).endswith(
-        "adjacent: from Topic Alpha's queue, screening placed it outside your topics"
-    )
-
-
-def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp_path, capsys):
+def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = _settings()
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
@@ -670,12 +647,6 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert all(states[why["cluster"]["id"]].kind != "core" for why in explore)
         assert all(why["cluster"]["interest_share"] == round(states[why["cluster"]["id"]].interest_share, 3)
                    and why["cluster"]["passed_over"] is None for why in explore)
-
-        print_cards(cards)
-        printed = capsys.readouterr().out
-        assert "Why: In-Context Learning #1 of 120" in printed
-        assert printed.count("Adjacent · ") == 1
-        assert printed.count("adjacent: from In-Context Learning's queue, screening placed it outside your topics") == 1
 
         liked_ref, deep_ref, read_ref = (card["ref"] for card in cards if card["path"] == "explore")
         write_feedback(db, liked_ref, interest=5)
@@ -740,7 +711,7 @@ def test_discover_reports_topics_whose_liked_cards_spread_across_areas(mapped, m
     assert {request["text"]["format"]["name"] for request in client.requests} == {"cluster_label"}
 
 
-def test_discover_without_a_map(capsys, tmp_path):
+def test_discover_without_a_map(tmp_path):
     settings = _settings()
     profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
     with Database(":memory:") as db:
@@ -750,8 +721,6 @@ def test_discover_without_a_map(capsys, tmp_path):
             "drafts": None,
         }
         assert emerging_summary(db, profile, tmp_path / "themes.json") == {"map": None, "emerging": []}
-        print_discover(report)
-    assert "No research map yet" in capsys.readouterr().out
     assert not (tmp_path / "themes.json").exists()
 
 
