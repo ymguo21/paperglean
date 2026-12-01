@@ -29,7 +29,8 @@ from paperglean.store.db import Database
 
 logger = logging.getLogger(__name__)
 
-# Leave-one-seed-out: share of held-out seeds ranked within this many pool papers.
+# Leave-one-seed-out ranks each held-out seed among every paper with a vector, screened or not, except
+# seeds and the topic's positive examples; this is the share of seeds ranked within this many papers.
 SEED_RECALL_AT = 50
 # `gate_status` flags a topic for attention when its held-out seeds rank worse than this median...
 SEEDS_POORLY_RECOVERED_RANK = 50
@@ -145,20 +146,40 @@ def _is_constant(model: _TopicModel) -> bool:
     return not model.coefficients.any()
 
 
+@dataclass(frozen=True)
+class _Ranking:
+    """The papers leave-one-seed-out ranks seeds among: ids and their vectors, row for row."""
+
+    paper_ids: np.ndarray
+    matrix: np.ndarray
+
+
+def _ranking(vectors: dict[int, np.ndarray], exclude: frozenset[int]) -> _Ranking:
+    """Every paper with a vector, whatever its status (screened and carded ones too), except `exclude`."""
+    paper_ids = np.array([paper_id for paper_id in sorted(vectors) if paper_id not in exclude], dtype=np.int64)
+    dimensions = next(iter(vectors.values())).shape[0] if vectors else 0
+    matrix = np.stack([vectors[paper_id] for paper_id in paper_ids]) if len(paper_ids) else np.empty((0, dimensions))
+    return _Ranking(paper_ids, matrix)
+
+
 def _seed_loo(
     topic: Topic,
     seeds: dict[str, Paper | None],
     examples: list[_Example],
     model: _TopicModel,
     vectors: dict[int, np.ndarray],
-    pool_matrix: np.ndarray | None,
+    ranking: _Ranking,
 ) -> dict[str, Any] | None:
-    """Rank each seed among the pool by a model trained without it (rank 1 is best).
+    """Rank each seed by a model trained without it (rank 1 is best).
 
-    Every other example keeps its weight, background included. The refit starts from the full model's
-    parameters, which it differs from by one example. None for an empty pool or a constant model.
+    A seed is ranked among `ranking` without the topic's positive examples, which score high by
+    construction. Every other example keeps its weight, background included. The refit starts from the
+    full model's parameters, which it differs from by one example. None when nothing is left to rank
+    against or the model is constant.
     """
-    if pool_matrix is None or _is_constant(model):
+    positives = [example.paper_id for example in examples if example.label == 1]
+    competitors = ranking.matrix[~np.isin(ranking.paper_ids, positives)]
+    if not len(competitors) or _is_constant(model):
         return None
     seed_ids = sorted({paper.id for paper in seeds.values() if paper is not None})
     paper_ranks = {}
@@ -166,15 +187,15 @@ def _seed_loo(
         held_out = _fit(
             topic, [example for example in examples if example.paper_id != seed_id], vectors, start=model,
         )
-        pool_scores = pool_matrix @ held_out.coefficients
+        scores = competitors @ held_out.coefficients
         seed_score = vectors[seed_id] @ held_out.coefficients
-        paper_ranks[seed_id] = 1 + int(np.count_nonzero(pool_scores > seed_score))
+        paper_ranks[seed_id] = 1 + int(np.count_nonzero(scores > seed_score))
     values = list(paper_ranks.values())
     return {
         "ranks": {ref: paper_ranks[paper.id] for ref, paper in seeds.items() if paper is not None},
         "median_rank": float(np.median(values)),
         f"recall_at_{SEED_RECALL_AT}": sum(rank <= SEED_RECALL_AT for rank in values) / len(values),
-        "pool": int(pool_matrix.shape[0]),
+        "pool": len(competitors),
     }
 
 
@@ -209,8 +230,13 @@ def _train_topic(
     background_candidates: list[int],
     *,
     pool: list[int],
+    ranking: _Ranking,
     screening: dict[str, int] | None = None,
 ) -> tuple[_TopicModel, dict[str, Any]]:
+    """Train one topic and build its report.
+
+    `pool` is the unscreened pool `pool_top10` previews; `ranking` is what leave-one-seed-out ranks among.
+    """
     gate = topic.gate
     seed_ids = {paper.id for paper in seeds.values() if paper is not None}
     seed_examples = [_Example(paper_id, 1, gate.w_seed) for paper_id in sorted(seed_ids)]
@@ -290,7 +316,7 @@ def _train_topic(
         "metrics": {
             "explicit_auc": _explicit_auc(topic, explicit, baseline, vectors),
             "pool_top10": top_titles,
-            "seed_loo": _seed_loo(topic, seeds, baseline + explicit, model, vectors, pool_matrix),
+            "seed_loo": _seed_loo(topic, seeds, baseline + explicit, model, vectors, ranking),
             "screening": {
                 **screening,
                 "mismatch_rate": screening["mismatched"] / screening["screened"] if screening["screened"] else None,
@@ -438,11 +464,12 @@ def train_gate(
         if paper.status == Status.EMBEDDED and paper.id in vectors and paper.id not in seed_ids
     ]
     background_pool = sorted(vectors)
+    ranking = _ranking(vectors, seed_ids)
     models, reports = {}, {}
     for topic in trainable:
         models[topic.id], reports[topic.id] = _train_topic(
             topic, topic_seeds[topic.id], feedback, papers, vectors, background_pool,
-            pool=pool, screening=screening.get(topic.id),
+            pool=pool, ranking=ranking, screening=screening.get(topic.id),
         )
 
     version = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")

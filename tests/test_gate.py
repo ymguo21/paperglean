@@ -422,7 +422,8 @@ def test_deep_marks_are_positives_and_screening_disagreements_weak_negatives(tmp
         assert report["metrics"]["screening"] == {"screened": 17, "mismatched": 11, "mismatch_rate": 11 / 17}
         seed_loo = report["metrics"]["seed_loo"]
         assert seed_loo["ranks"].keys() == {f"title: Beta seed {index}" for index in range(1, 6)}
-        assert seed_loo["pool"] == 3 + len(candidates)  # uncarded screenings stay in the pool
+        # Every paper with a vector, carded or not, except the seeds and the five deep positives.
+        assert seed_loo["pool"] == 26 - 5 - 5
         assert seed_loo["median_rank"] == 1.0
         assert seed_loo["recall_at_50"] == 1.0
         assert status | {"pool_top10": None} == {
@@ -485,6 +486,32 @@ def test_seed_loo_ranks_an_outlying_seed_low(tmp_path):
     assert max(rank for ref, rank in ranks.items() if ref != "title: Beta seed 5") <= 10
     assert seed_loo["median_rank"] == sorted(ranks.values())[2]
     assert seed_loo["recall_at_50"] == 0.8
+
+
+def test_seed_loo_counts_carded_rivals_but_not_positive_examples(tmp_path):
+    settings = load_settings()
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
+    model_name = settings.embedding.model
+    with Database(":memory:") as db:
+        for index in range(1, 6):
+            _paper(db, f"Beta seed {index}", model_name, [-1, 0.05 * index])
+        rival = _paper(db, "Carded rival", model_name, [-2, 0])
+        _screened(db, rival, "t_beta", "t_beta", interest=3)
+        liked = _paper(db, "Liked positive", model_name, [-2, 0])
+        _screened(db, liked, "t_beta", "t_beta", interest=5)
+        for index in range(15):
+            _paper(db, f"Candidate {index}", model_name, [1, (index - 7) / 7] if index < 10 else [0, index - 12])
+        train_gate(db, settings, _beta_only(settings), SeedEmbedder(), lambda ref: None, tmp_path)
+        report = yaml.safe_load((tmp_path / "t_beta.yaml").read_text())
+
+    assert report["positives"]["feedback"] == 1
+    seed_loo = report["metrics"]["seed_loo"]
+    # The carded rival outranks every held-out seed and counts; the liked positive scores as high but does not.
+    assert set(seed_loo["ranks"].values()) == {2}
+    assert seed_loo["pool"] == 15 + 1
+    # The preview of the next run's picks stays on unscreened papers.
+    assert "Carded rival" not in report["metrics"]["pool_top10"]
+    assert len(report["metrics"]["pool_top10"]) == 10
 
 
 def _report(topic_id, **metrics):
