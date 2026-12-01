@@ -6,9 +6,16 @@ from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Any
 
+import numpy as np
+
 from paperglean.store.base import CHUNK, StoreBase
-from paperglean.store.encoding import placeholders, utc_now
+from paperglean.store.encoding import FLOAT16, placeholders, utc_now
+from paperglean.store.feedback import DISLIKED, ENGAGED
 from paperglean.store.records import Cluster, ResearchMap
+
+# A published card the user marked read without engaging with it or rating it 1-2, for the alias `f` of
+# `feedback`: the Explore bandit's zero reward, weaker evidence than an explicit dislike. Never NULL.
+PASSED_OVER = f"(f.read = 1 AND NOT COALESCE({ENGAGED}, 0) AND NOT COALESCE({DISLIKED}, 0))"
 
 
 class ResearchMapQueries(StoreBase):
@@ -165,21 +172,46 @@ class ResearchMapQueries(StoreBase):
             )
         }
 
-    def cluster_ratings(self) -> dict[int, tuple[int, int]]:
-        """(cards rated 4-5, cards rated 1-2) by cluster, for clusters with Interest-rated cards."""
+    def cluster_ratings(self) -> dict[int, tuple[int, int, int]]:
+        """(engaged, disliked, passed over) published cards by cluster, for clusters with any of them.
+
+        Engaged and disliked follow `ENGAGED` and `DISLIKED`; passed over are cards marked read that are neither.
+        """
         return {
-            row["cluster_id"]: (row["liked"], row["disliked"])
+            row["cluster_id"]: (row["liked"], row["disliked"], row["passed_over"])
             for row in self.conn.execute(
-                """
-                SELECT pc.cluster_id, SUM(f.interest >= 4) AS liked, SUM(f.interest <= 2) AS disliked
+                f"""
+                SELECT pc.cluster_id,
+                       SUM(CASE WHEN {ENGAGED} THEN 1 ELSE 0 END) AS liked,
+                       SUM(CASE WHEN {DISLIKED} THEN 1 ELSE 0 END) AS disliked,
+                       SUM(CASE WHEN {PASSED_OVER} THEN 1 ELSE 0 END) AS passed_over
                 FROM feedback f
                 JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
                 JOIN paper_clusters pc ON pc.paper_id = f.paper_id
-                WHERE f.interest IS NOT NULL
                 GROUP BY pc.cluster_id
+                HAVING liked + disliked + passed_over > 0
                 """
             )
         }
+
+    def clustered_vectors(self, model: str, dim: int) -> tuple[np.ndarray, np.ndarray]:
+        """(cluster id per paper, float32 vectors) for every placed paper with a vector in the space.
+
+        One pass over the stored vectors, decoded in a single buffer, for scoring the whole map at once.
+        """
+        rows = self.conn.execute(
+            """
+            SELECT pc.cluster_id, e.vector FROM paper_clusters pc
+            JOIN embeddings e ON e.paper_id = pc.paper_id AND e.model = ? AND e.dim = ?
+            ORDER BY pc.paper_id
+            """, (model, dim),
+        ).fetchall()
+        clusters = np.fromiter((row[0] for row in rows), dtype=np.int64, count=len(rows))
+        buffer = b"".join(row[1] for row in rows)
+        if len(buffer) != len(rows) * dim * FLOAT16.itemsize:
+            raise ValueError("Embedding BLOB length does not match its dimension")
+        vectors = np.frombuffer(buffer, dtype=FLOAT16).reshape(len(rows), dim).astype(np.float32)
+        return clusters, vectors
 
     def explore_clusters_used(self, run_date: date) -> set[int]:
         """Clusters of the papers screened on the Explore path on a day."""
@@ -212,13 +244,13 @@ class ResearchMapQueries(StoreBase):
         )]
 
     def count_liked_cards_and_clusters(self) -> tuple[int, int]:
-        """Cards rated 4-5 and the distinct clusters they fall in."""
+        """Engaged cards (`ENGAGED`) and the distinct clusters they fall in."""
         cards, clusters = self.conn.execute(
-            """
+            f"""
             SELECT COUNT(*), COUNT(DISTINCT pc.cluster_id) FROM feedback f
             JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
             LEFT JOIN paper_clusters pc ON pc.paper_id = f.paper_id
-            WHERE f.interest >= 4
+            WHERE {ENGAGED}
             """
         ).fetchone()
         return cards, clusters

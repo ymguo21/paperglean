@@ -10,7 +10,7 @@ from typing import Any
 
 from paperglean.config import Settings
 from paperglean.discovery import ExploreSelector, has_map
-from paperglean.gate import profile_seed_ids
+from paperglean.gate import GateModels, profile_seed_ids
 from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
@@ -95,8 +95,12 @@ def quota_queues(
 def select_candidates(
     db: Database, settings: Settings, profile: Profile, scores: Sequence[PoolScore],
     run_date: date, *, remaining: dict[str, int] | None = None, only: RoundQuota | None = None,
+    models: GateModels | None = None,
 ) -> list[Candidate]:
-    """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`."""
+    """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`.
+
+    `models` sort Explore's clusters by interest share.
+    """
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)
     screened_ids = db.screened_paper_ids()
@@ -126,7 +130,7 @@ def select_candidates(
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
     queues = list(quota_queues(profile, only))
     explorer = (
-        ExploreSelector(db, settings, profile, run_date)
+        ExploreSelector(db, settings, profile, run_date, models=models)
         if any(path == Path.EXPLORE for path, *_ in queues) and has_map(db) else None
     )
     for path, venue, queue, quotas in queues:

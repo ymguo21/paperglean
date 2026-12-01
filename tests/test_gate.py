@@ -315,6 +315,35 @@ def test_explore_auc_ignores_unscored_feedback():
         assert explore_auc(db) == {"auc": 1.0, "positive": 1, "negative": 1}
 
 
+def test_explore_auc_counts_engaged_cards_against_disliked_and_passed_over_ones():
+    cases = {
+        # title: (gate score, interest, read, deep marked)
+        "Deep, unrated": (0.9, None, 0, True),
+        "Rated 4": (0.7, 4, 0, False),
+        "Rated 1": (0.1, 1, 1, False),
+        "Read only": (0.3, None, 1, False),
+        "Rated 3, read": (0.8, 3, 1, False),
+        "Rated 3, unread": (0.95, 3, 0, False),
+        "Deep, rated 3, unread": (0.95, 3, 0, True),
+    }
+    with Database(":memory:") as db:
+        for card_no, (title, (score, interest, read, deep)) in enumerate(cases.items(), start=1):
+            paper_id = db.upsert_paper(_record(title))
+            db.conn.execute("""
+                INSERT INTO screenings (paper_id, run_date, path, queue, queue_topic, gate_score,
+                                        llm_model, profile_hash, output_json, quality, passed, card_no)
+                VALUES (?, ?, 'explore', 'explore.jmlr', NULL, ?, 'model', 'hash', '{}', 4, 1, ?)
+            """, (paper_id, TODAY.isoformat(), score, card_no))
+            db.conn.execute(
+                "INSERT INTO feedback (paper_id, interest, read, deep_marked_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (paper_id, interest, read, utc_now() if deep else None, utc_now()),
+            )
+
+        assert sorted(db.explore_gate_observations()) == [(0, 0.1), (0, 0.3), (0, 0.8), (1, 0.7), (1, 0.9)]
+        # Positives 0.9 and 0.7 against negatives 0.1, 0.3 and 0.8: 5 of 6 pairs ordered.
+        assert explore_auc(db) == {"auc": 5 / 6, "positive": 2, "negative": 3}
+
+
 def test_feedback_engagement_follows_the_shared_rule():
     cases = {
         "Rated 5": {"interest": 5}, "Rated 4": {"interest": 4},

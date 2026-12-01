@@ -203,10 +203,13 @@ def plan_round(run: DailyRun) -> QueuePlan:
     return plan
 
 
-def pick_candidates(run: DailyRun, scores: list[PoolScore], plan: QueuePlan) -> list[Candidate]:
+def pick_candidates(
+    run: DailyRun, scores: list[PoolScore], plan: QueuePlan, *, models: GateModels | None = None,
+) -> list[Candidate]:
     """Fill each slot's queue with up to its try budget of candidates, in screening order."""
     return select_candidates(
         run.db, run.settings, run.profile, scores, run.run_date, remaining=plan.remaining, only=run.quota,
+        models=models,
     )
 
 
@@ -297,7 +300,7 @@ def _run(
         scores = score_papers(run, models)
         update_research_map(run)
         plan = plan_round(run)
-        candidates = pick_candidates(run, scores, plan)
+        candidates = pick_candidates(run, scores, plan, models=models)
         screen_candidates(run, candidates, plan)
         label_new_clusters(run)
         publish_cards(run)

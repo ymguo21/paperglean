@@ -61,7 +61,7 @@ names.
 | 5 | `score_papers` | `papers`, `embeddings`, gate models | — | Pool scores |
 | 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
 | 7 | `plan_round` | `screenings` of the run date | Stats: `queues.<slot>` screening counters | `QueuePlan` (targets, remaining) |
-| 8 | `pick_candidates` | `papers`, `screenings`, `clusters`, pool scores, plan | `papers.status` (`aged_out` for feed papers past the window) | Candidates in screening order |
+| 8 | `pick_candidates` | `papers`, `screenings`, `clusters`, `paper_clusters`, `embeddings`, `feedback`, pool scores, plan, gate models (to score every map paper once and sort clusters into core, adjacent and far by interest share) | `papers.status` (`aged_out` for feed papers past the window) | Candidates in screening order |
 | 9 | `screen_candidates` | Candidates, plan; full text over HTTP; the LLM | `extractions`, `screenings`, `papers.status` (`extract_failed`, `screen_failed`, `rejected`). Stats: `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
 | 10 | `label_new_clusters` | `clusters` behind today's cards and emerging clusters; the LLM | `clusters.label`. Stats: `cluster_labels`, `llm` | — |
 | 11 | `publish_cards` | `screenings` of the run date | `screenings.card_no`; `runs` row finished as `succeeded` | — |

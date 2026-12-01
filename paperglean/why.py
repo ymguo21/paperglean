@@ -131,6 +131,8 @@ class WhyReader:
                 "id": cluster["id"], "label": label, "keywords": cluster.get("keywords") or keywords,
                 "kind": cluster["kind"], "liked": cluster["liked"], "disliked": cluster["disliked"],
                 "near_topics": [self.names.get(topic, topic) for topic in cluster["near_topics"]],
+                # Selections recorded before gate-scored kinds and passed-over counts lack these: None.
+                "interest_share": cluster.get("interest_share"), "passed_over": cluster.get("passed_over"),
             }
         screened_topic = row["topic_id"] if row["topic_id"] in self.active else None
         queue_topic = row["queue_topic"] if row["path"] == "interest" else None
