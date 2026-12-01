@@ -154,26 +154,29 @@ class ScreeningQueries(StoreBase):
             (first_day, last_day),
         ).fetchone()[0]
 
-    def explore_gate_observations(self) -> list[tuple[int, float]]:
-        """(engaged, gate score) for Explore cards with a gate score that were engaged, disliked or passed over.
+    def explore_gate_observations(self, *, passed_over: bool = False) -> list[tuple[int, float]]:
+        """(engaged, gate score) for Explore cards with a gate score that were engaged or disliked.
 
-        Positives are `ENGAGED` cards; negatives are `DISLIKED` and `PASSED_OVER` ones.
+        Positives are `ENGAGED` cards and negatives `DISLIKED` ones; with `passed_over`, `PASSED_OVER` cards
+        (marked read, neither engaged nor disliked) are negatives too.
         """
+        negatives = f"COALESCE({DISLIKED}, 0)" + (f" OR {PASSED_OVER}" if passed_over else "")
         return [(row["liked"], row["gate_score"]) for row in self.conn.execute(
             f"""
             SELECT CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS liked, s.gate_score
             FROM feedback f JOIN screenings s USING (paper_id)
             WHERE s.path = 'explore' AND s.gate_score IS NOT NULL
-              AND (COALESCE({ENGAGED}, 0) OR COALESCE({DISLIKED}, 0) OR {PASSED_OVER})
+              AND (COALESCE({ENGAGED}, 0) OR {negatives})
             """
         ).fetchall()]
 
-    def explore_ratings(self) -> list[tuple[str, str | None, bool]]:
+    def explore_ratings(self, *, passed_over: bool = False) -> list[tuple[str, str | None, bool]]:
         """(selection method, cluster kind, engaged) for every Explore card the user responded to.
 
-        A card counts once it is marked read, has an Interest rating, or is engaged (a deep mark without a
-        rating); it is engaged by `ENGAGED`.
+        A card counts once it has an Interest rating or is engaged (a deep mark without a rating); with
+        `passed_over`, a card that is only marked read counts too. It is engaged by `ENGAGED`.
         """
+        responded = f"f.interest IS NOT NULL OR COALESCE({ENGAGED}, 0)" + (" OR f.read = 1" if passed_over else "")
         return [(row["method"], row["kind"], bool(row["engaged"])) for row in self.conn.execute(
             f"""
             SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
@@ -181,7 +184,7 @@ class ScreeningQueries(StoreBase):
                    CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged
             FROM screenings s JOIN feedback f USING (paper_id)
             WHERE s.path = 'explore' AND s.card_no IS NOT NULL
-              AND (f.read = 1 OR f.interest IS NOT NULL OR COALESCE({ENGAGED}, 0))
+              AND ({responded})
             """
         )]
 

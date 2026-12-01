@@ -603,8 +603,10 @@ def gate_status(gate_dir: Path | None = None) -> list[dict[str, Any]]:
     return rows
 
 
-def explore_auc(db: Database) -> dict[str, int | float | None]:
-    observations = db.explore_gate_observations()
+def explore_auc(db: Database, *, passed_over: bool = False) -> dict[str, int | float | None]:
+    """How well gate scores separate engaged Explore cards from disliked ones (and, with `passed_over`, from
+    cards only marked read)."""
+    observations = db.explore_gate_observations(passed_over=passed_over)
     labels = [liked for liked, _ in observations]
     auc = None
     if len(set(labels)) == 2:

@@ -52,10 +52,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   0.5 or more: clusters at 20% or more stay with Interest, clusters with at least the map-wide share
   are adjacent, and the rest are far. Without trained gates the earlier rule (clusters holding seeds,
   and their areas) still applies. Explore cards show that share.
-- Explore learns from deep marks (as likes) and from cards you read without rating or marking them
-  (half a miss), and feedback on one cluster also reaches the other Explore clusters in its area, at
-  half weight and never for more than four cards' worth. `paperglean gate-status` Explore hit rates
-  and the Explore gate AUC count the same signals.
+- Explore learns from deep marks (as likes), and feedback on one cluster also reaches the other
+  Explore clusters in its area, at half weight and never for more than four cards' worth. An opt-in
+  `discovery.passed_over_weight` (default 0, off; try 0.5) also counts a card you marked read
+  without rating or deep-marking it as a partial miss for its cluster; it is off because an
+  unmarked card is not a dislike unless you mark everything you like. `paperglean gate-status`
+  Explore hit rates and the Explore gate AUC count the same signals.
 - `paperglean discover --json`: `emerging` now lists themes instead of research-map clusters,
   `central_papers` is replaced by each theme's `preview.seed_candidates`, and `other_liked` is a flat
   list of cards. The card page's Discovery list shows the themes, or unnamed embedding groups until

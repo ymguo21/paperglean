@@ -18,7 +18,6 @@ from paperglean.discovery import (
     _LABEL_SCHEMA,
     AREA_MAX_EVIDENCE,
     AREA_SHARE,
-    PASSED_OVER_WEIGHT,
     PRIORS,
     ExploreSelector,
     cluster_states,
@@ -188,6 +187,13 @@ def test_discovery_settings_are_validated(tmp_path):
     path.write_text(bundled.replace("adjacent_share: 0.7", "adjacent_share: 1.5"))
     with pytest.raises(ConfigError, match="adjacent_share"):
         load_settings(path)
+    # Reading a card without marking it is not counted against its cluster unless the user turns that on.
+    assert load_settings().discovery.passed_over_weight == 0
+    path.write_text(bundled.replace("passed_over_weight: 0 ", "passed_over_weight: 0.5 "))
+    assert load_settings(path).discovery.passed_over_weight == 0.5
+    path.write_text(bundled.replace("passed_over_weight: 0 ", "passed_over_weight: 1.5 "))
+    with pytest.raises(ConfigError, match="passed_over_weight"):
+        load_settings(path)
 
 
 @pytest.fixture
@@ -287,8 +293,13 @@ def test_cluster_kinds_follow_gate_interest_shares():
             assert fallback[4].near_topics == ("t_alpha",) and fallback[4].interest_share is None
 
 
+# What a tester who marks everything they like might set `discovery.passed_over_weight` to; the default is 0.
+PASSED_OVER_WEIGHT = 0.5
+
+
 def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_across_an_area():
     settings = _settings()
+    counting = replace(settings, discovery=replace(settings.discovery, passed_over_weight=PASSED_OVER_WEIGHT))
     profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
     gates = _gates(settings, t_alpha=2, t_beta=3)
     with Database(":memory:") as db:
@@ -317,7 +328,21 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
 
         # With the Interest path on, Explore does not sample core cluster 1, so its cards stay out of the area.
         interest_on = replace(profile, paths={"interest": True, "explore": True})
-        states = cluster_states(db, interest_on, gates)
+        # By default a card that is only marked read is counted but weighs nothing, here or through the area.
+        default = cluster_states(db, interest_on, gates)
+        assert default[2].passed_over == 1 and default[2].posterior("adjacent") == pytest.approx((2 + 1, 2))
+        assert default[3].posterior("far") == pytest.approx((1 + 10, 2 + 2))
+        # n = 10 + 2 = 12 and AREA_SHARE * n = 6 is over the cap, so the area still adds AREA_MAX_EVIDENCE in all.
+        assert default[4].posterior("far") == pytest.approx(
+            (1 + 10 * AREA_MAX_EVIDENCE / 12, 2 + 2 * AREA_MAX_EVIDENCE / 12))
+        selector = ExploreSelector(db, settings, interest_on, DAY, models=gates)
+        selector.rng = MeanSampler(0.0)
+        papers = [db.get_paper(paper_id) for cluster in (2, 4) for paper_id in members[cluster][2:]]
+        (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
+        assert info["passed_over"] is None and (info["liked"], info["disliked"]) == (1, 0)
+
+        # With `discovery.passed_over_weight` set, it is that much of a failure.
+        states = cluster_states(db, interest_on, gates, passed_over_weight=PASSED_OVER_WEIGHT)
         adjacent = states[2]
         assert (adjacent.liked, adjacent.disliked, adjacent.passed_over) == (1, 0, 1)
         assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (0, 0, 0)
@@ -328,7 +353,7 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         # With it off, Explore samples core clusters too, and cluster 1 shares its cards at full AREA_SHARE:
         # n = 2 + 1 + 0.5 * 2 = 4 observations, AREA_SHARE * n = 2 is within AREA_MAX_EVIDENCE.
         interest_off = replace(profile, paths={"interest": False, "explore": True})
-        adjacent = cluster_states(db, interest_off, gates)[2]
+        adjacent = cluster_states(db, interest_off, gates, passed_over_weight=PASSED_OVER_WEIGHT)[2]
         assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (2, 1, 2)
         alpha, beta = PRIORS["adjacent"]
         assert adjacent.posterior("adjacent") == pytest.approx((
@@ -346,9 +371,8 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         # A cluster's own cards always count in full.
         assert busy.posterior("far") == pytest.approx((1 + 10, 2 + 2 + PASSED_OVER_WEIGHT * 4))
 
-        selector = ExploreSelector(db, settings, interest_on, DAY, models=gates)
+        selector = ExploreSelector(db, counting, interest_on, DAY, models=gates)
         selector.rng = MeanSampler(0.0)
-        papers = [db.get_paper(paper_id) for cluster in (2, 4) for paper_id in members[cluster][2:]]
         (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
         assert info == {
             "id": 2, "kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1, "disliked": 0, "passed_over": 1,
@@ -645,7 +669,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert all(state.interest_share is not None for state in states.values())
         assert all(states[why["cluster"]["id"]].kind != "core" for why in explore)
         assert all(why["cluster"]["interest_share"] == round(states[why["cluster"]["id"]].interest_share, 3)
-                   and why["cluster"]["passed_over"] == 0 for why in explore)
+                   and why["cluster"]["passed_over"] is None for why in explore)
 
         print_cards(cards)
         printed = capsys.readouterr().out
@@ -662,10 +686,13 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert report["explore_hit_rate"]["random"] == {"rated": 0, "liked": 0, "hit_rate": None}
         assert report["liked_cards"] == report["liked_clusters"] == 1
 
-        # A deep mark alone is engagement, and a card only marked read is a miss; both count as responses.
+        # A deep mark alone is engagement. A card only marked read is no response by default, and a miss once
+        # `discovery.passed_over_weight` is on.
         write_feedback(db, deep_ref, deep=True)
         write_feedback(db, read_ref, read=True)
-        report = discovery_report(db)
+        cluster = discovery_report(db)["explore_hit_rate"]["cluster"]
+        assert (cluster["rated"], cluster["liked"], cluster["hit_rate"]) == (2, 2, 1.0)
+        report = discovery_report(db, passed_over=True)
         cluster = report["explore_hit_rate"]["cluster"]
         assert (cluster["rated"], cluster["liked"], cluster["hit_rate"]) == (3, 2, 2 / 3)
         assert cluster["adjacent"]["rated"] + cluster["far"]["rated"] == 3

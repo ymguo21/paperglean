@@ -35,9 +35,6 @@ KEYWORDS = 5
 LABEL_TITLES = 8
 # Beta(alpha, beta) priors on "you engage with a card from this cluster" (rate it 4-5 or mark it for deep reading).
 PRIORS = {"adjacent": (2.0, 2.0), "far": (1.0, 2.0)}
-# A card marked read but neither engaged with nor rated 1-2 counts as this much of a failure: the natural zero
-# reward, but weaker evidence than an explicit dislike.
-PASSED_OVER_WEIGHT = 0.5
 # Feedback on the other clusters Explore samples in a cluster's area adds to its posterior at this weight. An area
 # holds about `CLUSTERS_PER_AREA` clusters, so one engaged card nudges each of its neighbours instead of moving one
 # cluster: with ~140 eligible clusters and ~11 Explore cards a day, per-cluster posteriors stayed at their priors.
@@ -224,7 +221,8 @@ class ClusterState:
     `liked`, `disliked` and `passed_over` count the cluster's own published cards (engaged, rated 1-2, read and
     neither); the `area_` counts sum the other clusters of its area that Explore samples (all but core ones while
     the Interest path is on). `interest_share` and `topic_shares` are set when the kind came from trained gates
-    (see `cluster_states`), and are None otherwise.
+    (see `cluster_states`), and are None otherwise. `passed_over_weight` is `discovery.passed_over_weight`: how
+    much of a failure a passed-over card is, 0 (the default) when such cards are not counted.
     """
 
     id: int
@@ -240,15 +238,16 @@ class ClusterState:
     area_passed_over: int = 0
     interest_share: float | None = None
     topic_shares: tuple[tuple[str, float], ...] | None = None
+    passed_over_weight: float = 0.0
 
     def posterior(self, kind: str) -> tuple[float, float]:
         """Beta(alpha, beta) on engaging with a card from this cluster, with `kind`'s prior (see `ExploreSelector`)."""
         alpha, beta = PRIORS[kind]
-        area_failures = self.area_disliked + PASSED_OVER_WEIGHT * self.area_passed_over
+        area_failures = self.area_disliked + self.passed_over_weight * self.area_passed_over
         weight = area_weight(self.area_liked + area_failures)
         return (
             alpha + self.liked + weight * self.area_liked,
-            beta + self.disliked + PASSED_OVER_WEIGHT * self.passed_over + weight * area_failures,
+            beta + self.disliked + self.passed_over_weight * self.passed_over + weight * area_failures,
         )
 
 
@@ -303,7 +302,7 @@ def _interest_shares(db: Database, models: GateModels) -> _Shares | None:
 
 
 def cluster_states(
-    db: Database, profile: Profile, models: GateModels | None = None,
+    db: Database, profile: Profile, models: GateModels | None = None, *, passed_over_weight: float = 0.0,
 ) -> dict[int, ClusterState]:
     """Classify every cluster as core, adjacent or far and gather the feedback on it and its area.
 
@@ -314,7 +313,8 @@ def cluster_states(
     adjacent and the rest are far, with `near_topics` the topics seeded in its area.
 
     The area counts leave out core clusters while the Interest path is on: Explore does not sample them, and
-    their Interest cards would otherwise outweigh the Explore evidence of their neighbours.
+    their Interest cards would otherwise outweigh the Explore evidence of their neighbours. `passed_over_weight`
+    is what a card read without a rating or deep mark counts as a failure in the posteriors (0: not at all).
     """
     area = db.cluster_areas()
     if not area:
@@ -363,7 +363,7 @@ def cluster_states(
             id=cluster_id, area=cluster_area, kind=kind, seed_topics=tuple(sorted(cluster_topics[cluster_id])),
             near_topics=near_topics, liked=own[0], disliked=own[1], passed_over=own[2],
             area_liked=int(others[0]), area_disliked=int(others[1]), area_passed_over=int(others[2]),
-            interest_share=interest_share, topic_shares=topic_shares,
+            interest_share=interest_share, topic_shares=topic_shares, passed_over_weight=passed_over_weight,
         )
     return states
 
@@ -377,17 +377,21 @@ class ExploreSelector:
 
     A cluster's posterior pools its own feedback with a bounded share of its area's (`ClusterState.posterior`):
 
-        n     = area_liked + area_disliked + PASSED_OVER_WEIGHT * area_passed_over
+        n     = area_liked + area_disliked + passed_over_weight * area_passed_over
         w     = AREA_SHARE * min(1, AREA_MAX_EVIDENCE / (AREA_SHARE * n))      (w = AREA_SHARE when n = 0)
         alpha = prior_alpha + liked + w * area_liked
-        beta  = prior_beta + disliked + PASSED_OVER_WEIGHT * passed_over
-                + w * (area_disliked + PASSED_OVER_WEIGHT * area_passed_over)
+        beta  = prior_beta + disliked + passed_over_weight * passed_over
+                + w * (area_disliked + passed_over_weight * area_passed_over)
 
     where `liked` counts engaged cards (rated 4-5, or deep-marked without a rating), `disliked` cards rated 1-2,
     `passed_over` cards marked read that are neither, and the `area_` counts are those of the other clusters in
     the same area that Explore samples (core clusters only when the Interest path is off). The area thus adds
     `w * n <= AREA_MAX_EVIDENCE` observations, and a cluster's own cards always count in full. The prior is
     `PRIORS[kind]`.
+
+    `passed_over_weight` is the setting `discovery.passed_over_weight`, 0 by default: a card that is only
+    marked read says little when the user does not mark everything they like, so it counts as a (partial)
+    failure only for users who turn it on.
     """
 
     def __init__(
@@ -398,7 +402,9 @@ class ExploreSelector:
         self.dim = settings.embedding.dimensions
         self.share = settings.discovery.adjacent_share
         self.include_core = not profile.paths["interest"]
-        self.states = cluster_states(db, profile, models)
+        self.states = cluster_states(
+            db, profile, models, passed_over_weight=settings.discovery.passed_over_weight,
+        )
         self.membership = db.paper_clusters()
         self.keywords = db.cluster_keywords()
         self.used = db.explore_clusters_used(run_date)
@@ -473,7 +479,9 @@ class ExploreSelector:
         state = self.states[cluster_id]
         return {
             "id": cluster_id, "kind": kind, "near_topics": list(state.near_topics),
-            "liked": state.liked, "disliked": state.disliked, "passed_over": state.passed_over,
+            "liked": state.liked, "disliked": state.disliked,
+            # Recorded only when it counted toward the pick.
+            "passed_over": state.passed_over if state.passed_over_weight else None,
             "interest_share": round(state.interest_share, 3) if state.interest_share is not None else None,
             "keywords": self.keywords.get(cluster_id, []),
         }
@@ -547,13 +555,17 @@ def card_cluster_ids(db: Database, run_date: date) -> list[int]:
 
 
 def _hit_rate(engaged: list[bool]) -> dict[str, int | float | None]:
-    """`rated`: cards read, rated or deep-marked; `liked`: those engaged with; `hit_rate`: liked / rated."""
+    """`rated`: cards the user responded to; `liked`: those engaged with; `hit_rate`: liked / rated."""
     liked = sum(engaged)
     return {"rated": len(engaged), "liked": liked, "hit_rate": liked / len(engaged) if engaged else None}
 
 
-def discovery_report(db: Database) -> dict[str, Any]:
-    """Summarize the research map and how well each Explore method finds papers you engage with."""
+def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, Any]:
+    """Summarize the research map and how well each Explore method finds papers you engage with.
+
+    A card enters the hit rates once it has an Interest rating or a deep mark; with `passed_over`
+    (`discovery.passed_over_weight` above 0) a card that is only marked read enters them too, as a miss.
+    """
     meta = db.research_map()
     research_map = None
     if meta is not None:
@@ -563,7 +575,7 @@ def discovery_report(db: Database) -> dict[str, Any]:
             "papers": meta.papers, "clusters": clusters, "areas": areas,
         }
     groups = defaultdict(list)
-    for method, kind, engaged in db.explore_ratings():
+    for method, kind, engaged in db.explore_ratings(passed_over=passed_over):
         groups[method].append(engaged)
         if method == "cluster":
             groups[f"cluster.{kind}"].append(engaged)

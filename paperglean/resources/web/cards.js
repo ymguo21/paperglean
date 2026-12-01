@@ -537,7 +537,8 @@ function whyPanel(card) {
     const cluster = why.cluster;
     const detail = row("Cluster", node("strong", "", clusterName(cluster)));
     const near = cluster.near_topics.length ? `near ${cluster.near_topics.join(", ")}` : "near your topics";
-    // Cards recorded before kinds came from gate scores have no interest_share or passed_over (null).
+    // Cards recorded before kinds came from gate scores have no interest_share (null); passed_over is null
+    // unless discovery.passed_over_weight was on when the card was picked.
     const share = cluster.interest_share;
     const far = share == null ? "outside your topics' areas" : "far from your topics";
     detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : far}`));

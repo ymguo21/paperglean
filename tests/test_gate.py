@@ -339,9 +339,14 @@ def test_explore_auc_counts_engaged_cards_against_disliked_and_passed_over_ones(
                 (paper_id, interest, read, utc_now() if deep else None, utc_now()),
             )
 
-        assert sorted(db.explore_gate_observations()) == [(0, 0.1), (0, 0.3), (0, 0.8), (1, 0.7), (1, 0.9)]
+        # By default only a 1-2 rating is a negative: cards read without a rating or mark are left out.
+        assert sorted(db.explore_gate_observations()) == [(0, 0.1), (1, 0.7), (1, 0.9)]
+        assert explore_auc(db) == {"auc": 1.0, "positive": 2, "negative": 1}
+        # With `discovery.passed_over_weight` on, the two cards that were read and passed over join them.
+        assert sorted(db.explore_gate_observations(passed_over=True)) == [
+            (0, 0.1), (0, 0.3), (0, 0.8), (1, 0.7), (1, 0.9)]
         # Positives 0.9 and 0.7 against negatives 0.1, 0.3 and 0.8: 5 of 6 pairs ordered.
-        assert explore_auc(db) == {"auc": 5 / 6, "positive": 2, "negative": 3}
+        assert explore_auc(db, passed_over=True) == {"auc": 5 / 6, "positive": 2, "negative": 3}
 
 
 def test_feedback_engagement_follows_the_shared_rule():
