@@ -21,6 +21,9 @@ gate:
   w_seed: 1.0
   w_pos: { 5: 2.0, 4: 1.0 }
   w_neg: { 1: 2.0, 2: 1.0 }
+  w_deep: 1.0                      # a deep-marked card without an Interest rating counts as a positive
+  w_mismatch: 0                    # off; 0.1-0.3 makes Interest cards screened as another topic (or none) weak
+                                   # negatives, which can cost seed recovery on broad topics
 
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
