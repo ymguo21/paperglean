@@ -87,8 +87,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("gate-status", help="Show the latest interest models")
     quality = commands.add_parser("quality-review", help="Review user and model quality ratings")
     quality.add_argument("--json", action="store_true")
-    discover = commands.add_parser("discover", help="Find emerging interests in the research map")
+    discover = commands.add_parser(
+        "discover", help="Propose topics from cards you engaged with outside your topics, and flag topics to refine",
+    )
     discover.add_argument("--json", action="store_true")
+    discover.add_argument(
+        "--no-llm", action="store_true",
+        help="Make no LLM call: reuse drafted themes when the cards and topics are unchanged, else group by embedding",
+    )
     commands.add_parser("status", help="Report runs, pool and queues")
     schedule = commands.add_parser("schedule", help="Manage the daily user schedule")
     schedule.add_argument("action", choices=("install", "status", "remove"))
@@ -266,7 +272,10 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
     elif command == "discover":
         from paperglean.discovery import discover, print_discover
 
-        report = discover(db, settings, profile)
+        report = discover(
+            db, settings, profile, label=not args.no_llm, today=today, gate_dir=paths.gate_dir,
+            themes_path=paths.topic_themes,
+        )
         if args.json:
             _print_json(report)
         else:

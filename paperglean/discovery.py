@@ -5,6 +5,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from random import Random
 from typing import Any
 
@@ -15,8 +16,10 @@ from sklearn.decomposition import PCA
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, CountVectorizer
 
 from paperglean.config import ConfigError, Settings
+from paperglean.emerging import PREVIEW_SCORE, find_themes, themes_summary, topic_health
 from paperglean.gate import topic_seed_ids
 from paperglean.models import Paper
+from paperglean.paths import user_paths
 from paperglean.profile import Profile
 from paperglean.store.db import Database, decode_vector, encode_vector
 from paperglean.store.records import Cluster
@@ -437,22 +440,7 @@ def discovery_report(db: Database) -> dict[str, Any]:
     }
 
 
-EMERGING_MIN_LIKED = 2
-EMERGING_POSTERIOR = 0.6
 SPLIT_MIN_LIKED = 2
-CENTRAL_PAPERS = 8
-
-
-def emerging(states: dict[int, ClusterState]) -> list[tuple[ClusterState, float]]:
-    """Return clusters outside your topics with at least two cards rated 4–5 and a posterior mean of 0.6+."""
-    found = []
-    for state in states.values():
-        if state.kind == "core" or state.liked < EMERGING_MIN_LIKED:
-            continue
-        alpha, beta = state.posterior(state.kind)
-        if (mean := alpha / (alpha + beta)) >= EMERGING_POSTERIOR:
-            found.append((state, mean))
-    return sorted(found, key=lambda entry: (-entry[0].liked, -entry[1], entry[0].id))
 
 
 def _rated_cards(db: Database, profile: Profile) -> list[dict[str, Any]]:
@@ -468,30 +456,6 @@ def _rated_cards(db: Database, profile: Profile) -> list[dict[str, Any]]:
     ]
 
 
-def _seed_ref(paper: Any) -> str:
-    return f"arxiv:{paper['arxiv_id']}" if paper["arxiv_id"] else f"title: {paper['title']}"
-
-
-def _central_papers(db: Database, settings: Settings, cluster_id: int, exclude: set[int]) -> list[dict[str, Any]]:
-    dim = settings.embedding.dimensions
-    centroid = db.cluster_centroid(cluster_id)
-    rows = db.cluster_member_papers(cluster_id, settings.embedding.space, dim)
-    rows = [row for row in rows if row["id"] not in exclude]
-    if centroid is None or not rows or len(centroid) != 2 * dim:
-        return []
-    similarity = _normalize(np.stack([row["vector"] for row in rows])) @ _normalize(
-        decode_vector(centroid, dim)
-    )
-    return [
-        {
-            "title": rows[index]["title"], "url": rows[index]["url"], "venue": rows[index]["venue"] or "arXiv",
-            "year": rows[index]["venue_year"] or int(rows[index]["paper_date"][:4]),
-            "seed_ref": _seed_ref(rows[index]), "similarity": round(float(similarity[index]), 3),
-        }
-        for index in np.argsort(-similarity, kind="stable")[:CENTRAL_PAPERS]
-    ]
-
-
 def _cluster_entry(cluster: Cluster, liked: int | None = None) -> dict[str, Any]:
     entry = {"cluster_id": cluster.id, "label": cluster.label, "keywords": cluster.keywords}
     if liked is not None:
@@ -499,42 +463,46 @@ def _cluster_entry(cluster: Cluster, liked: int | None = None) -> dict[str, Any]
     return entry
 
 
-def discover(db: Database, settings: Settings, profile: Profile, *, label: bool = True) -> dict[str, Any]:
-    """Collect emerging interests, topics that may need splitting, and liked cards outside your topics."""
+def discover(
+    db: Database, settings: Settings, profile: Profile, *, label: bool = True, today: date | None = None,
+    gate_dir: Path | None = None, themes_path: Path | None = None,
+) -> dict[str, Any]:
+    """Propose topics from engaged cards outside your topics, and name topics that may need refining.
+
+    `label=False` makes no LLM call: cluster labels are skipped, and themes come from the cache when it
+    matches the current cards and topics, or from embedding pre-groups otherwise.
+    """
     meta = db.research_map()
     report: dict[str, Any] = {
         "map": {"built_on": meta.built_on, "papers": meta.papers} if meta is not None and has_map(db) else None,
-        "emerging": [], "topic_spread": [], "other_liked": [], "labels": None,
+        "emerging": [], "topic_spread": [], "other_liked": [], "topic_health": [], "labels": None, "drafts": None,
     }
     if report["map"] is None:
         return report
-    names = {topic.id: topic.name for topic in profile.active_topics}
-    states = cluster_states(db, profile)
-    found = emerging(states)
-    cards = _rated_cards(db, profile)
-    by_cluster = defaultdict(list)
-    for card in cards:
-        by_cluster[card["cluster_id"]].append(card)
+    if gate_dir is None or themes_path is None:
+        paths = user_paths()
+        gate_dir = paths.gate_dir if gate_dir is None else gate_dir
+        themes_path = paths.topic_themes if themes_path is None else themes_path
+    found = find_themes(
+        db, settings, profile, today=date.today() if today is None else today, gate_dir=gate_dir,
+        cache_path=themes_path, use_llm=label,
+    )
+    report.update(found)
+    report["topic_health"] = topic_health(profile, gate_dir)
 
+    names = {topic.id: topic.name for topic in profile.active_topics}
+    areas = db.cluster_areas()
+    cards = _rated_cards(db, profile)
     spread = []
     for topic_id, name in names.items():
         liked = Counter(card["cluster_id"] for card in cards if card["interest"] >= 4 and card["topic_id"] == topic_id)
-        areas = Counter()
+        per_area = Counter()
         for cluster_id, count in liked.items():
-            if cluster_id in states:
-                areas[states[cluster_id].area] += count
-        if sum(count >= SPLIT_MIN_LIKED for count in areas.values()) >= 2:
-            spread.append((topic_id, name, liked, len(areas)))
-    emerging_ids = {state.id for state, _ in found}
-    other = defaultdict(list)
-    for card in cards:
-        state = states.get(card["cluster_id"])
-        # Clusters holding topic seeds are already covered, whatever topic screening gave the card.
-        if (card["interest"] >= 4 and card["topic_id"] is None and card["cluster_id"] not in emerging_ids
-                and state is not None and state.kind != "core"):
-            other[card["cluster_id"]].append(card)
-
-    referenced = emerging_ids | set(other) | {cluster for *_, liked, _ in spread for cluster in liked}
+            if cluster_id in areas:
+                per_area[areas[cluster_id]] += count
+        if sum(count >= SPLIT_MIN_LIKED for count in per_area.values()) >= 2:
+            spread.append((topic_id, name, liked, len(per_area)))
+    referenced = {cluster for *_, liked, _ in spread for cluster in liked}
     if label:
         usage = label_clusters(db, settings, referenced)
         report["labels"] = {key: usage[key] for key in ("labeled", "failed")}
@@ -543,84 +511,83 @@ def discover(db: Database, settings: Settings, profile: Profile, *, label: bool 
     def card_view(card: dict[str, Any]) -> dict[str, Any]:
         return {key: card[key] for key in ("ref", "title", "url", "interest", "path", "topic", "suggested_topic")}
 
-    for state, mean in found:
-        rated = by_cluster[state.id]
-        report["emerging"].append({
-            **_cluster_entry(rows[state.id]), "kind": state.kind, "size": rows[state.id].size,
-            "near_topics": [names.get(topic, topic) for topic in state.near_topics],
-            "liked": state.liked, "disliked": state.disliked, "posterior_mean": round(mean, 3),
-            "screened_topics": dict(Counter(card["topic"] for card in rated if card["interest"] >= 4).most_common()),
-            "rated_cards": [card_view(card) for card in rated],
-            "central_papers": _central_papers(db, settings, state.id, {card["paper_id"] for card in rated}),
-        })
     for topic_id, name, liked, area_count in spread:
         report["topic_spread"].append({
             "topic_id": topic_id, "topic": name, "areas": area_count,
             "clusters": [
                 {**_cluster_entry(rows[cluster], count),
-                 "cards": [card_view(card) for card in by_cluster[cluster]
-                           if card["interest"] >= 4 and card["topic_id"] == topic_id]}
+                 "cards": [card_view(card) for card in cards
+                           if card["cluster_id"] == cluster and card["interest"] >= 4 and card["topic_id"] == topic_id]}
                 for cluster, count in liked.most_common()
             ],
         })
-    for cluster_id, liked_cards in sorted(other.items(), key=lambda item: (-len(item[1]), item[0])):
-        report["other_liked"].append({**_cluster_entry(rows[cluster_id], len(liked_cards)),
-                                      "cards": [card_view(card) for card in liked_cards]})
     return report
 
 
-def emerging_summary(db: Database, profile: Profile) -> dict[str, Any]:
-    """Short emerging-interest list for the card page."""
+def emerging_summary(db: Database, profile: Profile, themes_path: Path) -> dict[str, Any]:
+    """Short list of proposed topics for the card page, from the cache `discover` writes; no LLM call."""
     meta = db.research_map()
     if meta is None or not has_map(db):
         return {"map": None, "emerging": []}
-    names = {topic.id: topic.name for topic in profile.topics}
-    found = emerging(cluster_states(db, profile))
-    rows = db.clusters_by_id(state.id for state, _ in found)
-    screened = defaultdict(Counter)
-    for card in _rated_cards(db, profile):
-        if card["interest"] >= 4 and card["topic_id"] is not None:
-            screened[card["cluster_id"]][card["topic"]] += 1
-    return {
-        "map": {"built_on": meta.built_on},
-        "emerging": [
-            {**_cluster_entry(rows[state.id]), "kind": state.kind, "liked": state.liked, "disliked": state.disliked,
-             "near_topics": [names.get(topic, topic) for topic in state.near_topics],
-             "within_topic": _majority(screened[state.id], state.liked)}
-            for state, _ in found
-        ],
-    }
-
-
-def _majority(counts: Counter, liked: int) -> str | None:
-    """Name the active topic that screening gave most of a cluster's liked cards, when it holds a majority."""
-    if not counts:
-        return None
-    topic, count = counts.most_common(1)[0]
-    return topic if 2 * count > liked else None
+    summary = themes_summary(db, profile, themes_path)
+    return {"map": {"built_on": meta.built_on}, "source": summary["source"], "emerging": summary["themes"],
+            "other": summary["other"]}
 
 
 def _name(entry: dict[str, Any]) -> str:
     return entry["label"] or ", ".join(entry["keywords"][:3]) or f"cluster {entry['cluster_id']}"
 
 
+_RELATIONS = {"new": "new topic", "part_of_topic": "uncovered part of {}", "broaden_topic": "would broaden {}"}
+
+
+def _engagement(card: dict[str, Any]) -> str:
+    return f"Interest {card['interest']}" if card["interest"] is not None else "deep-marked"
+
+
+def _print_theme(entry: dict[str, Any]) -> None:
+    count = f"{len(entry['cards'])} cards"
+    if entry["name"] is None:
+        print(f"Group (no LLM draft): {entry['cards'][0]['title']}  [{count}]")
+    else:
+        relation = _RELATIONS[entry["relation"]].format(entry["related_topic"] or entry["related_topic_id"])
+        print(f"Theme: {entry['name']}  [{relation}; {count}]")
+        print(f"  {entry['description']}")
+        if entry["reason"]:
+            print(f"  Why: {entry['reason']}")
+    for card in entry["cards"]:
+        print(f"  {card['ref']}  {_engagement(card)}  {card['title']}")
+    if (cohesion := entry["cohesion"]) is not None:
+        where = f", above {cohesion['percentile']:g}% of random pairs" if cohesion["percentile"] is not None else ""
+        print(f"  Cohesion: mean cosine {cohesion['mean_cosine']:.2f}{where}")
+    if (preview := entry["preview"]) is not None:
+        rough = ", rough" if preview["rough"] else ""
+        print(f"  Preview (gate from {preview['papers']} papers{rough}): {preview['pool_matches']} pool papers score "
+              f"{PREVIEW_SCORE} or more, {preview['recent_feed_matches']} of them feed papers from the last "
+              f"{preview['window_days']} days")
+        for paper in preview["seed_candidates"][:3]:
+            print(f"  seed candidate  {paper['seed_ref']}  ({paper['score']:.2f})")
+    if entry["near_topics"]:
+        near = ", ".join(f"{topic['topic']} ({topic['probability']:.2f})" for topic in entry["near_topics"])
+        print(f"  Near topics: {near}")
+
+
 def print_discover(report: dict[str, Any]) -> None:
     if report["map"] is None:
         print("No research map yet. The next daily run builds it once the pool is large enough.")
         return
-    if not (report["emerging"] or report["topic_spread"] or report["other_liked"]):
-        print("No emerging interests yet. Rate Explore cards 4–5 to surface them.")
+    if not (report["emerging"] or report["topic_spread"] or report["other_liked"] or report["topic_health"]):
+        print("No emerging interests yet. Rate Explore cards 4–5, or mark them for deep reading, to surface them.")
     for entry in report["emerging"]:
-        near = f", near {', '.join(entry['near_topics'])}" if entry["near_topics"] else ""
-        screened = ", ".join(f"{topic} {count}" for topic, count in entry["screened_topics"].items())
-        print(f"Emerging: {_name(entry)}  [{entry['liked']} liked, {entry['disliked']} disliked{near}; "
-              f"screened as {screened}]")
-        for card in entry["rated_cards"]:
-            print(f"  {card['ref']}  rated {card['interest']}  {card['title']}")
-        for paper in entry["central_papers"][:3]:
-            print(f"  central  {paper['seed_ref']}")
+        _print_theme(entry)
     for entry in report["topic_spread"]:
         clusters = "; ".join(f"{_name(cluster)} ({cluster['liked']})" for cluster in entry["clusters"])
         print(f"Spread: {entry['topic']} liked cards span {entry['areas']} areas: {clusters}")
-    for entry in report["other_liked"]:
-        print(f"Other liked: {_name(entry)}  [{entry['liked']} card(s)]")
+    for entry in report["topic_health"]:
+        rate = entry["mismatch_rate"]
+        details = [f"median seed rank {entry['seed_median_rank']:g}" if entry["seed_median_rank"] is not None else None,
+                   f"mismatch rate {rate:.0%}" if rate is not None else None]
+        shown = "; ".join(detail for detail in details if detail)
+        print(f"Topic health: {entry['topic']}: {', '.join(entry['attention'])}" + (f" ({shown})" if shown else ""))
+    for card in report["other_liked"]:
+        print(f"Other engaged: {card['ref']}  {_engagement(card)}  {card['title']}")

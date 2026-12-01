@@ -20,7 +20,6 @@ from paperglean.discovery import (
     cluster_states,
     discover,
     discovery_report,
-    emerging,
     emerging_summary,
     ensure_map,
     label_clusters,
@@ -488,103 +487,51 @@ def _members(db, cluster):
         "SELECT paper_id FROM paper_clusters WHERE cluster_id = ? ORDER BY paper_id", (cluster,))]
 
 
-def test_emerging_needs_two_likes_a_strong_posterior_and_no_topic_seeds(mapped):
-    db, _, profile, groups, seeds = mapped
-    earlier = DAY - timedelta(days=2)
-    far, adjacent, core = _largest(db, groups["b2"]), _largest(db, groups["a2"]), next(iter(_clusters_of(db, seeds)))
-    numbers = iter(range(1, 100))
-    rate = lambda paper_id, interest: _card(db, paper_id, card_no=next(numbers), interest=interest, run_date=earlier)  # noqa: E731
-    rate(_members(db, far)[0], 5)
-    assert emerging(cluster_states(db, profile)) == []
-    rate(_members(db, far)[1], 4)
-    for paper_id in _members(db, adjacent)[:2]:
-        rate(paper_id, 1)
-    for paper_id in _members(db, adjacent)[2:4]:
-        rate(paper_id, 5)
-    core_papers = [paper_id for paper_id in _members(db, core) if paper_id not in seeds]
-    for paper_id in core_papers[:3]:
-        rate(paper_id, 5)
-    found = {state.id: round(mean, 3) for state, mean in emerging(cluster_states(db, profile))}
-    # Far: Beta(1 + 2, 2) has mean 0.6. Adjacent with two dislikes: Beta(2 + 2, 2 + 2) has mean 0.5.
-    assert found == {far: 0.6}
-
-
-def test_discover_reports_emerging_spread_and_other_liked(mapped, monkeypatch):
+def test_discover_reports_topics_whose_liked_cards_spread_across_areas(mapped, monkeypatch, tmp_path):
     db, settings, profile, groups, _ = mapped
     earlier = DAY - timedelta(days=2)
-    far = _largest(db, groups["b2"])
     numbers = iter(range(1, 100))
 
     def rate(paper_id, interest, topic_id=None):
         _card(db, paper_id, card_no=next(numbers), interest=interest, run_date=earlier, topic_id=topic_id)
 
-    for paper_id in _members(db, far)[:2]:
-        rate(paper_id, 5)
-    lonely = _largest(db, groups["b3"])
-    rate(_members(db, lonely)[0], 4)
-    core = next(iter(_clusters_of(db, mapped[4])))
-    rate(next(paper for paper in _members(db, core) if paper not in mapped[4]), 5)
     for group in ("a2", "b1"):
         for paper_id in _members(db, _largest(db, groups[group]))[:2]:
             rate(paper_id, 5, topic_id="t_alpha")
-    db.conn.execute("UPDATE clusters SET label = 'Perturbation response' WHERE id = ?", (far,))
+    rate(_members(db, _largest(db, groups["b3"]))[0], 5, topic_id="t_alpha")
 
-    client = FakeLLM(["Graph property prediction", "Transformer circuits", "Protein folding"])
+    client = FakeLLM(["Transformer circuits", "Protein folding", "Molecular graphs"])
     settings = replace(settings, llm=replace(settings.llm, model="offline-model"), env={"LLM_API_KEY": "offline"})
     client.install(monkeypatch)
-    report = discover(db, settings, profile)
+    report = discover(db, settings, profile, today=DAY, gate_dir=tmp_path / "gate",
+                      themes_path=tmp_path / "themes.json")
 
-    entries = {item["cluster_id"]: item for item in report["emerging"]}
-    spread_clusters = {_largest(db, groups["a2"]), _largest(db, groups["b1"])}
-    assert set(entries) == {far} | spread_clusters
-    entry = entries[far]
-    assert entry["label"] == "Perturbation response" and entry["kind"] == "far"
-    assert (entry["liked"], entry["disliked"], entry["posterior_mean"]) == (2, 0, 0.6)
-    assert entry["screened_topics"] == {"Other": 2}
-    assert all(entries[cluster]["screened_topics"] == {"Topic Alpha": 2} for cluster in spread_clusters)
-    assert [card["interest"] for card in entry["rated_cards"]] == [5, 5]
-    rated_titles = {card["title"] for card in entry["rated_cards"]}
-    central = entry["central_papers"]
-    assert 0 < len(central) <= 8 and not {paper["title"] for paper in central} & rated_titles
-    assert all(paper["seed_ref"] == f"title: {paper['title']}" for paper in central)
-    assert [paper["similarity"] for paper in central] == sorted((paper["similarity"] for paper in central), reverse=True)
-
+    # Every liked card sits under an active topic, so none is a candidate and no theme is drafted.
+    assert report["emerging"] == [] and report["other_liked"] == []
+    assert report["drafts"]["source"] is None and report["drafts"]["calls"] == 0
     (spread,) = report["topic_spread"]
     assert spread["topic_id"] == "t_alpha" and spread["areas"] == 2
-    assert [cluster["liked"] for cluster in spread["clusters"]] == [2, 2]
-    assert all(len(cluster["cards"]) == 2 for cluster in spread["clusters"])
-    (other,) = report["other_liked"]
-    assert other["cluster_id"] == lonely and other["liked"] == 1
+    assert [cluster["liked"] for cluster in spread["clusters"]] == [2, 2, 1]
+    assert [len(cluster["cards"]) for cluster in spread["clusters"]] == [2, 2, 1]
+    # Only the spread topic's clusters are named; no request drafts themes.
     assert report["labels"] == {"labeled": 3, "failed": 0}
-    assert all(cluster["label"] for cluster in spread["clusters"]) and other["label"]
-
-    summary = emerging_summary(db, profile)
-    assert summary["map"] == {"built_on": DAY.isoformat()}
-    within = {item["cluster_id"]: item["within_topic"] for item in summary["emerging"]}
-    assert within == {far: None, **dict.fromkeys(spread_clusters, "Topic Alpha")}
-    assert next(item for item in summary["emerging"] if item["cluster_id"] == far)["label"] == "Perturbation response"
+    assert all(cluster["label"] for cluster in spread["clusters"])
+    assert {request["text"]["format"]["name"] for request in client.requests} == {"cluster_label"}
 
 
-def test_discover_without_a_map(capsys):
+def test_discover_without_a_map(capsys, tmp_path):
     settings = _settings()
     profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
     with Database(":memory:") as db:
-        report = discover(db, settings, profile)
-        assert report == {"map": None, "emerging": [], "topic_spread": [], "other_liked": [], "labels": None}
-        assert emerging_summary(db, profile) == {"map": None, "emerging": []}
+        report = discover(db, settings, profile, gate_dir=tmp_path / "gate", themes_path=tmp_path / "themes.json")
+        assert report == {
+            "map": None, "emerging": [], "topic_spread": [], "other_liked": [], "topic_health": [], "labels": None,
+            "drafts": None,
+        }
+        assert emerging_summary(db, profile, tmp_path / "themes.json") == {"map": None, "emerging": []}
         print_discover(report)
     assert "No research map yet" in capsys.readouterr().out
-
-
-def test_discover_prints_a_text_summary(mapped, capsys):
-    db, settings, profile, groups, _ = mapped
-    for card_no, paper_id in enumerate(_members(db, _largest(db, groups["b2"]))[:2], start=1):
-        _card(db, paper_id, card_no=card_no, interest=5, run_date=DAY - timedelta(days=1))
-    report = discover(db, settings, profile, label=False)
-    print_discover(report)
-    text = capsys.readouterr().out
-    assert text.startswith("Emerging: ") and "[2 liked, 0 disliked; screened as Other 2]" in text
-    assert "central  title: " in text
+    assert not (tmp_path / "themes.json").exists()
 
 
 def test_provider_outages_leave_papers_eligible_and_fail_the_run(monkeypatch, tmp_path):

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from paperglean.discovery import emerging_summary
 from paperglean.gate import gate_status
+from paperglean.paths import TOPIC_THEMES_FILE
 from paperglean.profile import Profile
 from paperglean.review import quality_alignment
 from paperglean.sources.ingest import feed_errors
@@ -54,7 +55,7 @@ def read_summary(
             "prefer": list(profile.quality_preferences.prefer), "avoid": list(profile.quality_preferences.avoid),
         },
         "pool": {"papers": papers, "last_run": _last_run(last_run)},
-        "discovery": emerging_summary(db, profile),
+        "discovery": emerging_summary(db, profile, gate_dir.parent / TOPIC_THEMES_FILE),
     }
 
 

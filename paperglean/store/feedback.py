@@ -146,6 +146,31 @@ class FeedbackQueries(StoreBase):
             ))
         ]
 
+    def engaged_outside_topics(self, topic_ids: tuple[str, ...], limit: int | None = None) -> list[dict[str, Any]]:
+        """Published cards the user engaged with (`ENGAGED`) that screening placed outside the given topics.
+
+        A card counts when its screening `topic_id` is null or not one of `topic_ids`, whichever path picked
+        it. Rows are newest first (run date, then card number) and have paper_id, run_date, card_no, path,
+        interest, deep_marked, screened_topic (the screening topic id, possibly an inactive one),
+        suggested_topic, queue_topic, output_json, and the paper's title and url.
+        """
+        outside = f"s.topic_id NOT IN ({placeholders(topic_ids)})" if topic_ids else "1"
+        return [
+            {**row, "deep_marked": bool(row["deep_marked"])}
+            for row in map(dict, self.conn.execute(
+                f"""
+                SELECT s.paper_id, s.run_date, s.card_no, s.path, f.interest,
+                       f.deep_marked_at IS NOT NULL AS deep_marked, s.topic_id AS screened_topic,
+                       s.suggested_topic, s.queue_topic, s.output_json, p.title, p.url
+                FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = f.paper_id
+                WHERE s.card_no IS NOT NULL AND {ENGAGED} AND (s.topic_id IS NULL OR {outside})
+                ORDER BY s.run_date DESC, s.card_no DESC
+                LIMIT ?
+                """,
+                (*topic_ids, -1 if limit is None else limit),
+            ))
+        ]
+
     def screening_agreement(self) -> dict[str, dict[str, int]]:
         """Interest-path screenings by the topic whose queue picked them.
 
