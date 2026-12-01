@@ -11,6 +11,7 @@ from paperglean.papers.locks import lock_directory  # noqa: F401  (re-exported)
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = files("paperglean") / "resources"
 _USER_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
+TOPIC_THEMES_FILE = "topic-themes.json"
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,11 @@ class UserPaths:
     @property
     def gate_dir(self) -> Path:
         return self.data_dir / "gate"
+
+    @property
+    def topic_themes(self) -> Path:
+        """Topic themes `paperglean discover` drafted from engaged cards outside the topics, and their key."""
+        return self.data_dir / TOPIC_THEMES_FILE
 
     @property
     def logs_dir(self) -> Path:

@@ -119,6 +119,18 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     }
 
 
+def _queue_fill(item: dict) -> dict:
+    """A slot's cards against its quota; adjacent cards are listed but do not fill it.
+
+    Runs stored before `adjacent` was recorded lack the key, so their slots show no adjacent count.
+    """
+    fill = {"cards": item["cards"], "quota": item["quota"]}
+    if "adjacent" in item:
+        fill["adjacent"] = item["adjacent"]
+    fill["filled"] = item["cards"] - item.get("adjacent", 0) >= item["quota"]
+    return fill
+
+
 def status_report(
     db: Database, today: date, gate_dir: Path | None = None, *,
     profile: Profile | None = None,
@@ -148,8 +160,7 @@ def status_report(
             continue
         if row["job"] == "daily" and row["status"] == "succeeded":
             daily_queues.setdefault(day, {
-                queue: {"cards": item["cards"], "quota": item["quota"], "filled": item["cards"] >= item["quota"]}
-                for queue, item in data.get("queues", {}).items()
+                queue: _queue_fill(item) for queue, item in data.get("queues", {}).items()
             })
         for key in tokens:
             tokens[key] += data.get("llm", {}).get(key, 0)

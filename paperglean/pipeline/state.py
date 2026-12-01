@@ -4,11 +4,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-# Per-slot counters in their stored order; `quota` follows them.
+# Per-slot counters in their stored order; `quota` and then `adjacent` follow them.
 QUEUE_COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "screen_failed",
                   "rejected_negative", "rejected_low_quality", "cards", "permanent_extract_failed")
 # Counters refreshed from today's screenings, so they include earlier runs of the same day.
-SCREENING_COUNTERS = ("screened", "cards", "rejected_negative", "rejected_low_quality")
+SCREENING_COUNTERS = ("screened", "cards", "rejected_negative", "rejected_low_quality", "adjacent")
 # Counters a run carries over from the day's previous run.
 CARRIED_COUNTERS = ("screen_failed", "permanent_extract_failed")
 USAGE_KEYS = ("calls", "tokens_in", "tokens_cached", "tokens_out")
@@ -28,9 +28,11 @@ class Usage(Protocol):
 class QueueStats:
     """One queue slot's counters.
 
-    `screened`, `cards` and the rejection counts cover every run of the day; `candidates` and `extracted`
-    cover this run. `screen_failed` and `permanent_extract_failed` carry over from the day's previous run,
-    and `extract_failed` starts from the carried permanent failures.
+    `screened`, `cards`, the rejection counts and `adjacent` cover every run of the day; `candidates` and
+    `extracted` cover this run. `adjacent` counts the Interest cards that screening placed under another topic
+    or none; they stay cards but do not count toward the slot's quota (see `on_topic`). `screen_failed` and
+    `permanent_extract_failed` carry over from the day's previous run, and `extract_failed` starts from the carried
+    permanent failures.
     """
 
     quota: int
@@ -43,6 +45,12 @@ class QueueStats:
     rejected_low_quality: int = 0
     cards: int = 0
     permanent_extract_failed: int = 0
+    adjacent: int = 0
+
+    @property
+    def on_topic(self) -> int:
+        """Cards that count toward the slot's target: its cards minus the adjacent ones."""
+        return self.cards - self.adjacent
 
     @classmethod
     def open(cls, quota: int, prior: Mapping[str, Any] | None = None) -> "QueueStats":
@@ -55,7 +63,7 @@ class QueueStats:
         return entry
 
     def to_json(self) -> dict[str, int]:
-        return {**{key: getattr(self, key) for key in QUEUE_COUNTERS}, "quota": self.quota}
+        return {**{key: getattr(self, key) for key in QUEUE_COUNTERS}, "quota": self.quota, "adjacent": self.adjacent}
 
 
 @dataclass

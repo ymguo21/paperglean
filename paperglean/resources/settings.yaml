@@ -21,11 +21,16 @@ gate:
   w_seed: 1.0
   w_pos: { 5: 2.0, 4: 1.0 }
   w_neg: { 1: 2.0, 2: 1.0 }
+  w_deep: 1.0                      # a deep-marked card without an Interest rating counts as a positive
+  w_mismatch: 0                    # off; 0.1-0.3 makes Interest cards screened as another topic (or none) weak
+                                   # negatives, which can cost seed recovery on broad topics
 
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
   adjacent_share: 0.7              # share of Explore picks from clusters near your topics
+  passed_over_weight: 0            # off; 0.5 makes an Explore card you marked read without rating or deep-marking
+                                   # it count as half a miss for its cluster (only if you mark what you like)
 
 # Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
 # (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from random import Random
 from typing import Any
 
@@ -15,8 +16,10 @@ from sklearn.decomposition import PCA
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, CountVectorizer
 
 from paperglean.config import ConfigError, Settings
-from paperglean.gate import topic_seed_ids
+from paperglean.emerging import PREVIEW_SCORE, find_themes, themes_summary, topic_health
+from paperglean.gate import GateModels, topic_seed_ids
 from paperglean.models import Paper
+from paperglean.paths import user_paths
 from paperglean.profile import Profile
 from paperglean.store.db import Database, decode_vector, encode_vector
 from paperglean.store.records import Cluster
@@ -30,8 +33,23 @@ MATCH_SIMILARITY = 0.85
 GROWTH_REBUILD = 1.2
 KEYWORDS = 5
 LABEL_TITLES = 8
-# Beta(alpha, beta) priors on "you rate a card from this cluster 4 or 5".
+# Beta(alpha, beta) priors on "you engage with a card from this cluster" (rate it 4-5 or mark it for deep reading).
 PRIORS = {"adjacent": (2.0, 2.0), "far": (1.0, 2.0)}
+# Feedback on the other clusters Explore samples in a cluster's area adds to its posterior at this weight. An area
+# holds about `CLUSTERS_PER_AREA` clusters, so one engaged card nudges each of its neighbours instead of moving one
+# cluster: with ~140 eligible clusters and ~11 Explore cards a day, per-cluster posteriors stayed at their priors.
+AREA_SHARE = 0.5
+# The area term is a prior of bounded strength: past this many weighted observations its weight shrinks so it never
+# counts for more, and a cluster's own cards decide. Without the cap, an area's ~30 Interest cards a day would make
+# its posteriors sharp within weeks and turn Thompson sampling into a fixed ranking of the user's existing topics.
+AREA_MAX_EVIDENCE = 4.0
+# With trained gates, a paper counts toward its cluster's interest share when its best topic probability is at
+# least `INTEREST_PROBABILITY`, and a cluster is core when that share is at least `CORE_INTEREST_SHARE`.
+# Measured on two users: seed clusters had shares from 0.86 down to 0.03 and some seedless clusters reached 0.28,
+# so seeds alone do not mark where interest lies. Of the Explore cards the user read, those from middle-band
+# clusters were engaged with far more often (3 of 3) than those from low-share clusters (4 of 18).
+INTEREST_PROBABILITY = 0.5
+CORE_INTEREST_SHARE = 0.2
 _STOP_WORDS = sorted(ENGLISH_STOP_WORDS | {
     "al", "et", "mathbb", "mathbf", "mathcal", "mathrm", "textit", "textbf", "emph", "frac", "cdot", "le", "ge",
 })
@@ -198,22 +216,106 @@ def _assign_new(db: Database, ids: np.ndarray, vectors: np.ndarray) -> int:
 
 @dataclass(frozen=True, kw_only=True)
 class ClusterState:
-    """How a cluster relates to the user's topics and Interest ratings."""
+    """How a cluster relates to the user's topics and to feedback on cards from it and its area.
+
+    `liked`, `disliked` and `passed_over` count the cluster's own published cards (engaged, rated 1-2, read and
+    neither); the `area_` counts sum the other clusters of its area that Explore samples (all but core ones while
+    the Interest path is on). `interest_share` and `topic_shares` are set when the kind came from trained gates
+    (see `cluster_states`), and are None otherwise. `passed_over_weight` is `discovery.passed_over_weight`: how
+    much of a failure a passed-over card is, 0 (the default) when such cards are not counted.
+    """
 
     id: int
     area: int
-    kind: str  # core: holds topic seeds; adjacent: shares an area with a core cluster; far: neither
+    kind: str  # core, adjacent or far; see `cluster_states`
     seed_topics: tuple[str, ...]
     near_topics: tuple[str, ...]
     liked: int
     disliked: int
+    passed_over: int = 0
+    area_liked: int = 0
+    area_disliked: int = 0
+    area_passed_over: int = 0
+    interest_share: float | None = None
+    topic_shares: tuple[tuple[str, float], ...] | None = None
+    passed_over_weight: float = 0.0
 
     def posterior(self, kind: str) -> tuple[float, float]:
+        """Beta(alpha, beta) on engaging with a card from this cluster, with `kind`'s prior (see `ExploreSelector`)."""
         alpha, beta = PRIORS[kind]
-        return alpha + self.liked, beta + self.disliked
+        area_failures = self.area_disliked + self.passed_over_weight * self.area_passed_over
+        weight = area_weight(self.area_liked + area_failures)
+        return (
+            alpha + self.liked + weight * self.area_liked,
+            beta + self.disliked + self.passed_over_weight * self.passed_over + weight * area_failures,
+        )
 
 
-def cluster_states(db: Database, profile: Profile) -> dict[int, ClusterState]:
+def area_weight(evidence: float) -> float:
+    """The weight of an area's feedback, `evidence` weighted observations, so it adds at most `AREA_MAX_EVIDENCE`."""
+    if AREA_SHARE * evidence <= AREA_MAX_EVIDENCE:
+        return AREA_SHARE
+    return AREA_MAX_EVIDENCE / evidence
+
+
+@dataclass(frozen=True)
+class _Shares:
+    """Interest shares from scoring every map paper with the trained gates."""
+
+    clusters: dict[int, float]
+    topics: dict[int, tuple[tuple[str, float], ...]]
+    whole_map: float
+
+
+def _interest_shares(db: Database, models: GateModels) -> _Shares | None:
+    """Score each placed paper once with every topic gate and summarize the shares per cluster.
+
+    A paper counts toward its cluster's share when its best topic probability is at least `INTEREST_PROBABILITY`,
+    and toward that best topic's share. None when the map and the models use different embedding spaces.
+    """
+    meta = db.research_map()
+    topic_ids = sorted(models.topics)
+    if meta is None or not topic_ids or models.embedding_model != meta.embedding_model or any(
+        models.topics[topic].coefficients.shape != (meta.dim,) for topic in topic_ids
+    ):
+        return None
+    clusters, vectors = db.clustered_vectors(meta.embedding_model, meta.dim)
+    coefficients = np.stack([models.topics[topic].coefficients for topic in topic_ids], axis=1).astype(np.float32)
+    intercepts = np.array([models.topics[topic].intercept for topic in topic_ids], dtype=np.float32)
+    # The logistic function is monotone, so compare logits with the threshold's logit instead of computing it.
+    logits = vectors @ coefficients + intercepts
+    best = logits.argmax(axis=1) if len(topic_ids) > 1 else np.zeros(len(vectors), dtype=np.int64)
+    interested = logits[np.arange(len(vectors)), best] >= np.log(INTEREST_PROBABILITY / (1 - INTEREST_PROBABILITY))
+    ids, index = np.unique(clusters, return_inverse=True)
+    members = np.bincount(index, minlength=len(ids))
+    counts = np.zeros((len(ids), len(topic_ids)), dtype=np.int64)
+    np.add.at(counts, (index[interested], best[interested]), 1)
+    shares, topics = {}, {}
+    for row, cluster_id in enumerate(ids.tolist()):
+        shares[cluster_id] = float(counts[row].sum() / members[row])
+        topics[cluster_id] = tuple(
+            (topic_ids[column], float(counts[row, column] / members[row]))
+            for column in sorted(np.flatnonzero(counts[row]).tolist(), key=lambda column: -counts[row, column])
+        )
+    whole_map = float(interested.sum() / len(vectors)) if len(vectors) else 0.0
+    return _Shares(shares, topics, whole_map)
+
+
+def cluster_states(
+    db: Database, profile: Profile, models: GateModels | None = None, *, passed_over_weight: float = 0.0,
+) -> dict[int, ClusterState]:
+    """Classify every cluster as core, adjacent or far and gather the feedback on it and its area.
+
+    With trained `models` the kind follows the cluster's interest share (see `_interest_shares`): core at
+    `CORE_INTEREST_SHARE` or more, adjacent when above zero and at least the whole map's share, far otherwise;
+    `near_topics` are the topics behind the share, strongest first. Without models, or when they do not match
+    the map's embedding space, a cluster holding topic seeds is core, one sharing an area with a core cluster is
+    adjacent and the rest are far, with `near_topics` the topics seeded in its area.
+
+    The area counts leave out core clusters while the Interest path is on: Explore does not sample them, and
+    their Interest cards would otherwise outweigh the Explore evidence of their neighbours. `passed_over_weight`
+    is what a card read without a rating or deep mark counts as a failure in the posteriors (0: not at all).
+    """
     area = db.cluster_areas()
     if not area:
         return {}
@@ -226,36 +328,83 @@ def cluster_states(db: Database, profile: Profile) -> dict[int, ClusterState]:
             if (cluster_id := seed_cluster.get(paper_id)) is not None:
                 cluster_topics[cluster_id].add(topic_id)
                 area_topics[area[cluster_id]].add(topic_id)
+    shares = _interest_shares(db, models) if models is not None else None
+    kinds = {}
+    for cluster_id, cluster_area in area.items():
+        if shares is None:
+            interest_share = topic_shares = None
+            near_topics = tuple(sorted(area_topics[cluster_area]))
+            kind = "core" if cluster_topics[cluster_id] else "adjacent" if near_topics else "far"
+        else:
+            interest_share = shares.clusters.get(cluster_id, 0.0)
+            topic_shares = shares.topics.get(cluster_id, ())
+            near_topics = tuple(topic for topic, _ in topic_shares)
+            kind = (
+                "core" if interest_share >= CORE_INTEREST_SHARE
+                else "adjacent" if 0 < interest_share and interest_share >= shares.whole_map
+                else "far"
+            )
+        kinds[cluster_id] = (kind, near_topics, interest_share, topic_shares)
     ratings = db.cluster_ratings()
+    # The area counts cover the clusters Explore samples: core ones only when the Interest path is off.
+    sampled = {
+        cluster_id for cluster_id, (kind, *_) in kinds.items() if kind != "core" or not profile.paths["interest"]
+    }
+    area_totals = defaultdict(lambda: np.zeros(3, dtype=np.int64))
+    for cluster_id, counts in ratings.items():
+        if cluster_id in sampled:
+            area_totals[area[cluster_id]] += counts
     states = {}
     for cluster_id, cluster_area in area.items():
-        seed_topics = tuple(sorted(cluster_topics[cluster_id]))
-        near_topics = tuple(sorted(area_topics[cluster_area]))
-        liked, disliked = ratings.get(cluster_id, (0, 0))
+        kind, near_topics, interest_share, topic_shares = kinds[cluster_id]
+        own = ratings.get(cluster_id, (0, 0, 0))
+        others = area_totals[cluster_area] - (own if cluster_id in sampled else (0, 0, 0))
         states[cluster_id] = ClusterState(
-            id=cluster_id, area=cluster_area,
-            kind="core" if seed_topics else "adjacent" if near_topics else "far",
-            seed_topics=seed_topics, near_topics=near_topics, liked=liked, disliked=disliked,
+            id=cluster_id, area=cluster_area, kind=kind, seed_topics=tuple(sorted(cluster_topics[cluster_id])),
+            near_topics=near_topics, liked=own[0], disliked=own[1], passed_over=own[2],
+            area_liked=int(others[0]), area_disliked=int(others[1]), area_passed_over=int(others[2]),
+            interest_share=interest_share, topic_shares=topic_shares, passed_over_weight=passed_over_weight,
         )
     return states
 
 
 class ExploreSelector:
-    """Pick Explore papers one cluster at a time with Thompson sampling over Interest ratings.
+    """Pick Explore papers one cluster at a time with Thompson sampling over feedback on cards.
 
-    Clusters holding topic seeds are left to the Interest path. The rest are adjacent (sharing an
-    area with a seed cluster) or far. Each slot draws its kind with `adjacent_share`, then takes the
-    best untried cluster of that kind by a Beta posterior sample. A day uses each cluster at most
-    once until no untried cluster has an eligible paper.
+    Core clusters are left to the Interest path (see `cluster_states` for core, adjacent and far). Each slot
+    draws its kind with `adjacent_share`, then takes the best untried cluster of that kind by a sample from its
+    Beta posterior. A day uses each cluster at most once until no untried cluster has an eligible paper.
+
+    A cluster's posterior pools its own feedback with a bounded share of its area's (`ClusterState.posterior`):
+
+        n     = area_liked + area_disliked + passed_over_weight * area_passed_over
+        w     = AREA_SHARE * min(1, AREA_MAX_EVIDENCE / (AREA_SHARE * n))      (w = AREA_SHARE when n = 0)
+        alpha = prior_alpha + liked + w * area_liked
+        beta  = prior_beta + disliked + passed_over_weight * passed_over
+                + w * (area_disliked + passed_over_weight * area_passed_over)
+
+    where `liked` counts engaged cards (rated 4-5, or deep-marked without a rating), `disliked` cards rated 1-2,
+    `passed_over` cards marked read that are neither, and the `area_` counts are those of the other clusters in
+    the same area that Explore samples (core clusters only when the Interest path is off). The area thus adds
+    `w * n <= AREA_MAX_EVIDENCE` observations, and a cluster's own cards always count in full. The prior is
+    `PRIORS[kind]`.
+
+    `passed_over_weight` is the setting `discovery.passed_over_weight`, 0 by default: a card that is only
+    marked read says little when the user does not mark everything they like, so it counts as a (partial)
+    failure only for users who turn it on.
     """
 
-    def __init__(self, db: Database, settings: Settings, profile: Profile, run_date: date):
+    def __init__(
+        self, db: Database, settings: Settings, profile: Profile, run_date: date, *, models: GateModels | None = None,
+    ):
         self.db = db
         self.model = settings.embedding.space
         self.dim = settings.embedding.dimensions
         self.share = settings.discovery.adjacent_share
         self.include_core = not profile.paths["interest"]
-        self.states = cluster_states(db, profile)
+        self.states = cluster_states(
+            db, profile, models, passed_over_weight=settings.discovery.passed_over_weight,
+        )
         self.membership = db.paper_clusters()
         self.keywords = db.cluster_keywords()
         self.used = db.explore_clusters_used(run_date)
@@ -330,7 +479,11 @@ class ExploreSelector:
         state = self.states[cluster_id]
         return {
             "id": cluster_id, "kind": kind, "near_topics": list(state.near_topics),
-            "liked": state.liked, "disliked": state.disliked, "keywords": self.keywords.get(cluster_id, []),
+            "liked": state.liked, "disliked": state.disliked,
+            # Recorded only when it counted toward the pick.
+            "passed_over": state.passed_over if state.passed_over_weight else None,
+            "interest_share": round(state.interest_share, 3) if state.interest_share is not None else None,
+            "keywords": self.keywords.get(cluster_id, []),
         }
 
 
@@ -401,13 +554,18 @@ def card_cluster_ids(db: Database, run_date: date) -> list[int]:
     return db.card_cluster_ids(run_date)
 
 
-def _hit_rate(ratings: list[int]) -> dict[str, int | float | None]:
-    liked = sum(rating >= 4 for rating in ratings)
-    return {"rated": len(ratings), "liked": liked, "hit_rate": liked / len(ratings) if ratings else None}
+def _hit_rate(engaged: list[bool]) -> dict[str, int | float | None]:
+    """`rated`: cards the user responded to; `liked`: those engaged with; `hit_rate`: liked / rated."""
+    liked = sum(engaged)
+    return {"rated": len(engaged), "liked": liked, "hit_rate": liked / len(engaged) if engaged else None}
 
 
-def discovery_report(db: Database) -> dict[str, Any]:
-    """Summarize the research map and how well each Explore method finds papers you like."""
+def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, Any]:
+    """Summarize the research map and how well each Explore method finds papers you engage with.
+
+    A card enters the hit rates once it has an Interest rating or a deep mark; with `passed_over`
+    (`discovery.passed_over_weight` above 0) a card that is only marked read enters them too, as a miss.
+    """
     meta = db.research_map()
     research_map = None
     if meta is not None:
@@ -417,10 +575,10 @@ def discovery_report(db: Database) -> dict[str, Any]:
             "papers": meta.papers, "clusters": clusters, "areas": areas,
         }
     groups = defaultdict(list)
-    for method, kind, interest in db.explore_ratings():
-        groups[method].append(interest)
+    for method, kind, engaged in db.explore_ratings(passed_over=passed_over):
+        groups[method].append(engaged)
         if method == "cluster":
-            groups[f"cluster.{kind}"].append(interest)
+            groups[f"cluster.{kind}"].append(engaged)
     liked_cards, liked_clusters = db.count_liked_cards_and_clusters()
     return {
         "map": research_map,
@@ -437,22 +595,7 @@ def discovery_report(db: Database) -> dict[str, Any]:
     }
 
 
-EMERGING_MIN_LIKED = 2
-EMERGING_POSTERIOR = 0.6
 SPLIT_MIN_LIKED = 2
-CENTRAL_PAPERS = 8
-
-
-def emerging(states: dict[int, ClusterState]) -> list[tuple[ClusterState, float]]:
-    """Return clusters outside your topics with at least two cards rated 4–5 and a posterior mean of 0.6+."""
-    found = []
-    for state in states.values():
-        if state.kind == "core" or state.liked < EMERGING_MIN_LIKED:
-            continue
-        alpha, beta = state.posterior(state.kind)
-        if (mean := alpha / (alpha + beta)) >= EMERGING_POSTERIOR:
-            found.append((state, mean))
-    return sorted(found, key=lambda entry: (-entry[0].liked, -entry[1], entry[0].id))
 
 
 def _rated_cards(db: Database, profile: Profile) -> list[dict[str, Any]]:
@@ -468,30 +611,6 @@ def _rated_cards(db: Database, profile: Profile) -> list[dict[str, Any]]:
     ]
 
 
-def _seed_ref(paper: Any) -> str:
-    return f"arxiv:{paper['arxiv_id']}" if paper["arxiv_id"] else f"title: {paper['title']}"
-
-
-def _central_papers(db: Database, settings: Settings, cluster_id: int, exclude: set[int]) -> list[dict[str, Any]]:
-    dim = settings.embedding.dimensions
-    centroid = db.cluster_centroid(cluster_id)
-    rows = db.cluster_member_papers(cluster_id, settings.embedding.space, dim)
-    rows = [row for row in rows if row["id"] not in exclude]
-    if centroid is None or not rows or len(centroid) != 2 * dim:
-        return []
-    similarity = _normalize(np.stack([row["vector"] for row in rows])) @ _normalize(
-        decode_vector(centroid, dim)
-    )
-    return [
-        {
-            "title": rows[index]["title"], "url": rows[index]["url"], "venue": rows[index]["venue"] or "arXiv",
-            "year": rows[index]["venue_year"] or int(rows[index]["paper_date"][:4]),
-            "seed_ref": _seed_ref(rows[index]), "similarity": round(float(similarity[index]), 3),
-        }
-        for index in np.argsort(-similarity, kind="stable")[:CENTRAL_PAPERS]
-    ]
-
-
 def _cluster_entry(cluster: Cluster, liked: int | None = None) -> dict[str, Any]:
     entry = {"cluster_id": cluster.id, "label": cluster.label, "keywords": cluster.keywords}
     if liked is not None:
@@ -499,42 +618,46 @@ def _cluster_entry(cluster: Cluster, liked: int | None = None) -> dict[str, Any]
     return entry
 
 
-def discover(db: Database, settings: Settings, profile: Profile, *, label: bool = True) -> dict[str, Any]:
-    """Collect emerging interests, topics that may need splitting, and liked cards outside your topics."""
+def discover(
+    db: Database, settings: Settings, profile: Profile, *, label: bool = True, today: date | None = None,
+    gate_dir: Path | None = None, themes_path: Path | None = None,
+) -> dict[str, Any]:
+    """Propose topics from engaged cards outside your topics, and name topics that may need refining.
+
+    `label=False` makes no LLM call: cluster labels are skipped, and themes come from the cache when it
+    matches the current cards and topics, or from embedding pre-groups otherwise.
+    """
     meta = db.research_map()
     report: dict[str, Any] = {
         "map": {"built_on": meta.built_on, "papers": meta.papers} if meta is not None and has_map(db) else None,
-        "emerging": [], "topic_spread": [], "other_liked": [], "labels": None,
+        "emerging": [], "topic_spread": [], "other_liked": [], "topic_health": [], "labels": None, "drafts": None,
     }
     if report["map"] is None:
         return report
-    names = {topic.id: topic.name for topic in profile.active_topics}
-    states = cluster_states(db, profile)
-    found = emerging(states)
-    cards = _rated_cards(db, profile)
-    by_cluster = defaultdict(list)
-    for card in cards:
-        by_cluster[card["cluster_id"]].append(card)
+    if gate_dir is None or themes_path is None:
+        paths = user_paths()
+        gate_dir = paths.gate_dir if gate_dir is None else gate_dir
+        themes_path = paths.topic_themes if themes_path is None else themes_path
+    found = find_themes(
+        db, settings, profile, today=date.today() if today is None else today, gate_dir=gate_dir,
+        cache_path=themes_path, use_llm=label,
+    )
+    report.update(found)
+    report["topic_health"] = topic_health(profile, gate_dir)
 
+    names = {topic.id: topic.name for topic in profile.active_topics}
+    areas = db.cluster_areas()
+    cards = _rated_cards(db, profile)
     spread = []
     for topic_id, name in names.items():
         liked = Counter(card["cluster_id"] for card in cards if card["interest"] >= 4 and card["topic_id"] == topic_id)
-        areas = Counter()
+        per_area = Counter()
         for cluster_id, count in liked.items():
-            if cluster_id in states:
-                areas[states[cluster_id].area] += count
-        if sum(count >= SPLIT_MIN_LIKED for count in areas.values()) >= 2:
-            spread.append((topic_id, name, liked, len(areas)))
-    emerging_ids = {state.id for state, _ in found}
-    other = defaultdict(list)
-    for card in cards:
-        state = states.get(card["cluster_id"])
-        # Clusters holding topic seeds are already covered, whatever topic screening gave the card.
-        if (card["interest"] >= 4 and card["topic_id"] is None and card["cluster_id"] not in emerging_ids
-                and state is not None and state.kind != "core"):
-            other[card["cluster_id"]].append(card)
-
-    referenced = emerging_ids | set(other) | {cluster for *_, liked, _ in spread for cluster in liked}
+            if cluster_id in areas:
+                per_area[areas[cluster_id]] += count
+        if sum(count >= SPLIT_MIN_LIKED for count in per_area.values()) >= 2:
+            spread.append((topic_id, name, liked, len(per_area)))
+    referenced = {cluster for *_, liked, _ in spread for cluster in liked}
     if label:
         usage = label_clusters(db, settings, referenced)
         report["labels"] = {key: usage[key] for key in ("labeled", "failed")}
@@ -543,84 +666,83 @@ def discover(db: Database, settings: Settings, profile: Profile, *, label: bool 
     def card_view(card: dict[str, Any]) -> dict[str, Any]:
         return {key: card[key] for key in ("ref", "title", "url", "interest", "path", "topic", "suggested_topic")}
 
-    for state, mean in found:
-        rated = by_cluster[state.id]
-        report["emerging"].append({
-            **_cluster_entry(rows[state.id]), "kind": state.kind, "size": rows[state.id].size,
-            "near_topics": [names.get(topic, topic) for topic in state.near_topics],
-            "liked": state.liked, "disliked": state.disliked, "posterior_mean": round(mean, 3),
-            "screened_topics": dict(Counter(card["topic"] for card in rated if card["interest"] >= 4).most_common()),
-            "rated_cards": [card_view(card) for card in rated],
-            "central_papers": _central_papers(db, settings, state.id, {card["paper_id"] for card in rated}),
-        })
     for topic_id, name, liked, area_count in spread:
         report["topic_spread"].append({
             "topic_id": topic_id, "topic": name, "areas": area_count,
             "clusters": [
                 {**_cluster_entry(rows[cluster], count),
-                 "cards": [card_view(card) for card in by_cluster[cluster]
-                           if card["interest"] >= 4 and card["topic_id"] == topic_id]}
+                 "cards": [card_view(card) for card in cards
+                           if card["cluster_id"] == cluster and card["interest"] >= 4 and card["topic_id"] == topic_id]}
                 for cluster, count in liked.most_common()
             ],
         })
-    for cluster_id, liked_cards in sorted(other.items(), key=lambda item: (-len(item[1]), item[0])):
-        report["other_liked"].append({**_cluster_entry(rows[cluster_id], len(liked_cards)),
-                                      "cards": [card_view(card) for card in liked_cards]})
     return report
 
 
-def emerging_summary(db: Database, profile: Profile) -> dict[str, Any]:
-    """Short emerging-interest list for the card page."""
+def emerging_summary(db: Database, profile: Profile, themes_path: Path) -> dict[str, Any]:
+    """Short list of proposed topics for the card page, from the cache `discover` writes; no LLM call."""
     meta = db.research_map()
     if meta is None or not has_map(db):
         return {"map": None, "emerging": []}
-    names = {topic.id: topic.name for topic in profile.topics}
-    found = emerging(cluster_states(db, profile))
-    rows = db.clusters_by_id(state.id for state, _ in found)
-    screened = defaultdict(Counter)
-    for card in _rated_cards(db, profile):
-        if card["interest"] >= 4 and card["topic_id"] is not None:
-            screened[card["cluster_id"]][card["topic"]] += 1
-    return {
-        "map": {"built_on": meta.built_on},
-        "emerging": [
-            {**_cluster_entry(rows[state.id]), "kind": state.kind, "liked": state.liked, "disliked": state.disliked,
-             "near_topics": [names.get(topic, topic) for topic in state.near_topics],
-             "within_topic": _majority(screened[state.id], state.liked)}
-            for state, _ in found
-        ],
-    }
-
-
-def _majority(counts: Counter, liked: int) -> str | None:
-    """Name the active topic that screening gave most of a cluster's liked cards, when it holds a majority."""
-    if not counts:
-        return None
-    topic, count = counts.most_common(1)[0]
-    return topic if 2 * count > liked else None
+    summary = themes_summary(db, profile, themes_path)
+    return {"map": {"built_on": meta.built_on}, "source": summary["source"], "emerging": summary["themes"],
+            "other": summary["other"]}
 
 
 def _name(entry: dict[str, Any]) -> str:
     return entry["label"] or ", ".join(entry["keywords"][:3]) or f"cluster {entry['cluster_id']}"
 
 
+_RELATIONS = {"new": "new topic", "part_of_topic": "uncovered part of {}", "broaden_topic": "would broaden {}"}
+
+
+def _engagement(card: dict[str, Any]) -> str:
+    return f"Interest {card['interest']}" if card["interest"] is not None else "deep-marked"
+
+
+def _print_theme(entry: dict[str, Any]) -> None:
+    count = f"{len(entry['cards'])} cards"
+    if entry["name"] is None:
+        print(f"Group (no LLM draft): {entry['cards'][0]['title']}  [{count}]")
+    else:
+        relation = _RELATIONS[entry["relation"]].format(entry["related_topic"] or entry["related_topic_id"])
+        print(f"Theme: {entry['name']}  [{relation}; {count}]")
+        print(f"  {entry['description']}")
+        if entry["reason"]:
+            print(f"  Why: {entry['reason']}")
+    for card in entry["cards"]:
+        print(f"  {card['ref']}  {_engagement(card)}  {card['title']}")
+    if (cohesion := entry["cohesion"]) is not None:
+        where = f", above {cohesion['percentile']:g}% of random pairs" if cohesion["percentile"] is not None else ""
+        print(f"  Cohesion: mean cosine {cohesion['mean_cosine']:.2f}{where}")
+    if (preview := entry["preview"]) is not None:
+        rough = ", rough" if preview["rough"] else ""
+        print(f"  Preview (gate from {preview['papers']} papers{rough}): {preview['pool_matches']} pool papers score "
+              f"{PREVIEW_SCORE} or more, {preview['recent_feed_matches']} of them feed papers from the last "
+              f"{preview['window_days']} days")
+        for paper in preview["seed_candidates"][:3]:
+            print(f"  seed candidate  {paper['seed_ref']}  ({paper['score']:.2f})")
+    if entry["near_topics"]:
+        near = ", ".join(f"{topic['topic']} ({topic['probability']:.2f})" for topic in entry["near_topics"])
+        print(f"  Near topics: {near}")
+
+
 def print_discover(report: dict[str, Any]) -> None:
     if report["map"] is None:
         print("No research map yet. The next daily run builds it once the pool is large enough.")
         return
-    if not (report["emerging"] or report["topic_spread"] or report["other_liked"]):
-        print("No emerging interests yet. Rate Explore cards 4–5 to surface them.")
+    if not (report["emerging"] or report["topic_spread"] or report["other_liked"] or report["topic_health"]):
+        print("No emerging interests yet. Rate Explore cards 4–5, or mark them for deep reading, to surface them.")
     for entry in report["emerging"]:
-        near = f", near {', '.join(entry['near_topics'])}" if entry["near_topics"] else ""
-        screened = ", ".join(f"{topic} {count}" for topic, count in entry["screened_topics"].items())
-        print(f"Emerging: {_name(entry)}  [{entry['liked']} liked, {entry['disliked']} disliked{near}; "
-              f"screened as {screened}]")
-        for card in entry["rated_cards"]:
-            print(f"  {card['ref']}  rated {card['interest']}  {card['title']}")
-        for paper in entry["central_papers"][:3]:
-            print(f"  central  {paper['seed_ref']}")
+        _print_theme(entry)
     for entry in report["topic_spread"]:
         clusters = "; ".join(f"{_name(cluster)} ({cluster['liked']})" for cluster in entry["clusters"])
         print(f"Spread: {entry['topic']} liked cards span {entry['areas']} areas: {clusters}")
-    for entry in report["other_liked"]:
-        print(f"Other liked: {_name(entry)}  [{entry['liked']} card(s)]")
+    for entry in report["topic_health"]:
+        rate = entry["mismatch_rate"]
+        details = [f"median seed rank {entry['seed_median_rank']:g}" if entry["seed_median_rank"] is not None else None,
+                   f"mismatch rate {rate:.0%}" if rate is not None else None]
+        shown = "; ".join(detail for detail in details if detail)
+        print(f"Topic health: {entry['topic']}: {', '.join(entry['attention'])}" + (f" ({shown})" if shown else ""))
+    for card in report["other_liked"]:
+        print(f"Other engaged: {card['ref']}  {_engagement(card)}  {card['title']}")

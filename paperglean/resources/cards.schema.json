@@ -86,7 +86,9 @@
         "cluster": {
           "type": ["object", "null"],
           "additionalProperties": false,
-          "required": ["id", "label", "keywords", "kind", "liked", "disliked", "near_topics"],
+          "required": [
+            "id", "label", "keywords", "kind", "liked", "disliked", "near_topics", "interest_share", "passed_over"
+          ],
           "properties": {
             "id": {"type": "integer"},
             "label": {"type": ["string", "null"]},
@@ -94,18 +96,23 @@
             "kind": {"enum": ["adjacent", "far"]},
             "liked": {"type": "integer", "minimum": 0},
             "disliked": {"type": "integer", "minimum": 0},
-            "near_topics": {"type": "array", "items": {"type": "string"}}
+            "near_topics": {"type": "array", "items": {"type": "string"}},
+            "interest_share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+            "passed_over": {"type": ["integer", "null"], "minimum": 0}
           }
         },
         "screening": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["topic_id", "topic", "matches", "reason"],
+          "required": ["topic_id", "topic", "matches", "reason", "adjacent", "queue_topic_id", "queue_topic"],
           "properties": {
             "topic_id": {"type": ["string", "null"]},
             "topic": {"type": "string"},
             "matches": {"type": ["boolean", "null"]},
-            "reason": {"type": "string"}
+            "reason": {"type": "string"},
+            "adjacent": {"type": "boolean"},
+            "queue_topic_id": {"type": ["string", "null"]},
+            "queue_topic": {"type": ["string", "null"]}
           }
         }
       }

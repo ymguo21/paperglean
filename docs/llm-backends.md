@@ -1,8 +1,9 @@
 # LLM backends
 
-PaperGlean asks a language model for three things: a screening of each candidate paper (summary,
-topic and quality score), a short name for each research-map cluster, and, in `paperglean check`, a
-connectivity test. Each is one **structured call**: instructions, an input text and a JSON schema
+PaperGlean asks a language model for four things: a screening of each candidate paper (summary,
+topic and quality score), a short name for each research-map cluster, topic themes that
+`paperglean discover` drafts from the cards you engaged with outside your topics, and, in
+`paperglean check`, a connectivity test. Each is one **structured call**: instructions, an input text and a JSON schema
 go in, and a JSON object matching the schema comes back. An LLM backend is the code that makes that
 call over one provider protocol.
 

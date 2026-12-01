@@ -5,6 +5,8 @@ from datetime import date
 from typing import Any
 
 from paperglean.store.base import StoreBase
+from paperglean.store.feedback import DISLIKED, ENGAGED
+from paperglean.store.research_map import PASSED_OVER
 
 # A card counts as unread until its feedback row says otherwise.
 UNREAD_FILTER = "COALESCE(f.read, 0) = 0"
@@ -42,13 +44,15 @@ class ScreeningQueries(StoreBase):
     def screening_counts(self, run_date: date) -> list[dict[str, Any]]:
         """A day's screenings per queue and topic.
 
-        Each row has queue, queue_topic, screened, cards, rejected_negative and rejected_low_quality.
+        Each row has queue, queue_topic, screened, cards, rejected_negative, rejected_low_quality and adjacent: the
+        passed Interest screenings whose topic is not the queue's (another topic or none), 0 for Explore.
         """
         return [dict(row) for row in self.conn.execute(
             """
             SELECT queue, queue_topic, COUNT(*) AS screened, SUM(passed) AS cards,
                    SUM(reject_reason IS 'negative') AS rejected_negative,
-                   SUM(reject_reason IS 'low_quality') AS rejected_low_quality
+                   SUM(reject_reason IS 'low_quality') AS rejected_low_quality,
+                   SUM(path = 'interest' AND passed = 1 AND topic_id IS NOT queue_topic) AS adjacent
             FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
             """, (run_date.isoformat(),),
         )]
@@ -150,24 +154,37 @@ class ScreeningQueries(StoreBase):
             (first_day, last_day),
         ).fetchone()[0]
 
-    def explore_gate_observations(self) -> list[tuple[int, float]]:
-        """(liked, gate score) for Explore cards rated 1, 2, 4 or 5 that have a gate score."""
+    def explore_gate_observations(self, *, passed_over: bool = False) -> list[tuple[int, float]]:
+        """(engaged, gate score) for Explore cards with a gate score that were engaged or disliked.
+
+        Positives are `ENGAGED` cards and negatives `DISLIKED` ones; with `passed_over`, `PASSED_OVER` cards
+        (marked read, neither engaged nor disliked) are negatives too.
+        """
+        negatives = f"COALESCE({DISLIKED}, 0)" + (f" OR {PASSED_OVER}" if passed_over else "")
         return [(row["liked"], row["gate_score"]) for row in self.conn.execute(
-            """
-            SELECT f.interest >= 4 AS liked, s.gate_score
+            f"""
+            SELECT CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS liked, s.gate_score
             FROM feedback f JOIN screenings s USING (paper_id)
-            WHERE s.path = 'explore' AND s.gate_score IS NOT NULL AND f.interest IN (1, 2, 4, 5)
+            WHERE s.path = 'explore' AND s.gate_score IS NOT NULL
+              AND (COALESCE({ENGAGED}, 0) OR {negatives})
             """
         ).fetchall()]
 
-    def explore_ratings(self) -> list[tuple[str, str | None, int]]:
-        """(selection method, cluster kind, interest) for every Interest-rated Explore card."""
-        return [(row["method"], row["kind"], row["interest"]) for row in self.conn.execute(
-            """
+    def explore_ratings(self, *, passed_over: bool = False) -> list[tuple[str, str | None, bool]]:
+        """(selection method, cluster kind, engaged) for every Explore card the user responded to.
+
+        A card counts once it has an Interest rating or is engaged (a deep mark without a rating); with
+        `passed_over`, a card that is only marked read counts too. It is engaged by `ENGAGED`.
+        """
+        responded = f"f.interest IS NOT NULL OR COALESCE({ENGAGED}, 0)" + (" OR f.read = 1" if passed_over else "")
+        return [(row["method"], row["kind"], bool(row["engaged"])) for row in self.conn.execute(
+            f"""
             SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
-                   json_extract(s.selection_json, '$.cluster.kind') AS kind, f.interest
+                   json_extract(s.selection_json, '$.cluster.kind') AS kind,
+                   CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged
             FROM screenings s JOIN feedback f USING (paper_id)
-            WHERE s.path = 'explore' AND s.card_no IS NOT NULL AND f.interest IS NOT NULL
+            WHERE s.path = 'explore' AND s.card_no IS NOT NULL
+              AND ({responded})
             """
         )]
 

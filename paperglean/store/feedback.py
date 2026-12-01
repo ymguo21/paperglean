@@ -13,6 +13,13 @@ from paperglean.store.records import Feedback
 _FEEDBACK_COLUMNS = "interest, quality, note, read, read_at, deep_marked_at, deep_done_at"
 # A card counts as rated once it has any Interest, Quality or note.
 RATED_FILTER = "(f.interest IS NOT NULL OR f.quality IS NOT NULL OR f.note IS NOT NULL)"
+# What the user's feedback on a card says about their interest, for the alias `f` of `feedback`.
+# ENGAGED: rated Interest 4-5, or marked for deep reading without an Interest rating. An explicit
+# rating always wins over a deep mark, so a deep-marked card rated 1-3 is not engaged.
+# DISLIKED: rated Interest 1-2.
+# Both are false (NULL) for a card without a feedback row, so wrap them in CASE in a SELECT list.
+ENGAGED = "(f.interest >= 4 OR (f.interest IS NULL AND f.deep_marked_at IS NOT NULL))"
+DISLIKED = "(f.interest <= 2)"
 
 
 class CardNotFound(ValueError):
@@ -108,19 +115,80 @@ class FeedbackQueries(StoreBase):
             query += " AND f.deep_marked_at >= ? AND f.deep_marked_at < ?"
         return [dict(row) for row in self.conn.execute(query + " ORDER BY f.deep_marked_at, s.paper_id", params)]
 
-    def gate_feedback(self) -> list[tuple[int, int | None, str | None, str | None]]:
-        """(paper id, interest, screened topic, queue or gate topic) for every screened paper with feedback."""
+    def gate_feedback(self) -> list[dict[str, Any]]:
+        """One row per screened paper, with or without feedback, for training the interest gate.
+
+        Each row has paper_id, path, has_feedback, interest (None when unrated), deep_marked,
+        engaged and disliked (`ENGAGED` and `DISLIKED`, as booleans), llm_topic (the topic screening
+        assigned), queue_topic (the Interest topic whose queue picked it) and negative_topic (the queue
+        topic, or the best gate topic on the Explore path).
+        """
         return [
-            (row["paper_id"], row["interest"], row["topic_id"], row["negative_topic"])
+            {
+                **row,
+                "has_feedback": bool(row["has_feedback"]),
+                "deep_marked": bool(row["deep_marked"]),
+                "engaged": bool(row["engaged"]),
+                "disliked": bool(row["disliked"]),
+            }
+            for row in map(dict, self.conn.execute(
+                f"""
+                SELECT s.paper_id, s.path, f.paper_id IS NOT NULL AS has_feedback, f.interest,
+                       f.deep_marked_at IS NOT NULL AS deep_marked,
+                       CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged,
+                       CASE WHEN {DISLIKED} THEN 1 ELSE 0 END AS disliked,
+                       s.topic_id AS llm_topic, s.queue_topic,
+                       COALESCE(s.queue_topic, s.gate_topic_id) AS negative_topic
+                FROM screenings s
+                LEFT JOIN feedback f ON f.paper_id = s.paper_id
+                ORDER BY s.paper_id
+                """
+            ))
+        ]
+
+    def engaged_outside_topics(self, topic_ids: tuple[str, ...], limit: int | None = None) -> list[dict[str, Any]]:
+        """Published cards the user engaged with (`ENGAGED`) that screening placed outside the given topics.
+
+        A card counts when its screening `topic_id` is null or not one of `topic_ids`, whichever path picked
+        it. Rows are newest first (run date, then card number) and have paper_id, run_date, card_no, path,
+        interest, deep_marked, screened_topic (the screening topic id, possibly an inactive one),
+        suggested_topic, queue_topic, output_json, and the paper's title and url.
+        """
+        outside = f"s.topic_id NOT IN ({placeholders(topic_ids)})" if topic_ids else "1"
+        return [
+            {**row, "deep_marked": bool(row["deep_marked"])}
+            for row in map(dict, self.conn.execute(
+                f"""
+                SELECT s.paper_id, s.run_date, s.card_no, s.path, f.interest,
+                       f.deep_marked_at IS NOT NULL AS deep_marked, s.topic_id AS screened_topic,
+                       s.suggested_topic, s.queue_topic, s.output_json, p.title, p.url
+                FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = f.paper_id
+                WHERE s.card_no IS NOT NULL AND {ENGAGED} AND (s.topic_id IS NULL OR {outside})
+                ORDER BY s.run_date DESC, s.card_no DESC
+                LIMIT ?
+                """,
+                (*topic_ids, -1 if limit is None else limit),
+            ))
+        ]
+
+    def screening_agreement(self) -> dict[str, dict[str, int]]:
+        """Interest-path screenings by the topic whose queue picked them.
+
+        Maps each queue topic to `screened` (all its Interest-path screenings, carded or not) and
+        `mismatched` (those the screening LLM assigned to another topic or to none).
+        """
+        return {
+            row["queue_topic"]: {"screened": row["screened"], "mismatched": row["mismatched"]}
             for row in self.conn.execute(
                 """
-                SELECT f.paper_id, f.interest, s.topic_id, COALESCE(s.queue_topic, s.gate_topic_id) AS negative_topic
-                FROM feedback f
-                JOIN screenings s ON s.paper_id = f.paper_id
-                ORDER BY f.paper_id
+                SELECT queue_topic, COUNT(*) AS screened,
+                       SUM(CASE WHEN topic_id IS NULL OR topic_id != queue_topic THEN 1 ELSE 0 END) AS mismatched
+                FROM screenings
+                WHERE path = 'interest' AND queue_topic IS NOT NULL
+                GROUP BY queue_topic
                 """
             )
-        ]
+        }
 
     def interest_rated_cards(self) -> list[dict[str, Any]]:
         """Cards with an Interest rating, by paper id: paper_id, run_date, card_no, interest and title."""

@@ -9,7 +9,7 @@ from typing import Any
 
 from paperglean.settings import ConfigError, Section, integer, known_keys, mapping, number, register
 
-GATE_KEYS = ("C", "n_background", "w_seed", "w_pos", "w_neg")
+GATE_KEYS = ("C", "n_background", "w_seed", "w_pos", "w_neg", "w_deep", "w_mismatch")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -19,6 +19,8 @@ class GateSettings:
     w_seed: float
     w_pos: dict[int, float]
     w_neg: dict[int, float]
+    w_deep: float  # a deep-marked card without an Interest rating, as a positive
+    w_mismatch: float  # an Interest card screening placed outside the topic that picked it, as a negative
 
 
 def _weights(raw: Any, name: str, scores: set[int], defaults: dict[int, float] | None) -> dict[int, float]:
@@ -44,6 +46,10 @@ def gate_settings(value: Any, name: str, defaults: GateSettings | None = None) -
         w_seed=number(raw.get("w_seed", defaults.w_seed if defaults else None), f"{name}.w_seed"),
         w_pos=_weights(raw.get("w_pos", {}), f"{name}.w_pos", {4, 5}, defaults.w_pos if defaults else None),
         w_neg=_weights(raw.get("w_neg", {}), f"{name}.w_neg", {1, 2}, defaults.w_neg if defaults else None),
+        w_deep=number(raw.get("w_deep", defaults.w_deep if defaults else None), f"{name}.w_deep", allow_zero=True),
+        w_mismatch=number(
+            raw.get("w_mismatch", defaults.w_mismatch if defaults else None), f"{name}.w_mismatch", allow_zero=True,
+        ),
     )
 
 

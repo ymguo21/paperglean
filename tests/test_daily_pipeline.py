@@ -214,6 +214,8 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
 
 def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path, capsys):
     settings, profile = inputs
+    # The screenings place every paper outside the topics, so its cards are adjacent: the slot stops at its
+    # adjacent cap (the quota, 2), after the two papers this test follows.
     calls = []
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
     quality = output["quality"]
@@ -242,7 +244,8 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         assert read_cards(db, profile, DAY) == {"date": str(DAY), "status": "pending", "cards": []}
         stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert calls == [1, 2, 2]
-        assert stats["queues"]["interest.arxiv/t_icl"]["cards"] == 2
+        queue = stats["queues"]["interest.arxiv/t_icl"]
+        assert queue["cards"] == queue["adjacent"] == 2
         assert stats["llm"] == {"calls": 1, "tokens_in": 100, "tokens_cached": 25, "tokens_out": 10}
         cards = read_cards(db, profile, DAY)
         validator = Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text()))
@@ -320,6 +323,8 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         topics=(topic, replace(topic, id="t_second", quota={"arxiv": 1})),
         quotas={"interest": {"arxiv": 1}, "explore": {"jmlr": 1}},
     )
+    # Screening places every paper under t_icl, so t_second's cards are adjacent; its slot stops at one adjacent
+    # card per round (its quota) rather than spending its whole try budget.
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     quality = output["quality"]
     screened = []
@@ -373,8 +378,36 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert status["paths"] == profile.paths
         assert [run["job"] for run in status["recent_runs"]] == ["extra", "daily"]
         queues = status["queues_last_7_days"][DAY.isoformat()]
-        assert queues == {slot: {"cards": 1, "quota": 1, "filled": True} for slot in slots}
+        assert queues == {
+            slot: {"cards": 1, "quota": 1, "adjacent": int(slot == "interest.arxiv/t_second"),
+                   "filled": slot != "interest.arxiv/t_second"}
+            for slot in slots
+        }
+        assert daily_stats["queues"]["interest.arxiv/t_second"]["adjacent"] == 1
+        assert extra_stats["queues"]["interest.arxiv/t_second"]["adjacent"] == 2
+        adjacent = [card for card in cards if card["why"]["screening"]["adjacent"]]
+        assert len(adjacent) == 2
+        assert {card["why"]["screening"]["queue_topic_id"] for card in adjacent} == {"t_second"}
+        assert all(card["topic_id"] == "t_icl" for card in adjacent)
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
+
+
+def test_status_counts_only_on_topic_cards_toward_a_quota_and_reads_older_runs(tmp_path):
+    slot = "interest.arxiv/t_icl"
+    earlier = DAY - timedelta(days=1)
+    with Database(":memory:") as db:
+        # A run stored before adjacent cards were counted has no `adjacent` key.
+        db.finish_run(db.start_run("daily"), stats={
+            "run_date": earlier.isoformat(), "queues": {slot: {"cards": 2, "quota": 2}},
+        })
+        db.finish_run(db.start_run("daily"), stats={
+            "run_date": DAY.isoformat(), "queues": {slot: {"cards": 2, "quota": 2, "adjacent": 1}},
+        })
+        queues = status_report(db, DAY, tmp_path)["queues_last_7_days"]
+    assert queues == {
+        earlier.isoformat(): {slot: {"cards": 2, "quota": 2, "filled": True}},
+        DAY.isoformat(): {slot: {"cards": 2, "quota": 2, "adjacent": 1, "filled": False}},
+    }
 
 
 def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_path):

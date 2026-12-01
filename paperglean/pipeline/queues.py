@@ -38,31 +38,48 @@ def carried_queues(stats: Any) -> dict[str, Mapping[str, Any]] | None:
     return queues
 
 
+def _done(entry: QueueStats, target: int, adjacent_cap: int) -> bool:
+    """A slot is done once it has its on-topic cards or this round's share of adjacent cards."""
+    return entry.on_topic >= target or entry.adjacent >= adjacent_cap
+
+
 @dataclass(frozen=True)
 class QueuePlan:
-    """For each slot, the card count at which it stops (`targets`) and how many candidates it may try."""
+    """For each slot, the on-topic card count at which it stops (`targets`), how many candidates it may try,
+    and the adjacent card count at which it stops too (`adjacent_caps`)."""
 
     targets: dict[str, int]
     remaining: dict[str, int]
+    adjacent_caps: dict[str, int]
+
+    def done(self, slot: str, entry: QueueStats) -> bool:
+        """Whether the slot has reached its target or its adjacent cap, so it screens nothing more."""
+        return _done(entry, self.targets[slot], self.adjacent_caps[slot])
 
 
 def plan_queues(queues: Mapping[str, QueueStats], try_factor: int, *, extra: bool) -> QueuePlan:
     """Targets and try budgets, from counters already refreshed with today's screenings.
 
-    A daily run aims at each slot's quota and spends what is left of `quota * try_factor` after the day's
-    screenings and failures; a slot that already has its cards gets no budget. An extra round aims at
-    `quota` more cards than the slot has and gets a fresh `quota * try_factor` budget.
+    Targets count on-topic cards (`QueueStats.on_topic`): an adjacent card, placed by screening under another
+    topic or none, is still a card but does not fill the slot. A daily run aims at each slot's quota and spends
+    what is left of `quota * try_factor` after the day's screenings and failures; a slot that is done gets no
+    budget. An extra round aims at `quota` more on-topic cards than the slot has and gets a fresh
+    `quota * try_factor` budget. Either way a slot also stops once the round has given it `quota` adjacent
+    cards, so a round shows at most `2 * quota` cards per slot.
     """
     targets = {}
     remaining = {}
+    adjacent_caps = {}
     for slot, entry in queues.items():
         if extra:
-            targets[slot] = entry.cards + entry.quota
+            targets[slot] = entry.on_topic + entry.quota
+            adjacent_caps[slot] = entry.adjacent + entry.quota
             remaining[slot] = entry.quota * try_factor
         else:
             targets[slot] = entry.quota
+            adjacent_caps[slot] = entry.quota
             used = entry.screened + entry.screen_failed + entry.extract_failed
             remaining[slot] = max(0, entry.quota * try_factor - used)
-            if entry.cards >= targets[slot]:
+            if _done(entry, targets[slot], adjacent_caps[slot]):
                 remaining[slot] = 0
-    return QueuePlan(targets=targets, remaining=remaining)
+    return QueuePlan(targets=targets, remaining=remaining, adjacent_caps=adjacent_caps)

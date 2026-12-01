@@ -13,6 +13,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   venue only, without editing the profile: N Interest cards for each active topic (or for one topic
   with `--topic <topic_id>`), or N Explore cards. It runs after today's daily run has succeeded.
 
+- The interest gate learns from cards you mark for deep reading without rating their Interest
+  (`gate.w_deep`, default 1.0); a rating always wins over a deep mark. An opt-in `gate.w_mismatch`
+  (default 0, off; try 0.1-0.3) makes Interest cards that screening placed in another topic, or in
+  none, weak negatives for the topic that picked them. It is off because on two users' data it cost
+  seed recovery on broad topics without a measurable gain.
+- `paperglean gate-status` reports each topic's seed recovery: every seed is left out in turn and
+  ranked among all embedded papers, screened or not (`seed_median_rank`, `seed_recall_at_50`). It also reports how often
+  screening disagreed with the topic's Interest picks (`screened`, `mismatch_rate`) and an
+  `attention` list (`seeds_poorly_recovered`, `screening_often_disagrees`) for topics that need more
+  seeds, a narrower description or a split. Older gate reports show these as empty until the next
+  daily run.
+- `paperglean discover` proposes topics from the cards you rated Interest 4-5, or marked for deep
+  reading, that screening placed outside your topics. One LLM call, cached in
+  `user/<user_id>/data/topic-themes.json` until those cards or your topics change, drafts English
+  themes: a new topic, an uncovered part of a topic, or a broadening of one. Each theme shows how
+  tight it is, what a gate trained on its cards would bring (pool matches, recent feed papers, seed
+  candidates) and which topics already reach it. `--no-llm` skips the call and groups by embedding
+  similarity. The report also lists topics whose gate needs attention (`topic_health`).
+
 - `paperglean paper fetch` writes `outline.json` beside `paper.md` and prints the review status and
   the paper's outline: each section's id (its number, such as `3` or `B.1`, else a short name), kind
   (`front`, `main`, `back`, `references` or `appendix`), line range in `paper.md` and size, and the
@@ -21,6 +40,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- An Interest card that screening places under another topic, or outside your topics, is now an
+  *adjacent* card: it is still shown, with an "Adjacent" tag ("相邻" in Chinese) and the queue it
+  came from, but it no longer uses up the quota of the topic whose queue picked it, so that topic
+  keeps looking for on-topic papers. A topic stops once it has its quota of on-topic cards or, in
+  that round, as many adjacent cards as its quota, so it shows at most twice its quota per venue in
+  a round; `try_factor` still caps how many papers it screens. `paperglean cards --json` adds
+  `why.screening.adjacent`, `queue_topic_id` and `queue_topic`; `runs.stats_json` records `adjacent`
+  per queue slot, and `paperglean status` counts a slot as filled only by its on-topic cards.
+- Explore sorts research-map clusters by how many of their papers your trained topic gates score at
+  0.5 or more: clusters at 20% or more stay with Interest, clusters with at least the map-wide share
+  are adjacent, and the rest are far. Without trained gates the earlier rule (clusters holding seeds,
+  and their areas) still applies. Explore cards show that share.
+- Explore learns from deep marks (as likes), and feedback on one cluster also reaches the other
+  Explore clusters in its area, at half weight and never for more than four cards' worth. An opt-in
+  `discovery.passed_over_weight` (default 0, off; try 0.5) also counts a card you marked read
+  without rating or deep-marking it as a partial miss for its cluster; it is off because an
+  unmarked card is not a dislike unless you mark everything you like. `paperglean gate-status`
+  Explore hit rates and the Explore gate AUC count the same signals.
+- `paperglean discover --json`: `emerging` now lists themes instead of research-map clusters,
+  `central_papers` is replaced by each theme's `preview.seed_candidates`, and `other_liked` is a flat
+  list of cards. The card page's Discovery list shows the themes, or unnamed embedding groups until
+  `discover` names them. The daily run no longer labels emerging clusters, only the clusters behind
+  the day's cards.
 - The paper-server `fetch` tool reads a paper by section instead of by character offset. A call with
   `sections=["main"]` returns the summary (now with venue, decision and review status), the outline,
   and the main text from the front matter on, as far as it fits; a call without sections returns the

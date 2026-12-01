@@ -1,6 +1,9 @@
 "use strict";
 
 const token = document.querySelector('meta[name="paperglean-token"]').content;
+// The profile's output_language; the page's chrome stays English apart from the few labels below.
+const language = document.querySelector('meta[name="paperglean-language"]')?.content === "zh" ? "zh" : "en";
+const ADJACENT_LABEL = { en: "Adjacent", zh: "相邻" }[language];
 const $ = id => document.getElementById(id);
 const elements = {
   previous: $("previous"), next: $("next"), viewDate: $("view-date"), viewCount: $("view-count"),
@@ -427,6 +430,7 @@ function renderCard(card) {
 
   const chips = node("div", "chips");
   chips.append(node("span", card.topic_id ? "chip topic" : "chip other", card.topic));
+  if (card.why.screening.adjacent) chips.append(adjacentTag(card.why.screening));
   chips.append(node("span", "chip kind", card.classification));
   if (card.why.cluster) {
     const cluster = node("span", "chip cluster", clusterName(card.why.cluster));
@@ -494,6 +498,15 @@ function renderCard(card) {
   return article;
 }
 
+function adjacentTag(screening) {
+  const tag = node("span", "chip adjacent", ADJACENT_LABEL);
+  tag.lang = language;
+  const placed = screening.topic_id ? `under ${screening.topic}` : "outside your topics";
+  tag.title = `From the ${screening.queue_topic} queue; screening placed it ${placed}, `
+    + `so it does not count toward ${screening.queue_topic}'s quota`;
+  return tag;
+}
+
 function clusterName(cluster) {
   return cluster.label || cluster.keywords.slice(0, 3).join(", ") || `Cluster ${cluster.id}`;
 }
@@ -524,11 +537,24 @@ function whyPanel(card) {
     const cluster = why.cluster;
     const detail = row("Cluster", node("strong", "", clusterName(cluster)));
     const near = cluster.near_topics.length ? `near ${cluster.near_topics.join(", ")}` : "near your topics";
-    detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : "outside your topics' areas"}`));
+    // Cards recorded before kinds came from gate scores have no interest_share (null); passed_over is null
+    // unless discovery.passed_over_weight was on when the card was picked.
+    const share = cluster.interest_share;
+    const far = share == null ? "outside your topics' areas" : "far from your topics";
+    detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : far}`));
+    if (share != null) {
+      const fits = node("span", "why-muted", ` · ${Math.round(share * 100)}% of its papers fit your topics`);
+      fits.title = "Share of the cluster's papers that a topic gate scores at 0.5 or more";
+      detail.append(fits);
+    }
     if (cluster.label && cluster.keywords.length) detail.append(node("span", "why-keywords", cluster.keywords.join(" · ")));
-    row("History", cluster.liked || cluster.disliked
-      ? `Earlier cards from this cluster: ${cluster.liked} rated 4–5, ${cluster.disliked} rated 1–2`
-      : "No rated cards from this cluster yet");
+    const passed = cluster.passed_over ?? 0;
+    const history = row("History", cluster.liked || cluster.disliked || passed
+      ? `Earlier cards from this cluster: ${cluster.liked} liked, ${cluster.disliked} rated 1–2`
+        + (passed ? `, ${passed} read and passed over` : "")
+      : "No feedback on cards from this cluster yet");
+    history.title = "Liked: rated 4–5, or marked for deep reading without a rating. "
+      + "Feedback on nearby Explore clusters in the same area also counts a little, at most as much as four cards";
   } else {
     row("Pick", `Newest ${card.venue} papers (no research map yet)`);
   }
@@ -551,10 +577,13 @@ function whyPanel(card) {
   }
 
   const screening = why.screening;
-  if (screening.matches === false) {
-    const selected = why.topics[0]?.name;
-    row("Screening", "Placed under ", node("strong", "", screening.topic),
-      selected ? ` instead of ${selected} — ${screening.reason}` : ` — ${screening.reason}`).classList.add("why-warn");
+  if (screening.adjacent) {
+    const placed = screening.topic_id
+      ? ["Placed under ", node("strong", "", screening.topic)]
+      : ["Placed outside your topics"];
+    const from = node("span", "why-muted", ` · from the ${screening.queue_topic} queue, not counted toward its quota`);
+    const detail = row("Screening", adjacentTag(screening), " ", ...placed, from, ` — ${screening.reason}`);
+    detail.classList.add("why-adjacent");
   } else {
     row("Screening", node("strong", "", screening.topic), ` — ${screening.reason}`);
   }
@@ -785,20 +814,30 @@ function renderReadingProgress() {
   $("deep-milestone-meter").style.width = `${Math.min(100, (100 * totalDeep) / deepGoal)}%`;
 }
 
+const RELATIONS = {
+  new: () => "new topic",
+  part_of_topic: topic => `uncovered part of ${topic}`,
+  broaden_topic: topic => `would broaden ${topic}`,
+};
+
 function renderDiscovery() {
   const discovery = summary.discovery;
   const list = $("discovery-list");
   const note = $("discovery-note");
   const found = discovery.emerging;
-  $("discovery-meta").textContent = discovery.map ? (found.length ? `${found.length} emerging` : "None yet") : "No map yet";
+  const other = discovery.other ?? 0;
+  const drafted = discovery.source === "llm";
+  let meta = "No map yet";
+  if (discovery.map) meta = found.length ? `${found.length} ${drafted ? "proposed" : "grouped"}` : "None yet";
+  $("discovery-meta").textContent = meta;
   list.replaceChildren(...found.map(entry => {
     const item = node("li");
-    const name = node("span", "discovery-name", clusterName({ ...entry, id: entry.cluster_id }));
-    name.title = entry.keywords.join(" · ");
-    const parts = [`${entry.liked} liked`];
-    if (entry.disliked) parts.push(`${entry.disliked} disliked`);
-    if (entry.within_topic) parts.push(`screened as ${entry.within_topic}`);
-    else parts.push(entry.near_topics.length ? `near ${entry.near_topics.join(", ")}` : "outside your topics' areas");
+    const titles = entry.cards.map(card => card.title);
+    const name = node("span", "discovery-name", entry.name || titles[0]);
+    name.title = entry.reason || titles.join("\n");
+    const parts = [`${entry.cards.length} cards`];
+    if (entry.relation) parts.push(RELATIONS[entry.relation](entry.related_topic));
+    else parts.push("not yet named");
     item.append(name, node("span", "discovery-detail", parts.join(" · ")));
     return item;
   }));
@@ -806,7 +845,11 @@ function renderDiscovery() {
   if (!discovery.map) {
     note.textContent = "The research map is built on the next daily run once the pool is large enough.";
   } else if (!found.length) {
-    note.textContent = "Clusters outside your topics appear here after you rate two of their cards 4–5.";
+    note.textContent = other
+      ? `${other} card${other === 1 ? "" : "s"} you liked sit outside your topics. Ask your agent to “Find emerging interests”.`
+      : "Cards you rate 4–5 or mark for deep reading outside your topics are grouped here into possible topics.";
+  } else if (!drafted) {
+    note.textContent = "Ask your agent to “Find emerging interests” to name these groups and preview them as topics.";
   } else {
     note.textContent = "Ask your agent to turn one into a topic, e.g. “Find emerging interests”.";
   }

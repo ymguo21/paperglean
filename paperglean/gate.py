@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -18,6 +18,7 @@ from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
 from paperglean.config import Settings
+from paperglean.gate_settings import GateSettings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
 from paperglean.models import Paper, PoolScore, SourceRecord, Status
@@ -27,6 +28,16 @@ from paperglean.profile import MIN_TOPIC_SEEDS, Profile, Topic
 from paperglean.store.db import Database
 
 logger = logging.getLogger(__name__)
+
+# Leave-one-seed-out ranks each held-out seed among every paper with a vector, screened or not, except
+# seeds and the topic's positive examples; this is the share of seeds ranked within this many papers.
+SEED_RECALL_AT = 50
+# `gate_status` flags a topic for attention when its held-out seeds rank worse than this median...
+SEEDS_POORLY_RECOVERED_RANK = 50
+# ...or when screening placed at least this share of its Interest picks in another topic (or none),
+# once it has screened at least `SCREENING_DISAGREES_MIN_SCREENED` of them.
+SCREENING_DISAGREES_RATE = 0.3
+SCREENING_DISAGREES_MIN_SCREENED = 10
 
 
 class GateTrainingError(ValueError):
@@ -52,9 +63,17 @@ class GateModels:
 
 @dataclass(frozen=True)
 class _Feedback:
+    """A screened paper and the user's feedback on it, if any (see `gate_feedback`)."""
+
     paper_id: int
+    path: str
+    has_feedback: bool
     interest: int | None
+    deep_marked: bool
+    engaged: bool
+    disliked: bool
     llm_topic: str | None
+    queue_topic: str | None
     negative_topic: str | None
 
 
@@ -103,19 +122,81 @@ def _seed_paper(
 
 
 def _feedback(db: Database) -> list[_Feedback]:
-    return [_Feedback(*row) for row in db.gate_feedback()]
+    return [_Feedback(**row) for row in db.gate_feedback()]
 
 
 def _fit(
-    topic: Topic, examples: list[_Example], vectors: dict[int, np.ndarray]
+    topic: Topic, examples: list[_Example], vectors: dict[int, np.ndarray],
+    *, start: _TopicModel | None = None,
 ) -> _TopicModel:
+    """Fit the topic's classifier; `start` warm-starts the solver from another model's parameters."""
     labels = [example.label for example in examples]
     matrix = np.stack([vectors[example.paper_id] for example in examples])
     if len(set(labels)) == 1:
         return _TopicModel(np.zeros(matrix.shape[1]), 0.0)
-    model = LogisticRegression(C=topic.gate.C, max_iter=1000)
+    model = LogisticRegression(C=topic.gate.C, max_iter=1000, warm_start=start is not None)
+    if start is not None:
+        model.coef_ = start.coefficients[np.newaxis, :].copy()
+        model.intercept_ = np.array([start.intercept])
     model.fit(matrix, labels, sample_weight=[example.weight for example in examples])
     return _TopicModel(model.coef_[0], float(model.intercept_[0]))
+
+
+def _is_constant(model: _TopicModel) -> bool:
+    return not model.coefficients.any()
+
+
+@dataclass(frozen=True)
+class _Ranking:
+    """The papers leave-one-seed-out ranks seeds among: ids and their vectors, row for row."""
+
+    paper_ids: np.ndarray
+    matrix: np.ndarray
+
+
+def _ranking(vectors: dict[int, np.ndarray], exclude: frozenset[int]) -> _Ranking:
+    """Every paper with a vector, whatever its status (screened and carded ones too), except `exclude`."""
+    paper_ids = np.array([paper_id for paper_id in sorted(vectors) if paper_id not in exclude], dtype=np.int64)
+    dimensions = next(iter(vectors.values())).shape[0] if vectors else 0
+    matrix = np.stack([vectors[paper_id] for paper_id in paper_ids]) if len(paper_ids) else np.empty((0, dimensions))
+    return _Ranking(paper_ids, matrix)
+
+
+def _seed_loo(
+    topic: Topic,
+    seeds: dict[str, Paper | None],
+    examples: list[_Example],
+    model: _TopicModel,
+    vectors: dict[int, np.ndarray],
+    ranking: _Ranking,
+) -> dict[str, Any] | None:
+    """Rank each seed by a model trained without it (rank 1 is best).
+
+    A seed is ranked among `ranking` without the topic's positive examples, which score high by
+    construction. Every other example keeps its weight, background included. The refit starts from the
+    full model's parameters, which it differs from by one example. None when nothing is left to rank
+    against or the model is constant.
+    """
+    positives = [example.paper_id for example in examples if example.label == 1]
+    competitors = ranking.matrix[~np.isin(ranking.paper_ids, positives)]
+    if not len(competitors) or _is_constant(model):
+        return None
+    seed_ids = sorted({paper.id for paper in seeds.values() if paper is not None})
+    paper_ranks = {}
+    for seed_id in seed_ids:
+        held_out = _fit(
+            topic, [example for example in examples if example.paper_id != seed_id], vectors, start=model,
+        )
+        scores = competitors @ held_out.coefficients
+        seed_score = vectors[seed_id] @ held_out.coefficients
+        paper_ranks[seed_id] = 1 + int(np.count_nonzero(scores > seed_score))
+    values = list(paper_ranks.values())
+    return {
+        "ranks": {ref: paper_ranks[paper.id] for ref, paper in seeds.items() if paper is not None},
+        "median_rank": float(np.median(values)),
+        f"recall_at_{SEED_RECALL_AT}": sum(rank <= SEED_RECALL_AT for rank in values) / len(values),
+        "pool": len(competitors),
+    }
 
 
 def _explicit_auc(
@@ -149,12 +230,18 @@ def _train_topic(
     background_candidates: list[int],
     *,
     pool: list[int],
+    ranking: _Ranking,
+    screening: dict[str, int] | None = None,
 ) -> tuple[_TopicModel, dict[str, Any]]:
+    """Train one topic and build its report.
+
+    `pool` is the unscreened pool `pool_top10` previews; `ranking` is what leave-one-seed-out ranks among.
+    """
     gate = topic.gate
     seed_ids = {paper.id for paper in seeds.values() if paper is not None}
     seed_examples = [_Example(paper_id, 1, gate.w_seed) for paper_id in sorted(seed_ids)]
-    positives, explicit_negatives = [], []
-    positive_records, negative_records = [], []
+    positives, deep_positives, explicit_negatives, mismatch_negatives = [], [], [], []
+    positive_records, deep_records, negative_records, mismatch_records = [], [], [], []
     for entry in feedback:
         if entry.paper_id not in vectors:
             continue
@@ -163,28 +250,44 @@ def _train_topic(
             "title": papers[entry.paper_id].title,
             "interest": entry.interest,
         }
-        if entry.interest in gate.w_pos and entry.llm_topic == topic.id:
+        if entry.llm_topic == topic.id and entry.interest in gate.w_pos:
             positives.append(_Example(entry.paper_id, 1, gate.w_pos[entry.interest]))
             positive_records.append(record)
-        if entry.interest in gate.w_neg and entry.negative_topic == topic.id:
+        elif entry.llm_topic == topic.id and entry.interest is None and entry.deep_marked and gate.w_deep:
+            deep_positives.append(_Example(entry.paper_id, 1, gate.w_deep))
+            deep_records.append(record)
+        if entry.disliked and entry.interest in gate.w_neg and entry.negative_topic == topic.id:
             explicit_negatives.append(_Example(entry.paper_id, 0, gate.w_neg[entry.interest]))
             negative_records.append(record)
-    positive_weight = sum(example.weight for example in seed_examples + positives)
-    excluded = seed_ids | {entry.paper_id for entry in feedback}
+        elif (
+            entry.path == "interest" and entry.queue_topic == topic.id and entry.llm_topic != topic.id
+            and not entry.engaged and gate.w_mismatch
+        ):
+            mismatch_negatives.append(_Example(entry.paper_id, 0, gate.w_mismatch))
+            mismatch_records.append({**record, "screened_topic": entry.llm_topic})
+    positive_weight = sum(example.weight for example in seed_examples + positives + deep_positives)
+    excluded = (
+        seed_ids
+        | {entry.paper_id for entry in feedback if entry.has_feedback}
+        | {example.paper_id for example in mismatch_negatives}
+    )
     background_pool = [paper_id for paper_id in background_candidates if paper_id not in excluded]
     background_ids = Random(0).sample(background_pool, min(gate.n_background, len(background_pool)))
     background_weight = positive_weight / len(background_ids) if background_ids else 0.0
     background = [_Example(paper_id, 0, background_weight) for paper_id in background_ids]
-    if not background and not explicit_negatives:
+    if not background and not explicit_negatives and not mismatch_negatives:
         logger.info("Topic %s has no negative examples. Using a constant gate score.", topic.id)
-    baseline = seed_examples + background
-    explicit = positives + explicit_negatives
+    # The user's own feedback is what explicit_auc cross-validates; the rest always trains.
+    baseline = seed_examples + background + mismatch_negatives
+    explicit = positives + deep_positives + explicit_negatives
     model = _fit(topic, baseline + explicit, vectors)
     top_titles = []
-    if pool:
-        predictions = model.probabilities(np.stack([vectors[paper_id] for paper_id in pool]))
+    pool_matrix = np.stack([vectors[paper_id] for paper_id in pool]) if pool else None
+    if pool_matrix is not None:
+        predictions = model.probabilities(pool_matrix)
         order = np.argsort(-predictions, kind="stable")[:10]
         top_titles = [papers[pool[index]].title for index in order]
+    screening = screening or {"screened": 0, "mismatched": 0}
     report = {
         "topic_id": topic.id,
         "name": topic.name,
@@ -197,21 +300,53 @@ def _train_topic(
         "positives": {
             "seeds": len(seed_ids),
             "feedback": len(positives),
+            "deep": len(deep_positives),
             "total_weight": positive_weight,
             "feedback_papers": positive_records,
+            "deep_papers": deep_records,
         },
         "negatives": {
             "explicit": len(explicit_negatives),
             "explicit_papers": negative_records,
+            "mismatch": len(mismatch_negatives),
+            "mismatch_papers": mismatch_records,
             "background": len(background_ids),
             "background_total_weight": positive_weight if background_ids else 0.0,
         },
         "metrics": {
             "explicit_auc": _explicit_auc(topic, explicit, baseline, vectors),
             "pool_top10": top_titles,
+            "seed_loo": _seed_loo(topic, seeds, baseline + explicit, model, vectors, ranking),
+            "screening": {
+                **screening,
+                "mismatch_rate": screening["mismatched"] / screening["screened"] if screening["screened"] else None,
+            },
         },
     }
     return model, report
+
+
+def fit_preview_gate(
+    paper_ids: Iterable[int], vectors: dict[int, np.ndarray], gate: GateSettings, *, exclude: Iterable[int] = (),
+) -> _TopicModel:
+    """Fit a gate for a topic that does not exist yet, with the given papers standing in for its seeds.
+
+    Each paper with a vector is a positive of weight `gate.w_seed`. The background is sampled and weighted as
+    `_train_topic` samples it: up to `gate.n_background` papers drawn with `Random(0)` from the other vectors
+    (not the positives, not `exclude`), together weighing as much as the positives. Raises GateTrainingError
+    when none of the papers has a vector.
+    """
+    positive_ids = sorted({paper_id for paper_id in paper_ids if paper_id in vectors})
+    if not positive_ids:
+        raise GateTrainingError("None of the papers has an embedding")
+    positives = [_Example(paper_id, 1, gate.w_seed) for paper_id in positive_ids]
+    excluded = set(positive_ids) | set(exclude)
+    background_pool = [paper_id for paper_id in sorted(vectors) if paper_id not in excluded]
+    background_ids = Random(0).sample(background_pool, min(gate.n_background, len(background_pool)))
+    weight = gate.w_seed * len(positives) / len(background_ids) if background_ids else 0.0
+    background = [_Example(paper_id, 0, weight) for paper_id in background_ids]
+    topic = Topic(id="preview", name="preview", description="", seeds=(), quota=None, active=True, gate=gate)
+    return _fit(topic, positives + background, vectors)
 
 
 def _write_artifact(path: Path, content: str) -> None:
@@ -322,17 +457,19 @@ def train_gate(
     papers = {paper.id: paper for paper in db.iter_papers()}
     vectors = db.embedding_vectors(model_name, dimensions)
     feedback = _feedback(db)
+    screening = db.screening_agreement()
     seed_ids = profile_seed_ids(db, profile).union(_seed_papers(topic_seeds))
     pool = [
         paper.id for paper in papers.values()
         if paper.status == Status.EMBEDDED and paper.id in vectors and paper.id not in seed_ids
     ]
     background_pool = sorted(vectors)
+    ranking = _ranking(vectors, seed_ids)
     models, reports = {}, {}
     for topic in trainable:
         models[topic.id], reports[topic.id] = _train_topic(
             topic, topic_seeds[topic.id], feedback, papers, vectors, background_pool,
-            pool=pool,
+            pool=pool, ranking=ranking, screening=screening.get(topic.id),
         )
 
     version = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
@@ -392,12 +529,58 @@ def score_pool(
     return scores
 
 
+def load_models(gate_dir: Path) -> GateModels | None:
+    """Load the newest trained models for the topics that still have a status report.
+
+    Reads `gate_dir/models/<version>.json`, the parameters `train_gate` writes. `seed_ids` is not stored
+    there and is left empty, so `score_pool` with these models does not exclude seeds. None when no
+    model file exists or none of its topics has a report.
+    """
+    files = sorted((gate_dir / "models").glob("*.json"), key=lambda path: path.stem)
+    if not files:
+        return None
+    parameters = json.loads(files[-1].read_text(encoding="utf-8"))
+    reported = {path.stem for path in gate_dir.glob("*.yaml")}
+    topics = {
+        topic_id: _TopicModel(np.array(model["coefficients"], dtype=float), float(model["intercept"]))
+        for topic_id, model in parameters["topics"].items()
+        if topic_id in reported
+    }
+    if not topics:
+        return None
+    return GateModels(
+        model_version=parameters["model_version"], embedding_model=parameters["embedding_model"], topics=topics,
+    )
+
+
+def _attention(median_rank: float | None, screened: int | None, mismatch_rate: float | None) -> list[str]:
+    attention = []
+    if median_rank is not None and median_rank > SEEDS_POORLY_RECOVERED_RANK:
+        attention.append("seeds_poorly_recovered")
+    if (
+        screened is not None and mismatch_rate is not None
+        and screened >= SCREENING_DISAGREES_MIN_SCREENED and mismatch_rate >= SCREENING_DISAGREES_RATE
+    ):
+        attention.append("screening_often_disagrees")
+    return attention
+
+
 def gate_status(gate_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Return one summary row per topic with a published status report."""
+    """Return one summary row per topic with a published status report.
+
+    Reports written before the deep, mismatch, seed and screening diagnostics existed load with None
+    for those values and no attention flags.
+    """
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
     rows = []
     for path in sorted(gate_dir.glob("*.yaml")):
         report = yaml.safe_load(path.read_text(encoding="utf-8"))
+        metrics = report["metrics"]
+        seed_loo = metrics.get("seed_loo") or {}
+        screening = metrics.get("screening") or {}
+        median_rank = seed_loo.get("median_rank")
+        screened = screening.get("screened")
+        mismatch_rate = screening.get("mismatch_rate")
         rows.append({
             "topic_id": report["topic_id"],
             "name": report["name"],
@@ -405,16 +588,25 @@ def gate_status(gate_dir: Path | None = None) -> list[dict[str, Any]]:
             "seeds_ok": report["positives"]["seeds"],
             "seeds_missing": sum(seed["status"] == "not_found" for seed in report["seeds"]),
             "positive_feedback": report["positives"]["feedback"],
+            "deep_positives": report["positives"].get("deep"),
             "explicit_negatives": report["negatives"]["explicit"],
+            "mismatch_negatives": report["negatives"].get("mismatch"),
             "background": report["negatives"]["background"],
-            "explicit_auc": report["metrics"]["explicit_auc"],
-            "pool_top10": report["metrics"]["pool_top10"],
+            "explicit_auc": metrics["explicit_auc"],
+            "seed_median_rank": median_rank,
+            "seed_recall_at_50": seed_loo.get(f"recall_at_{SEED_RECALL_AT}"),
+            "screened": screened,
+            "mismatch_rate": mismatch_rate,
+            "attention": _attention(median_rank, screened, mismatch_rate),
+            "pool_top10": metrics["pool_top10"],
         })
     return rows
 
 
-def explore_auc(db: Database) -> dict[str, int | float | None]:
-    observations = db.explore_gate_observations()
+def explore_auc(db: Database, *, passed_over: bool = False) -> dict[str, int | float | None]:
+    """How well gate scores separate engaged Explore cards from disliked ones (and, with `passed_over`, from
+    cards only marked read)."""
+    observations = db.explore_gate_observations(passed_over=passed_over)
     labels = [liked for liked, _ in observations]
     auc = None
     if len(set(labels)) == 2:
