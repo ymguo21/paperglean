@@ -79,6 +79,8 @@ markers = ["live: optional smoke test against public endpoints"]
 [tool.ruff]
 # 99.8% of lines are within 120 characters; this records the limit the code follows.
 line-length = 120
+# Agent skills keep their own conventions; their bundled scripts are not PaperGlean modules.
+extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 # Rule families the code already passes. CONTRIBUTING.md lists the deferred ones.
