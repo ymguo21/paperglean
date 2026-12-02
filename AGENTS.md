@@ -16,6 +16,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 | "Show today's cards" / "Show unread cards" / "Give me another round today" / feedback in chat | [Cards](playbooks/cards.md) |
 | "Deep-read the papers I marked" | [Deep reading](playbooks/deep-read.md) |
 | "Archive this" in a deep-read conversation | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
+| "Set up Notion archiving" | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
 | "Calibrate quality" | [Quality review](playbooks/quality-review.md) |
 | "What settings can I tune?" / "Adjust my quotas / quality bar" | [Explain or tune settings](playbooks/settings.md) |
 | "Use a different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |

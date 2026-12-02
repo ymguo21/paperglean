@@ -30,7 +30,8 @@ notes stay on your machine.
 5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
-   and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up.
+   and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up
+   ([how](#deep-reading-and-archiving)).
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.
@@ -47,7 +48,7 @@ your approval first. No YAML by hand.
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
-| **Your stack** | Your LLM provider, the Gemini embedding model, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
+| **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
 
 Not sure where to start? Ask *"What settings can I tune?"*, or *"Find emerging interests"* to
 turn the clusters you keep rating highly into new topics.
@@ -115,12 +116,35 @@ You operate PaperGlean by talking to your coding agent. It follows the
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares the LLM's quality scores with yours, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
 | **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and ranking settings, and applies the edits you confirm. |
 
+### Deep reading and archiving
+
+Deep-read conversations use the two skills that ship in `.claude/skills/`: `paperglean-explainer`
+explains the paper and checks its main claim, and `paperglean-archiver` keeps it. Saying
+*"Archive this"* saves a Markdown note in `user/<user_id>/archive/`, named after the paper's title:
+the explanation verbatim, your discussion notes and any idea card, with the figures drawn in the
+conversation saved beside it. The note is filed under one topic from your profile. When none fits,
+the agent proposes a new topic, which joins your profile unfollowed (`active: false`) once you
+accept it, so your daily cards do not change.
+
+To file deep reads in your own Notion workspace as well:
+
+1. Create an internal integration at
+   [notion.so/profile/integrations](https://www.notion.so/profile/integrations) that can read,
+   update and insert content.
+2. Save its token in `user/<user_id>/notion.json` as `{"token": "<token>"}` and run
+   `chmod 600 user/<user_id>/notion.json`. Keep the token out of chat: the agent never asks for it
+   or prints it.
+3. Tell your agent *"Set up Notion archiving."* It lists the archive and topics databases to
+   create; once you share them with the integration, it finds them and records their IDs in the
+   same file.
+
+From then on, *"Archive this"* also creates a Notion page. To explain or archive with other skills,
+name them under `deep_read` in `user/<user_id>/settings.yaml`.
+
 ### Using the reading page directly
 
 - Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
-- To file deep reads in Notion as well, ask your agent to set up Notion archiving: you create an integration in your own workspace and put its token in `user/<user_id>/notion.json` (mode 600) yourself, and the agent checks and pins the databases.
-- Choose other skills for deep reading and archiving, such as your own explainer, with `deep_read` in `user/<user_id>/settings.yaml`.
 
 ### Deploy the paper tools as an MCP server
 
