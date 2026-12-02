@@ -16,6 +16,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 | "Show today's cards" / "Show unread cards" / "Give me another round today" / feedback in chat | [Cards](playbooks/cards.md) |
 | "Deep-read the papers I marked" | [Deep reading](playbooks/deep-read.md) |
 | "Archive this" in a deep-read conversation | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
+| "Set up Notion archiving" | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
 | "Calibrate quality" | [Quality review](playbooks/quality-review.md) |
 | "What settings can I tune?" / "Adjust my quotas / quality bar" | [Explain or tune settings](playbooks/settings.md) |
 | "Use a different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |
@@ -28,6 +29,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 
 - Show the proposed diff and get confirmation before writing `user/<user_id>/profile.yaml` or `user/<user_id>/settings.yaml` (including initial creation and any follow-up fix after a check).
 - Never print, echo, or edit `user/shared/.env`. Name any variables that need attention and ask the user to update the file locally. Plugins may declare variables of their own; `paperglean check` names any that are unset.
+- Never print, echo, or edit `user/<user_id>/notion.json`: the user writes their Notion token into it, and the archive skill's setup pins the database IDs there.
 - On any PaperGlean command failure, run `paperglean check` first and diagnose from its output (or from `check`'s own diagnostics if it fails).
 - `output_language` sets the language of prose people read: card summaries, assessments and reasons, deep reads, and your replies in chat. Everything PaperGlean stores as research vocabulary stays in English: topic `id`, `name` and `description`, `negative_constraints`, `quality_preferences`, cluster labels and keywords, and theme names and descriptions. When the user writes in Chinese, draft these fields in English and explain them in Chinese; do not add translated copies.
 - Databases upgrade their schema automatically when opened. If a command says the database has a newer schema version than this PaperGlean supports, ask the user to update the checkout; never edit the database.
@@ -78,12 +80,13 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/settings.yaml` | Optional per-user overrides (web port, venue decision mappings, etc.) |
 | `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) |
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
+| `user/<user_id>/notion.json` | The user's Notion token and pinned databases; present only when deep reads are also filed in their own Notion workspace (user-written, mode 600) |
 | `user/<user_id>/data/` | Database, gate reports, and logs |
 | `user/<user_id>/data/paperglean.sqlite3.v<N>.bak` | Automatic backup taken before a schema upgrade that rewrites tables |
 | `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status: what it learned from, seed recovery, screening agreement |
 | `user/<user_id>/data/topic-themes.json` | Topic themes `paperglean discover` drafted, with their cache key and the embedding calibration the card page reuses |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
-| `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-deep-read` and `paperglean-archive`, the defaults for `deep_read` in settings |
+| `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-explainer` and `paperglean-archiver`, the defaults for `deep_read` in settings |
 | `docs/` | Guides for plugins, embedding providers, LLM backends and rubrics; `docs/development/` for contributors (database and queries, daily pipeline, settings sections, pull-request review) |
 | `paperglean/testing.py` | Helpers for testing plugins offline |
 
@@ -101,7 +104,6 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean cards [--date D \| --unread]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
-| `paperglean deep-read archive <ref> [--replace]` | Agent | Read a deep-read note (explanation, discussion notes, idea card) from stdin, check its layout, add frontmatter from the card and the explanation, save SVG figures beside it, and print the archive path; an existing note is replaced only with `--replace` |
 | `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), and processing diagnostics |

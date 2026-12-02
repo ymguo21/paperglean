@@ -30,7 +30,8 @@ notes stay on your machine.
 5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
-   and any idea it sparked as a Markdown note.
+   and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up
+   ([how](#deep-reading-and-archiving)).
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.
@@ -47,7 +48,7 @@ your approval first. No YAML by hand.
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
-| **Your stack** | Your LLM provider, the Gemini embedding model, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
+| **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
 
 Not sure where to start? Ask *"What settings can I tune?"*, or *"Find emerging interests"* to
 turn the clusters you keep rating highly into new topics.
@@ -107,7 +108,7 @@ You operate PaperGlean by talking to your coding agent. It follows the
 |---|---|---|
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
-| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note with PaperGlean metadata. |
+| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note, and as a Notion page once you set one up, under one of your profile's topics. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
 | **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. |
@@ -115,12 +116,35 @@ You operate PaperGlean by talking to your coding agent. It follows the
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares the LLM's quality scores with yours, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
 | **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and ranking settings, and applies the edits you confirm. |
 
+### Deep reading and archiving
+
+Deep-read conversations use the two skills that ship in `.claude/skills/`: `paperglean-explainer`
+explains the paper and checks its main claim, and `paperglean-archiver` keeps it. Saying
+*"Archive this"* saves a Markdown note in `user/<user_id>/archive/`, named after the paper's title:
+the explanation verbatim, your discussion notes and any idea card, with the figures drawn in the
+conversation saved beside it. The note is filed under one topic from your profile. When none fits,
+the agent proposes a new topic, which joins your profile unfollowed (`active: false`) once you
+accept it, so your daily cards do not change.
+
+To file deep reads in your own Notion workspace as well:
+
+1. Create an internal integration at
+   [notion.so/profile/integrations](https://www.notion.so/profile/integrations) that can read,
+   update and insert content.
+2. Save its token in `user/<user_id>/notion.json` as `{"token": "<token>"}` and run
+   `chmod 600 user/<user_id>/notion.json`. Keep the token out of chat: the agent never asks for it
+   or prints it.
+3. Tell your agent *"Set up Notion archiving."* It lists the archive and topics databases to
+   create; once you share them with the integration, it finds them and records their IDs in the
+   same file.
+
+From then on, *"Archive this"* also creates a Notion page. To explain or archive with other skills,
+name them under `deep_read` in `user/<user_id>/settings.yaml`.
+
 ### Using the reading page directly
 
 - Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
-- Save a deep-read note with `uv run paperglean --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. The note is an explanation in the deep-read layout (four header lines, seven sections and a score line), optionally followed by `## Discussion notes` and `## Idea card`; the command checks the layout, adds frontmatter, saves inline SVG figures beside the note and prints the saved path. Add `--replace` to overwrite an earlier note.
-- Choose other skills for deep reading and archiving, such as your own explainer or a Notion archiver, with `deep_read` in `user/<user_id>/settings.yaml`.
 
 ### Deploy the paper tools as an MCP server
 
@@ -147,8 +171,9 @@ use another directory. Git tracks the templates in `user/` and ignores
 the local files.
 
 - `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
-  including the web port, seed proposals, `archive/` for deep-read notes, and
-  `data/` for the database, gate reports, and logs.
+  including the web port, seed proposals, `archive/` for deep-read notes, an
+  optional `notion.json` for Notion archiving, and `data/` for the database, gate
+  reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, shared pacing locks for paper sources, and
   `plugins/` for your own plugins.

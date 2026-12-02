@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "paper-server": {
+      "type": "http",
+      "url": "https://<your-mcp-host>/paper-server"
+    }
+  }
+}

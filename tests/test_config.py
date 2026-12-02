@@ -96,10 +96,10 @@ def test_deep_merge_user_settings():
 
 
 def test_deep_read_skills_default_to_the_project_skills_and_accept_plugin_skills():
-    assert load_settings().deep_read.explain_skill == "paperglean-deep-read"
+    assert load_settings().deep_read.explain_skill == "paperglean-explainer"
     user_paths().user_settings.write_text("deep_read:\n  archive_skill: paper-reading:paper-archiver\n")
     settings = load_settings()
-    assert settings.deep_read.explain_skill == "paperglean-deep-read"
+    assert settings.deep_read.explain_skill == "paperglean-explainer"
     assert settings.deep_read.archive_skill == "paper-reading:paper-archiver"
 
 
