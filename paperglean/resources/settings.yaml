@@ -66,9 +66,9 @@ search:
 web:
   port: 58371
 
-# Skills a deep-read conversation is told to use: PaperGlean's own, or any skill installed for your
-# agent that follows the same explanation layout (playbooks/deep-read.md), e.g. one that archives to Notion.
+# Skills a deep-read conversation is told to use: PaperGlean's own, which archive to the user's archive/
+# folder and, once set up, their Notion workspace, or any skill installed for your agent (playbooks/deep-read.md).
 deep_read:
-  explain_skill: paperglean-deep-read
-  archive_skill: paperglean-archive
+  explain_skill: paperglean-explainer
+  archive_skill: paperglean-archiver
 

@@ -30,7 +30,7 @@ notes stay on your machine.
 5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
-   and any idea it sparked as a Markdown note.
+   and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up.
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.
@@ -107,7 +107,7 @@ You operate PaperGlean by talking to your coding agent. It follows the
 |---|---|---|
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
-| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note with PaperGlean metadata. |
+| **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note, and as a Notion page once you set one up, under one of your profile's topics. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
 | **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. |
@@ -119,8 +119,8 @@ You operate PaperGlean by talking to your coding agent. It follows the
 
 - Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
-- Save a deep-read note with `uv run paperglean --user alice deep-read archive 2026-11-22/1 < note.md`, replacing the reference with your card's reference. The note is an explanation in the deep-read layout (four header lines, seven sections and a score line), optionally followed by `## Discussion notes` and `## Idea card`; the command checks the layout, adds frontmatter, saves inline SVG figures beside the note and prints the saved path. Add `--replace` to overwrite an earlier note.
-- Choose other skills for deep reading and archiving, such as your own explainer or a Notion archiver, with `deep_read` in `user/<user_id>/settings.yaml`.
+- To file deep reads in Notion as well, ask your agent to set up Notion archiving: you create an integration in your own workspace and put its token in `user/<user_id>/notion.json` (mode 600) yourself, and the agent checks and pins the databases.
+- Choose other skills for deep reading and archiving, such as your own explainer, with `deep_read` in `user/<user_id>/settings.yaml`.
 
 ### Deploy the paper tools as an MCP server
 
@@ -147,8 +147,9 @@ use another directory. Git tracks the templates in `user/` and ignores
 the local files.
 
 - `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
-  including the web port, seed proposals, `archive/` for deep-read notes, and
-  `data/` for the database, gate reports, and logs.
+  including the web port, seed proposals, `archive/` for deep-read notes, an
+  optional `notion.json` for Notion archiving, and `data/` for the database, gate
+  reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, shared pacing locks for paper sources, and
   `plugins/` for your own plugins.

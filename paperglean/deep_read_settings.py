@@ -18,7 +18,7 @@ class DeepReadSettings:
 def _skill(value: object, name: str) -> str:
     skill = text(value, name).strip()
     if not _SKILL.fullmatch(skill):
-        raise ConfigError(f"{name} must be a skill name such as paperglean-deep-read or plugin:skill")
+        raise ConfigError(f"{name} must be a skill name such as paperglean-explainer or plugin:skill")
     return skill
 
 

@@ -1,0 +1,10 @@
+{
+  "schema_version": "3.0",
+  "default_profile": "default",
+  "profiles": {
+    "default": {
+      "database_title": "Paper Reading Archive",
+      "topics_database_title": "Paper Topics"
+    }
+  }
+}

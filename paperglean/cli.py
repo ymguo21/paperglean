@@ -64,15 +64,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     card_filter = cards.add_mutually_exclusive_group()
     card_filter.add_argument("--date", type=_date_arg)
     card_filter.add_argument("--unread", action="store_true")
-    deep_read = commands.add_parser("deep-read", help="Manage deep-reading conversations and notes")
+    deep_read = commands.add_parser("deep-read", help="Manage deep-reading conversations")
     deep_actions = deep_read.add_subparsers(dest="deep_action", required=True)
     deep_list = deep_actions.add_parser("list", help="List cards marked for deep reading")
     deep_list.add_argument("--date", type=_date_arg, help="Include all marks made on this date in the profile time zone")
     deep_done = deep_actions.add_parser("done", help="Record that a deep-reading conversation started")
     deep_done.add_argument("ref")
-    deep_archive = deep_actions.add_parser("archive", help="Archive a Markdown note supplied on stdin")
-    deep_archive.add_argument("ref")
-    deep_archive.add_argument("--replace", action="store_true", help="Overwrite an existing note and its figures")
     web = commands.add_parser("web", help="Open the local card page")
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
@@ -236,15 +233,11 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
 
         _print_json(read_cards(db, profile, args.date or today, unread=args.unread))
     elif command == "deep-read":
-        from paperglean.deep_read import archive_deep_read, list_deep_reads
+        from paperglean.deep_read import list_deep_reads
         from paperglean.feedback import mark_deep_done
 
         if args.deep_action == "done":
             _print_json(mark_deep_done(db, args.ref))
-        elif args.deep_action == "archive":
-            print(archive_deep_read(
-                db, profile, args.ref, sys.stdin.read(), paths.archive_dir, archived_at=today, replace=args.replace,
-            ))
         else:
             _print_json(list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read))
     elif command == "quality-review":

@@ -41,6 +41,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Deep reads use the project skills `paperglean-explainer` and `paperglean-archiver`, which replace
+  `paperglean-deep-read` and `paperglean-archive`; update `deep_read` settings that name the old
+  skills. The archiver files each paper under one topic from the user's `profile.yaml` (a new topic
+  it proposes is added unfollowed, `active: false`, once the user accepts it), writes the Markdown
+  note to `user/<user_id>/archive/` itself, named from the paper title, and also files the paper in
+  the user's own Notion workspace when `user/<user_id>/notion.json` exists.
 - An Interest card that screening places under another topic, or outside your topics, is now an
   *adjacent* card: it is still shown, with an "Adjacent" tag ("相邻" in Chinese) and the queue it
   came from, but it no longer uses up the quota of the topic whose queue picked it, so that topic
@@ -113,6 +119,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   evidence audit runs only when asked in a follow-up. `deep-read archive` requires the new
   headings, so a deep-read conversation started before this change needs a new complete
   explanation before it can be archived; notes already archived are unaffected.
+
+### Removed
+
+- `paperglean deep-read archive`: the archive skill writes the Markdown note itself.
 
 ## [1.0.0] - 2026-11-28
 
