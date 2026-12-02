@@ -3,7 +3,8 @@
 This file owns where PaperGlean keeps the archive and the topic pool, and the script options that reach them.
 
 The conversation's first message names the user ID; when the conversation names none, ask which user it is.
-`<home>` below is that user's folder: `user/<user_id>/` in the PaperGlean repository, or `$PAPERGLEAN_HOME/<user_id>/` when `PAPERGLEAN_HOME` is set.
+`<home>` below is the absolute path of that user's folder: `user/<user_id>/` in the PaperGlean repository, or `$PAPERGLEAN_HOME/<user_id>/` when `PAPERGLEAN_HOME` is set.
+Write it out in full in every option, because setup runs from the skill's folder.
 
 ## Destinations
 
