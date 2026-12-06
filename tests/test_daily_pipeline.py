@@ -729,10 +729,10 @@ def test_check_warns_about_missing_explore_only_seeds(inputs, monkeypatch, tmp_p
 
 
 def test_render_scheduling_templates():
-    schedule = Schedule(daily_at="09:00", timezone="Asia/Shanghai")
+    schedule = Schedule(daily_at="09:00", timezone="UTC")
     paths = user_paths()
     linux = render_units("Linux", ROOT, schedule, "/usr/bin/uv", paths=paths)
-    assert "OnCalendar=*-*-* 09:00:00 Asia/Shanghai" in linux["paperglean-alice.timer"]
+    assert "OnCalendar=*-*-* 09:00:00 UTC" in linux["paperglean-alice.timer"]
     assert "Persistent=true" in linux["paperglean-alice.timer"]
     service = linux["paperglean-alice.service"]
     assert "run paperglean --user alice daily" in service
@@ -745,7 +745,7 @@ def test_render_scheduling_templates():
     assert agent["Label"].endswith(".alice")
     assert agent["WorkingDirectory"] == str(ROOT)
     assert agent["StartInterval"] == 60
-    assert "TZ=Asia/Shanghai /bin/date +%H:%M" in agent["ProgramArguments"][-1]
+    assert "TZ=UTC /bin/date +%H:%M" in agent["ProgramArguments"][-1]
     assert "09:00" in agent["ProgramArguments"][-1]
     assert "run paperglean --user alice daily" in agent["ProgramArguments"][-1]
     assert agent["EnvironmentVariables"] == {"PAPERGLEAN_HOME": str(paths.home)}
