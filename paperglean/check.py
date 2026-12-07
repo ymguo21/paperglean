@@ -33,6 +33,23 @@ _CHECK_SCHEMA = {
 }
 
 
+
+
+def _report_facets(topic, references: dict, max_facets: int, report) -> None:
+    """One line per topic that declares facets: each facet's seeds found, warning about a facet with none."""
+    if not topic.facets:
+        return
+    parts = [
+        f"{facet.id} {sum(references.get(ref) is not None for ref in facet.seeds)}/{len(facet.seeds)}"
+        for facet in topic.facets
+    ]
+    empty = [facet.id for facet in topic.facets if not any(references.get(ref) for ref in facet.seeds)]
+    detail = f"{topic.id}: {', '.join(parts)}"
+    if empty:
+        detail += f"; no seed found for {', '.join(empty)}, so the daily run skips it"
+    if len(topic.facets) >= max_facets:
+        detail += f"; {len(topic.facets)} declared facets leave no room for discovered ones (facets.max_facets)"
+    report("Facets", not empty, detail, warning=True)
 def _llm(settings: Settings) -> str:
     """One structured call through the configured backend, as screening makes."""
     with open_llm(settings) as session:
@@ -289,6 +306,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
             report("Seeds", False, str(exc))
         else:
             shortfalls = seed_shortfalls(resolved)
+            by_id = {topic.id: topic for topic in profile.active_topics}
             for topic, references in resolved.items():
                 if topic in shortfalls:
                     report("Seeds", False, shortfalls[topic], warning=True)
@@ -297,6 +315,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
                 missing = [ref for ref, paper in references.items() if paper is None]
                 suffix = f" (unavailable {', '.join(missing)})" if missing else ""
                 report("Seeds", True, f"{topic} {count}/{len(references)}{suffix}")
+                _report_facets(by_id[topic], references, settings.facets.max_facets, report)
     run("OpenReview token", _openreview, warning=True)
     try:
         schedule = schedule_action("status", root, profile.schedule if profile else None, paths=paths)

@@ -1,37 +1,38 @@
 """Each topic's facets: build them from the papers that belong to the topic and keep their ids across rebuilds.
 
 A topic's membership model (`gate._membership`, seeds without feedback) decides which papers belong to it: those it
-scores at `MEMBER_PROBABILITY` or more, among every paper with a vector. Those member papers are clustered into at
-most `facets.max_facets` facets. The Interest queue then picks a facet in proportion to its members, discounted by
-the topic's recent cards in it, and takes that facet's best paper (`paperglean/pipeline/facets.py`).
+scores at `MEMBER_PROBABILITY` (`pipeline/facets.py`) or more, among every paper with a vector. A topic that
+declares facets in the profile gets them first, each anchored by its own seeds, and the member papers no declared
+facet claims are clustered into discovered facets (`pipeline.facets.anchor_facets`); a topic without declared facets
+clusters all its members. A topic has at most `facets.max_facets` facets, unless it declares more. The
+Interest queue then picks a facet by its weight (`pipeline.facets.allocation_weights`), discounted by the topic's
+recent cards in it, and takes that facet's best paper.
 
-Facets are rebuilt on the research map's schedule, and also when the membership grows or shrinks by more than
-`GROWTH_REBUILD`; in between, the stored centroids place papers. A rebuilt facet keeps the id of the old facet whose
-members it mostly shares. Counts of a facet's recent cards never depend on that matching: each card is placed in
-the current facets again from its vector, so the counts carry over when facets are split, merged or renumbered.
+Facets are rebuilt on the research map's schedule, when the declared facets change, and when the membership grows
+or shrinks by more than `GROWTH_REBUILD`; in between, the stored centroids place papers. A declared facet keeps its
+stored id by its id in the profile, and a rebuilt discovered facet the id of the old facet whose members it mostly
+shares. Counts of a facet's recent cards never depend on that matching: each card is placed in the current facets
+again from its vector, so the counts carry over when facets are split, merged or renumbered.
 """
 
+import json
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from hashlib import sha256
 from typing import Any
 
 import numpy as np
 
 from paperglean.config import Settings
 from paperglean.discovery import title_keywords
-from paperglean.gate import GateModels
+from paperglean.gate import GateModels, resolved_seed_ids
 from paperglean.pipeline import facets as pure
-from paperglean.profile import Profile
+from paperglean.profile import DeclaredFacet, Profile, Topic
 from paperglean.store.db import Database, decode_vector, encode_vector
+from paperglean.store.facets import FacetRow
 
-# A paper belongs to a topic when its membership model scores it at least this. Measured on a real multi-topic
-# profile: at 0.5 about 90% of the members of the collapsed topic mention it in their title or abstract, at 0.4
-# about 80% and at 0.3 about 40%, and a looser membership let facet allocation reach into neighbouring topics.
-MEMBER_PROBABILITY = 0.5
-# A membership model whose scores (logits) over the pool span less than this separates nothing.
-SEPARATION = 1e-6
 # A facet holds about this many member papers or more, so a small topic gets fewer facets.
 MIN_FACET_MEMBERS = 15
 # Rebuild a topic's facets when its member count moves beyond this factor of the count at the last build.
@@ -52,7 +53,8 @@ COLLAPSE_MIN_CARDS = 10
 class TopicFacets:
     """A topic's facets for this run: their ids, unit centroids (row for row), and member papers.
 
-    `mass` counts each facet's current member papers; `facet_of` maps every member paper to its facet id.
+    `mass` counts each facet's current member papers; `facet_of` maps every member paper to its facet id, and each
+    declared facet's seeds to that facet. `declared` maps the id of each declared facet to its id in the profile.
     """
 
     topic_id: str
@@ -60,6 +62,7 @@ class TopicFacets:
     centroids: np.ndarray
     facet_of: dict[int, int]
     status: str  # rebuilt or current
+    declared: dict[int, str] = field(default_factory=dict)
     mass: dict[int, int] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -71,25 +74,42 @@ class TopicFacets:
         return [self.ids[index] for index in pure.assign(vectors, self.centroids).tolist()]
 
 
-def _member_rows(model, matrix: np.ndarray) -> np.ndarray:
-    """Row indices of the papers the membership model scores at `MEMBER_PROBABILITY` or more.
+@dataclass(frozen=True)
+class _Declared:
+    """A declared facet with the rows (in the pool matrix) of its seeds that have a vector."""
 
-    A model that scores every paper alike (trained without negatives, or on identical vectors) separates nothing,
-    so the topic has no members; comparing such scores with the threshold would depend on rounding.
-    """
-    logits = matrix @ model.coefficients + model.intercept
-    if not len(logits) or np.ptp(logits) < SEPARATION:
-        return np.empty(0, dtype=np.int64)
-    return np.flatnonzero(logits >= np.log(MEMBER_PROBABILITY / (1 - MEMBER_PROBABILITY)))
+    facet: DeclaredFacet
+    rows: np.ndarray
 
 
-def _stale(build, facets, settings: Settings, today: date, members: int, rebuild: bool) -> bool:
+def _declared(db: Database, topic: Topic, row_of: dict[int, int]) -> list[_Declared]:
+    """The topic's declared facets that have at least one seed with a vector, in profile order."""
+    declared = []
+    for facet in topic.facets:
+        rows = sorted({row_of[paper_id] for paper_id in resolved_seed_ids(db, facet.seeds) if paper_id in row_of})
+        if rows:
+            declared.append(_Declared(facet, np.array(rows, dtype=np.int64)))
+    return declared
+
+
+def _signature(declared: list[_Declared], ids: np.ndarray) -> str | None:
+    """What a build of the declared facets depends on: their ids, names and seed papers; None without any."""
+    if not declared:
+        return None
+    content = [[item.facet.id, item.facet.name, ids[item.rows].tolist()] for item in declared]
+    return sha256(json.dumps(content).encode()).hexdigest()[:16]
+
+
+def _stale(
+    build, facets, settings: Settings, today: date, members: int, rebuild: bool, signature: str | None,
+) -> bool:
     dim = settings.embedding.dimensions
     return (
         rebuild
         or build is None
         or not facets
-        or len(facets) > settings.facets.max_facets
+        or build.declared != signature
+        or sum(facet.source == "discovered" for facet in facets) > settings.facets.max_facets
         or build.embedding_model != settings.embedding.space
         or build.dim != dim
         or any(len(facet.centroid) != 2 * dim for facet in facets)
@@ -105,8 +125,8 @@ def update_facets(
 ) -> tuple[dict[str, TopicFacets], dict[str, dict[str, Any]]]:
     """Rebuild stale facets and load every active topic's facets; returns them and their run statistics.
 
-    `rebuild` forces a rebuild (the research map was rebuilt this run). A topic without a membership model or
-    without member papers gets no facets, and its Interest queue keeps the plain score order.
+    `rebuild` forces a rebuild (the research map was rebuilt this run). A topic without a membership model, or
+    without member papers and declared facets, gets no facets, and its Interest queue keeps the plain score order.
     """
     if models is None or not models.membership:
         return {}, {}
@@ -116,58 +136,111 @@ def update_facets(
     ids = np.fromiter(vectors, dtype=np.int64, count=len(vectors))
     matrix = np.stack(list(vectors.values()))
     del vectors
+    row_of = {int(paper_id): row for row, paper_id in enumerate(ids.tolist())}
     result, stats = {}, {}
     for topic in profile.active_topics:
         model = models.membership.get(topic.id)
         if model is None:
             continue
-        rows = _member_rows(model, matrix)
-        if not len(rows):
+        rows = pure.member_rows(matrix @ model.coefficients + model.intercept)
+        declared = _declared(db, topic, row_of)
+        if not len(rows) and not declared:
             stats[topic.id] = {"status": "no_members", "facets": 0, "members": 0}
             continue
         stored = db.topic_facets(topic.id)
-        if _stale(db.facet_build(topic.id), stored, settings, today, len(rows), rebuild):
-            facets = _rebuild(db, settings, topic.id, ids[rows], matrix[rows], stored, today)
+        signature = _signature(declared, ids)
+        if _stale(db.facet_build(topic.id), stored, settings, today, len(rows), rebuild, signature):
+            facets = _rebuild(db, settings, topic.id, ids, matrix, rows, declared, stored, today, signature)
         else:
-            centroids = pure.normalize(np.stack([decode_vector(facet.centroid, settings.embedding.dimensions)
-                                                 for facet in stored]))
-            facet_ids = [facet.id for facet in stored]
-            labels = pure.assign(matrix[rows], centroids)
-            facets = TopicFacets(
-                topic.id, facet_ids, centroids,
-                {int(paper_id): facet_ids[label] for paper_id, label in zip(ids[rows].tolist(), labels.tolist())},
-                "current",
-            )
+            facets = _current(settings, topic.id, ids, matrix, rows, declared, stored)
         result[topic.id] = facets
         stats[topic.id] = {"status": facets.status, "facets": len(facets.ids), "members": len(rows)}
+        if declared:
+            stats[topic.id]["declared"] = len(facets.declared)
     return result, stats
 
 
+def _facet_of(
+    ids: np.ndarray, rows: np.ndarray, labels: np.ndarray, facet_ids: list[int],
+    declared: list[_Declared], declared_ids: list[int],
+) -> dict[int, int]:
+    """Each member's facet id from its label, then each declared facet's seeds pinned to that facet."""
+    facet_of = {int(paper_id): facet_ids[label] for paper_id, label in zip(ids[rows].tolist(), labels.tolist())}
+    for item, facet_id in zip(declared, declared_ids, strict=True):
+        facet_of.update(dict.fromkeys(ids[item.rows].tolist(), facet_id))
+    return facet_of
+
+
+def _current(
+    settings: Settings, topic_id: str, ids: np.ndarray, matrix: np.ndarray, rows: np.ndarray,
+    declared: list[_Declared], stored: list,
+) -> TopicFacets:
+    centroids = pure.normalize(np.stack([decode_vector(facet.centroid, settings.embedding.dimensions)
+                                         for facet in stored]))
+    facet_ids = [facet.id for facet in stored]
+    by_declared = {facet.declared_id: facet.id for facet in stored if facet.source == "declared"}
+    declared_ids = [by_declared[item.facet.id] for item in declared]
+    labels = pure.assign(matrix[rows], centroids) if len(rows) else np.empty(0, dtype=np.int64)
+    return TopicFacets(
+        topic_id, facet_ids, centroids, _facet_of(ids, rows, labels, facet_ids, declared, declared_ids), "current",
+        {facet_id: item.facet.id for item, facet_id in zip(declared, declared_ids, strict=True)},
+    )
+
+
 def _rebuild(
-    db: Database, settings: Settings, topic_id: str, member_ids: np.ndarray, member_vectors: np.ndarray,
-    stored: list, today: date,
+    db: Database, settings: Settings, topic_id: str, ids: np.ndarray, matrix: np.ndarray, rows: np.ndarray,
+    declared: list[_Declared], stored: list, today: date, signature: str | None,
 ) -> TopicFacets:
     dim = settings.embedding.dimensions
-    count = pure.facet_count(len(member_ids), settings.facets.max_facets, MIN_FACET_MEMBERS)
-    centroids, labels = pure.cluster_members(member_vectors, count)
+    members = matrix[rows]
+    if declared:
+        built = pure.anchor_facets(
+            members, [matrix[item.rows] for item in declared], settings.facets.max_facets, MIN_FACET_MEMBERS,
+        )
+        centroids, labels, count = built.centroids, built.labels, built.declared
+    else:
+        centroids, labels = pure.cluster_members(
+            members, pure.facet_count(len(rows), settings.facets.max_facets, MIN_FACET_MEMBERS),
+        )
+        count = 0
+    # Declared facets keep their stored id by their id in the profile, discovered ones by shared members.
+    by_declared = {facet.declared_id: facet.id for facet in stored if facet.source == "declared"}
+    matched: list[int | None] = [by_declared.get(item.facet.id) for item in declared]
+    matched += [None] * (len(centroids) - count)
     previous = [facet for facet in stored if facet.source == "discovered" and len(facet.centroid) == 2 * dim]
-    matched: list[int | None] = [None] * len(centroids)
-    if previous:
+    found = labels >= count
+    if previous and found.any():
         old = pure.normalize(np.stack([decode_vector(facet.centroid, dim) for facet in previous]))
-        matched = pure.match_facets(labels, pure.assign(member_vectors, old), len(centroids),
-                                    [facet.id for facet in previous])
-    keywords = title_keywords(db, member_ids, labels, len(centroids))
-    sizes = np.bincount(labels, minlength=len(centroids))
+        matched[count:] = pure.match_facets(
+            labels[found] - count, pure.assign(members[found], old), len(centroids) - count,
+            [facet.id for facet in previous],
+        )
+    # Seeds count toward their declared facet's keywords and size, as they do toward its mass.
+    seed_rows = np.concatenate([item.rows for item in declared]) if declared else np.empty(0, dtype=np.int64)
+    seed_labels = np.concatenate([np.full(len(item.rows), index) for index, item in enumerate(declared)]) \
+        if declared else np.empty(0, dtype=np.int64)
+    in_seeds = np.isin(rows, seed_rows)
+    all_rows = np.concatenate([rows[~in_seeds], seed_rows])
+    all_labels = np.concatenate([labels[~in_seeds], seed_labels]).astype(np.int64)
+    keywords = title_keywords(db, ids[all_rows], all_labels, len(centroids))
+    sizes = np.bincount(all_labels, minlength=len(centroids))
     facet_ids = db.replace_topic_facets(
         topic_id,
-        [(matched[index], encode_vector(centroids[index]), int(sizes[index]), keywords[index])
-         for index in range(len(centroids))],
-        built_on=today, embedding_model=settings.embedding.space, dim=dim, members=len(member_ids),
+        [
+            FacetRow(
+                id=matched[index], centroid=encode_vector(centroids[index]), members=int(sizes[index]),
+                keywords=keywords[index],
+                **({"source": "declared", "declared_id": declared[index].facet.id, "label": declared[index].facet.name}
+                   if index < count else {}),
+            )
+            for index in range(len(centroids))
+        ],
+        built_on=today, embedding_model=settings.embedding.space, dim=dim, members=len(rows), declared=signature,
     )
+    declared_ids = facet_ids[:count]
     return TopicFacets(
-        topic_id, facet_ids, centroids,
-        {int(paper_id): facet_ids[label] for paper_id, label in zip(member_ids.tolist(), labels.tolist())},
-        "rebuilt",
+        topic_id, facet_ids, centroids, _facet_of(ids, rows, labels, facet_ids, declared, declared_ids), "rebuilt",
+        {facet_id: item.facet.id for item, facet_id in zip(declared, declared_ids, strict=True)},
     )
 
 

@@ -147,14 +147,26 @@ or when the member count moved by more than 20% since the last build. A rebuild 
 most `facets.max_facets` facets of about 15 members or more (k-means, seeded, so the same members give the same
 facets), and gives each new facet the id of the old facet whose members it mostly shares (Hungarian matching on
 shared members; at least half of the smaller facet). Unmatched old facets are retired, not deleted. Between
-rebuilds the stored centroids place the members. A topic without members gets no facets, and its Interest picks
+rebuilds the stored centroids place the members.
+
+A topic that declares `facets` in the profile is built around them (`pipeline.facets.anchor_facets`). Each declared
+facet with at least one seed in the pool is anchored at the mean of its seeds and claims the members at least as
+close to its anchor as its seeds are to one another (the lowest cosine of a seed to the mean of the facet's other
+seeds; a one-seed facet uses the median of the others' radii). The members no declared facet claims are clustered
+into discovered facets, so that the topic has at most `facets.max_facets` facets unless it declares more. Each
+declared centroid is then the mean of its seeds and claimed members, every member goes to its nearest centroid,
+and each declared facet's seeds stay pinned to it. A declared facet keeps its stored id by its id in the profile
+(`topic_facets.declared_id`) and is labelled with its name; a signature of the declared facets (ids, names and
+seed papers) is stored with the build, and a change to it rebuilds the topic's facets. The membership model is
+trained on the union of the facets' seeds and the topic's own `seeds`, each seed weighing the same. A topic without members gets no facets, and its Interest picks
 keep the plain score order; a failure of the stage is logged and recorded as `facets: {"error": ...}`, with the
 same fallback.
 
 `select_candidates` gives each topic a `FacetAllocator` shared by every venue of the run. A slot's next pick
 takes the facet with the highest Sainte-Laguë priority `share / (2 * shown + 1)` among the facets that still have
 a member paper in the venue's pool, then that facet's best paper by the gate's score. `share` is the facet's
-members over the topic's, and `shown` counts the topic's cards of the last `facets.recent_days` days in that
+weight over the topic's: its member count, or, in a topic that declares facets, its member count raised to
+`facets.mass_exponent` and rescaled to the same total (`pipeline.facets.allocation_weights`), and `shown` counts the topic's cards of the last `facets.recent_days` days in that
 facet plus this run's picks; each card is placed in the current facets by its vector, so the counts do not
 depend on stored facet ids and carry over when facets are split, merged or renumbered. A topic's cards are its
 passed screenings placed under it, from any path, and the passed Interest screenings its queue picked (adjacent
@@ -239,6 +251,7 @@ A `facets` entry, in stored order:
 | `status` | `rebuilt`, `current` or `no_members` (then no further keys but `facets: 0` and `members: 0`) |
 | `facets` | The topic's facets this run |
 | `members` | Papers the membership model scores at 0.5 or more |
+| `declared` | Declared facets with a seed in the pool; only for topics that declare facets |
 | `picks` | Candidates per facet id (string keys), member picks only; set by `pick_candidates` |
 | `recent` | The collapse indicator over the topic's last 20 on-topic cards, set by `publish_cards`: `cards`, `largest_facet`, `largest_share`, `largest_mass_share` (that facet's share of the members) and `facets_covered` |
 

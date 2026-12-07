@@ -14,11 +14,24 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from paperglean.gate_settings import GateSettings, gate_settings
 from paperglean.models import Path as ReadingPath
 from paperglean.papers.refs import is_arxiv_id, unversioned
-from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, read_yaml, strings, text
+from paperglean.settings import (
+    ConfigError, boolean, integer, iso_date, known_keys, mapping, read_yaml, strings, text,
+)
 from paperglean.sources.builtin import ARXIV_CATEGORY
 from paperglean.sources.settings import venue_quotas
 
 MIN_TOPIC_SEEDS = 5
+_ID = r"[A-Za-z0-9][A-Za-z0-9_-]*"
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeclaredFacet:
+    """A sub-area a topic declares, anchored by its own seeds (see `paperglean/facets.py`)."""
+
+    id: str
+    name: str
+    description: str
+    seeds: tuple[str, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -26,10 +39,12 @@ class Topic:
     id: str
     name: str
     description: str
+    # Every seed of the topic: those of its declared facets, in order, then those listed under the topic itself.
     seeds: tuple[str, ...]
     quota: dict[str, int] | None
     active: bool
     gate: GateSettings
+    facets: tuple[DeclaredFacet, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -77,11 +92,14 @@ def _language(value: object) -> str:
     return value
 
 
-def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
+def _seeds(
+    raw: object, name: str, *, required: bool, unique_refs: set[tuple[str, str]] | None = None,
+) -> tuple[str, ...]:
+    """Validate a seed list; `unique_refs` carries the seeds already seen in the same topic across lists."""
     if not isinstance(raw, list):
         raise ConfigError(f"{name} must be a list of arxiv: or title: references")
     seeds = []
-    unique_refs = set()
+    unique_refs = set() if unique_refs is None else unique_refs
     for entry in raw:
         if isinstance(entry, dict) and len(entry) == 1:
             kind, reference = next(iter(entry.items()))
@@ -105,6 +123,43 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
     return tuple(seeds)
 
 
+def _topic_seeds(
+    entry: dict, topic_id: str, *, required: bool,
+) -> tuple[tuple[str, ...], tuple[DeclaredFacet, ...]]:
+    """A topic's declared facets and all its seeds: each facet's in order, then the topic's own `seeds`.
+
+    A seed may appear once per topic, in one facet or under the topic. The minimum applies to the union.
+    """
+    raw = entry.get("facets", [])
+    if not isinstance(raw, list):
+        raise ConfigError(f"{topic_id}.facets must be a list of facets with id, name, description and seeds")
+    unique_refs: set[tuple[str, str]] = set()
+    facets, seen = [], set()
+    for value in raw:
+        facet = mapping(value, f"{topic_id}.facets entry")
+        known_keys(facet, f"{topic_id}.facets entry", {"id", "name", "description", "seeds"})
+        facet_id = text(facet.get("id"), f"{topic_id}.facets.id")
+        if not re.fullmatch(_ID, facet_id):
+            raise ConfigError(f"Invalid facet id in {topic_id}: {facet_id}")
+        if facet_id in seen:
+            raise ConfigError(f"Duplicate facet id in {topic_id}: {facet_id}")
+        seen.add(facet_id)
+        name = f"{topic_id}.facets.{facet_id}"
+        seeds = _seeds(facet.get("seeds", []), f"{name}.seeds", required=False, unique_refs=unique_refs)
+        if not seeds:
+            raise ConfigError(f"{name}.seeds must list at least one seed")
+        facets.append(DeclaredFacet(
+            id=facet_id, name=text(facet.get("name"), f"{name}.name"),
+            description=text(facet.get("description"), f"{name}.description").strip(), seeds=seeds,
+        ))
+    own = _seeds(entry.get("seeds", []), f"{topic_id}.seeds", required=False, unique_refs=unique_refs)
+    seeds = tuple(seed for facet in facets for seed in facet.seeds) + own
+    if required and len(seeds) < MIN_TOPIC_SEEDS:
+        where = f"{topic_id}.seeds and {topic_id}.facets together require" if facets else f"{topic_id}.seeds requires"
+        raise ConfigError(f"{where} at least {MIN_TOPIC_SEEDS} seeds for an active topic (found {len(seeds)})")
+    return seeds, tuple(facets)
+
+
 def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     """Validate the profile and hash the original bytes for screenings."""
     content, raw = read_yaml(Path(path))
@@ -125,24 +180,23 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     for value in topic_data:
         entry = mapping(value, "topic")
         topic_id = text(entry.get("id"), "topic.id")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", topic_id):
+        if not re.fullmatch(_ID, topic_id):
             raise ConfigError(f"Invalid topic id: {topic_id}")
         if topic_id in seen:
             raise ConfigError(f"Duplicate topic id: {topic_id}")
         seen.add(topic_id)
         active = boolean(entry.get("active", True), f"{topic_id}.active")
+        seeds, facets = _topic_seeds(entry, topic_id, required=active and paths["interest"])
         topics.append(
             Topic(
                 id=topic_id,
                 name=text(entry.get("name"), f"{topic_id}.name"),
                 description=text(entry.get("description"), f"{topic_id}.description").strip(),
-                seeds=_seeds(
-                    entry.get("seeds", []), f"{topic_id}.seeds",
-                    required=active and paths["interest"],
-                ),
+                seeds=seeds,
                 quota=venue_quotas(entry["quota"], f"{topic_id}.quota") if "quota" in entry else None,
                 active=active,
                 gate=gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults),
+                facets=facets,
             )
         )
     if paths["interest"] and not any(topic.active for topic in topics):
@@ -196,3 +250,26 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     if paths["explore"] and not any(profile.quotas["explore"].values()):
         raise ConfigError("The explore path requires at least one positive quota")
     return profile
+
+
+def load_draft_topic(path: Path | str, gate_defaults: GateSettings) -> Topic:
+    """Validate a draft topic for a pool preview: one topic entry in `profile.yaml`'s format, with `id`, `name`,
+    `description` and `facets` and/or `seeds`, given alone or as the only entry of a `topics` list."""
+    _, raw = read_yaml(Path(path))
+    if isinstance(raw, dict) and "topics" in raw:
+        topics = raw["topics"]
+        if not isinstance(topics, list) or len(topics) != 1:
+            raise ConfigError("A draft lists exactly one topic")
+        raw = topics[0]
+    entry = mapping(raw, "draft topic")
+    topic_id = text(entry.get("id", "draft"), "topic.id")
+    if not re.fullmatch(_ID, topic_id):
+        raise ConfigError(f"Invalid topic id: {topic_id}")
+    seeds, facets = _topic_seeds(entry, topic_id, required=False)
+    if not seeds:
+        raise ConfigError(f"{topic_id} needs at least one seed in its facets or seeds")
+    return Topic(
+        id=topic_id, name=text(entry.get("name", topic_id), f"{topic_id}.name"),
+        description=str(entry.get("description", "")).strip(), seeds=seeds, quota=None, active=True,
+        gate=gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults), facets=facets,
+    )

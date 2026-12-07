@@ -83,6 +83,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-llm", action="store_true",
         help="Make no LLM call: reuse drafted themes when the cards and topics are unchanged, else group by embedding",
     )
+    discover.add_argument(
+        "--draft", type=Path, metavar="FILE",
+        help="Instead, preview what the pool holds for a draft topic (one topic entry in profile.yaml's format): "
+             "its member papers, facets and per-facet diagnostics. Looks up and embeds seeds not yet in the pool",
+    )
     commands.add_parser("status", help="Report runs, pool and queues")
     schedule = commands.add_parser(
         "schedule", help="Install or remove the daily user schedule (`paperglean check` reports it)",
@@ -208,7 +213,9 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         return 0
 
     profile_path = paths.profile
-    profile = load_profile(profile_path, settings.gate) if command != "status" or profile_path.exists() else None
+    # `status`, and a draft preview during seed research, also work before the profile exists.
+    optional = command == "status" or (command == "discover" and args.draft is not None)
+    profile = load_profile(profile_path, settings.gate) if not optional or profile_path.exists() else None
     today = local_date(profile) if profile else date.today()
     if command == "daily":
         from paperglean.daily import run_daily
@@ -244,6 +251,23 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         from paperglean.review import quality_review
 
         _print_json(quality_review(db, settings, profile))
+    elif command == "discover" and args.draft is not None:
+        from functools import partial
+
+        from paperglean.embed import create_embedding_client
+        from paperglean.gate import load_models
+        from paperglean.papers.resolve import resolve as resolve_seed
+        from paperglean.profile import load_draft_topic
+        from paperglean.topic_preview import preview_topic
+
+        resolver = partial(
+            resolve_seed, s2_api_key=settings.env.get("S2_API_KEY"),
+            openalex_api_key=settings.env.get("OPENALEX_API_KEY"), seed=True,
+        )
+        _print_json(preview_topic(
+            db, settings, profile, load_draft_topic(args.draft, settings.gate), resolve_seed=resolver,
+            client=create_embedding_client(settings), models=load_models(paths.gate_dir),
+        ))
     elif command == "discover":
         from paperglean.discovery import discover
 

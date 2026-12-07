@@ -23,7 +23,8 @@ Step 1 of the user database adopts unversioned files. It compares each table wit
 version 1 schema (`baseline_v1.sql`), rebuilds the tables that differ, and creates any missing
 tables and indexes. Never edit `baseline_v1.sql`. Step 2 clears cluster labels written in Chinese,
 from when labels followed `output_language`, so they are named again in English. Step 3 adds the
-`topic_facets` and `topic_facet_builds` tables.
+`topic_facets` and `topic_facet_builds` tables, and step 4 the columns that record declared facets
+(`topic_facets.declared_id`, `topic_facet_builds.declared`).
 
 ## Add a migration
 

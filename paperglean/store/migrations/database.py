@@ -102,12 +102,23 @@ def _add_topic_facets(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _add_declared_facets(conn: sqlite3.Connection) -> None:
+    """Record which declared facet of the profile a facet is, and the declared facets a build used.
+
+    An unversioned database adopted by step 1 may already have these tables in their latest form.
+    """
+    for table, column in (("topic_facets", "declared_id"), ("topic_facet_builds", "declared")):
+        if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
         2, "Clear Chinese cluster labels", _clear_chinese_labels, rewrites_data=lambda conn: bool(_chinese_labels(conn)),
     ),
     Migration(3, "Add topic facets", _add_topic_facets),
+    Migration(4, "Add declared facets", _add_declared_facets),
 )
 
 DATABASE = Schema(

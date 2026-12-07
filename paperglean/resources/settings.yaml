@@ -39,6 +39,8 @@ facets:
   max_facets: 8                    # facets per topic, clustered from the papers that belong to it
   explore_share: 0.2               # share of a topic's picks that go to its facet with the fewest recent cards
   recent_days: 28                  # a topic's cards from this many days count as already shown
+  mass_exponent: 0.5               # in a topic that declares facets, how much a facet's size counts: 0 equal, 1 by
+                                   # size; topics without declared facets always pick by size
 
 # Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
 # (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.

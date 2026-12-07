@@ -355,6 +355,22 @@ def test_version_2_gains_the_topic_facet_tables_without_a_backup(tmp_path, fresh
     assert not list(tmp_path.glob("*.bak"))
 
 
+def test_version_3_gains_declared_facet_columns_and_keeps_facets(tmp_path, fresh_snapshot):
+    path = tmp_path / "paperglean.sqlite3"
+    with closing(_open(path)) as conn:
+        migrate(conn, DATABASE, path, target=3)
+        conn.execute(
+            "INSERT INTO topic_facets (topic_id, centroid, members, created_on) "
+            "VALUES ('t_icl', x'00', 3, '2026-12-01')"
+        )
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest
+        assert schema_snapshot(db.conn) == fresh_snapshot
+        [facet] = db.topic_facets("t_icl")
+        assert (facet.source, facet.declared_id, facet.members) == ("discovered", None, 3)
+    assert not list(tmp_path.glob("*.bak"))
+
+
 def test_backup_before_the_first_rewriting_step_only(tmp_path):
     path = tmp_path / "data.sqlite3"
     with closing(_open(path)) as conn:

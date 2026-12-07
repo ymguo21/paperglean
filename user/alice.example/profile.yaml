@@ -19,13 +19,21 @@ topics:
     description: |
       How and why models learn from examples or instructions in the prompt without
       weight updates: mechanisms, theory, emergence, capabilities and limits.
-    seeds:
-      - arxiv:2208.01066
-      - arxiv:2310.15213
-      - arxiv:2404.07129
-      - arxiv:2605.06609
-      - arxiv:2310.10616
-      - title: "Prior Forgetting and In-Context Overfitting"
+    facets:                      # optional sub-areas, each anchored by its own seeds (playbooks/seed-research.md)
+      - id: algorithms
+        name: "Learned algorithms"
+        description: "Which learning algorithms in-context learning implements, and how well they generalize."
+        seeds:
+          - arxiv:2208.01066
+          - arxiv:2605.06609
+          - arxiv:2310.10616
+          - title: "Prior Forgetting and In-Context Overfitting"
+      - id: mechanisms
+        name: "Mechanisms"
+        description: "The circuits and internal representations that carry in-context learning."
+        seeds:
+          - arxiv:2310.15213
+          - arxiv:2404.07129
   - id: t_sc_perturbation
     name: "Single-Cell Perturbation Prediction"
     quota: { arxiv: 1, natmi: 3 }  # Replaces the Interest defaults. Unlisted venues have zero quota.

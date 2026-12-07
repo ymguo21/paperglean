@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS topic_facets (
     keywords_json TEXT NOT NULL DEFAULT '[]',
     label TEXT,
     created_on TEXT NOT NULL,
-    retired_on TEXT
+    retired_on TEXT,
+    declared_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS topic_facet_builds (
@@ -132,7 +133,8 @@ CREATE TABLE IF NOT EXISTS topic_facet_builds (
     built_on TEXT NOT NULL,
     embedding_model TEXT NOT NULL,
     dim INTEGER NOT NULL CHECK (dim > 0),
-    members INTEGER NOT NULL
+    members INTEGER NOT NULL,
+    declared TEXT
 );
 
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);

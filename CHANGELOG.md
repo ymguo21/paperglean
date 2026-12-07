@@ -9,6 +9,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A topic can declare `facets` in the profile: sub-areas with an `id`, `name`, one-sentence `description` and their
+  own `seeds`. The topic's seeds are the union of its facets' seeds and any listed under it. Declared facets anchor
+  the topic's facets from the first run under their own id and name; facets are discovered only among the papers
+  they leave unclaimed. In a topic that declares facets, `facets.mass_exponent` (default 0.5) flattens the
+  allocation so declared sub-areas are not crowded out by the largest facet; topics without declared facets pick
+  as before. On a real profile's collapsed topic, five sketched facets brought the share of its dominant
+  research-map cluster from 34% to 25% of an eight-day replay, with conference-venue precision at 96–100%.
+- `paperglean gate-status` and the gate report list each declared facet's seeds, member papers, unscreened
+  candidates, how far it depends on its own seeds, and which facets its seeds sit closer to, and flag facets that
+  overlap or claim no papers. `paperglean discover --draft FILE` previews a draft topic the same way, with
+  keywords and top titles per facet, before the profile is written.
+- The seed-research standard now finds facets bottom-up (survey taxonomies, citation neighbourhoods, the pool
+  preview), chooses 2–3 seeds per facet for belonging only (no longer preferring papers that match
+  `quality_preferences`), and checks the preview's diagnostics.
+
 - Interest no longer fills a topic's cards from one dense corner of it. Each topic's member papers
   (those a seeds-only membership model scores at 0.5 or more) are grouped into up to 8 facets, kept
   under stable ids across rebuilds. Each pick chooses a facet in proportion to its share of the

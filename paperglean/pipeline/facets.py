@@ -14,8 +14,49 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import KMeans
 
+# A paper belongs to a topic when its membership model scores it at least this. Measured on a real multi-topic
+# profile: at 0.5 about 90% of the members of the collapsed topic mention it in their title or abstract, at 0.4
+# about 80% and at 0.3 about 40%, and a looser membership let facet allocation reach into neighbouring topics.
+MEMBER_PROBABILITY = 0.5
+# A membership model whose scores (logits) over the pool span less than this separates nothing.
+SEPARATION = 1e-6
 # A rebuilt facet keeps an old facet's id when at least this share of the smaller one's members are shared.
 MATCH_OVERLAP = 0.5
+
+
+def member_rows(logits: np.ndarray) -> np.ndarray:
+    """Indices of the papers whose membership logit reaches `MEMBER_PROBABILITY`.
+
+    Scores that are all alike (a model trained without negatives, or on identical vectors) separate nothing, so
+    there are no members; comparing such scores with the threshold would depend on rounding.
+    """
+    if not len(logits) or np.ptp(logits) < SEPARATION:
+        return np.empty(0, dtype=np.int64)
+    return np.flatnonzero(logits >= np.log(MEMBER_PROBABILITY / (1 - MEMBER_PROBABILITY)))
+
+
+def seed_closeness(seed_groups: Sequence[np.ndarray]) -> list[dict[int, int]]:
+    """For each declared facet, how many of its seeds sit closer to another facet's anchor than to their own.
+
+    A seed's own anchor is the mean of its facet's other seeds, so a seed does not count toward itself; another
+    facet's anchor is the mean of all its seeds. A one-seed facet has no own anchor and reports nothing.
+    """
+    groups = [normalize(np.asarray(group, dtype=np.float64)) for group in seed_groups]
+    anchors = normalize(np.stack([group.mean(axis=0) for group in groups]))
+    result = []
+    for index, group in enumerate(groups):
+        closer: Counter[int] = Counter()
+        if len(group) >= 2:
+            total = group.sum(axis=0)
+            for seed in group:
+                own = seed @ normalize(total - seed)
+                similarity = anchors @ seed
+                similarity[index] = -np.inf
+                other = int(similarity.argmax())
+                if len(groups) > 1 and similarity[other] > own:
+                    closer[other] += 1
+        result.append(dict(closer))
+    return result
 
 
 def normalize(vectors: np.ndarray) -> np.ndarray:
@@ -53,6 +94,86 @@ def assign(vectors: np.ndarray, centroids: np.ndarray) -> np.ndarray:
     return (normalize(np.asarray(vectors, dtype=np.float64)) @ centroids.T).argmax(axis=1)
 
 
+def seed_radius(seeds: np.ndarray) -> float | None:
+    """How close a declared facet's seeds sit to one another: the lowest cosine of a seed to the mean of the others.
+
+    None for a single seed, which has no others to compare with.
+    """
+    unit = normalize(np.asarray(seeds, dtype=np.float64))
+    if len(unit) < 2:
+        return None
+    total = unit.sum(axis=0)
+    return float(min(unit[index] @ normalize(total - unit[index]) for index in range(len(unit))))
+
+
+@dataclass(frozen=True)
+class AnchoredFacets:
+    """Facets built around declared anchors: declared first (in the order given), then discovered ones.
+
+    `centroids` are unit vectors, `labels` give each member's facet index, and `claimed` each member's declared
+    facet index when a declared facet claimed it, else -1.
+    """
+
+    centroids: np.ndarray
+    labels: np.ndarray
+    claimed: np.ndarray
+    declared: int
+
+
+def anchor_facets(
+    members: np.ndarray, seed_groups: Sequence[np.ndarray], max_facets: int, min_members: int,
+) -> AnchoredFacets:
+    """Group a topic's member vectors around its declared facets and discover facets among the rest.
+
+    Each declared facet's anchor is the mean of its seeds. A member is *claimed* by the nearest anchor when it is at
+    least as close to it as that facet's seeds are to one another (`seed_radius`; a one-seed facet uses the median
+    radius of the others, or claims every member nearest to it when no facet has two seeds). The members no
+    declared facet claims are clustered into discovered facets, up to `max_facets` facets in all and about
+    `min_members` members each; too few of them for one facet join their nearest declared facet. Each declared
+    centroid is then the mean of its seeds and claimed members, and every member goes to its nearest centroid,
+    the rule later papers follow. A declared facet always exists, even when it claims nothing.
+    """
+    unit = normalize(np.asarray(members, dtype=np.float64))
+    groups = [normalize(np.asarray(group, dtype=np.float64)) for group in seed_groups]
+    anchors = normalize(np.stack([group.mean(axis=0) for group in groups]))
+    radii = [seed_radius(group) for group in groups]
+    known = [radius for radius in radii if radius is not None]
+    fallback = float(np.median(known)) if known else -1.0
+    radii = np.array([fallback if radius is None else radius for radius in radii])
+    nearest = (unit @ anchors.T).argmax(axis=1) if len(unit) else np.empty(0, dtype=np.int64)
+    closeness = (unit @ anchors.T)[np.arange(len(unit)), nearest] if len(unit) else np.empty(0)
+    claimed = np.where(closeness >= radii[nearest] - 1e-9, nearest, -1)
+    rest = np.flatnonzero(claimed < 0)
+    room = max_facets - len(groups)
+    discovered = np.empty((0, unit.shape[1] if unit.ndim == 2 else anchors.shape[1]))
+    if room > 0 and len(rest) >= min_members:
+        discovered, _ = cluster_members(unit[rest], facet_count(len(rest), room, min_members))
+    declared = normalize(np.stack([
+        np.concatenate([group, unit[claimed == index]]).mean(axis=0) for index, group in enumerate(groups)
+    ]))
+    centroids = np.concatenate([declared, discovered]) if len(discovered) else declared
+    labels = assign(unit, centroids) if len(unit) else np.empty(0, dtype=np.int64)
+    return AnchoredFacets(centroids, labels, claimed, len(groups))
+
+
+def allocation_weights(
+    mass: Mapping[int, float], declared: Iterable[int], exponent: float,
+) -> dict[int, float]:
+    """How much each facet counts in the allocation: its mass, or `mass ** exponent` in a topic that declares facets.
+
+    Without declared facets the allocation stays proportional: the small facets at a topic's edge are mostly
+    neighbouring topics, and flattening toward them cost precision. A topic that declares facets has most of its
+    sub-areas anchored by seeds, and flattening (0: every facet equal, 1: by mass) moves picks from its largest
+    facets toward its declared ones; the total weight is kept.
+    """
+    weights = {facet: float(value) for facet, value in mass.items()}
+    if not any(facet in mass for facet in declared) or exponent == 1:
+        return weights
+    powered = {facet: value ** exponent if value > 0 else 0.0 for facet, value in weights.items()}
+    scale = sum(weights.values()) / sum(powered.values()) if sum(powered.values()) else 0.0
+    return {facet: value * scale for facet, value in powered.items()}
+
+
 def match_facets(
     new_members: np.ndarray, old_members: np.ndarray, new_count: int, old_ids: Sequence[int],
 ) -> list[int | None]:
@@ -81,10 +202,10 @@ def match_facets(
 class FacetAllocator:
     """Choose the facet of each next Interest pick of one topic, across the venues of a run.
 
-    Each facet's share is its membership mass over the topic's total. A pick goes to the facet with the highest
-    Sainte-Laguë priority `share / (2 * shown + 1)`, where `shown` counts the facet's recent cards and the picks
-    made earlier in this run, so a facet's cards approach its share of the topic and a facet that already had
-    many waits. Ties go to the larger mass, then the lower id.
+    Each facet's share is its weight (`weights`, by default its membership mass) over the total. A pick goes to
+    the facet with the highest Sainte-Laguë priority `share / (2 * shown + 1)`, where `shown` counts the facet's
+    recent cards and the picks made earlier in this run, so a facet's cards approach its share of the topic and a
+    facet that already had many waits. Ties go to the larger mass, then the lower id.
 
     Exploration picks are owed while they are fewer than `explore_share` of the topic's facet picks (`picked` of
     them recent, `explored` of those exploration picks, plus this run's); counting the shortfall rather than
@@ -103,13 +224,16 @@ class FacetAllocator:
     explored: int = 0
     picks: dict[int, int] = field(default_factory=dict)
     reachable: frozenset[int] | None = None
+    # How much each facet counts in the proportional picks (`allocation_weights`); its mass when None.
+    weights: Mapping[int, float] | None = None
 
     def __post_init__(self) -> None:
         self.shown = {facet: self.shown.get(facet, 0) for facet in self.mass}
         candidates = self.mass if self.reachable is None else self.reachable
         self._targets = sorted(facet for facet in candidates if self.mass.get(facet, 0) > 0)
-        total = sum(self.mass.values())
-        self._share = {facet: mass / total if total else 0.0 for facet, mass in self.mass.items()}
+        weights = self.mass if self.weights is None else self.weights
+        total = sum(weights.get(facet, 0.0) for facet in self.mass)
+        self._share = {facet: weights.get(facet, 0.0) / total if total else 0.0 for facet in self.mass}
 
     def _explore_turn(self) -> bool:
         return self.explore_share > 0 and self.explored < self.explore_share * (self.picked + 1) - 1e-9
@@ -137,7 +261,7 @@ class FacetAllocator:
     def copy(self) -> "FacetAllocator":
         """An independent allocator in the same state, to choose spare picks without counting them as shown."""
         return FacetAllocator(self.mass, dict(self.shown), self.explore_share, self.picked, self.explored,
-                              dict(self.picks), self.reachable)
+                              dict(self.picks), self.reachable, self.weights)
 
     def record(self, facet: int, explore: bool) -> None:
         """Count a pick from `facet`; picks outside the facets (`choose` returned None) are not counted."""

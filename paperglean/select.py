@@ -12,7 +12,7 @@ from paperglean.config import Settings
 from paperglean.discovery import ExploreSelector, has_map
 from paperglean.facets import TopicFacets, place, recent_cards
 from paperglean.gate import GateModels, profile_seed_ids
-from paperglean.pipeline.facets import FacetAllocator
+from paperglean.pipeline.facets import FacetAllocator, allocation_weights
 from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
@@ -258,12 +258,14 @@ class _FacetPicker:
         facets are the ones an exploration pick can aim at."""
         self.db, self.settings, self.facets = db, settings, facets
         recent = recent_cards(db, settings, facets, run_date)
+        weights = allocation_weights(facets.mass, facets.declared, settings.facets.mass_exponent)
         self.allocator = FacetAllocator(
             facets.mass, recent.shown, settings.facets.explore_share, recent.picked, recent.explored,
             reachable=frozenset(facets.facet_of[paper_id] for paper_id in reachable if paper_id in facets.facet_of),
+            weights=weights,
         )
-        total = sum(facets.mass.values())
-        self.share = {facet: mass / total if total else 0.0 for facet, mass in facets.mass.items()}
+        total = sum(weights.values())
+        self.share = {facet: weight / total if total else 0.0 for facet, weight in weights.items()}
 
     def venue(self, ranked: list[Paper], cards: int):
         """A function that returns the next pick from `ranked` (best first) and its facet evidence, or None.
@@ -301,6 +303,8 @@ class _FacetPicker:
                 "id": facet, "member": True, "share": round(self.share[facet], 3),
                 "recent": allocator.shown[facet], "explore": explore,
             }
+            if facet in self.facets.declared:
+                info["declared"] = self.facets.declared[facet]
             allocator.record(facet, explore)
             return groups[facet].popleft(), info
 

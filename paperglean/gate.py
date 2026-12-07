@@ -24,6 +24,7 @@ from paperglean.embed.service import embed_papers
 from paperglean.models import Paper, PoolScore, SourceRecord, Status
 from paperglean.papers.refs import unversioned
 from paperglean.paths import user_paths
+from paperglean.pipeline import facets
 from paperglean.profile import MIN_TOPIC_SEEDS, Profile, Topic
 from paperglean.store.db import Database
 
@@ -96,6 +97,11 @@ def _cached_seed_paper(db: Database, ref: str) -> Paper | None:
     return db.find_paper_by_title(value)
 
 
+def resolved_seed_ids(db: Database, refs: Iterable[str]) -> list[int]:
+    """The paper ids of the given seed references already in the pool, in order."""
+    return [paper.id for ref in refs if (paper := _cached_seed_paper(db, ref)) is not None]
+
+
 def profile_seed_ids(db: Database, profile: Profile) -> frozenset[int]:
     """Find papers already resolved for any topic, including inactive topics."""
     refs = {ref for topic in profile.topics for ref in topic.seeds}
@@ -150,19 +156,19 @@ def _is_constant(model: _TopicModel) -> bool:
 
 
 @dataclass(frozen=True)
-class _Ranking:
+class Ranking:
     """The papers leave-one-seed-out ranks seeds among: ids and their vectors, row for row."""
 
     paper_ids: np.ndarray
     matrix: np.ndarray
 
 
-def _ranking(vectors: dict[int, np.ndarray], exclude: frozenset[int]) -> _Ranking:
+def ranking_pool(vectors: dict[int, np.ndarray], exclude: frozenset[int]) -> Ranking:
     """Every paper with a vector, whatever its status (screened and carded ones too), except `exclude`."""
     paper_ids = np.array([paper_id for paper_id in sorted(vectors) if paper_id not in exclude], dtype=np.int64)
     dimensions = next(iter(vectors.values())).shape[0] if vectors else 0
     matrix = np.stack([vectors[paper_id] for paper_id in paper_ids]) if len(paper_ids) else np.empty((0, dimensions))
-    return _Ranking(paper_ids, matrix)
+    return Ranking(paper_ids, matrix)
 
 
 def _seed_loo(
@@ -171,7 +177,7 @@ def _seed_loo(
     examples: list[_Example],
     model: _TopicModel,
     vectors: dict[int, np.ndarray],
-    ranking: _Ranking,
+    ranking: Ranking,
 ) -> dict[str, Any] | None:
     """Rank each seed by a model trained without it (rank 1 is best).
 
@@ -255,7 +261,7 @@ def _train_topic(
     background_candidates: list[int],
     *,
     pool: list[int],
-    ranking: _Ranking,
+    ranking: Ranking,
     screening: dict[str, int] | None = None,
 ) -> tuple[_TopicModel, dict[str, Any]]:
     """Train one topic and build its report.
@@ -307,7 +313,8 @@ def _train_topic(
     baseline = seed_examples + background + mismatch_negatives
     explicit = positives + deep_positives + explicit_negatives
     model = _fit(topic, baseline + explicit, vectors)
-    membership = _membership(topic, seed_examples, background_ids, mismatch_negatives + explicit_negatives, vectors)
+    negatives = mismatch_negatives + explicit_negatives
+    membership = _membership(topic, seed_examples, background_ids, negatives, vectors)
     top_titles = []
     pool_matrix = np.stack([vectors[paper_id] for paper_id in pool]) if pool else None
     if pool_matrix is not None:
@@ -351,6 +358,15 @@ def _train_topic(
             },
         },
     }
+    if topic.facets:
+        def refit(without: frozenset[int]) -> _TopicModel:
+            kept = [example for example in seed_examples if example.paper_id not in without]
+            return _membership(topic, kept, background_ids, negatives, vectors)
+
+        report["facets"] = facet_report(
+            topic, seeds, membership, refit, vectors, ranking, set(pool),
+            {paper_id: paper.title for paper_id, paper in papers.items()},
+        )
     return model, membership, report
 
 
@@ -368,6 +384,76 @@ def _membership(
     weight = seed_weight / len(background_ids) if background_ids else 0.0
     background = [_Example(paper_id, 0, weight) for paper_id in background_ids]
     return _fit(topic, seeds + background + negatives, vectors)
+
+
+# A declared facet's report lists this many of its member papers, best first.
+FACET_TOP_TITLES = 5
+
+
+def facet_report(
+    topic: Topic, seeds: dict[str, Paper | None], membership: _TopicModel,
+    refit: Callable[[frozenset[int]], _TopicModel], vectors: dict[int, np.ndarray], ranking: Ranking,
+    candidates: set[int], titles: dict[int, str],
+) -> list[dict[str, Any]]:
+    """What seed research needs to judge each declared facet of `topic`.
+
+    - `seeds`, `seeds_missing`: its seeds found with a vector, and the references not found.
+    - `members`: member papers beyond the seeds that the facet claims (`pipeline.facets.anchor_facets`), and
+      `candidates`, those still unscreened; `top_titles`, its best-scoring members.
+    - `own_seed_rank`: each of its seeds ranked, by a membership model trained without the facet's seeds, among
+      every paper with a vector but the topic's seeds (rank 1 is best), and their median. Low ranks mean the other
+      seeds already reach the facet; high ranks mean the facet depends on its own seeds.
+    - `closer_to`: other facets with how many of this facet's seeds sit closer to their anchor than to its own.
+    - `attention`: `overlaps` when at least half of its seeds sit closer to one other facet, `no_members` when
+      it claims no member paper beyond its seeds, `no_seeds` when none of its seeds was found.
+
+    `refit` trains the membership model without the given seed papers; `ranking` holds the papers to rank among.
+    """
+    groups = []
+    for facet in topic.facets:
+        found = [seeds[ref].id for ref in facet.seeds if seeds.get(ref) is not None and seeds[ref].id in vectors]
+        groups.append((facet, found, [ref for ref in facet.seeds if seeds.get(ref) is None]))
+    usable = [(facet, found) for facet, found, _ in groups if found]
+    claims: dict[str, list[int]] = {facet.id: [] for facet, _ in usable}
+    closer: dict[str, dict[str, int]] = {}
+    if usable and len(ranking.paper_ids):
+        logits = ranking.matrix @ membership.coefficients + membership.intercept
+        rows = facets.member_rows(logits)
+        seed_vectors = [np.stack([vectors[paper_id] for paper_id in found]) for _, found in usable]
+        built = facets.anchor_facets(ranking.matrix[rows], seed_vectors, len(usable), 1)
+        order = np.argsort(-logits[rows], kind="stable")
+        for position in order.tolist():
+            if (index := int(built.claimed[position])) >= 0:
+                claims[usable[index][0].id].append(int(ranking.paper_ids[rows[position]]))
+        for (facet, _), counts in zip(usable, facets.seed_closeness(seed_vectors), strict=True):
+            closer[facet.id] = {usable[other][0].id: count for other, count in sorted(counts.items())}
+    report = []
+    for facet, found, missing in groups:
+        entry: dict[str, Any] = {"id": facet.id, "name": facet.name, "seeds": len(found), "seeds_missing": missing}
+        if not found:
+            report.append({**entry, "attention": ["no_seeds"]})
+            continue
+        claimed = claims.get(facet.id, [])
+        ranks = None
+        if len(ranking.paper_ids):
+            held_out = refit(frozenset(found))
+            scores = ranking.matrix @ held_out.coefficients
+            ranks = [
+                1 + int(np.count_nonzero(scores > vectors[paper_id] @ held_out.coefficients)) for paper_id in found
+            ]
+        overlaps = [other for other, count in closer.get(facet.id, {}).items() if len(found) >= 2
+                    and count * 2 >= len(found)]
+        report.append({
+            **entry,
+            "members": len(claimed),
+            "candidates": sum(paper_id in candidates for paper_id in claimed),
+            "own_seed_rank": {"ranks": ranks, "median": float(np.median(ranks))} if ranks else None,
+            "closer_to": closer.get(facet.id, {}),
+            "top_titles": [titles.get(paper_id, "") for paper_id in claimed[:FACET_TOP_TITLES]],
+            "attention": [*(["overlaps"] if overlaps else []), *(["no_members"] if not claimed else [])],
+            **({"overlaps_with": overlaps} if overlaps else {}),
+        })
+    return report
 
 
 def fit_preview_gate(
@@ -508,7 +594,7 @@ def train_gate(
         if paper.status == Status.EMBEDDED and paper.id in vectors and paper.id not in seed_ids
     ]
     background_pool = sorted(vectors)
-    ranking = _ranking(vectors, seed_ids)
+    ranking = ranking_pool(vectors, seed_ids)
     models, membership, reports = {}, {}, {}
     for topic in trainable:
         models[topic.id], membership[topic.id], reports[topic.id] = _train_topic(
@@ -635,6 +721,16 @@ def gate_status(gate_dir: Path | None = None) -> list[dict[str, Any]]:
         median_rank = seed_loo.get("median_rank")
         screened = screening.get("screened")
         mismatch_rate = screening.get("mismatch_rate")
+        declared = [
+            {key: facet.get(key) for key in ("id", "seeds", "members", "candidates", "attention")}
+            | {"own_seed_median_rank": (facet.get("own_seed_rank") or {}).get("median")}
+            for facet in report.get("facets", [])
+        ]
+        attention = _attention(median_rank, screened, mismatch_rate)
+        if any("overlaps" in facet["attention"] for facet in declared):
+            attention.append("facets_overlap")
+        if any({"no_members", "no_seeds"} & set(facet["attention"]) for facet in declared):
+            attention.append("facet_without_members")
         rows.append({
             "topic_id": report["topic_id"],
             "name": report["name"],
@@ -651,8 +747,9 @@ def gate_status(gate_dir: Path | None = None) -> list[dict[str, Any]]:
             "seed_recall_at_50": seed_loo.get(f"recall_at_{SEED_RECALL_AT}"),
             "screened": screened,
             "mismatch_rate": mismatch_rate,
-            "attention": _attention(median_rank, screened, mismatch_rate),
+            "attention": attention,
             "pool_top10": metrics["pool_top10"],
+            **({"facets": declared} if declared else {}),
         })
     return rows
 

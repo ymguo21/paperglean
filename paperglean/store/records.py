@@ -53,8 +53,9 @@ class PaperLinks:
 class TopicFacet:
     """One active facet of a topic; `centroid` is encoded (its length tells the dimensions it was built with).
 
-    `source` is `discovered` (clustered from the topic's member papers); `declared` is reserved for facets a
-    topic will list in the profile. `members` counts its member papers at the last build.
+    `source` is `discovered` (clustered from the topic's member papers) or `declared` (listed under the topic in
+    the profile, with its id there in `declared_id` and its name in `label`). `members` counts its member papers at
+    the last build.
     """
 
     id: int
@@ -65,6 +66,7 @@ class TopicFacet:
     keywords: list[str]
     label: str | None
     created_on: str
+    declared_id: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -76,3 +78,4 @@ class FacetBuild:
     embedding_model: str
     dim: int
     members: int
+    declared: str | None = None  # a signature of the declared facets the build used; None for builds without

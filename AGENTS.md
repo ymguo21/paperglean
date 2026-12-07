@@ -76,9 +76,9 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
-| `user/<user_id>/profile.yaml` | Topics, seeds, schedule, categories, quotas, and preferences |
+| `user/<user_id>/profile.yaml` | Topics (with their facets and seeds), schedule, categories, quotas, and preferences |
 | `user/<user_id>/settings.yaml` | Optional per-user overrides (web port, venue decision mappings, etc.) |
-| `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) |
+| `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) and draft topics for `paperglean discover --draft` |
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
 | `user/<user_id>/notion.json` | The user's Notion token and pinned databases; present only when deep reads are also filed in their own Notion workspace (user-written, mode 600) |
 | `user/<user_id>/data/` | Database, gate reports, and logs |
@@ -107,8 +107,8 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), each topic's facet coverage (`topic_facets`, with a `facet_collapse` flag), and processing diagnostics |
-| `paperglean gate-status` | Agent | Show each topic's interest gate (what it learned from, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
-| `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose gate needs attention |
+| `paperglean gate-status` | Agent | Show each topic's interest gate (what it learned from, seed recovery, screening agreement, declared facets with their diagnostics, `attention` flags), the research map, and Explore hit rates by selection method |
+| `paperglean discover [--no-llm \| --draft FILE]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose gate needs attention. `--draft` instead previews a draft topic (one profile topic entry) for seed research: its member papers, declared and discovered facets with keywords and top titles, and per-facet diagnostics; it looks up and embeds missing seeds and works before the profile exists |
 | `paperglean quality-review` | Agent | Show quality agreement, threshold suggestion, and disagreements |
 
 ### Setup and maintenance

@@ -17,6 +17,7 @@ from paperglean.profile import load_profile
 from paperglean.review import status_report
 from paperglean.select import select_candidates
 from paperglean.store.db import Database, encode_vector
+from paperglean.store.facets import FacetRow
 
 TODAY = date(2026, 11, 21)
 DIRECTIONS = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
@@ -203,11 +204,11 @@ def _pool(db, settings, sizes, seed=0):
 def test_store_keeps_continued_facet_ids_and_retires_the_rest():
     with Database(":memory:") as db:
         centroid = encode_vector(np.ones(3, dtype=np.float32))
-        first = db.replace_topic_facets("t", [(None, centroid, 5, ["a"]), (None, centroid, 3, ["b"])],
+        first = db.replace_topic_facets("t", [FacetRow(None, centroid, 5, ["a"]), FacetRow(None, centroid, 3, ["b"])],
                                         built_on=TODAY, embedding_model="m", dim=3, members=8)
         assert first == [1, 2]
         db.conn.execute("UPDATE topic_facets SET label = 'Named' WHERE id = 1")
-        second = db.replace_topic_facets("t", [(1, centroid, 6, ["a2"]), (None, centroid, 4, [])],
+        second = db.replace_topic_facets("t", [FacetRow(1, centroid, 6, ["a2"]), FacetRow(None, centroid, 4, [])],
                                          built_on=TODAY + timedelta(days=7), embedding_model="m", dim=3, members=10)
         assert second == [1, 3]
         facets = db.topic_facets("t")
