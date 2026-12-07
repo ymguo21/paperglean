@@ -439,6 +439,9 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert item["prompt"].startswith(
         "Use the `paperglean-explainer` skill to explain this paper. Write in Simplified Chinese.\n"
         f"Get the full text with `uv run paperglean --user {paths.user_id} paper fetch {EARLIER}/1`.\n"
+        "When you give the paper its score, and whenever the score changes later, record it with "
+        f"`uv run paperglean --user {paths.user_id} deep-read score {EARLIER}/1 <1-5> --reason \"<the reason, in one "
+        "line>\"`; when I give my own score, record that with `--by reader`.\n"
         "When I ask to archive this paper, use the `paperglean-archiver` skill.\n\n"
     )
     assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]

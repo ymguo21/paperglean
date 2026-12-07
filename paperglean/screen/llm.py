@@ -9,6 +9,7 @@ from paperglean.config import Settings
 from paperglean.llm import LLMError, LLMOutputError, LLMRequest, Usage, open_llm
 from paperglean.models import Extraction, Paper, Screening
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
+from paperglean.quality import compose, quality_settings
 from paperglean.screen import rubrics
 from paperglean.screen.rubrics import ActiveRubric
 
@@ -85,6 +86,7 @@ def _paper_input(paper: Paper, extraction: Extraction) -> str:
 
 def _validate_output(
     output: dict[str, Any], paper: Paper, profile: Profile, active: ActiveRubric, validator: Draft202012Validator,
+    settings: Settings,
 ) -> bool:
     validator.validate(output)
     if output["classification"] not in active.types[output["profile"]]:
@@ -100,14 +102,29 @@ def _validate_output(
     elif topic["topic_id"] not in {entry.id for entry in profile.active_topics}:
         raise ValueError("topic_id is not an active topic")
 
+    quality = output["quality"]
+    if "preferences" in quality:
+        _keep_known_preferences(quality["preferences"], profile, paper.id)
     if active.rubric.validate is not None:
         active.rubric.validate(output, paper, profile)
-    quality = output["quality"]
-    score_capped = quality["soundness"]["rating"] == "major_concerns" and quality["score"] > 2
-    if score_capped:
+    composition = compose(output, quality_settings(settings))
+    if composition.capped:
         logger.warning("Capped paper %d quality at 2 for major concerns.", paper.id)
-        quality["score"] = 2
-    return score_capped
+    return composition.capped
+
+
+def _keep_known_preferences(matched: dict[str, list[str]], profile: Profile, paper_id: int) -> None:
+    """Keep the matched preference items that are the profile's own, as the profile writes them; drop others."""
+    for key, items in (("prefer", profile.quality_preferences.prefer), ("avoid", profile.quality_preferences.avoid)):
+        known = {_single_line(item).casefold(): item for item in items}
+        kept = []
+        for item in matched[key]:
+            match = known.get(_single_line(item).casefold())
+            if match is None:
+                logger.warning("Paper %d matched an unknown %s preference; ignored it.", paper_id, key)
+            elif match not in kept:
+                kept.append(match)
+        matched[key] = kept
 
 
 def screen_paper(
@@ -149,7 +166,7 @@ def screen_paper(
                     raise
                 used += result.usage
                 output = result.output
-                score_capped = _validate_output(output, paper, profile, active, validator)
+                score_capped = _validate_output(output, paper, profile, active, validator, settings)
             except (LLMError, ValueError, ValidationError) as exc:
                 if attempt == 0:
                     first_usage = _tokens(used)

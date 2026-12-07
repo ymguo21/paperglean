@@ -52,6 +52,10 @@ hit or with Quality under the profile's floor (`tau_q`), whatever the attributes
 | Quality | `ScreeningScore`: the score stored with the paper's Screening | as before the refactor |
 | Interest | `ConstantInterest`: 0.5 for every paper, also as its estimate | every paper gets the middle of the Interest range, so the order does not change |
 
+`load_attributes` uses `ScreenedQuality` (`paperglean/quality/`) for Quality: the screening's sub-scores
+composed in code, through the calibration its `update` refits from the reader's quality scores
+([Screening rubrics](../rubrics.md#how-quality-is-composed)). `ScreeningScore` stays as the neutral fallback.
+
 ## Wiring a module in
 
 `load_attributes(settings)` in `paperglean/attributes/__init__.py` builds the three modules, one line each.

@@ -18,11 +18,11 @@
     "originality": {
       "closest_prior": "Earlier prompt ablation studies",
       "assessment": "Paired controls separate labels from other demonstration changes.",
-      "rating": "high"
+      "rating": 4
     },
     "significance": {
       "assessment": "The test can be used for comparisons across tasks.",
-      "rating": "medium"
+      "rating": 4
     },
     "soundness": {
       "assessment": "The claimed effect is supported by the stated comparisons.",
@@ -32,7 +32,10 @@
       "assessment": "The pairs and compared outcomes are clearly defined.",
       "rating": "high"
     },
-    "reason": "The paired design is a substantive advance with a defined scope.",
-    "score": 4
+    "preferences": {
+      "prefer": [],
+      "avoid": []
+    },
+    "reason": "The paired design is a substantive advance with a defined scope."
   }
 }

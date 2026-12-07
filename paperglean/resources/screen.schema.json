@@ -35,7 +35,7 @@
     "quality": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["central_claim", "originality", "significance", "soundness", "presentation", "reason", "score"],
+      "required": ["central_claim", "originality", "significance", "soundness", "presentation", "preferences", "reason"],
       "properties": {
         "central_claim": {"type": "string"},
         "originality": {
@@ -45,10 +45,18 @@
           "properties": {
             "closest_prior": {"type": ["string", "null"]},
             "assessment": {"type": "string"},
-            "rating": {"type": "string", "enum": ["high", "medium", "low"]}
+            "rating": {"$ref": "#/$defs/level"}
           }
         },
-        "significance": {"$ref": "#/$defs/dimension"},
+        "significance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["assessment", "rating"],
+          "properties": {
+            "assessment": {"type": "string"},
+            "rating": {"$ref": "#/$defs/level"}
+          }
+        },
         "soundness": {
           "type": "object",
           "additionalProperties": false,
@@ -59,12 +67,21 @@
           }
         },
         "presentation": {"$ref": "#/$defs/dimension"},
-        "reason": {"type": "string"},
-        "score": {"type": "integer", "enum": [1, 2, 3, 4, 5]}
+        "preferences": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prefer", "avoid"],
+          "properties": {
+            "prefer": {"type": "array", "items": {"type": "string"}},
+            "avoid": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "reason": {"type": "string"}
       }
     }
   },
   "$defs": {
+    "level": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
     "dimension": {
       "type": "object",
       "additionalProperties": false,

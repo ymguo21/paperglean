@@ -1,5 +1,5 @@
 # Goal
-Screen one research paper: summarize it, assign it to the researcher's topics, and score its contribution value.
+Screen one research paper: summarize it, assign it to the researcher's topics, and rate its contribution value.
 
 # Evidence & Output Rules
 - You only see title, abstract, section outline, introduction, and conclusion (if present). Authors, venue, acceptance decision, and reviews are hidden—do not guess them.
@@ -23,51 +23,37 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
 
 **negative_hits:** every matched item from "Negative constraints", copied verbatim (`[]` if none).
 
-**quality:** assess each dimension using the contribution-type guidance below, then compute `score` under "Scoring". When torn between two ratings, choose the lower one.
+**quality:** rate each dimension with the contribution-type guidance below. Rate `originality` and `significance` on their own scales from 1 to 5; each level has an anchor, and the profile's calibration line says what 4 means. Use the whole scale: pick the level whose anchor fits the paper best, and when two fit, name in `reason` the point that decides between them. Ratings value the work, not its acceptance likelihood. Do not compute a total score.
 - `central_claim`: the paper's main claim.
-- `originality`: first set `closest_prior` to the closest existing work from related work or your own knowledge (`null` if you cannot name one), then state the substantive difference.
-  - `high`: new lens, result, mechanism, design, finding, or resource.
-  - `low`: routine variant, recombination, or re-application.
-  - If `closest_prior` is `null`, rate at most `medium`.
+- `originality`: first set `closest_prior` to the closest existing work from related work or your own knowledge (`null` if you cannot name one), then state the substantive difference and rate it.
+  - 5: a new lens, result, mechanism, design, finding, or resource that the closest prior does not anticipate and that opens a line of work.
+  - 4: a substantive new element beyond the closest prior, at the profile's bar.
+  - 3: a sound but expected step: a new combination, extension, or setting of known ideas, with real work of its own.
+  - 2: a routine variant, recombination, or re-application with little adaptation.
+  - 1: no visible difference from the closest prior.
+  - If `closest_prior` is `null`, rate at most 3.
 - `significance`: what changes in understanding, capability, or practice if the claim holds, and how far it reaches beyond the evaluated setup.
-  - `high`: broad change reaching well beyond the evaluated setup.
-  - `low`: effect confined to the evaluated setup or a narrow niche.
+  - 5: a broad change in understanding or practice, reaching well beyond the evaluated setup.
+  - 4: changes how a line of work proceeds and plausibly carries beyond the evaluated setup, at the profile's bar.
+  - 3: a useful advance for the evaluated setting and its close neighbours.
+  - 2: an effect confined to the evaluated setup or a narrow niche.
+  - 1: nothing of consequence changes even if the claim holds.
 - `soundness`: plausibility check, not an evidence audit. Missing evidence from unseen sections is not a weakness. Flag only visible issues:
   - central claim exceeds what the described approach or results can show;
   - assumptions or settings are clearly unrealistic for the stated goal;
 {profile soundness checks}
   Rate `major_concerns` only when the central claim is visibly unsupported or contradicted by the text.
-- `presentation`: whether the claim, setting, and contribution are understandable.
-- `reason`: overall judgment—state the contribution, base score, every "Scoring" adjustment applied, and your uncertainty.
-- `score`: final integer score from "Scoring".
-
-# Scoring
-1. **Base score** from `originality` and `significance`:
-
-   | originality \ significance | high | medium | low |
-   |---|---|---|---|
-   | high | 5 | 4 | 3 |
-   | medium | 4 | 3 | 2 |
-   | low | 3 | 2 | 2 |
-
-2. **Soundness & presentation:** `minor_concerns` may lower the score by 1. `presentation` lowers it by 1 only when it prevents understanding the contribution.
-3. **Researcher's preferences:** +1 if the work clearly matches an item under Prefer, or -1 if it clearly matches an item under Avoid; quote the matched item verbatim in `reason`. If it clearly matches items under both, they cancel: do not adjust, and quote both. General qualities (e.g., "principled") do not match unless named by an item. If unclear, do not adjust. Preferences never raise a score to 5 or lower it to 1.
-4. **Limits:** `major_concerns` caps the final score at 2. Use 1 only for uninformative or fundamentally flawed work.
-
-Final score meaning (value of the work, not acceptance likelihood):
-- 5: strong to landmark; new lens or substantive advance with broad significance.
-- 4: solid contribution meeting the profile's bar, with a meaningful advance.
-- 3: competent but limited in originality, significance, or scope.
-- 2: weak; incremental, narrow, or with major visible concerns.
-- 1: uninformative or fundamentally flawed.
+- `presentation`: whether the claim, setting, and contribution are understandable. Rate `low` only when the presentation prevents understanding the contribution.
+- `preferences`: the items under "Researcher's quality preferences" that the work clearly matches, copied verbatim: `prefer` from Prefer, `avoid` from Avoid (`[]` when none). General qualities (e.g., "principled") do not match unless named by an item. If unclear, leave the item out.
+- `reason`: overall judgment: the contribution, the point that decided each rating, and your uncertainty.
 
 # Contribution types
-Guides `originality` and `significance` ratings; does not set the score alone.
+Guides the `originality` and `significance` ratings. Where the guidance says high, medium, or low, high means 4 or 5, medium means 3, and low means 1 or 2.
 
 {contribution types}
 
 # Researcher's quality preferences
-Apply only in step 3 of "Scoring".
+Apply only in `quality.preferences`.
 
 Prefer:
 {quality_preferences.prefer, one bullet per line}

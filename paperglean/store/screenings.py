@@ -146,17 +146,6 @@ class ScreeningQueries(StoreBase):
             """
         )]
 
-    def quality_threshold_effect(self, threshold: int) -> dict[str, int]:
-        """How many past cards a quality threshold would have published, dropped (`fewer`) and added (`more`)."""
-        return dict(self.conn.execute(
-            """
-            SELECT COUNT(card_no) AS published,
-                   COALESCE(SUM(card_no IS NOT NULL AND quality < ?), 0) AS fewer,
-                   COALESCE(SUM(reject_reason = 'low_quality' AND quality >= ?), 0) AS more
-            FROM screenings
-            """, (threshold, threshold),
-        ).fetchone())
-
     def count_capped_screenings(self, first_day: str, last_day: str) -> int:
         """Screenings whose score was capped for major concerns between two ISO dates, inclusive."""
         return self.conn.execute(

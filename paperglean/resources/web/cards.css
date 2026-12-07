@@ -930,6 +930,13 @@ button.score[aria-expanded="true"]::after {
   text-transform: uppercase;
 }
 
+.reason-parts {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* Recommendation reasons */
 
 .why-grid {

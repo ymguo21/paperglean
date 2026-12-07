@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from paperglean.feedback import feedback_fields
 from paperglean.models import Status
 from paperglean.profile import Profile
+from paperglean.quality import compose
 from paperglean.store.db import Database
 from paperglean.store.records import Feedback
 from paperglean.why import WhyReader
@@ -26,6 +27,14 @@ def assign_card_numbers(db: Database, run_date: date) -> None:
         for number, paper_id in enumerate(db.unnumbered_cards(run_date), start=next_number):
             db.set_card_number(paper_id, number)
             db.set_status(paper_id, Status.CARDED)
+
+
+def _quality_scores(output: dict) -> dict | None:
+    """The sub-scores the card's Quality was composed from; None for a screening in the old format."""
+    try:
+        return compose(output).subscores()
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = False) -> dict:
@@ -60,7 +69,8 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "topic": topics.get(topic_id, "Other"),
             **output["summary"],
             "interest": round(1 + 4 * interest, 1) if interest is not None else None,
-            "quality": row["quality"],
+            "quality": round(row["quality"], 2),
+            "quality_scores": _quality_scores(output),
             "reason": output["quality"]["reason"],
             "why": reader.why(row, output),
             # The card's Diversity label and how many cards with it the reader had before this one.

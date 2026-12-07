@@ -1,12 +1,12 @@
 # Screening rubrics
 
 Every candidate paper is screened by the configured language model against a **rubric**: the
-instructions that say how to summarize the paper, assign it to a topic and score its quality, and
+instructions that say how to summarize the paper, assign it to a topic and rate its quality, and
 the JSON schema the answer must match. PaperGlean core targets machine-learning research and ships
 one rubric, `ml`.
 
 A rubric offers the model one or more **contribution profiles**. A profile describes one field: when
-to choose it, what score 4 means there (its calibration), its contribution types (the
+to choose it, what a rating of 4 means there (its calibration), its contribution types (the
 `classification` values, such as `Theory` or `Method`) with rating guidance, and optional extra
 soundness checks. The model first picks the profile that fits the paper, then a contribution type of
 that profile, and rates the paper with that profile's guidance. The `ml` rubric has one profile of
@@ -50,9 +50,9 @@ PaperGlean does not load it by default. To enable it:
 2. Add `screening: {profiles: [ai4science]}` to `user/<user_id>/settings.yaml`.
 3. Run `paperglean check`.
 
-With it enabled, the instructions and output schema sent to the model are byte for byte those
-PaperGlean sent before AI4Science left core (`tests/test_screen.py` compares them with a snapshot).
-Without it, the model sees only the `ml` profile, and papers it would have scored as AI4Science are
+With it enabled, the model is offered the AI4Science profile beside `ml`, with the profile's own
+calibration, contribution types and soundness check (`tests/test_screen.py` compares the
+instructions and output schema with a reviewed snapshot). Without it, the model sees only the `ml` profile, and papers it would have scored as AI4Science are
 scored against the ML calibration.
 
 ## Write a contribution profile
@@ -147,15 +147,60 @@ each one required (registration fails otherwise):
 | `summary.problem`, `summary.idea`, `summary.contribution`, `summary.gist` | The card text |
 | `topic.reason`, `topic.topic_id`, `topic.suggested_topic` | Topic assignment and the card's "why" panel |
 | `negative_hits` (array of strings) | Rejection by negative constraint |
-| `quality.score` (integer 1–5), `quality.reason` | The quality bar `tau_q` and the card |
-| `quality.soundness.rating` | `major_concerns` caps the score at 2 |
+| `quality.originality.rating`, `quality.significance.rating` (integers 1–5) | The base of the paper's Quality |
+| `quality.soundness.rating` (`no_concerns`, `minor_concerns`, `major_concerns`) | Points off for minor concerns; `major_concerns` caps Quality at 2 |
+| `quality.presentation.rating` (`high`, `medium`, `low`) | Points off when `low` |
+| `quality.preferences.prefer`, `quality.preferences.avoid` (arrays of strings) | Points on or off for the researcher's `quality_preferences` |
+| `quality.reason` | The card's screening rationale |
 
-`quality.originality`, `quality.significance` and `quality.presentation` are shown in quality-review
-disagreements when present. Other fields are stored but not read.
+The two ratings must be integer scales from 1 to 5 (an `enum` of 1–5 or `"type": "integer"` with
+`minimum` 1 and `maximum` 5). The model computes no total score: PaperGlean composes Quality from
+these fields (see [How Quality is composed](#how-quality-is-composed)). `quality.originality`,
+`quality.significance` and `quality.presentation` are also shown in quality-review disagreements.
+Other fields are stored but not read.
 
 Whatever the rubric, PaperGlean validates every reply against the filled schema, checks that the
 classification belongs to the chosen profile, that `negative_hits` copies real constraints and that
-`topic.topic_id` is an active topic, and caps `major_concerns` at 2. `validate` runs after these.
+`topic.topic_id` is an active topic, keeps only matched preferences that are the profile's own
+(compared without case or extra spaces; others are dropped with a warning), and composes Quality,
+refusing ratings outside their scales. `validate` runs after these.
+
+### Rubrics written before the 1–5 ratings
+
+A rubric whose schema still requires the model's total `quality.score` (integer 1–5) keeps
+registering and screening: its score, capped at 2 for `major_concerns`, is the paper's Quality, as
+it was before. It gets none of the finer scale. To move such a rubric to it, replace the
+`high`/`medium`/`low` ratings of `originality` and `significance` with 1–5 levels and an anchor for
+each, add `presentation` and `preferences` if missing, drop `score` and the scoring table from the
+template, and tell the model not to compute a total. Contribution profiles need no change: their
+guidance may keep saying high, medium or low, which the `ml` template maps to 4–5, 3 and 1–2, and
+their calibration line now says what a rating of 4 means.
+
+## How Quality is composed
+
+Quality is a number from 1 to 5 that Select multiplies into every Interest card's score and that the
+quality bar `tau_q` applies to. `paperglean/quality/compose.py` computes it from the screening's
+fields, with weights and points in the `quality` section of `settings.yaml`:
+
+| Step | Default |
+|---|---|
+| Base: weighted mean of `originality` and `significance` (`quality.weights`) | equal weights |
+| `minor_concerns` in soundness (`quality.minor_concerns`) | −0.5 |
+| `presentation` rated `low` (`quality.weak_presentation`) | −0.5 |
+| A `prefer` match only (`quality.preference`) | +0.5 |
+| An `avoid` match only | −0.5; both or neither: 0 |
+| Clip to 1–5, then cap at 2 for `major_concerns` | |
+
+The reader's own quality scores then calibrate it (`paperglean/quality/calibrate.py`): the Quality
+rating on a card, and the score a deep read ends with (`paperglean deep-read score`), which counts
+`quality.calibration.deep_read_weight` times (default 2) and replaces the card's rating of the same
+paper. Each daily run fits a correction `Quality = composed + offset + (slope − 1) × (composed − 3)`
+by weighted least squares with `quality.calibration.prior_weight` (default 10) pseudo-scores that
+hold the offset at 0 and the slope at 1, keeps the slope between 0.5 and 2 so Quality rises with the
+composed value, and clips to 1–5. With no scores Quality is the composed value; n scores that agree
+move it by about n / (n + 10) of their difference; an unscored paper is corrected by its composed
+value, so papers with similar sub-scores get similar corrections. The card shows the composed value
+and its sub-scores; `paperglean quality-review` reports the calibration.
 
 ## Test offline
 
@@ -191,6 +236,9 @@ To run `screen_paper` end to end, register a backend whose client returns canned
 - **Stored screenings keep displaying.** Cards, deep reads and `paperglean cards` show the stored
   `classification` and `profile` as plain strings, so a screening classified under `ai4science`
   still shows `Scientific resource` after the plugin is removed.
+- **Stored screenings in the old format keep their Quality.** A screening stored before the 1–5
+  ratings carries the model's total `quality.score`; its Quality is that score, capped at 2 for
+  `major_concerns`, exactly the value it was carded with. It has no sub-scores on the card.
 - **Quality review keeps counting them.** Agreement is grouped by the stored profile
   (`by_profile`) and classification (`by_classification`), not by the currently selected ones, and
   every rated card counts in the overall agreement and the `tau_q` suggestion. After a rubric

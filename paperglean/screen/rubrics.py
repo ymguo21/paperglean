@@ -45,8 +45,16 @@ CORE_FIELDS = (
     ("summary", "problem"), ("summary", "idea"), ("summary", "contribution"), ("summary", "gist"),
     ("topic", "reason"), ("topic", "topic_id"), ("topic", "suggested_topic"),
     ("negative_hits",),
-    ("quality", "score"), ("quality", "reason"), ("quality", "soundness", "rating"),
+    ("quality", "reason"), ("quality", "soundness", "rating"),
 )
+# The sub-scores Quality is composed from (paperglean/quality/compose.py). A rubric written before them may keep the
+# model's total `quality.score` instead (LEGACY_QUALITY_FIELDS); its score is then the paper's Quality.
+QUALITY_FIELDS = (
+    ("quality", "originality", "rating"), ("quality", "significance", "rating"), ("quality", "presentation", "rating"),
+    ("quality", "preferences", "prefer"), ("quality", "preferences", "avoid"),
+)
+QUALITY_SCALES = (("quality", "originality", "rating"), ("quality", "significance", "rating"))
+LEGACY_QUALITY_FIELDS = (("quality", "score"),)
 
 
 @dataclass(frozen=True)
@@ -89,7 +97,9 @@ class Rubric:
     `template` is the instruction text. Besides the researcher's placeholders (`{output_language}`, ...), it holds
     `{profile choices}` and `{contribution types}`, and optionally `{profile soundness checks}`, each on a line of
     its own. `schema` is the output JSON schema; PaperGlean fills the `profile` and `classification` enums from the
-    selected profiles, and it must keep `CORE_FIELDS`. `profiles` are the rubric's own contribution profiles, always
+    selected profiles, and it must keep `CORE_FIELDS` and either the sub-scores of `QUALITY_FIELDS` (the model rates
+    `originality` and `significance` from 1 to 5; PaperGlean composes Quality from them) or, in a rubric written
+    before them, the model's total `quality.score` (`LEGACY_QUALITY_FIELDS`). `profiles` are the rubric's own contribution profiles, always
     offered. `validate(output, paper, profile)` adds checks after PaperGlean's own (raise ValueError to reject the
     output; it may repair `output` in place).
     """
@@ -236,6 +246,27 @@ def _property(schema: Mapping[str, Any], node: Any, name: str) -> Mapping[str, A
     return value if isinstance(value, Mapping) else None
 
 
+def _requires(schema: Mapping[str, Any], path: tuple[str, ...]) -> bool:
+    node = schema
+    for part in path:
+        node = _property(schema, node, part)
+        if node is None:
+            return False
+    return True
+
+
+def _integer_scale(schema: Mapping[str, Any], path: tuple[str, ...]) -> bool:
+    """Whether the property at `path` only allows integers from 1 to 5."""
+    node = schema
+    for part in path:
+        node = _property(schema, node, part)
+    enum = node.get("enum") if node is not None else None
+    if enum is not None:
+        return bool(enum) and all(type(value) is int and 1 <= value <= 5 for value in enum)
+    return (node is not None and node.get("type") == "integer"
+            and node.get("minimum", 0) >= 1 and node.get("maximum", 6) <= 5)
+
+
 def _check_schema(name: str, schema: Any) -> dict[str, Any]:
     if not isinstance(schema, Mapping):
         raise ValueError(f"Rubric {name} needs a JSON schema mapping")
@@ -245,11 +276,15 @@ def _check_schema(name: str, schema: Any) -> dict[str, Any]:
     except SchemaError as exc:
         raise ValueError(f"Rubric {name} has an invalid schema: {exc.message}") from None
     for path in CORE_FIELDS:
-        node = schema
-        for part in path:
-            node = _property(schema, node, part)
-            if node is None:
+        if not _requires(schema, path):
+            raise ValueError(f"Rubric {name} schema must require {'.'.join(path)}")
+    if not all(_requires(schema, path) for path in LEGACY_QUALITY_FIELDS):
+        for path in QUALITY_FIELDS:
+            if not _requires(schema, path):
                 raise ValueError(f"Rubric {name} schema must require {'.'.join(path)}")
+        for path in QUALITY_SCALES:
+            if not _integer_scale(schema, path):
+                raise ValueError(f"Rubric {name} schema: {'.'.join(path)} must be an integer scale from 1 to 5")
     for part in ("profile", "classification"):
         if "enum" not in schema["properties"][part]:
             raise ValueError(f"Rubric {name} schema needs an enum on {part} for PaperGlean to fill")
@@ -367,6 +402,6 @@ def describe(item: Rubric | ContributionProfile) -> str:
 
 
 __all__ = [
-    "CORE_FIELDS", "ActiveRubric", "ContributionProfile", "ContributionType", "Rubric", "added_profiles", "get",
+    "CORE_FIELDS", "LEGACY_QUALITY_FIELDS", "QUALITY_FIELDS", "ActiveRubric", "ContributionProfile", "ContributionType", "Rubric", "added_profiles", "get",
     "names", "register_profile", "register_rubric", "rubrics", "select", "unregister_profile", "unregister_rubric",
 ]

@@ -94,10 +94,10 @@ class Screening:
 class Decision:
     paper_id: int
     path: Path
-    quality: int
+    quality: float  # the Quality the floor was applied to
     score_capped: bool
     topic_id: str | None
     suggested_topic: str | None
     passed: bool
     reject_reason: str | None
-    tau_q: int
+    tau_q: float

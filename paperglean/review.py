@@ -14,6 +14,7 @@ from paperglean.config import Settings
 from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
+from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.sources.ingest import feed_errors, ingest_list
 from paperglean.store.db import Database
 
@@ -41,8 +42,41 @@ def _agreement(pairs: list[tuple[int, int]]) -> dict:
     return {**alignment, "spearman": _spearman(llm, user), "mean_bias": bias}
 
 
+def _composed(output: dict, settings: QualitySettings, stored: float) -> float:
+    """The screening's Quality as composed now; the stored value when the output cannot be composed."""
+    try:
+        return compose(output, settings).value
+    except (KeyError, TypeError, ValueError):
+        return stored
+
+
+# Quality floors the threshold suggestion considers.
+_FLOORS = tuple(1 + step / 2 for step in range(9))
+
+
+def _threshold_effect(db: Database, settings: QualitySettings, calibration: Calibration, floor: float) -> dict:
+    """How many past cards a floor on today's Quality would have published, dropped (`fewer`) and added (`more`)."""
+    published = fewer = more = 0
+    for row in db.screening_decisions():
+        if row["card_no"] is None and row["reject_reason"] != "low_quality":
+            continue
+        try:
+            value = calibration.apply(compose(json.loads(row["output_json"]), settings).value)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if row["card_no"] is not None:
+            published += 1
+            fewer += value < floor
+        elif value >= floor:
+            more += 1
+    return {"published": published, "fewer": fewer, "more": more}
+
+
 def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     rows = db.quality_rated_cards()
+    quality = quality_settings(settings)
+    calibration = load_calibration(db)
+    calibrated: list[tuple[float, int]] = []
     pairs, disagreements, new_topics, broad_topics = [], [], [], []
     # Grouped by the stored profile and classification strings, so screenings from any rubric or profile, current
     # or not, keep counting.
@@ -54,8 +88,10 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     clusters = db.paper_cluster_names()
     for row in rows:
         output = json.loads(row["output_json"])
-        pair = row["quality"], row["user_quality"]
+        composed = _composed(output, quality, row["quality"])
+        pair = composed, row["user_quality"]
         pairs.append(pair)
+        calibrated.append((calibration.apply(composed), row["user_quality"]))
         classification = output["classification"]
         classifications[classification].append(pair)
         profiles[output["profile"]].append(pair)
@@ -66,12 +102,12 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
         }
         difference = pair[0] - pair[1]
         if abs(difference) >= 2:
-            quality = output["quality"]
+            screened = output["quality"]
             disagreements.append({
                 **record, "profile": output["profile"], "classification": classification, "path": row["path"],
                 "llm_quality": pair[0], "user_quality": pair[1], "difference": difference,
-                "dimensions": {name: quality[name] for name in _DIMENSIONS if name in quality},
-                "reason": quality["reason"],
+                "dimensions": {name: screened[name] for name in _DIMENSIONS if name in screened},
+                "reason": screened["reason"],
             })
         if row["interest"] in (4, 5) and row["topic_id"] not in active_topics:
             new_topics.append({
@@ -84,23 +120,33 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
                 and row["llm_model"] == model and row["paper_date"] > cutoff.isoformat()):
             reviews[f"{row['venue']} {row['venue_year']}"].append((pair[0], row["rating_mean"]))
 
-    positives = [llm for llm, user in pairs if user >= 4]
-    negatives = [llm for llm, user in pairs if user <= 2]
+    positives = [value for value, user in calibrated if user >= 4]
+    negatives = [value for value, user in calibrated if user <= 2]
     accuracy = {}
     if positives and negatives:
         accuracy = {
             threshold: mean((mean(score >= threshold for score in positives),
                              mean(score < threshold for score in negatives)))
-            for threshold in range(1, 6)
+            for threshold in _FLOORS
         }
     suggestion = max(accuracy, key=lambda threshold: (accuracy[threshold], -abs(threshold - profile.tau_q)), default=None)
     simulated = None
     if suggestion is not None:
-        simulated = db.quality_threshold_effect(suggestion)
+        simulated = _threshold_effect(db, quality, calibration, suggestion)
         simulated["net_change"] = simulated["more"] - simulated["fewer"]
+    deep = [
+        (_composed(json.loads(row["output_json"]), quality, 3.0), row["deep_score"])
+        for row in db.quality_scored_papers() if row["deep_score"] is not None
+    ]
     return {
+        "calibration": {
+            **calibration.to_json(),
+            "fitted_at": (db.quality_calibration() or (None,))[0],
+            "agreement_after": _agreement(calibrated),
+        },
         "agreement": {
             "overall": _agreement(pairs),
+            "deep_read_scores": _agreement(deep),
             "by_profile": {key: _agreement(group) for key, group in sorted(profiles.items())},
             "by_classification": {key: _agreement(group) for key, group in sorted(classifications.items())},
             "by_path": {key: _agreement(group) for key, group in sorted(paths.items())},

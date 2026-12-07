@@ -124,6 +124,22 @@ CREATE TABLE IF NOT EXISTS reserve (
     shown_on TEXT
 );
 
+-- The quality score a deep read ended with, from the explaining agent or corrected by the reader.
+CREATE TABLE IF NOT EXISTS deep_read_scores (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+    score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+    source TEXT NOT NULL CHECK (source IN ('agent', 'reader')),
+    reason TEXT,
+    recorded_at TEXT NOT NULL
+);
+
+-- The calibration of Quality to the reader's scores, refitted by each daily run.
+CREATE TABLE IF NOT EXISTS quality_calibration (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    fitted_at TEXT NOT NULL,
+    model_json TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);
 CREATE INDEX IF NOT EXISTS papers_arxiv_id ON papers(arxiv_id);
 CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);

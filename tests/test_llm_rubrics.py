@@ -23,6 +23,7 @@ from paperglean.papers import plugins
 from paperglean.paths import REPO_ROOT, RESOURCES, shared_paths, user_paths
 from paperglean.plugin import ContributionProfile, ContributionType, Rubric
 from paperglean.profile import load_profile
+from paperglean.quality import compose
 from paperglean.review import quality_review
 from paperglean.screen import rubrics
 from paperglean.screen.llm import ScreeningError, _instructions, screen_paper
@@ -255,7 +256,7 @@ def test_screening_uses_the_selected_rubric_and_runs_its_checks(monkeypatch, fak
 
     def no_fives(output, paper, profile):
         seen.append(paper.id)
-        if output["quality"]["score"] == 5:
+        if output["quality"]["originality"]["rating"] == 5:
             raise ValueError("no fives")
 
     schema = json.loads((RESOURCES / "screen.schema.json").read_text())
@@ -266,7 +267,7 @@ def test_screening_uses_the_selected_rubric_and_runs_its_checks(monkeypatch, fak
     settings = _settings_for(monkeypatch, backend="fake_llm", rubric="strict")
     output = {**_output(), "profile": "strict_ml"}
     five = json.loads(json.dumps(output))
-    five["quality"]["score"] = 5
+    five["quality"]["originality"]["rating"] = 5
     client = fake_backend([five, output])
     screening = screen_paper(*_inputs(settings), settings)
     assert seen == [1, 1] and screening.calls == 2 and screening.output["profile"] == "strict_ml"
@@ -497,7 +498,7 @@ def test_stored_screenings_of_profiles_no_longer_selected_keep_counting():
                 """INSERT INTO screenings (paper_id, run_date, path, queue, llm_model, profile_hash, output_json,
                                            quality, topic_id, passed, card_no)
                    VALUES (?, '2026-11-21', 'interest', 'interest.arxiv', 'm', 'h', ?, ?, NULL, 1, ?)""",
-                (paper_id, json.dumps(output), output["quality"]["score"], index),
+                (paper_id, json.dumps(output), compose(output).value, index),
             )
             write_feedback(db, f"2026-11-21/{index}", quality=user_quality)
         report = quality_review(db, settings, profile)

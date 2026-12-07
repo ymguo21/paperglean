@@ -15,6 +15,7 @@ from paperglean.store.migrations.engine import (
     normalize_sql,
     objects,
     rebuild_table,
+    run_script,
     stored_sql,
 )
 
@@ -92,12 +93,36 @@ def _add_reserve(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+# The Quality module's tables (paperglean/quality): deep-read scores and the stored calibration. Written out here,
+# not read from schema.sql, so the step stays as it was when later versions change the tables.
+_QUALITY_TABLES = """
+CREATE TABLE IF NOT EXISTS deep_read_scores (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+    score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+    source TEXT NOT NULL CHECK (source IN ('agent', 'reader')),
+    reason TEXT,
+    recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quality_calibration (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    fitted_at TEXT NOT NULL,
+    model_json TEXT NOT NULL
+);
+"""
+QUALITY_VERSION = 4
+
+
+def _quality_tables(conn: sqlite3.Connection) -> None:
+    run_script(conn, _QUALITY_TABLES)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
         2, "Clear Chinese cluster labels", _clear_chinese_labels, rewrites_data=lambda conn: bool(_chinese_labels(conn)),
     ),
     Migration(RESERVE_VERSION, "Add the Reserve", _add_reserve),
+    Migration(QUALITY_VERSION, "Add deep-read scores and the Quality calibration", _quality_tables),
 )
 
 DATABASE = Schema(

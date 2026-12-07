@@ -1,0 +1,38 @@
+{
+  "profile": "ml",
+  "classification": "Method",
+  "summary": {
+    "problem": "Existing analyses of in-context induction require labeled demonstrations.",
+    "idea": "Comparing paired prompts isolates the signal from labels.",
+    "contribution": "The work supplies a reusable test for label dependence.",
+    "gist": "The authors swap labels in paired prompts to see whether predictions follow the labels or the examples."
+  },
+  "topic": {
+    "reason": "The study examines which prompt examples support induction.",
+    "topic_id": "t_icl",
+    "suggested_topic": null
+  },
+  "negative_hits": [],
+  "quality": {
+    "central_claim": "Paired prompts isolate the role of labels.",
+    "originality": {
+      "closest_prior": "Earlier prompt ablation studies",
+      "assessment": "Paired controls separate labels from other demonstration changes.",
+      "rating": "high"
+    },
+    "significance": {
+      "assessment": "The test can be used for comparisons across tasks.",
+      "rating": "medium"
+    },
+    "soundness": {
+      "assessment": "The claimed effect is supported by the stated comparisons.",
+      "rating": "no_concerns"
+    },
+    "presentation": {
+      "assessment": "The pairs and compared outcomes are clearly defined.",
+      "rating": "high"
+    },
+    "reason": "The paired design is a substantive advance with a defined scope.",
+    "score": 4
+  }
+}

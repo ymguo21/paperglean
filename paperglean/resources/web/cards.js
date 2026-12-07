@@ -444,7 +444,7 @@ function renderCard(card) {
   interest.append("Interest", node("strong", "", card.interest?.toFixed(1) ?? "—"));
   const quality = button("score quality-toggle");
   quality.title = "Show why the screening gave this quality score (r)";
-  quality.append("Quality", node("strong", "", String(card.quality)));
+  quality.append("Quality", node("strong", "", formatQuality(card.quality)));
   scores.append(interest, quality);
   top.append(badge, divider, chips, scores);
 
@@ -483,7 +483,10 @@ function renderCard(card) {
 
   const reason = node("div", "reason");
   reason.id = `reason-${card.paper_id}`;
-  reason.append(node("span", "reason-label", `Quality ${card.quality} · Screening rationale`), node("span", "", card.reason));
+  reason.append(node("span", "reason-label", `Quality ${formatQuality(card.quality)} · Screening rationale`));
+  const parts = qualityParts(card.quality_scores);
+  if (parts) reason.append(node("span", "reason-parts", parts));
+  reason.append(node("span", "", card.reason));
   reason.hidden = !openReasons.has(card.ref);
   quality.setAttribute("aria-expanded", String(!reason.hidden));
   quality.setAttribute("aria-controls", reason.id);
@@ -509,6 +512,25 @@ function adjacentTag(screening) {
 
 function clusterName(cluster) {
   return cluster.label || cluster.keywords.slice(0, 3).join(", ") || `Cluster ${cluster.id}`;
+}
+
+// Quality is composed from sub-scores in half points; show 4 as "4" and 3.5 as "3.5".
+function formatQuality(value) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+const SOUNDNESS_LABELS = { no_concerns: "no concerns", minor_concerns: "minor concerns", major_concerns: "major concerns" };
+
+// The sub-scores the card's Quality was composed from; null for cards screened before them.
+function qualityParts(scores) {
+  if (!scores) return null;
+  const parts = [
+    `Originality ${scores.originality}/5`, `Significance ${scores.significance}/5`,
+    `Soundness: ${SOUNDNESS_LABELS[scores.soundness]}`, `Presentation: ${scores.presentation}`,
+  ];
+  if (scores.preference > 0) parts.push("Matches a preference");
+  if (scores.preference < 0) parts.push("Matches an avoid item");
+  return parts.join(" · ");
 }
 
 function whyPanel(card) {
