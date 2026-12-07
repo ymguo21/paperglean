@@ -255,7 +255,9 @@ def pick_candidates(
     """Fill each slot's queue with up to its try budget of candidates, in screening order.
 
     Records how many of each topic's candidates came from each facet (`facets.<topic>.picks`), and marks the
-    Interest slots whose venue ran out of papers that belong to their topic (`queues.<slot>.out_of_members`).
+    Interest slots whose venue ran out of papers that belong to their topic (`queues.<slot>.out_of_members`); the
+    candidates such a slot got are screened as usual. A forced run whose open slots all ran out logs
+    `FILLED_NOTICE`, as `plan_round` does when they are all done.
     """
     exhausted: set[str] = set()
     candidates = select_candidates(
@@ -263,8 +265,17 @@ def pick_candidates(
         models=models, facets=facets, exhausted=exhausted,
         facet_factors={topic_id: item.factors for topic_id, item in (insights or {}).items() if item.factors},
     )
-    for slot in exhausted & run.stats.queues.keys():
-        run.stats.queues[slot].out_of_members = True
+    # Each run that selects for a slot finds out again whether its venue still holds papers of the topic.
+    picked = {slot_key(candidate.queue, candidate.queue_topic) for candidate in candidates}
+    for slot, entry in run.stats.queues.items():
+        if plan.remaining.get(slot, 0) > 0:
+            entry.out_of_members = slot in exhausted
+    if run.force and run.stats.queues and not all(
+        plan.done(slot, entry) for slot, entry in run.stats.queues.items()
+    ) and all(plan.done(slot, entry) or (slot in exhausted and slot not in picked)
+              for slot, entry in run.stats.queues.items()):
+        # Every open slot's venue has no paper of its topic left: this forced run screens nothing new either.
+        _log.warning(FILLED_NOTICE)
     for topic_id in facets or {}:
         picks: dict[str, int] = {}
         for candidate in candidates:

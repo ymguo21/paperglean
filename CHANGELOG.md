@@ -25,8 +25,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   they leave unclaimed. In a topic that declares facets, `facets.mass_exponent` (default 0.5) flattens the
   allocation so declared sub-areas are not crowded out by the largest facet; topics without declared facets pick
   as before. On a real profile's collapsed topic, five sketched facets brought the share of its on-topic cards
-  from its dominant research-map cluster to 37% in an eight-day replay, against 49% with discovered facets alone
-  and 60% before facets, with 95% of its cards on topic.
+  from its dominant research-map cluster to 40% in an eight-day replay, against 50% with discovered facets alone
+  and 68% before facets, with 94% of its cards on topic.
 - `paperglean gate-status` and the gate report list each declared facet's seeds, member papers, unscreened
   candidates, how far it depends on its own seeds, and which facets its seeds sit closer to, and flag facets that
   overlap or claim no papers. `paperglean discover --draft FILE` previews a draft topic the same way, with
@@ -85,7 +85,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   seeds-only membership model scores at 0.5 or more): when a venue has no more of them, the topic's slot there stays
   empty for the day instead of showing the venue's best-scoring papers outside the topic. Expect fewer Interest
   cards from venues where a topic has little, such as a journal outside its field. `paperglean status` marks such a
-  slot `out_of_members`, and forced runs and extra rounds treat it as done. A topic whose membership model has no
+  slot `out_of_members`; a forced run or extra round looks at the venue again and fills the slot if it has gained
+  papers of the topic since. A topic whose membership model has no
   member papers keeps its score order.
 
 - Deep reads use the project skills `paperglean-explainer` and `paperglean-archiver`, which replace
