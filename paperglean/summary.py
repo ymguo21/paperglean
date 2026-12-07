@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from paperglean.discovery import emerging_summary
-from paperglean.gate import gate_status
+from paperglean.membership import membership_status
 from paperglean.paths import TOPIC_THEMES_FILE
 from paperglean.profile import Profile
 from paperglean.review import quality_alignment
@@ -18,7 +18,7 @@ def read_summary(
     now = datetime.now(UTC) if now is None else now
     active_topics = profile.active_topics
     topic_ids = tuple(topic.id for topic in active_topics)
-    gates = {row["topic_id"]: row for row in gate_status(gate_dir)}
+    gates = {row["topic_id"]: row for row in membership_status(gate_dir)}
     # One transaction, so the counts come from one snapshot of the database.
     with db.transaction():
         rows = db.reading_counts_by_topic(topic_ids, (now - timedelta(days=7)).isoformat(), now.isoformat())

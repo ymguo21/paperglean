@@ -22,7 +22,7 @@ import numpy as np
 from sklearn.cluster import AgglomerativeClustering
 
 from paperglean.config import ConfigError, Settings
-from paperglean.gate import GateTrainingError, fit_preview_gate, gate_status, load_models, profile_seed_ids
+from paperglean.membership import MembershipTrainingError, fit_preview_gate, membership_status, load_models, profile_seed_ids
 from paperglean.models import Bucket, Paper
 from paperglean.paths import RESOURCES
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
@@ -399,7 +399,7 @@ class _Grounding:
         context = self._setup()
         try:
             model = fit_preview_gate(present, self.pool.by_id, self.settings.gate, exclude=self.exclude)
-        except GateTrainingError:
+        except MembershipTrainingError:
             return None
         scores = model.probabilities(self.pool.vectors)
         members = np.isin(self.pool.ids, present)
@@ -465,7 +465,7 @@ def topic_health(profile: Profile, gate_dir: Path) -> list[dict[str, Any]]:
             "topic_id": row["topic_id"], "topic": names[row["topic_id"]], "attention": row["attention"],
             "seed_median_rank": row["seed_median_rank"], "mismatch_rate": row["mismatch_rate"],
         }
-        for row in gate_status(gate_dir)
+        for row in membership_status(gate_dir)
         if row["topic_id"] in names and row["attention"]
     ]
 

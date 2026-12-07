@@ -36,8 +36,10 @@ TODAY = date(2026, 11, 27)
 
 
 class Embeddings:
+    """Every paper at [1, 0] (the topic's Seeds and Members) except "Background ..." papers, at [-1, 0]."""
+
     def embed(self, texts):
-        return np.tile([1.0, 0.0], (len(texts), 1))
+        return np.array([[-1.0, 0.0] if text.startswith("Background") else [1.0, 0.0] for text in texts])
 
 
 def _paper(title: str, day: date = DAY, **fields) -> SourceRecord:
@@ -181,6 +183,8 @@ def test_daily_collects_every_feed_and_one_failure_does_not_stop_the_others(arxi
         ])
         gate_dir = tmp_path / "gate"
         with Database(tmp_path / "db.sqlite") as db:
+            for number in range(20):  # outside the topic, at no venue with a queue
+                db.upsert_paper(replace(_paper(f"Background {number}"), bucket=Bucket.CONFERENCE, venue="Unlisted"))
             stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
             run = db.last_successful_run("daily")
             plugin_paper = db.find_paper_by_title("A plugin preprint")
@@ -205,8 +209,8 @@ def test_daily_collects_every_feed_and_one_failure_does_not_stop_the_others(arxi
     assert report["recent_runs"][0].get("arxiv_error") == (error if failing == "arxiv" else None)
     assert last_run["feed_errors"] == {failing: error}
     topic = profile.active_topics[0].id
-    assert stats["queues"][f"interest.preprints/{topic}"]["candidates"] == 1
-    assert stats["queues"][f"interest.arxiv/{topic}"]["candidates"] == 1
+    # Both feeds' papers are Members the read stage tried (extraction fails in this test, so neither is read).
+    assert (stats["topics"][topic]["members"], stats["topics"][topic]["extract_failed"]) == (2, 2)
     assert log == [(date(2026, 11, 19), DAY)]
 
 
@@ -280,7 +284,7 @@ def test_plugin_feed_papers_age_out_like_arxiv_papers(inputs):
             arxiv_old = db.upsert_paper(_paper("Old arXiv paper", day=DAY - timedelta(days=30)))
             for paper_id in (old, arxiv_old):
                 db.set_status(paper_id, Status.EMBEDDED)
-            select_candidates(db, settings, profile, [], DAY)
+            select_candidates(db, settings, profile, DAY)
             assert db.get_paper(old).status == db.get_paper(arxiv_old).status == Status.AGED_OUT
             assert db.get_paper(old).status_detail == "outside the Preprints window"
             assert db.get_paper(arxiv_old).status_detail == "outside the arXiv window"

@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from paperglean.gate import topic_seed_ids
+from paperglean.membership import topic_seed_ids
 from paperglean.profile import Profile
 from paperglean.store.db import Database
 
@@ -153,14 +153,17 @@ class WhyReader:
                 for neighbor in selection.get("neighbors", [])
             ],
             "cluster": cluster,
+            # How Select scored an Interest card from the Reserve; None for other methods.
+            "select": {key: selection[key] for key in ("score", "factors", "quality", "interest")}
+            if selection["method"] == "select" else None,
             "screening": {
                 "topic_id": screened_topic,
                 "topic": self.names[screened_topic] if screened_topic else "Other",
                 "matches": matches,
                 "reason": output["topic"]["reason"],
-                # An Interest card that screening placed outside its queue's topic: still a card, but it does not
-                # count toward that topic's quota.
-                "adjacent": matches is False,
+                # An Interest card picked by the ranking gate that screening placed outside its queue's topic: it did
+                # not count toward that topic's quota. Membership decides for cards selected from the Reserve.
+                "adjacent": matches is False and selection["method"] == "interest",
                 "queue_topic_id": queue_topic,
                 "queue_topic": self.names.get(queue_topic, queue_topic) if queue_topic else None,
             },

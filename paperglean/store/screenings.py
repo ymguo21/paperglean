@@ -5,6 +5,7 @@ from datetime import date
 from typing import Any
 
 from paperglean.store.base import StoreBase
+from paperglean.store.encoding import placeholders
 from paperglean.store.feedback import DISLIKED, ENGAGED
 from paperglean.store.research_map import PASSED_OVER
 
@@ -56,6 +57,15 @@ class ScreeningQueries(StoreBase):
             FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
             """, (run_date.isoformat(),),
         )]
+
+    def screening_qualities(self, paper_ids) -> dict[int, int]:
+        """The stored Quality score (1 to 5) of each paper that has a Screening."""
+        ids = list(paper_ids)
+        if not ids:
+            return {}
+        return {row[0]: row[1] for row in self.conn.execute(
+            f"SELECT paper_id, quality FROM screenings WHERE paper_id IN ({placeholders(ids)})", ids,
+        )}
 
     def screened_paper_ids(self) -> set[int]:
         return {row[0] for row in self.conn.execute("SELECT paper_id FROM screenings")}

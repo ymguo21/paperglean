@@ -17,7 +17,7 @@ from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, CountVectorizer
 
 from paperglean.config import ConfigError, Settings
 from paperglean.emerging import find_themes, themes_summary, topic_health
-from paperglean.gate import GateModels, topic_seed_ids
+from paperglean.membership import MembershipModels, topic_seed_ids
 from paperglean.models import Paper
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
@@ -267,7 +267,7 @@ class _Shares:
     whole_map: float
 
 
-def _interest_shares(db: Database, models: GateModels) -> _Shares | None:
+def _interest_shares(db: Database, models: MembershipModels) -> _Shares | None:
     """Score each placed paper once with every topic gate and summarize the shares per cluster.
 
     A paper counts toward its cluster's share when its best topic probability is at least `INTEREST_PROBABILITY`,
@@ -302,7 +302,7 @@ def _interest_shares(db: Database, models: GateModels) -> _Shares | None:
 
 
 def cluster_states(
-    db: Database, profile: Profile, models: GateModels | None = None, *, passed_over_weight: float = 0.0,
+    db: Database, profile: Profile, models: MembershipModels | None = None, *, passed_over_weight: float = 0.0,
 ) -> dict[int, ClusterState]:
     """Classify every cluster as core, adjacent or far and gather the feedback on it and its area.
 
@@ -395,7 +395,7 @@ class ExploreSelector:
     """
 
     def __init__(
-        self, db: Database, settings: Settings, profile: Profile, run_date: date, *, models: GateModels | None = None,
+        self, db: Database, settings: Settings, profile: Profile, run_date: date, *, models: MembershipModels | None = None,
     ):
         self.db = db
         self.model = settings.embedding.space

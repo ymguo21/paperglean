@@ -14,7 +14,7 @@
         "required": [
           "ref", "paper_id", "path", "title", "url", "venue", "decision", "rating_mean",
           "date", "classification", "topic_id", "topic", "gist", "problem", "idea", "contribution",
-          "interest", "quality", "reason", "why", "feedback"
+          "interest", "quality", "reason", "why", "diversity", "feedback"
         ],
         "properties": {
           "ref": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}/[1-9]\\d*$"},
@@ -37,6 +37,12 @@
           "quality": {"type": "integer", "minimum": 1, "maximum": 5},
           "reason": {"type": "string"},
           "why": {"$ref": "#/$defs/why"},
+          "diversity": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["label", "earlier"],
+            "properties": {"label": {"type": "string"}, "earlier": {"type": "integer", "minimum": 0}}
+          },
           "feedback": {"$ref": "#/$defs/feedback"}
         }
       }
@@ -48,10 +54,30 @@
     "why": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["recorded", "method", "pool", "topics", "neighbors", "cluster", "screening"],
+      "required": ["recorded", "method", "pool", "topics", "neighbors", "cluster", "select", "screening"],
       "properties": {
         "recorded": {"type": "boolean"},
-        "method": {"enum": ["interest", "cluster", "random"]},
+        "method": {"enum": ["interest", "select", "cluster", "random"]},
+        "select": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["score", "factors", "quality", "interest"],
+          "properties": {
+            "score": {"type": "number", "minimum": 0},
+            "factors": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["diversity", "quality", "interest"],
+              "properties": {
+                "diversity": {"type": "number", "minimum": 0},
+                "quality": {"type": "number", "minimum": 0},
+                "interest": {"type": "number", "minimum": 0}
+              }
+            },
+            "quality": {"type": "number", "minimum": 1, "maximum": 5},
+            "interest": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        },
         "pool": {"type": ["integer", "null"], "minimum": 0},
         "topics": {
           "type": "array",

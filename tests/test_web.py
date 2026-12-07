@@ -16,7 +16,6 @@ from paperglean.cards import local_date, read_cards
 from paperglean.cli import main
 from paperglean.config import load_settings
 from paperglean.feedback import CardNotFound, write_feedback
-from paperglean.gate import _feedback as gate_feedback
 from paperglean.models import Bucket, SourceRecord
 from paperglean.paths import RESOURCES, user_paths
 from paperglean.profile import load_profile
@@ -380,15 +379,6 @@ def test_marking_read_or_deep_keeps_the_rating_time(cards_db, monkeypatch):
         assert updated_at() == first_mark
         write_feedback(db, REF, deep=True, quality=3)
         assert updated_at() == next_mark
-
-
-def test_deep_mark_gives_the_gate_no_interest_label(cards_db):
-    paths, _, _ = cards_db
-    with Database(paths.db) as db:
-        write_feedback(db, REF, deep=True)
-        paper_id = db.card_paper_id(REF)
-        [entry] = [entry for entry in gate_feedback(db) if entry.paper_id == paper_id]
-        assert entry.interest is None
 
 
 def test_deep_feedback_api_sets_and_clears_mark_and_done(post_feedback, server, monkeypatch, capsys):

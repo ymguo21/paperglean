@@ -4,7 +4,7 @@ Use this standard for initial topics and any newly added topic.
 
 ## 1. Role
 
-Seeds are the initial positive examples for each topic's interest gate (per-topic logistic regression). The gate embeds only **title + abstract**, so seed titles and abstracts must represent the topic core. On day one the gate trains solely on seeds, so seed quality sets early card accuracy.
+Seeds alone define each topic's Members: the topic's Membership Model (a per-topic logistic regression) learns from them against random pool papers, and no rating ever changes it. It embeds only **title + abstract**, so seed titles and abstracts must represent the topic core, and seed quality sets which papers the topic reads for as long as the seeds stay.
 
 ## 2. Inputs
 
@@ -19,13 +19,13 @@ Seeds are the initial positive examples for each topic's interest gate (per-topi
 |---|---|
 | On target | Core problem or method matches `description`; incidental technique use or passing abstract mentions do not count |
 | Facet coverage | Split `description` into 2–4 facets (e.g., ICL: mechanisms, theory, capability limits); >=1 paper per facet |
-| Mostly recent | >=50% from the last 3 years (terminology and problems shift as the gate ranks new papers); 1–2 foundational classics allowed |
+| Mostly recent | >=50% from the last 3 years (terminology and problems shift, and the model judges new papers); 1–2 foundational classics allowed |
 | Reliable quality | Top venue/journal or notably high citations for its cohort; prioritize `quality_preferences.prefer` (e.g., principled methods, theory) |
 | Concrete abstract | Clearly states problem and method; skip promotional abstracts |
 | No duplicates | At most one paper per author follow-up series or method variant |
 
 Exclude:
-- Surveys and position papers (broad abstracts dilute the gate)
+- Surveys and position papers (broad abstracts dilute the Membership Model)
 - Pure benchmark or dataset papers, unless the topic is about evaluation
 - Papers matching `negative_constraints` or `quality_preferences.avoid`
 - Papers already seeded in another topic; if a paper straddles two topics, place it only in the closest match or omit it
@@ -73,7 +73,7 @@ Show the proposed diff and get confirmation before writing seeds to `user/<user_
 
 After writing the approved profile diff, run `paperglean check` to resolve and embed seeds immediately. Confirm >=5 seeds resolve per active topic; investigate unresolved seeds, confirm any replacement diff before writing, and rerun `paperglean check`.
 
-Review trained gates via `paperglean gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml`: for the latest training including these seeds, verify every `seeds` entry has `status: ok` and >=7 titles in `metrics.pool_top10` fit the topic. Check the topic's `seed_median_rank` and `attention`: `seeds_poorly_recovered` means the seeds do not describe one coherent area, so add seeds for the part the user cares about or split the topic (see [Manage topics](topics.md)). If ranking misses, propose seed or description edits and confirm before modifying the profile.
+Review the trained Membership Models via `paperglean gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml`: for the latest training including these seeds, verify every `seeds` entry has `status: ok`, `members` is plausible for the topic, and >=7 titles in `metrics.pool_top10` (its unread Members it scores highest) fit the topic. Check the topic's `seed_median_rank` and `attention`: `seeds_poorly_recovered` means the seeds do not describe one coherent area, so add seeds for the part the user cares about or split the topic (see [Manage topics](topics.md)). If membership misses, propose seed or description edits and confirm before modifying the profile.
 
 ## 8. Constraints
 

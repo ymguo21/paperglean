@@ -69,11 +69,35 @@ def _clear_chinese_labels(conn: sqlite3.Connection) -> None:
     conn.executemany("UPDATE clusters SET label = NULL WHERE id = ?", [(cluster_id,) for cluster_id in _chinese_labels(conn)])
 
 
+# Version 3: the Reserve, the screened Members of each topic and when each was shown as a card.
+RESERVE_VERSION = 3
+_RESERVE = (
+    """
+    CREATE TABLE IF NOT EXISTS reserve (
+        paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+        topic_id TEXT NOT NULL,
+        venue TEXT NOT NULL,
+        membership REAL NOT NULL CHECK (membership BETWEEN 0 AND 1),
+        read_on TEXT NOT NULL,
+        shown_on TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS reserve_topic ON reserve(topic_id, shown_on)",
+)
+
+
+def _add_reserve(conn: sqlite3.Connection) -> None:
+    """Create the Reserve. It starts empty: the read stage fills it with the Members it screens."""
+    for statement in _RESERVE:
+        conn.execute(statement)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
         2, "Clear Chinese cluster labels", _clear_chinese_labels, rewrites_data=lambda conn: bool(_chinese_labels(conn)),
     ),
+    Migration(RESERVE_VERSION, "Add the Reserve", _add_reserve),
 )
 
 DATABASE = Schema(

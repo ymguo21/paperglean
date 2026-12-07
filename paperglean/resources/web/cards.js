@@ -524,7 +524,29 @@ function whyPanel(card) {
     return detail;
   };
 
-  if (why.method === "interest" && why.topics.length) {
+  if (why.method === "select" && why.topics.length) {
+    const [member] = why.topics;
+    const topic = row("Topic", node("strong", "", member.name));
+    const membership = node("span", "why-muted", ` · Member at ${member.score.toFixed(2)}`);
+    membership.title = "Probability from the topic's Membership Model, trained on its seeds; 0.5 or more is a Member";
+    topic.append(membership);
+    const picked = why.select;
+    const factors = picked.factors;
+    const score = row("Selected", `score ${picked.score.toFixed(2)} of ${why.pool} eligible ${card.venue} papers`);
+    const parts = node(
+      "span", "why-muted",
+      ` · Diversity ${factors.diversity.toFixed(2)} × Quality ${factors.quality.toFixed(2)} × Interest ${factors.interest.toFixed(2)}`,
+    );
+    parts.title = "Diversity halves for each card you already had with this label; Quality maps 1–5 onto 0.5–1; "
+      + "Interest maps what you engage with onto 0.9–1";
+    score.append(parts);
+    if (card.diversity) {
+      const label = row("Diversity", card.diversity.label);
+      label.append(node("span", "why-muted", card.diversity.earlier
+        ? ` · ${card.diversity.earlier} earlier card${card.diversity.earlier === 1 ? "" : "s"} with this label`
+        : " · the first card with this label"));
+    }
+  } else if (why.method === "interest" && why.topics.length) {
     const [first, second] = why.topics;
     const detail = row("Topic", node("strong", "", first.name));
     detail.append(first.rank && why.pool

@@ -115,8 +115,18 @@ CREATE TABLE IF NOT EXISTS paper_clusters (
     cluster_id INTEGER NOT NULL REFERENCES clusters(id)
 );
 
+CREATE TABLE IF NOT EXISTS reserve (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+    topic_id TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    membership REAL NOT NULL CHECK (membership BETWEEN 0 AND 1),
+    read_on TEXT NOT NULL,
+    shown_on TEXT
+);
+
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);
 CREATE INDEX IF NOT EXISTS papers_arxiv_id ON papers(arxiv_id);
 CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE INDEX IF NOT EXISTS runs_job_status ON runs(job, status);
 CREATE INDEX IF NOT EXISTS paper_clusters_cluster ON paper_clusters(cluster_id);
+CREATE INDEX IF NOT EXISTS reserve_topic ON reserve(topic_id, shown_on);

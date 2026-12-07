@@ -57,7 +57,8 @@ def test_system_values_are_not_user_settings():
     assert settings.pdf.timeout_seconds == 30
     assert settings.warnings == (
         "pdf is not a setting and is ignored (known top-level keys: arxiv_window_days, decision_overrides, "
-        "deep_read, discovery, embedding, feeds, fulltext, gate, ingest, llm, screening, search, sources, try_factor, "
+        "deep_read, discovery, embedding, feeds, fulltext, gate, ingest, llm, read, screening, search, select, "
+        "sources, try_factor, "
         "web)",
         "llm.invalid_output_retries is not a setting and is ignored (known keys in llm: backend, options, reasoning, "
         "training_cutoff) (the model, key and endpoint go in user/shared/.env as LLM_MODEL, LLM_API_KEY and "
@@ -83,13 +84,12 @@ def test_llm_model_comes_from_environment(monkeypatch):
 
 def test_deep_merge_user_settings():
     user_paths().user_settings.write_text(
-        "gate:\n  w_pos: {5: 4}\n"
+        "gate:\n  C: 4\n"
         "sources:\n  natmi:\n    article_types: [Review]\n"
         "embedding:\n  model: other-embedding\n"
     )
     settings = load_settings()
-    assert settings.gate.w_pos == {5: 4, 4: 1}
-    assert settings.gate.C == 100
+    assert (settings.gate.C, settings.gate.n_background) == (4, 5000)
     assert settings.sources["natmi"]["article_types"] == ["Review"]
     assert settings.sources["natmi"] == {"article_types": ["Review"]}
     assert settings.embedding.provider == "google" and settings.embedding.model == "other-embedding"

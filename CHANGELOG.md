@@ -7,20 +7,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The Interest path reads first and selects afterwards. Each topic's papers (its *Members*) are
+  decided by its seeds alone: a Membership Model trained on the seeds against random pool papers,
+  with no reader feedback; a paper is a Member at probability 0.5 or more. A paper several topics
+  accept belongs, once read, to the topic its screening placed it under, and otherwise to the topic
+  that scores it highest. Every daily run screens unread Members slot by slot (each slot takes as
+  many turns per round as its quota, emptiest Reserves first, newest papers first within a slot), up
+  to `read.max_per_run` (default 40) per run, with no quality gate, and keeps them in the topic's
+  *Reserve* (a new table; the database upgrades itself). Each Interest slot then takes its cards from
+  the Reserve, one at a time, by the product of three attributes of each paper: Diversity (halved for
+  each card the reader already had with the paper's Diversity label), Quality (the screening score,
+  1-5) and Interest (what the reader engages with), weighted by the new `select` settings. Papers with
+  a negative-constraint hit or Quality under `tau_q` are kept but never shown. A slot with nothing
+  eligible stays empty, and `paperglean status` says why (`topics`). Until the Diversity and Interest
+  modules land, every paper is unlabelled and equally interesting, so Quality alone orders the cards.
+- The ranking gate is gone. `gate` settings (and a topic's `gate` block) now tune the Membership
+  Model only (`C`, `n_background`, `w_seed`); `w_pos`, `w_neg`, `w_deep` and `w_mismatch` were
+  removed and are reported as errors when set. `paperglean gate-status` shows each topic's seeds,
+  background, Member count, seed recovery and screening agreement; it no longer reports feedback
+  examples or `explicit_auc`. `try_factor` applies to Explore slots only. Interest cards no longer
+  count as *adjacent*: membership, not the screening's topic, decides whose card a paper is.
+- Explore excludes the topics' Members and asks the Membership Models which research-map clusters
+  the topics cover; its picking, screening and quality gate are unchanged. An Explore card's topic fit
+  (`interest` on the card, the gate AUC in `gate-status`) is now the best membership probability.
+- Cards that Select took carry `why.method: select`, their score and factors (`why.select`) and
+  their Diversity label with how many cards with it came before (`diversity`).
+
 ### Added
 
 - `paperglean daily --extra --quota <interest|explore>.<venue>=N` adds a round of cards from one
   venue only, without editing the profile: N Interest cards for each active topic (or for one topic
   with `--topic <topic_id>`), or N Explore cards. It runs after today's daily run has succeeded.
 
-- The interest gate learns from cards you mark for deep reading without rating their Interest
-  (`gate.w_deep`, default 1.0); a rating always wins over a deep mark. An opt-in `gate.w_mismatch`
-  (default 0, off; try 0.1-0.3) makes Interest cards that screening placed in another topic, or in
-  none, weak negatives for the topic that picked them. It is off because on two users' data it cost
-  seed recovery on broad topics without a measurable gain.
 - `paperglean gate-status` reports each topic's seed recovery: every seed is left out in turn and
   ranked among all embedded papers, screened or not (`seed_median_rank`, `seed_recall_at_50`). It
-  also reports how often screening disagreed with the topic's Interest picks (`screened`,
+  also reports how often screening placed the topic's read Members elsewhere (`screened`,
   `mismatch_rate`) and an
   `attention` list (`seeds_poorly_recovered`, `screening_often_disagrees`) for topics that need more
   seeds, a narrower description or a split. Older gate reports show these as empty until the next

@@ -1,7 +1,7 @@
 # Embedding providers
 
-PaperGlean embeds each paper's title and abstract once. The vectors drive the per-topic interest
-gate, the research map behind Explore, and the "similar papers" evidence on cards. An embedding
+PaperGlean embeds each paper's title and abstract once. The vectors drive each topic's Membership
+Model (which papers belong to it), the research map behind Explore, and the "similar papers" evidence on cards. An embedding
 provider is the code that sends text to a model and returns those vectors. PaperGlean uses
 Gemini embedding models through the built-in `google` provider, and plugins can add others.
 
@@ -122,16 +122,16 @@ Each stored vector carries a label and a size. The label is:
 - followed by `(option=value, ...)` for each `vector_options` entry that differs from its default,
   for example `gemini-embedding-001 (task_type=CLUSTERING)`.
 
-Everything that reads vectors (the interest gate, scoring, the research map, Explore and card
+Everything that reads vectors (the Membership Models, the research map, Explore and card
 evidence) uses only vectors with the current label and size, so vectors from different settings
 never mix. When you change the label or the size:
 
 1. `paperglean check` warns under "Embedding vectors" how many papers have vectors only from the
    old settings, and which labels are stored.
 2. Each daily run logs the same warning (in `user/<user_id>/data/logs/daily.err.log` for scheduled runs) and
-   re-embeds those papers as the provider's limits allow. A large pool can take more than one run; meanwhile the gate trains, and
-   the research map is rebuilt, from the papers already re-embedded, and Explore and scoring see
-   only those papers.
+   re-embeds those papers as the provider's limits allow. A large pool can take more than one run; meanwhile the Membership Models train, and
+   the research map is rebuilt, from the papers already re-embedded, and the read stage and Explore
+   see only those papers.
 3. The research map is rebuilt from scratch under the new label: cluster ids and labels are not
    carried over from the old map, so cluster names are regenerated and Explore hit rates start
    again.

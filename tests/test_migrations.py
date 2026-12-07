@@ -19,7 +19,7 @@ from paperglean.store.migrations import (
     schema_snapshot,
     schema_version,
 )
-from paperglean.store.migrations.database import DATABASE
+from paperglean.store.migrations.database import DATABASE, RESERVE_VERSION
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "db"
@@ -487,3 +487,14 @@ def test_venue_quotas_script_renames_generic_queues_after_the_migration(tmp_path
         rows = conn.execute("SELECT queue, queue_topic FROM screenings ORDER BY paper_id").fetchall()
         assert rows == [("interest.iclr", "topic-a"), ("interest.arxiv", "topic-a")]
         assert script._migrate(conn, apply=True) == "no generic queues; nothing to do"
+
+
+def test_version_2_gains_the_empty_reserve_without_a_backup(tmp_path):
+    path = tmp_path / "data.sqlite3"
+    with closing(_open(path)) as conn:
+        migrate(conn, DATABASE, path, target=RESERVE_VERSION - 1)
+        conn.execute("INSERT INTO runs (job, started_at, status) VALUES ('daily', '2026-11-21', 'succeeded')")
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest
+        assert db.reserve_rows() == [] and db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    assert not list(tmp_path.glob("*.bak"))
