@@ -2,8 +2,8 @@
 
 An unread Member is a Member of an active topic, embedded, never screened, and published at a venue where the topic
 has an Interest quota (a paper at any other venue could never become a card). A feed paper must be inside
-`arxiv_window_days`; older ones age out as before. Full mode reads every unread Member, in `read_order`, up to
-`read.max_per_run` per run over all topics.
+`arxiv_window_days`; older ones age out as before. Full mode reads unread Members slot by slot (`read_order`),
+up to `read.max_per_run` per run over all topics.
 """
 
 from collections.abc import Mapping, Sequence
@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from paperglean.attributes import Attributes, RunContext
 from paperglean.config import Settings
 from paperglean.models import Bucket, Paper, Status
-from paperglean.pipeline.reading import ReadCandidate, read_order
+from paperglean.pipeline.reading import ReadCandidate, ReadSlot, read_order
 from paperglean.profile import Profile
 from paperglean.select import RoundQuota
 from paperglean.sources import registry
@@ -52,10 +52,7 @@ def unread_members(
     screened = db.screened_paper_ids()
     result: dict[str, list[tuple[Paper, str]]] = {}
     for topic in profile.active_topics:
-        venues = {venue for venue, count in profile.topic_quota(topic).items() if count > 0}
-        if only is not None:
-            # An extra round's one queue replaces the profile's quotas, as it does for the slots.
-            venues = {only.venue} if only.path == "interest" and only.topic in (None, topic.id) else set()
+        venues = set(_quotas(profile, topic.id, only))
         found = []
         for paper_id in members.get(topic.id, {}):
             if paper_id in screened:
@@ -70,11 +67,31 @@ def unread_members(
     return result
 
 
+def _quotas(profile: Profile, topic_id: str, only: RoundQuota | None) -> dict[str, int]:
+    """Venue: quota of a topic's Interest slots this round, in the profile's order; an extra round's one queue
+    (`only`) replaces the profile's quotas, as it does for the slots."""
+    if only is not None:
+        return {only.venue: only.quota} if only.path == "interest" and only.topic in (None, topic_id) else {}
+    topic = next(item for item in profile.active_topics if item.id == topic_id)
+    return {venue: count for venue, count in profile.topic_quota(topic).items() if count > 0}
+
+
+def read_slots(db: Database, profile: Profile, *, only: RoundQuota | None = None) -> list[ReadSlot]:
+    """The round's Interest slots in the profile's order (topics, then each topic's venues), with their quotas and
+    the unshown papers in their Reserves."""
+    held = db.reserve_slot_sizes()
+    return [
+        ReadSlot(topic.id, venue, quota, held.get((topic.id, venue), 0))
+        for topic in profile.active_topics for venue, quota in _quotas(profile, topic.id, only).items()
+    ]
+
+
 def reading_list(
     ctx: RunContext, attributes: Attributes, unread: Mapping[str, Sequence[tuple[Paper, str]]], limit: int,
+    slots: Sequence[ReadSlot] = (),
 ) -> list[ReadCandidate]:
-    """The unread Members to screen this run: every topic's, with the attributes' estimates, in `read_order`, cut at
-    `limit`."""
+    """The unread Members to screen this run: every topic's, with the attributes' estimates, in `read_order` over
+    `slots`, cut at `limit`."""
     candidates = []
     for topic_id, entries in unread.items():
         ids = [paper.id for paper, _ in entries]
@@ -82,4 +99,4 @@ def reading_list(
         for paper, venue in entries:
             known = {name: values[paper.id] for name, values in estimates.items() if paper.id in values}
             candidates.append(ReadCandidate(paper.id, topic_id, venue, paper.paper_date, known))
-    return read_order(candidates)[:limit]
+    return read_order(candidates, slots)[:limit]

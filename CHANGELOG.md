@@ -11,9 +11,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Interest path reads first and selects afterwards. Each topic's papers (its *Members*) are
   decided by its seeds alone: a Membership Model trained on the seeds against random pool papers,
-  with no reader feedback; a paper is a Member at probability 0.5 or more, and belongs to the topic
-  that scores it highest. Every daily run screens unread Members, newest first and up to
-  `read.max_per_run` (default 40) per run, with no quality gate, and keeps them in the topic's
+  with no reader feedback; a paper is a Member at probability 0.5 or more. A paper several topics
+  accept belongs, once read, to the topic its screening placed it under, and otherwise to the topic
+  that scores it highest. Every daily run screens unread Members slot by slot (each slot takes as
+  many turns per round as its quota, emptiest Reserves first, newest papers first within a slot), up
+  to `read.max_per_run` (default 40) per run, with no quality gate, and keeps them in the topic's
   *Reserve* (a new table; the database upgrades itself). Each Interest slot then takes its cards from
   the Reserve, one at a time, by the product of three attributes of each paper: Diversity (halved for
   each card the reader already had with the paper's Diversity label), Quality (the screening score,

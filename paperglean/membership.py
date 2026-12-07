@@ -4,14 +4,15 @@ A topic's Membership Model is a logistic regression on the pool embedding, train
 random background of the pool. No reader feedback of any kind enters it: what the reader engages with is the
 Interest attribute's business (`paperglean/attributes/`), and letting it narrow the topic is how a topic collapses
 onto one kind of paper. A paper is a Member at probability `MEMBER_PROBABILITY` or more; a paper that is a Member of
-several topics belongs to the one that gives it the highest probability (`members`).
+several topics belongs, once read, to the topic its Screening placed it under, and otherwise to the one that gives it
+the highest probability (`choose_topic`).
 
 Explore and `paperglean discover` use the same models to tell which research-map clusters the topics already cover.
 """
 
 import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -373,15 +374,12 @@ def prepare_seeds(
     return _embedded_seeds(db, settings, profile, topic_seeds)
 
 
-def assign_members(
+def accepted_topics(
     paper_ids: np.ndarray, matrix: np.ndarray, models: dict[str, _TopicModel], *, exclude: frozenset[int] = frozenset(),
-) -> dict[str, dict[int, float]]:
-    """Each topic's Members and their membership probabilities, from the rows of `matrix` (ids in `paper_ids`).
-
-    A paper that is a Member of several topics belongs to the one with the highest probability (ties to the topic id
-    that sorts first). Papers in `exclude` (the Seeds) are nobody's Members.
-    """
-    best: dict[int, tuple[float, str]] = {}
+) -> dict[int, dict[str, float]]:
+    """For each paper some model accepts (rows of `matrix`, ids in `paper_ids`), the accepting topics and their
+    probabilities. Papers in `exclude` (the Seeds) are nobody's Members."""
+    accepted: dict[int, dict[str, float]] = {}
     for topic_id in sorted(models):
         model = models[topic_id]
         rows = _member_rows(model, matrix)
@@ -389,28 +387,68 @@ def assign_members(
             continue
         probabilities = model.probabilities(matrix[rows])
         for paper_id, probability in zip(paper_ids[rows].tolist(), probabilities.tolist(), strict=True):
-            if paper_id in exclude:
-                continue
-            if paper_id not in best or probability > best[paper_id][0]:
-                best[paper_id] = (probability, topic_id)
-    result: dict[str, dict[int, float]] = {topic_id: {} for topic_id in models}
-    for paper_id, (probability, topic_id) in best.items():
-        result[topic_id][paper_id] = probability
+            if paper_id not in exclude:
+                accepted.setdefault(paper_id, {})[topic_id] = probability
+    return accepted
+
+
+def choose_topic(probabilities: Mapping[str, float], preferred: str | None = None) -> str:
+    """The topic a paper belongs to among those that accept it (`probabilities`): `preferred` (the topic its Screening
+    placed it in, when that may count) if it accepts the paper, otherwise the highest probability (ties to the topic id
+    that sorts first)."""
+    if preferred is not None and preferred in probabilities:
+        return preferred
+    return min(probabilities, key=lambda topic_id: (-probabilities[topic_id], topic_id))
+
+
+def group_members(
+    accepted: Mapping[int, Mapping[str, float]], topic_ids: Iterable[str], preferred: Mapping[int, str] | None = None,
+) -> dict[str, dict[int, float]]:
+    """Each topic's Members and their probabilities for that topic: every accepted paper in the topic `choose_topic`
+    gives it, with `preferred` mapping read papers to the topic their Screening placed them in."""
+    result: dict[str, dict[int, float]] = {topic_id: {} for topic_id in topic_ids}
+    preferred = preferred or {}
+    for paper_id, probabilities in accepted.items():
+        topic_id = choose_topic(probabilities, preferred.get(paper_id))
+        result.setdefault(topic_id, {})[paper_id] = probabilities[topic_id]
     return result
 
 
-def members(db: Database, settings: Settings, models: "MembershipModels | None") -> dict[str, dict[int, float]]:
-    """Each active topic's Members (paper id: membership probability) over the whole pool, Seeds excluded."""
+def assign_members(
+    paper_ids: np.ndarray, matrix: np.ndarray, models: dict[str, _TopicModel], *, exclude: frozenset[int] = frozenset(),
+    preferred: Mapping[int, str] | None = None,
+) -> dict[str, dict[int, float]]:
+    """Each topic's Members and their membership probabilities, from the rows of `matrix` (ids in `paper_ids`).
+
+    A paper that several models accept belongs to the topic `preferred` names for it when that topic accepts it (the
+    topic a read paper's Screening placed it in), otherwise to the one with the highest probability.
+    """
+    return group_members(accepted_topics(paper_ids, matrix, models, exclude=exclude), models, preferred)
+
+
+def membership_probabilities(
+    db: Database, settings: Settings, models: "MembershipModels | None",
+) -> dict[int, dict[str, float]]:
+    """Every paper of the pool some topic accepts, with the accepting topics' probabilities; Seeds excluded."""
     if models is None or not models.topics:
         return {}
     if models.embedding_model != settings.embedding.space:
         raise ValueError("Membership models and settings must use the same embedding model")
     vectors = db.embedding_vectors(settings.embedding.space, settings.embedding.dimensions)
     if not vectors:
-        return {topic_id: {} for topic_id in models.topics}
+        return {}
     paper_ids = np.fromiter(vectors, dtype=np.int64, count=len(vectors))
     matrix = np.stack(list(vectors.values()))
-    return assign_members(paper_ids, matrix, models.topics, exclude=models.seed_ids)
+    return accepted_topics(paper_ids, matrix, models.topics, exclude=models.seed_ids)
+
+
+def members(
+    db: Database, settings: Settings, models: "MembershipModels | None", *, preferred: Mapping[int, str] | None = None,
+) -> dict[str, dict[int, float]]:
+    """Each active topic's Members (paper id: membership probability) over the whole pool, Seeds excluded."""
+    if models is None or not models.topics:
+        return {}
+    return group_members(membership_probabilities(db, settings, models), models.topics, preferred)
 
 
 def topic_probabilities(

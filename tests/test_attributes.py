@@ -16,7 +16,7 @@ from paperglean.attributes import (
 from paperglean.config import ConfigError, load_settings
 from paperglean.models import Bucket, SourceRecord
 from paperglean.pipeline import scoring
-from paperglean.pipeline.reading import ReadCandidate, read_order
+from paperglean.pipeline.reading import ReadCandidate, ReadSlot, read_order
 from paperglean.store.db import Database
 
 TODAY = date(2026, 11, 21)
@@ -66,11 +66,33 @@ def test_the_factors_and_their_product():
     assert scoring.combine(scoring.Factors(0.5, 0.75, 0.9)) == pytest.approx(0.3375)
 
 
-def test_full_mode_reads_newest_first_whatever_the_estimates():
-    old = ReadCandidate(1, "t", "arxiv", date(2026, 1, 1), {"quality": 5.0})
-    new = ReadCandidate(2, "t", "iclr", date(2026, 3, 1))
-    tie = ReadCandidate(0, "u", "iclr", date(2026, 3, 1))
-    assert [item.paper_id for item in read_order([old, new, tie])] == [0, 2, 1]
+def _candidates(slot, *days, start=0):
+    topic, venue = slot
+    return [ReadCandidate(start + index, topic, venue, date(2026, 3, day)) for index, day in enumerate(days)]
+
+
+def test_full_mode_reads_slot_by_slot_newest_first_whatever_the_estimates():
+    a, b, c = ("t", "arxiv"), ("t", "iclr"), ("u", "arxiv")
+    candidates = (_candidates(a, 1, 5, 3, start=10) + _candidates(b, 2, 9, start=20)
+                  + _candidates(c, 4, start=30) + [ReadCandidate(40, "t", "jmlr", date(2026, 3, 30), {"quality": 5.0})])
+    slots = [ReadSlot("t", "arxiv", 1, 0), ReadSlot("t", "iclr", 1, 0), ReadSlot("u", "arxiv", 1, 0),
+             ReadSlot("u", "iclr", 1, 0)]
+    order = [item.paper_id for item in read_order(candidates, slots)]
+    # One turn per slot per round, each slot newest first; a slot with nothing unread (u/iclr) is skipped; a paper
+    # whose slot is not in the round comes last.
+    assert order == [11, 21, 30, 12, 20, 10, 40]
+
+
+def test_slots_with_the_fewest_unshown_reserve_papers_go_first_and_quotas_give_turns():
+    a, b, c = ("t", "arxiv"), ("t", "iclr"), ("u", "arxiv")
+    candidates = _candidates(a, 1, 2, 3, start=10) + _candidates(b, 1, 2, 3, start=20) + _candidates(c, 1, 2, 3, start=30)
+    slots = [ReadSlot("t", "arxiv", 2, 3), ReadSlot("t", "iclr", 1, 1), ReadSlot("u", "arxiv", 1, 1)]
+    order = [item.paper_id for item in read_order(candidates, slots)]
+    # Round 1: t/iclr and u/arxiv (1 waiting each; ties in profile order), then t/arxiv (3); t/arxiv takes its
+    # second turn after every slot's first. Round 2: the counts include what round 1 read (2, 2, 5).
+    assert order[:4] == [22, 32, 12, 11]
+    assert order[4:6] == [21, 31]
+    assert sorted(order) == sorted(item.paper_id for item in candidates)
 
 
 def test_select_and_read_settings(isolated_home):

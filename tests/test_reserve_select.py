@@ -13,7 +13,7 @@ from paperglean.config import load_settings
 from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.pipeline import scoring
 from paperglean.profile import load_profile
-from paperglean.read import reading_list, unread_members
+from paperglean.read import read_slots, reading_list, unread_members
 from paperglean.select import RoundQuota
 from paperglean.models import Path as QueuePath
 from paperglean.select_cards import ALL_EXCLUDED, RAN_OUT, RESERVE_EMPTY, SlotNeed, select_topic, selection_record
@@ -191,11 +191,85 @@ def test_the_read_stage_reads_unread_members_at_quota_venues_newest_first(contex
     members = {TOPIC: dict.fromkeys([newest, older, journal, no_slot, future, read, failed], 0.9)}
     unread = unread_members(db, context.profile, members, DAY)
     assert sorted(paper.id for paper, _ in unread[TOPIC]) == sorted([newest, older, journal])
-    chosen = reading_list(context, Attributes(NoLabels(), ScreeningScore(), ConstantInterest()), unread, 2)
-    assert [item.paper_id for item in chosen] == [newest, older]
-    assert chosen[0].estimates == {"interest": 0.5} and chosen[0].venue == "arxiv"
+    slots = read_slots(db, context.profile)
+    # The profile's order, each slot's quota, and the unshown papers already in its Reserve.
+    assert [(slot.venue, slot.quota, slot.reserve) for slot in slots] == [("arxiv", 2, 1), ("jmlr", 1, 0)]
+    chosen = reading_list(context, Attributes(NoLabels(), ScreeningScore(), ConstantInterest()), unread, 2, slots)
+    # Slot by slot: the journal slot, whose Reserve is emptier, reads first; the arXiv slot then reads its newest.
+    assert [item.paper_id for item in chosen] == [journal, newest]
+    assert chosen[1].estimates == {"interest": 0.5} and chosen[1].venue == "arxiv"
     # An extra round's one queue reads only its venue and topic, even one the profile's quotas leave out.
     only = unread_members(db, context.profile, members, DAY, only=RoundQuota(QueuePath.INTEREST, "iclr", 1, TOPIC))
     assert [paper.id for paper, _ in only[TOPIC]] == [no_slot]
     assert unread_members(db, context.profile, members, DAY,
                           only=RoundQuota(QueuePath.EXPLORE, "jmlr", 1)) == {TOPIC: []}
+
+
+def test_a_read_paper_belongs_to_the_topic_its_screening_placed_it_in():
+    from paperglean.membership import choose_topic, group_members
+
+    accepted = {1: {"t_a": 0.9, "t_b": 0.6}, 2: {"t_a": 0.9, "t_b": 0.6}, 3: {"t_a": 0.7}, 4: {"t_b": 0.55, "t_a": 0.55}}
+    # Unread papers: the highest probability (ties to the topic id that sorts first).
+    assert group_members(accepted, ["t_a", "t_b"]) == {"t_a": {1: 0.9, 2: 0.9, 3: 0.7, 4: 0.55}, "t_b": {}}
+    # Read papers: the Screening's topic when it accepts the paper, else as before.
+    grouped = group_members(accepted, ["t_a", "t_b"], {1: "t_b", 3: "t_b", 4: None})
+    assert grouped == {"t_a": {2: 0.9, 3: 0.7, 4: 0.55}, "t_b": {1: 0.6}}
+    assert choose_topic({"t_a": 0.9}, "t_none") == "t_a"
+
+
+def test_the_read_stage_and_rehoming_follow_the_screenings_topic(monkeypatch):
+    import numpy as np
+
+    from paperglean import daily
+    from paperglean.attributes import load_attributes
+    from paperglean.membership import MembershipModels, _TopicModel
+    from paperglean.models import Extraction, ExtractionMethod, Screening
+
+    monkeypatch.setenv("LLM_MODEL", "offline-model")
+    settings = load_settings()
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
+    loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    topic = loaded.active_topics[0]
+    second = replace(topic, id="t_second", quota={"arxiv": 1})
+    no_slot = replace(topic, id="t_no_slot", quota={"jmlr": 1})
+    profile = replace(loaded, topics=(topic, second, no_slot), paths={"interest": True, "explore": False},
+                      quotas={"interest": {"arxiv": 1}, "explore": {}})
+    space = settings.embedding.space
+    # Every paper sits where t_icl scores 0.88, t_second 0.62 and t_no_slot 0.73.
+    models = MembershipModels(model_version="v", embedding_model=space, topics={
+        TOPIC: _TopicModel(np.array([2.0, 0.0]), 0.0), "t_second": _TopicModel(np.array([0.5, 0.0]), 0.0),
+        "t_no_slot": _TopicModel(np.array([1.0, 0.0]), 0.0),
+    })
+    placed = {"To second": "t_second", "To no slot": "t_no_slot", "Unplaced": None}
+    monkeypatch.setattr("paperglean.daily.extract_paper",
+                        lambda _db, _http, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML))
+    monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, _e, active, _s: Screening(
+        paper_id=paper.id, llm_model="m", profile_hash=active.hash,
+        output={**OUTPUT, "topic": {**OUTPUT["topic"], "topic_id": placed[paper.title]}}))
+    with Database(":memory:") as db:
+        ids = {}
+        for title in placed:
+            ids[title] = _paper(db, title)
+            db.save_embedding(ids[title], space, np.array([1.0, 0.0], dtype=np.float32))
+        # A background paper, so that no model is constant.
+        db.save_embedding(_paper(db, "Background", bucket=Bucket.CONFERENCE, venue="Unlisted"), space,
+                          np.array([-1.0, 0.0], dtype=np.float32))
+        run = daily.open_run(db, settings, profile, DAY, force=False, extra=False)
+        found = daily.find_members(run, models)
+        # Unread: the highest probability.
+        assert set(found[TOPIC]) == set(ids.values()) and not found["t_second"]
+        daily.read_members(run, found, load_attributes(settings))
+        homes = {row["paper_id"]: (row["topic_id"], round(row["membership"], 2)) for row in db.reserve_rows()}
+        # Read: the Screening's topic when it accepts the paper and has a quota at its venue; otherwise as before.
+        assert homes == {ids["To second"]: ("t_second", 0.62), ids["To no slot"]: (TOPIC, 0.88),
+                         ids["Unplaced"]: (TOPIC, 0.88)}
+        assert ids["To second"] in found["t_second"] and ids["To second"] not in found[TOPIC]
+        queue_topic = db.conn.execute("SELECT queue_topic FROM screenings WHERE paper_id = ?",
+                                      (ids["To second"],)).fetchone()[0]
+        assert queue_topic == "t_second"
+        # The next run's Members (and re-homing) keep each read paper where its Screening put it.
+        again = daily.find_members(run, models)
+        assert set(again["t_second"]) == {ids["To second"]}
+        assert {row["paper_id"]: row["topic_id"] for row in db.reserve_rows()} == {
+            paper_id: topic_id for paper_id, (topic_id, _) in homes.items()
+        }

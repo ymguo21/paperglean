@@ -86,10 +86,15 @@ embedding, trained on the topic's Seeds (each weighing `gate.w_seed`) against up
 `gate.n_background` papers drawn with `Random(0)` from the rest of the pool, together weighing as
 much as the Seeds. No reader feedback enters it. A paper is a Member at probability 0.5 or more
 (`MEMBER_PROBABILITY`); a model whose scores span less than `SEPARATION` separates nothing, so its
-topic has no Members; Seeds are nobody's Members; a paper that is a Member of several topics
-belongs to the one with the highest probability. `find_members` recomputes the Members every run
-and moves each unshown Reserve row to the topic its paper is a Member of now. A row whose paper is
-no longer anyone's Member keeps its topic and Select skips it.
+topic has no Members; Seeds are nobody's Members. A paper several models accept belongs to one
+topic (`membership.choose_topic`): a paper not read yet to the topic with the highest probability;
+a read paper to the topic its Screening placed it under (`screenings.topic_id`) when that topic
+is active, accepts the paper and has an Interest quota at the paper's venue (any other topic could
+never show it), and otherwise to the highest probability. `find_members` recomputes the Members
+every run (keeping every accepting topic's probability in `run.accepted`) and moves each unshown
+Reserve row, with its Screening, to the topic its paper belongs to now; the stored membership is
+that topic's probability. A row whose paper is no longer anyone's Member keeps its topic and
+Select skips it.
 
 ### Reading
 
@@ -97,8 +102,15 @@ no longer anyone's Member keeps its topic and Select skips it.
 topic's unread Members (`read.unread_members`): embedded, never screened, not a feed paper dated
 after the run, and at a venue where the topic has an Interest quota (an extra round with `--quota`
 replaces the profile's quotas with its one queue). Each attribute may estimate its raw value
-before reading (`Attribute.estimate`); `read_order` orders the candidates (full mode: newest first,
-ignoring the estimates) and the stage screens the first `read.max_per_run` over all topics.
+before reading (`Attribute.estimate`). `read_order` orders the candidates over the round's slots
+(`read.read_slots`: each topic's Interest slots in the profile's order, with their quotas and the
+unshown papers in their Reserves), and the stage screens the first `read.max_per_run` over all
+topics. Full mode, which ignores the estimates, reads slot by slot: the slots take turns in rounds,
+a slot taking as many turns in a round as its quota (first every slot's first turn, then the
+second turns, and so on); within a round the slots whose Reserve holds the fewest unshown papers
+go first, counting what earlier rounds took, ties in the profile's order; a slot with no unread
+Member is skipped; within a slot, newest first. So a run's reads are shared among the slots
+instead of going to the topics with the newest papers.
 
 Each paper is extracted and screened as on the Explore path: a failed extraction counts
 `extract_failed` (a retryable one leaves the paper unread), a non-transient screening error counts
@@ -106,7 +118,8 @@ Each paper is extracted and screened as on the Explore path: a failed extraction
 outages in a row the run stops. A screened Member is stored with `path = 'interest'`,
 `queue = 'interest.<venue>'`, `queue_topic` its topic, `gate_score` its membership probability,
 `passed = 0` and no reject reason, and enters the Reserve (`reserve`: topic, venue, membership,
-`read_on`). There is no quality gate: Select applies the exclusions.
+`read_on`) of the topic it belongs to: the Screening, which read the full text, may move it to another
+topic that accepts it, as above. There is no quality gate: Select applies the exclusions.
 
 ### Attributes and Select
 

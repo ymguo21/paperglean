@@ -68,6 +68,15 @@ class ReserveQueries(StoreBase):
                 moved += 1
         return moved
 
+    def reserve_placements(self) -> dict[int, tuple[str | None, str]]:
+        """Paper id: (the topic its Screening placed it under, its venue) for every paper the read stage read, shown or
+        not."""
+        return {
+            row["paper_id"]: (row["topic_id"], row["venue"]) for row in self.conn.execute(
+                "SELECT r.paper_id, s.topic_id, r.venue FROM reserve r JOIN screenings s ON s.paper_id = r.paper_id",
+            )
+        }
+
     def reserve_paper_ids(self) -> set[int]:
         return {row[0] for row in self.conn.execute("SELECT paper_id FROM reserve")}
 
@@ -88,6 +97,14 @@ class ReserveQueries(StoreBase):
             (row[0], row[1]): row[2] for row in self.conn.execute(
                 "SELECT topic_id, venue, COUNT(*) FROM reserve WHERE shown_on = ? GROUP BY topic_id, venue",
                 (day.isoformat(),),
+            )
+        }
+
+    def reserve_slot_sizes(self) -> dict[tuple[str, str], int]:
+        """(topic, venue): rows not shown yet."""
+        return {
+            (row[0], row[1]): row[2] for row in self.conn.execute(
+                "SELECT topic_id, venue, COUNT(*) FROM reserve WHERE shown_on IS NULL GROUP BY topic_id, venue",
             )
         }
 

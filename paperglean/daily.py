@@ -10,7 +10,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import partial
 from pathlib import Path
@@ -25,14 +25,15 @@ from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
 from paperglean.membership import (
-    MembershipModels, members, profile_seed_ids, resolve_profile_seeds, train_membership,
+    MembershipModels, choose_topic, group_members, membership_probabilities, profile_seed_ids, resolve_profile_seeds,
+    train_membership,
 )
 from paperglean.models import Candidate, Paper, Path as QueuePath, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
 from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
 from paperglean.pipeline.state import RunStats, TopicStats
 from paperglean.profile import Profile
-from paperglean.read import Members, age_out_feed_papers, reading_list, unread_members
+from paperglean.read import Members, age_out_feed_papers, read_slots, reading_list, unread_members
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import RoundQuota, select_candidates, slot_key
 from paperglean.select_cards import SlotNeed, selection_record, select_topic
@@ -92,7 +93,7 @@ def _record_read(
     db: Database, paper: Paper, topic_id: str, venue: str, membership: float, run_date: date, position: int,
     screen: Screening, tau_q: int,
 ) -> None:
-    """Store a read Member's Screening and put it in its topic's Reserve.
+    """Store a read Member's Screening and put it in the Reserve of `topic_id` (with `membership`, its probability).
 
     There is no quality gate here: the Screening is stored with `passed = 0` and no reject reason, and Select
     applies the exclusions when it chooses cards.
@@ -127,6 +128,8 @@ class DailyRun:
     force: bool = False
     # An extra round's one queue (`daily --extra --quota`), filled instead of the profile's quotas.
     quota: RoundQuota | None = None
+    # Every paper some topic's Membership Model accepts, with each accepting topic's probability (`find_members`).
+    accepted: dict[int, dict[str, float]] = field(default_factory=dict)
 
     def checkpoint(self) -> None:
         """Store the statistics so far, so the run's row keeps what was done if the process dies."""
@@ -212,9 +215,31 @@ def train_membership_models(
     return train_membership(run.db, run.settings, run.profile, client, seed_resolver, gate_dir, prepared=seeds)
 
 
+def _placed_topic(profile: Profile, topic_id: str | None, venue: str) -> str | None:
+    """The topic a Screening placed a paper under, when it may decide the paper's topic: an active topic with an
+    Interest quota at the paper's venue (any other could never show it). None otherwise."""
+    active = {topic.id: topic for topic in profile.active_topics}
+    if topic_id not in active or profile.topic_quota(active[topic_id]).get(venue, 0) <= 0:
+        return None
+    return topic_id
+
+
 def find_members(run: DailyRun, models: MembershipModels | None) -> Members:
-    """Each active topic's Members; unshown Reserve rows follow their paper to the topic it is a Member of now."""
-    found = members(run.db, run.settings, models) if run.profile.paths["interest"] else {}
+    """Each active topic's Members, and the papers each topic's model accepts (`run.accepted`).
+
+    A paper several models accept belongs to the topic its Screening placed it under, when that topic accepts it and
+    has a quota at its venue (`_placed_topic`), otherwise to the highest probability. Unshown Reserve rows follow their
+    paper to the topic it is a Member of now.
+    """
+    if not run.profile.paths["interest"] or models is None or not models.topics:
+        found: Members = {}
+    else:
+        run.accepted = membership_probabilities(run.db, run.settings, models)
+        preferred = {
+            paper_id: topic_id for paper_id, (placed, venue) in run.db.reserve_placements().items()
+            if (topic_id := _placed_topic(run.profile, placed, venue)) is not None
+        }
+        found = group_members(run.accepted, models.topics, preferred)
     current = {paper_id: (topic_id, p) for topic_id, papers in found.items() for paper_id, p in papers.items()}
     with run.db.transaction():
         run.db.rehome_reserve(current)
@@ -236,7 +261,8 @@ def update_research_map(run: DailyRun) -> None:
 
 
 def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
-    """Screen unread Members, newest first, up to `read.max_per_run`, and put each in its topic's Reserve.
+    """Screen unread Members slot by slot (`read_order`), up to `read.max_per_run`, and put each in the Reserve of
+    the topic it belongs to (its Screening may move it to another topic that accepts it, `find_members`).
 
     Full text is fetched and screened as on the Explore path; a paper whose full text cannot be fetched, or whose
     screening fails, is handled as there. A provider outage leaves the paper unread; after
@@ -252,7 +278,8 @@ def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
     for topic_id, entries in unread.items():
         stats.topics[topic_id].unread = len(entries)
     ctx = RunContext(db=db, settings=run.settings, profile=run.profile, run_date=run.run_date)
-    chosen = reading_list(ctx, attributes, unread, run.settings.read.max_per_run)
+    slots = read_slots(db, run.profile, only=run.quota)
+    chosen = reading_list(ctx, attributes, unread, run.settings.read.max_per_run, slots)
     outages = 0
     with http_client(run.settings) as http:
         for position, item in enumerate(chosen, start=1):
@@ -284,10 +311,17 @@ def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
                     run.checkpoint()
                 continue
             outages = 0
+            # The Screening read the full text: it decides the paper's topic among those that accept it.
+            accepted = run.accepted.get(paper.id) or {item.topic_id: found[item.topic_id][paper.id]}
+            placed = _placed_topic(run.profile, screening.output["topic"]["topic_id"], item.venue)
+            topic_id = choose_topic(accepted, placed if placed is not None else item.topic_id)
+            if topic_id != item.topic_id:
+                del found[item.topic_id][paper.id]
+                found.setdefault(topic_id, {})[paper.id] = accepted[topic_id]
             with db.transaction():
                 stats.count_usage(screening)
-                _record_read(db, paper, item.topic_id, item.venue, found[item.topic_id][paper.id], run.run_date,
-                             position, screening, run.profile.tau_q)
+                _record_read(db, paper, topic_id, item.venue, accepted[topic_id], run.run_date, position, screening,
+                             run.profile.tau_q)
                 entry.read += 1
                 run.checkpoint()
 
