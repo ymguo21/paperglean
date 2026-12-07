@@ -46,7 +46,8 @@ class ReserveQueries(StoreBase):
         return rows
 
     def rehome_reserve(self, topics: Mapping[int, tuple[str, float]]) -> int:
-        """Move unshown rows to the topic each paper is a Member of now (`topics`: paper id: (topic, probability)).
+        """Move unshown rows, and their Screenings, to the topic each paper is a Member of now (`topics`: paper id:
+        (topic, probability)).
 
         Rows of papers that are no longer a Member of any topic keep their topic; Select skips them. Returns how many
         rows moved.
@@ -58,6 +59,11 @@ class ReserveQueries(StoreBase):
                 self.conn.execute(
                     "UPDATE reserve SET topic_id = ?, membership = ? WHERE paper_id = ?",
                     (current[0], current[1], row["paper_id"]),
+                )
+                # The Screening follows, so the card is the new topic's when Select takes it.
+                self.conn.execute(
+                    "UPDATE screenings SET queue_topic = ?, gate_topic_id = ?, gate_score = ? WHERE paper_id = ?",
+                    (current[0], current[0], current[1], row["paper_id"]),
                 )
                 moved += 1
         return moved

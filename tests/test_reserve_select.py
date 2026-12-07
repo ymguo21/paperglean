@@ -172,6 +172,10 @@ def test_unshown_reserve_rows_follow_their_paper_to_its_topic_now(context):
     assert {row["paper_id"]: row["topic_id"] for row in db.reserve_rows()} == {
         stays: TOPIC, moves: "t_other", left: TOPIC,
     }
+    # Its Screening moves too, so once taken it is a card of its new topic.
+    db.select_from_reserve(moves, day=DAY, queue_pos=1, selection={"method": "select"})
+    db.set_card_number(moves, 1)
+    assert db.topic_card_ids([TOPIC, "t_other"]) == {TOPIC: [], "t_other": [moves]}
 
 
 def test_the_read_stage_reads_unread_members_at_quota_venues_newest_first(context):
