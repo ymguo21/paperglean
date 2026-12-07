@@ -57,18 +57,22 @@ class ScreeningQueries(StoreBase):
             """, (run_date.isoformat(),),
         )]
 
-    def topic_cards(self, topic_id: str, *, since: date, until: date) -> list[tuple[int, dict[str, Any] | None]]:
-        """(paper id, facet evidence) of the topic's cards on run dates `since` to `until`, newest first.
+    def topic_cards(
+        self, topic_id: str, *, since: date, until: date,
+    ) -> list[tuple[int, bool, dict[str, Any] | None]]:
+        """(paper id, placed under the topic, facet evidence) of the topic's cards on run dates `since` to `until`,
+        newest first.
 
         A topic's cards are the passed screenings placed under the topic, from any path, and the passed Interest
-        screenings its queue picked (adjacent cards included). The facet evidence is the `facet` entry of the
-        selection its queue stored, or None (another queue, or picked before facets existed). Cards of the current
-        run count before they are numbered.
+        screenings its queue picked (adjacent cards included, which screening placed elsewhere). The facet evidence
+        is the `facet` entry of the selection its queue stored, or None (another queue, or picked before facets
+        existed). Cards of the current run count before they are numbered.
         """
         return [
-            (row["paper_id"], row["facet"] and json.loads(row["facet"])) for row in self.conn.execute(
+            (row["paper_id"], bool(row["on_topic"]), row["facet"] and json.loads(row["facet"]))
+            for row in self.conn.execute(
                 """
-                SELECT paper_id,
+                SELECT paper_id, COALESCE(topic_id = ?, 0) AS on_topic,
                     CASE WHEN path = 'interest' AND queue_topic = ? THEN json_extract(selection_json, '$.facet') END
                         AS facet
                 FROM screenings
@@ -76,7 +80,7 @@ class ScreeningQueries(StoreBase):
                     AND (topic_id = ? OR (path = 'interest' AND queue_topic = ?))
                 ORDER BY run_date DESC, card_no IS NULL DESC, card_no DESC, paper_id DESC
                 """,
-                (topic_id, since.isoformat(), until.isoformat(), topic_id, topic_id),
+                (topic_id, topic_id, since.isoformat(), until.isoformat(), topic_id, topic_id),
             )
         ]
 
