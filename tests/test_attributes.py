@@ -57,11 +57,12 @@ def test_the_factors_and_their_product():
     assert scoring.quality_factor(1, 0.5, 1.0) == 0.5 and scoring.quality_factor(5, 0.5, 1.0) == 1.0
     assert scoring.quality_factor(3, 0.5, 1.0) == pytest.approx(0.75)
     assert scoring.quality_factor(9, 0.5, 1.0) == 1.0
-    bounds = scoring.interest_bounds([0.2, 0.6, 0.4])
-    assert scoring.interest_factor(0.2, bounds, 0.9, 1.0) == pytest.approx(0.9)
-    assert scoring.interest_factor(0.4, bounds, 0.9, 1.0) == pytest.approx(0.95)
-    # A neutral Interest (every paper alike) changes nothing.
-    assert scoring.interest_factor(0.5, scoring.interest_bounds([0.5, 0.5]), 0.9, 1.0) == 1.0
+    # The probability as returned, mapped linearly: nothing is rescaled over the Reserve.
+    assert scoring.interest_factor(0.0, 0.9, 1.0) == pytest.approx(0.9)
+    assert scoring.interest_factor(0.4, 0.9, 1.0) == pytest.approx(0.94)
+    assert scoring.interest_factor(1.0, 0.9, 1.0) == pytest.approx(1.0)
+    # A neutral Interest (0.5 for every paper) puts every paper in the middle of the range.
+    assert scoring.interest_factor(0.5, 0.9, 1.0) == pytest.approx(0.95)
     assert scoring.combine(scoring.Factors(0.5, 0.75, 0.9)) == pytest.approx(0.3375)
 
 

@@ -11,7 +11,7 @@ from paperglean.settings import ConfigError, Section, integer, number, register
 class SelectSettings:
     diversity_step: float  # each card already shown with a paper's Diversity label multiplies its score by this
     quality_range: tuple[float, float]  # Quality 1 to 5 maps linearly onto this range
-    interest_range: tuple[float, float]  # Interest, min-max scaled over the topic's Reserve, maps onto this range
+    interest_range: tuple[float, float]  # Interest (a probability, 0 to 1) maps linearly onto this range
 
 
 @dataclass(frozen=True, kw_only=True)

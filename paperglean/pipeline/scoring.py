@@ -5,7 +5,6 @@ combination rule, replace `combine`; to change how one attribute weighs, change 
 modules never see either.
 """
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -29,23 +28,13 @@ def quality_factor(quality: float, low: float, high: float) -> float:
     return low + (high - low) * (quality - 1) / 4
 
 
-def interest_bounds(values: Iterable[float]) -> tuple[float, float]:
-    """The lowest and highest Interest among the topic's Reserve, for `interest_factor`."""
-    values = list(values)
-    return (min(values), max(values)) if values else (0.0, 0.0)
+def interest_factor(probability: float, low: float, high: float) -> float:
+    """The probability as the Interest module returns it, mapped linearly onto [low, high] (clipped to 0 to 1).
 
-
-def interest_factor(probability: float, bounds: tuple[float, float], low: float, high: float) -> float:
-    """The probability min-max scaled over the topic's Reserve (`bounds`), then mapped linearly onto [low, high].
-
-    When every paper has the same probability (a neutral Interest), every paper gets `high`, so Interest changes
-    nothing.
+    Nothing is rescaled over the Reserve: a model that is barely sure of anything moves the score barely at all, and
+    its effect grows as it grows confident. A neutral Interest (0.5 for every paper) puts every paper in the middle.
     """
-    lowest, highest = bounds
-    if highest <= lowest:
-        return high
-    share = (min(highest, max(lowest, probability)) - lowest) / (highest - lowest)
-    return low + (high - low) * share
+    return low + (high - low) * min(1.0, max(0.0, probability))
 
 
 def combine(factors: Factors) -> float:

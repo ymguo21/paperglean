@@ -167,7 +167,7 @@
    "tokens_in": 100,
    "tokens_cached": 20,
    "tokens_out": 10,
-   "selection_json": "{\"method\": \"select\", \"venue\": \"arxiv\", \"pool\": 4, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.6098, \"rank\": null}], \"score\": 0.875, \"factors\": {\"diversity\": 1.0, \"quality\": 0.875, \"interest\": 1.0}, \"quality\": 4.0, \"interest\": 0.5, \"diversity\": null, \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 28, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 29, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 30, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+   "selection_json": "{\"method\": \"select\", \"venue\": \"arxiv\", \"pool\": 4, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.6098, \"rank\": null}], \"score\": 0.8312, \"factors\": {\"diversity\": 1.0, \"quality\": 0.875, \"interest\": 0.95}, \"quality\": 4.0, \"interest\": 0.5, \"diversity\": null, \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 28, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 29, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 30, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
   },
   {
    "paper_id": 25,
@@ -186,7 +186,7 @@
    "tokens_in": 100,
    "tokens_cached": 20,
    "tokens_out": 10,
-   "selection_json": "{\"method\": \"select\", \"venue\": \"arxiv\", \"pool\": 3, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.6098, \"rank\": null}], \"score\": 0.875, \"factors\": {\"diversity\": 1.0, \"quality\": 0.875, \"interest\": 1.0}, \"quality\": 4.0, \"interest\": 0.5, \"diversity\": null, \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 28, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 29, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 30, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
+   "selection_json": "{\"method\": \"select\", \"venue\": \"arxiv\", \"pool\": 3, \"topics\": [{\"id\": \"t_icl\", \"score\": 0.6098, \"rank\": null}], \"score\": 0.8312, \"factors\": {\"diversity\": 1.0, \"quality\": 0.875, \"interest\": 0.95}, \"quality\": 4.0, \"interest\": 0.5, \"diversity\": null, \"neighbors\": [{\"kind\": \"seed\", \"paper_id\": 28, \"title\": \"2601.98761\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 29, \"title\": \"2601.98762\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}, {\"kind\": \"seed\", \"paper_id\": 30, \"title\": \"2601.98763\", \"topic\": \"t_icl\", \"ref\": null, \"interest\": null, \"similarity\": 1.0}]}"
   },
   {
    "paper_id": 26,

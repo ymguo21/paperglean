@@ -94,8 +94,8 @@ def test_the_neutral_attributes_select_by_quality_then_paper(context):
     result = _select(context, Attributes(NoLabels(), ScreeningScore(), ConstantInterest()), [ARXIV])
     assert [pick.paper_id for pick in result.picks] == [best, good]
     assert [pick.position for pick in result.picks] == [1, 2]
-    assert result.picks[0].factors == scoring.Factors(1.0, 1.0, 1.0)
-    assert result.picks[1].score == pytest.approx(0.875)
+    assert result.picks[0].factors == scoring.Factors(1.0, 1.0, pytest.approx(0.95))
+    assert result.picks[1].score == pytest.approx(0.875 * 0.95)
     assert (result.reserve, result.eligible, result.empty) == (4, 4, {})
     assert {low, other}.isdisjoint(pick.paper_id for pick in result.picks)
 
@@ -124,9 +124,9 @@ def test_interest_breaks_ties_within_its_small_range(context):
     interest = Values({plain: 0.2, liked: 0.6})
     result = _select(context, Attributes(NoLabels(), ScreeningScore(), interest), [SlotNeed(ARXIV.slot, "arxiv", 3)])
     assert [pick.paper_id for pick in result.picks] == [liked, plain, unknown]
-    # A paper the module leaves out counts as the Reserve's lowest value.
-    assert result.picks[2].interest == 0.2 and result.picks[2].factors.interest == pytest.approx(0.9)
-    assert result.picks[0].factors.interest == 1.0
+    # A paper the module leaves out counts as the Reserve's lowest value; the map is linear, not rescaled.
+    assert result.picks[2].interest == 0.2 and result.picks[2].factors.interest == pytest.approx(0.92)
+    assert result.picks[0].factors.interest == pytest.approx(0.96)
 
 
 def test_exclusions_and_the_reasons_a_slot_stays_empty(context):
@@ -160,7 +160,7 @@ def test_selecting_moves_the_screening_to_the_card_date(context):
     db.select_from_reserve(paper_id, day=DAY, queue_pos=1, selection=record)
     row = db.conn.execute("SELECT run_date, passed, selection_json FROM screenings WHERE paper_id = ?",
                           (paper_id,)).fetchone()
-    assert (row["run_date"], row["passed"], json.loads(row["selection_json"])["score"]) == (DAY.isoformat(), 1, 0.875)
+    assert (row["run_date"], row["passed"], json.loads(row["selection_json"])["score"]) == (DAY.isoformat(), 1, 0.8312)
     assert db.reserve_rows(TOPIC) == [] and db.selected_counts(DAY) == {(TOPIC, "arxiv"): 1}
     assert db.reserve_sizes() == {}
 

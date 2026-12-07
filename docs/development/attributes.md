@@ -50,7 +50,7 @@ hit or with Quality under the profile's floor (`tau_q`), whatever the attributes
 |---|---|---|
 | Diversity | `NoLabels`: no paper has a label | n = 0 for every paper |
 | Quality | `ScreeningScore`: the score stored with the paper's Screening | as before the refactor |
-| Interest | `ConstantInterest`: 0.5 for every paper, also as its estimate | every paper gets the top of the Interest range |
+| Interest | `ConstantInterest`: 0.5 for every paper, also as its estimate | every paper gets the middle of the Interest range, so the order does not change |
 
 ## Wiring a module in
 
@@ -64,7 +64,7 @@ core changes.
 |---|---|---|---|
 | Diversity | `step ^ n` | `diversity_step` | 0.5: the largest weight |
 | Quality | linear from 1..5 onto a range | `quality_range` | [0.5, 1.0] |
-| Interest | min-max over the topic's Reserve, then linear onto a range | `interest_range` | [0.9, 1.0]: the smallest weight |
+| Interest | linear from the probability onto a range: `low + (high - low) × probability`; nothing is rescaled over the Reserve | `interest_range` | [0.9, 1.0]: the smallest weight |
 
 `combine` multiplies the factors. Each factor function and `combine` are separate pure functions; replace one to try
 another rule.

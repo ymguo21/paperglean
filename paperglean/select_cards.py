@@ -87,9 +87,8 @@ def select_topic(
     interest = attributes.interest.values(ctx, topic_id, ids) if ids else {}
     labels = attributes.diversity.labels(ctx, topic_id, ids) if ids else {}
     shown = Counter(attributes.diversity.shown(ctx, topic_id)) if ids else Counter()
-    bounds = scoring.interest_bounds(interest.values())
-    # A paper the Interest module leaves out counts as the lowest value of the Reserve.
-    lowest = bounds[0]
+    # A paper the Interest module leaves out counts as the lowest value among the topic's Reserve.
+    lowest = min(interest.values(), default=0.0)
 
     eligible, excluded = [], Counter()
     for row in rows:
@@ -111,7 +110,7 @@ def select_topic(
         return scoring.Factors(
             diversity=scoring.diversity_factor(n, weights.diversity_step),
             quality=scoring.quality_factor(quality[paper_id], *weights.quality_range),
-            interest=scoring.interest_factor(interest.get(paper_id, lowest), bounds, *weights.interest_range),
+            interest=scoring.interest_factor(interest.get(paper_id, lowest), *weights.interest_range),
         )
 
     while need:
