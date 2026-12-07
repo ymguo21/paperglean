@@ -104,7 +104,7 @@ class Interest(Attribute):
     name = "interest"
 
     def values(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        """Each paper's probability; papers left out count as the module's neutral value."""
+        """Each paper's probability; a paper left out counts as the lowest value among the topic's Reserve."""
         raise NotImplementedError
 
 

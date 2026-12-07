@@ -1,6 +1,6 @@
 # PaperGlean agent guide
 
-PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by default), conferences, and journals (ingested on request). The daily run ranks papers by research interest, adds an exploration queue, and screens candidates for quality. You open the local card page and summarize cards in chat; the user reads cards and enters feedback on the page.
+PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by default), conferences, and journals (ingested on request). The daily run reads (screens) each topic's Members once and keeps them in the topic's Reserve, selects each day's Interest cards from the Reserve by Diversity, Quality and Interest, and adds an exploration queue. You open the local card page and summarize cards in chat; the user reads cards and enters feedback on the page.
 
 ## Playbooks
 
@@ -81,9 +81,9 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) |
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
 | `user/<user_id>/notion.json` | The user's Notion token and pinned databases; present only when deep reads are also filed in their own Notion workspace (user-written, mode 600) |
-| `user/<user_id>/data/` | Database, gate reports, and logs |
+| `user/<user_id>/data/` | Database, Membership Model reports, and logs |
 | `user/<user_id>/data/paperglean.sqlite3.v<N>.bak` | Automatic backup taken before a schema upgrade that rewrites tables |
-| `user/<user_id>/data/gate/<topic_id>.yaml` | Trained topic gate status: what it learned from, seed recovery, screening agreement |
+| `user/<user_id>/data/gate/<topic_id>.yaml` | The topic's Membership Model report: seeds, background, Members, seed recovery, screening agreement |
 | `user/<user_id>/data/topic-themes.json` | Topic themes `paperglean discover` drafted, with their cache key and the embedding calibration the card page reuses |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-explainer` and `paperglean-archiver`, the defaults for `deep_read` in settings |
@@ -99,16 +99,16 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | Command | Runner | Purpose |
 |---|---|---|
 | `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and whether the daily schedule is registered |
-| `paperglean daily [--force \| --extra [--quota <interest\|explore>.<venue>=N [--topic ID]]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train gate, screen candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one venue's Interest or Explore queue, `--topic` to one topic for Interest) |
+| `paperglean daily [--force \| --extra [--quota <interest\|explore>.<venue>=N [--topic ID]]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train the Membership Models, read unread Members into each topic's Reserve, select Interest cards from the Reserve, screen Explore candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one venue's Interest or Explore queue, `--topic` to one topic for Interest) |
 | `paperglean web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
 | `paperglean cards [--date D \| --unread]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
 | `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
-| `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), and processing diagnostics |
-| `paperglean gate-status` | Agent | Show each topic's interest gate (what it learned from, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
-| `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose gate needs attention |
+| `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), each topic's Members, Reserve and what the latest run read and selected (`topics`, with empty slots and why), and processing diagnostics |
+| `paperglean gate-status` | Agent | Show each topic's Membership Model (seeds, background, Member count, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
+| `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose Membership Model needs attention |
 | `paperglean quality-review` | Agent | Show quality agreement, threshold suggestion, and disagreements |
 
 ### Setup and maintenance

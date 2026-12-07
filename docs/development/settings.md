@@ -13,9 +13,9 @@ registered section in turn; it knows no section's keys.
 | `ingest`, `sources`, `feeds`, `decision_overrides`, `arxiv_window_days` | `paperglean/sources/settings.py` | `IngestSettings`, plugin option mappings, ids |
 | `embedding` | `paperglean/embed/settings.py` | `EmbeddingSettings` |
 | `llm` | `paperglean/llm/settings.py` | `LLMSettings` |
-| `gate` | `paperglean/gate_settings.py` | `GateSettings` |
+| `gate` | `paperglean/gate_settings.py` | `GateSettings` (the Membership Models' weights) |
 | `discovery` | `paperglean/discovery_settings.py` | `DiscoverySettings` |
-| `try_factor`, `screening` | `paperglean/screen/settings.py` | `int`, `ScreeningSettings` |
+| `try_factor`, `screening` | `paperglean/screen/settings.py` | `int` (Explore's try budget), `ScreeningSettings` |
 | `fulltext` (`fetch_order`) | `paperglean/fulltext_settings.py` | fetcher names |
 | `search` (`search_sources`) | `paperglean/search_settings.py` | search source names |
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |

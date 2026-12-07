@@ -172,7 +172,7 @@ the local files.
 
 - `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
   including the web port, seed proposals, `archive/` for deep-read notes, an
-  optional `notion.json` for Notion archiving, and `data/` for the database, gate
+  optional `notion.json` for Notion archiving, and `data/` for the database, Membership Model
   reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, shared pacing locks for paper sources, and
