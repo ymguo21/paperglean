@@ -136,7 +136,7 @@ def test_run_stats_keep_the_stored_key_order():
     ]
     assert list(stats.to_json()["queues"][SLOT]) == [
         "candidates", "extracted", "extract_failed", "screened", "screen_failed", "rejected_negative",
-        "rejected_low_quality", "cards", "permanent_extract_failed", "quota", "adjacent",
+        "rejected_low_quality", "cards", "permanent_extract_failed", "quota", "adjacent", "out_of_members",
     ]
     stats.research_map = {"status": "too_small"}
     assert stats.to_json()["discovery"] == {"map": {"status": "too_small"}}
@@ -356,6 +356,23 @@ def test_forced_run_on_a_done_day_points_to_an_extra_round(inputs, caplog, place
     assert (entry.cards, entry.adjacent) == (2, adjacent)
     assert plan.remaining[SLOT] == (0 if notice else 4)
     assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is notice
+
+
+@pytest.mark.parametrize(("force", "extra"), [(True, False), (False, True)])
+def test_a_slot_that_ran_out_of_member_papers_is_done_for_the_rest_of_the_day(inputs, caplog, force, extra):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        first = open_run(db, settings, profile, DAY, force=False, extra=False)
+        _insert(db, "Only member")
+        first.stats.queues[SLOT].out_of_members = True
+        db.finish_run(first.run_id, stats=first.stats.to_json())
+        run = open_run(db, settings, profile, DAY, force=force, extra=extra)
+        plan = plan_round(run)
+    entry = run.stats.queues[SLOT]
+    # One card of a quota of two, and no budget left: the venue holds no more papers of the topic.
+    assert (entry.cards, entry.out_of_members) == (1, True)
+    assert plan.done(SLOT, entry) and plan.remaining[SLOT] == 0
+    assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is force
 
 
 @pytest.mark.parametrize("extra", [False, True])

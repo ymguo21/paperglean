@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-# Per-slot counters in their stored order; `quota` and then `adjacent` follow them.
+# Per-slot counters in their stored order; `quota`, `adjacent` and `out_of_members` follow them.
 QUEUE_COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "screen_failed",
                   "rejected_negative", "rejected_low_quality", "cards", "permanent_extract_failed")
 # Counters refreshed from today's screenings, so they include earlier runs of the same day.
@@ -46,6 +46,9 @@ class QueueStats:
     cards: int = 0
     permanent_extract_failed: int = 0
     adjacent: int = 0
+    # The slot's venue ran out of papers that belong to its topic (an Interest slot of a topic with a membership
+    # boundary), so the slot is done for the day whatever its cards; carried over from the day's previous run.
+    out_of_members: bool = False
 
     @property
     def on_topic(self) -> int:
@@ -59,11 +62,15 @@ class QueueStats:
         if prior is not None:
             entry.permanent_extract_failed = prior["permanent_extract_failed"]
             entry.screen_failed = prior["screen_failed"]
+            entry.out_of_members = prior.get("out_of_members") is True
         entry.extract_failed = entry.permanent_extract_failed
         return entry
 
-    def to_json(self) -> dict[str, int]:
-        return {**{key: getattr(self, key) for key in QUEUE_COUNTERS}, "quota": self.quota, "adjacent": self.adjacent}
+    def to_json(self) -> dict[str, int | bool]:
+        return {
+            **{key: getattr(self, key) for key in QUEUE_COUNTERS}, "quota": self.quota, "adjacent": self.adjacent,
+            "out_of_members": self.out_of_members,
+        }
 
 
 @dataclass

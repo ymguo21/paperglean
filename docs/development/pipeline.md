@@ -148,8 +148,8 @@ most `facets.max_facets` facets of about 15 members or more (k-means, seeded, so
 facets), and gives each new facet the id of the old facet whose members it mostly shares (Hungarian matching on
 shared members; at least half of the smaller facet). Unmatched old facets are retired, not deleted. Between
 rebuilds the stored centroids place the members. A topic without members gets no facets, and its Interest picks
-keep the plain score order; a failure of the stage is logged and recorded as `facets: {"error": ...}`, with the
-same fallback.
+keep the plain score order; a failure of the stage is logged and recorded as `facets: {"error": ...}`, and the
+Interest picks keep the plain score order too.
 
 `select_candidates` gives each topic a `FacetAllocator` shared by every venue of the run. A slot's next pick
 takes the facet with the highest Sainte-Laguë priority `share / (2 * shown + 1)` among the facets that still have
@@ -163,11 +163,21 @@ cards included). While exploration picks are fewer than `facets.explore_share` o
 *target*: the facet with the fewest recent cards among those with a member paper in any venue the topic's
 Interest queues read this run. When the target has no available paper in the current venue, the pick is a
 proportional one and the exploration pick stays owed for a later venue or run, so a small pool such as the day's
-arXiv papers, which holds few facets, does not take the exploration picks for itself. A slot's first `quota` picks count as shown for the rest of the run; its spares follow
-a copy of the allocator, so they spread over facets too without counting against them in the next venue. When
-no facet has a member in the venue, the pick falls back to the best-scoring paper, recorded with
-`member: false`. Quotas, try budgets, disjoint queues and the order of slots are unchanged, and the output is
-deterministic for a given database state and run date.
+arXiv papers, which holds few facets, does not take the exploration picks for itself. A slot's first `quota`
+picks count as shown for the rest of the run; its spares follow a copy of the allocator, so they spread over facets
+too without counting against them in the next venue.
+
+A topic with facets never takes a paper outside its membership boundary. When no facet has an available member
+paper in the venue, the slot gets no further candidates, even with try budget left, and `pick_candidates` marks it
+`out_of_members`. The mark carries over to the day's later runs, and a marked slot counts as done
+(`QueuePlan.done`): it gets no budget in a forced run or an extra round, and the `FILLED_NOTICE` check treats it as
+filled. A topic's Interest quota is therefore an upper bound per venue, reached only when the venue holds enough of
+its papers. A topic without facets (no membership model, a model that separates nothing, or a failed facet
+update) keeps its plain score order. Try budgets, disjoint queues and the order of slots are unchanged, and the
+output is deterministic for a given database state and run date.
+
+A card counts as shown for a facet only when it belongs to the topic: screening placed it under the topic, or its
+paper is a current member. A card screening placed elsewhere is not charged to its nearest facet.
 
 ### The candidate loop
 
@@ -256,6 +266,7 @@ A `queues` entry, in stored order:
 | `permanent_extract_failed` | Papers whose extraction failed for good, carried over through the day |
 | `quota` | The slot's quota |
 | `adjacent` | Of the day's `cards`, Interest cards that screening placed under another topic or none; they do not count toward `quota` (always 0 for Explore). Missing from runs stored before it was added |
+| `out_of_members` | The slot's venue ran out of papers that belong to its topic (an Interest slot of a topic with facets), so the slot is done for the day; carried over from the day's previous run. Always false for Explore. Missing from runs stored before it was added |
 
 Readers: `review.status_report` (recent runs, `queues`, including `adjacent` when stored, `llm`, and
 `facets.<topic>.recent` of the newest succeeded run that has it, which it flags as `facet_collapse` per

@@ -194,8 +194,8 @@ def recent_cards(db: Database, settings: Settings, facets: TopicFacets, today: d
     vector, so the counts do not depend on the facet ids stored with them.
 
     A card counts as shown for a facet only when it belongs to the topic: screening placed it under the topic, or
-    its paper is a current member. A fallback pick from a venue without members, or a card screening placed under
-    another topic, would otherwise be charged to whichever facet sits nearest and cost it real picks.
+    its paper is a current member. A card screening placed under another topic, or one picked before the topic
+    had a membership boundary, would otherwise be charged to whichever facet sits nearest and cost it real picks.
     """
     since = today - timedelta(days=settings.facets.recent_days - 1)
     cards = db.topic_cards(facets.topic_id, since=since, until=today)

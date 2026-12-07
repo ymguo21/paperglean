@@ -375,21 +375,47 @@ def test_an_exploration_pick_waits_for_a_venue_that_has_its_starved_facet():
         assert picks["interest.arxiv"]["id"] == facet[0]
 
 
-def test_interest_picks_fall_back_to_the_score_without_member_papers():
-    settings = _settings()
+def test_a_slot_without_member_papers_stays_empty_and_is_reported():
+    settings = replace(_settings(), try_factor=3)
     profile = _profile(settings)
     topic_id = profile.active_topics[0].id
     with Database(":memory:") as db:
         ids = _pool(db, settings, [30, 0, 0])
         facets, _ = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)
-        for paper_id in ids:
+        for paper_id in ids[1:]:
             _screen(db, paper_id, TODAY - timedelta(days=60), topic_id)
         outsider = _paper(db, settings, "Outsider", [-1.0, -1.0, -1.0])
-        scores = _scores(db, settings, topic_id, [outsider], lambda _: 0.4)
-        [candidate] = select_candidates(db, settings, profile, scores, TODAY, facets=facets)[:1]
-        assert candidate.paper_id == outsider
-        assert candidate.selection["facet"]["member"] is False
-        assert candidate.selection["facet"]["id"] in facets[topic_id].ids
+        scores = _scores(db, settings, topic_id, [ids[0], outsider], lambda paper_id: 0.9 if paper_id == outsider else 0.4)
+        exhausted: set[str] = set()
+        candidates = select_candidates(db, settings, profile, scores, TODAY, facets=facets, exhausted=exhausted)
+        # The one member left is the only candidate, though the outsider scores higher and the slot may try three.
+        assert [candidate.paper_id for candidate in candidates] == [ids[0]]
+        assert exhausted == {f"interest.iclr/{topic_id}"}
+        # Without facets (no usable membership boundary) the topic keeps its score order, outsider first.
+        plain = select_candidates(db, settings, profile, scores, TODAY, exhausted=(none := set()))
+        assert [candidate.paper_id for candidate in plain] == [outsider, ids[0]] and none == set()
+
+
+def test_status_lists_a_slot_that_ran_out_of_member_papers():
+    from paperglean.review import _queue_fill
+
+    item = {"cards": 1, "quota": 2, "adjacent": 0}
+    assert _queue_fill(item) == {"cards": 1, "quota": 2, "adjacent": 0, "filled": False}
+    assert _queue_fill({**item, "out_of_members": True})["out_of_members"] is True
+    assert "out_of_members" not in _queue_fill({**item, "out_of_members": False})
+
+
+def test_a_slot_out_of_members_is_done_for_the_day():
+    from paperglean.pipeline.queues import plan_queues
+    from paperglean.pipeline.state import QueueStats
+
+    entry = QueueStats.open(2, {"screen_failed": 0, "permanent_extract_failed": 0, "out_of_members": True})
+    assert entry.out_of_members and entry.to_json()["out_of_members"] is True
+    for extra in (False, True):
+        plan = plan_queues({"s": entry}, 3, extra=extra)
+        assert plan.done("s", entry) and plan.remaining["s"] == 0
+    # Older runs stored no such key: nothing carries over.
+    assert not QueueStats.open(2, {"screen_failed": 0, "permanent_extract_failed": 0}).out_of_members
 
 
 def test_recent_cards_count_exploration_from_stored_evidence():

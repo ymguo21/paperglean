@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict, deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from random import Random
@@ -10,7 +10,7 @@ from typing import Any
 
 from paperglean.config import Settings
 from paperglean.discovery import ExploreSelector, has_map
-from paperglean.facets import TopicFacets, place, recent_cards
+from paperglean.facets import TopicFacets, recent_cards
 from paperglean.gate import GateModels, profile_seed_ids
 from paperglean.pipeline.facets import FacetAllocator
 from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
@@ -98,11 +98,14 @@ def select_candidates(
     db: Database, settings: Settings, profile: Profile, scores: Sequence[PoolScore],
     run_date: date, *, remaining: dict[str, int] | None = None, only: RoundQuota | None = None,
     models: GateModels | None = None, facets: dict[str, TopicFacets] | None = None,
+    exhausted: set[str] | None = None,
 ) -> list[Candidate]:
     """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`.
 
     `models` sort Explore's clusters by interest share. With a topic's `facets`, its Interest picks choose a facet
-    first and then that facet's best paper (`_FacetPicker`); without, they follow the topic's score.
+    first and then that facet's best member paper (`_FacetPicker`), and never a paper outside the topic: a slot
+    whose venue has no member paper left gets no further candidates, and its slot key is added to `exhausted`.
+    A topic without facets (no usable membership boundary) follows its score.
     """
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)
@@ -158,7 +161,11 @@ def select_candidates(
             ranks = _topic_ranks(scored, score_by_id)
             picks = (
                 (paper, topic, _interest_selection(venue, len(scored), score_by_id[paper.id], topic, ranks, facet))
-                for paper, topic, facet in _interest_picks(scored, score_by_id, limits, chosen, pickers, quotas)
+                for paper, topic, facet in _interest_picks(
+                    scored, score_by_id, limits, chosen, pickers, quotas,
+                    ran_out=lambda topic, queue=queue: exhausted.add(slot_key(queue, topic))
+                    if exhausted is not None else None,
+                )
             )
         else:
             journal = registry.get(venue).bucket == Bucket.JOURNAL
@@ -248,7 +255,7 @@ class _FacetPicker:
     The facet comes from a `FacetAllocator` shared by every venue of the run, so picks made for one venue count
     against their facet in the next, and the topic's cards of the last `facets.recent_days` days count from the
     start. Spare candidates for the try budget follow the same allocation. When no facet has an available member
-    paper in the venue, the pick falls back to the best-scoring paper, which is recorded with `member: false`.
+    paper in the venue, the slot ends: a topic with a membership boundary never takes a paper outside it.
     """
 
     def __init__(
@@ -276,7 +283,6 @@ class _FacetPicker:
         for paper in ranked:
             if (facet := self.facets.facet_of.get(paper.id)) is not None:
                 groups[facet].append(paper)
-        rest = iter(ranked)
         taken = 0
         spares: FacetAllocator | None = None
 
@@ -291,11 +297,7 @@ class _FacetPicker:
             taken += 1
             choice = allocator.choose(facet for facet, queue in groups.items() if queue)
             if choice is None:
-                paper = next((paper for paper in rest if paper.id not in chosen), None)
-                if paper is None:
-                    return None
-                nearest = place(self.db, self.settings, self.facets, [paper.id]).get(paper.id)
-                return paper, {"id": nearest, "member": False}
+                return None
             facet, explore = choice
             info = {
                 "id": facet, "member": True, "share": round(self.share[facet], 3),
@@ -310,11 +312,12 @@ class _FacetPicker:
 def _interest_picks(
     papers: list[Paper], scores: dict[int, PoolScore],
     limits: dict[str | None, int], chosen: set[int], pickers: dict[str, _FacetPicker] | None = None,
-    quotas: dict[str | None, int] | None = None,
+    quotas: dict[str | None, int] | None = None, ran_out: Callable[[str | None], None] | None = None,
 ) -> Iterator[tuple[Paper, str | None, dict[str, Any] | None]]:
     """Take turns over the venue's topic slots, one pick per turn, until each slot has its limit or runs out.
 
-    A slot's first `quotas[topic]` picks are the ones it expects to show (see `_FacetPicker.venue`).
+    A slot's first `quotas[topic]` picks are the ones it expects to show (see `_FacetPicker.venue`). `ran_out` is
+    called with the topic of a faceted slot that ran out of member papers before its limit.
     """
     slots = deque()
     for topic, limit in limits.items():
@@ -323,16 +326,19 @@ def _interest_picks(
         ranked = sorted(papers, key=lambda paper: (-scores[paper.id].topic_scores[topic], paper.id))
         picker = (pickers or {}).get(topic)
         take = picker.venue(ranked, (quotas or {}).get(topic, limit)) if picker is not None else _by_score(ranked)
-        slots.append((topic, limit, take))
+        slots.append((topic, limit, take, picker is not None))
     while slots:
-        topic, limit, take = slots.popleft()
+        topic, limit, take, faceted = slots.popleft()
         found = take(chosen)
-        if found is not None:
-            paper, facet = found
-            chosen.add(paper.id)
-            yield paper, topic, facet
-            if limit > 1:
-                slots.append((topic, limit - 1, take))
+        if found is None:
+            if faceted and ran_out is not None:
+                ran_out(topic)
+            continue
+        paper, facet = found
+        chosen.add(paper.id)
+        yield paper, topic, facet
+        if limit > 1:
+            slots.append((topic, limit - 1, take, faceted))
 
 
 def _by_score(ranked: list[Paper]):
