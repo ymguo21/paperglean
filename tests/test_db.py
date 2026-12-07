@@ -1,7 +1,9 @@
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -113,7 +115,8 @@ def test_tables_and_wal(tmp_path):
     with Database(tmp_path / "test.sqlite3") as db:
         assert {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
             "papers", "embeddings", "extractions", "screenings", "feedback", "runs",
-            "research_map", "clusters", "paper_clusters", "topic_facets", "topic_facet_builds",
+            "research_map", "clusters", "paper_clusters", "topic_facets", "topic_facet_builds", "insights", "insight_cards",
+        "insight_consolidations",
         }
         assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert db.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
@@ -121,9 +124,11 @@ def test_tables_and_wal(tmp_path):
 
 def test_opening_an_older_database_adds_the_selection_column(tmp_path):
     path = tmp_path / "old.sqlite3"
-    with Database(path) as db:
-        db.conn.execute("ALTER TABLE screenings DROP COLUMN selection_json")
-        db.conn.execute("PRAGMA user_version = 0")
+    # An unversioned database has the frozen version 1 schema, here from before selections were recorded.
+    v1 = (Path(__file__).parents[1] / "paperglean/store/migrations/baseline_v1.sql").read_text(encoding="utf-8")
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(v1)
+        conn.execute("ALTER TABLE screenings DROP COLUMN selection_json")
     with Database(path) as db, Database(path) as again:
         columns = [row["name"] for row in again.conn.execute("PRAGMA table_info(screenings)")]
         assert columns.count("selection_json") == 1

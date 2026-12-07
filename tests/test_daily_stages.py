@@ -137,6 +137,7 @@ def test_run_stats_keep_the_stored_key_order():
     assert list(stats.to_json()["queues"][SLOT]) == [
         "candidates", "extracted", "extract_failed", "screened", "screen_failed", "rejected_negative",
         "rejected_low_quality", "cards", "permanent_extract_failed", "quota", "adjacent", "out_of_members",
+        "rejected_repeat",
     ]
     stats.research_map = {"status": "too_small"}
     assert stats.to_json()["discovery"] == {"map": {"status": "too_small"}}
@@ -247,7 +248,7 @@ def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacen
             return None
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
-    def screen(paper, _extraction, active, _settings):
+    def screen(paper, _extraction, active, _settings, **_insights):
         outcome = outcomes.get(paper.title)
         if isinstance(outcome, Exception):
             raise outcome

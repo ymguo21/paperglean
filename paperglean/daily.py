@@ -11,19 +11,21 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
-from paperglean.decide import decide
+from paperglean.decide import InsightRule, decide
 from paperglean.discovery import card_cluster_ids, ensure_map, label_clusters
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
 from paperglean.facets import TopicFacets, coverage, update_facets
+from paperglean.insights import TopicInsights, update_insights
+from paperglean.pipeline.insights import insights_to_send
 from paperglean.gate import GateModels, resolve_profile_seeds, score_pool, train_gate
 from paperglean.models import Candidate, Paper, PoolScore, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
@@ -53,8 +55,10 @@ MAX_TRANSIENT_FAILURES = 3
 PreparedSeeds = dict[str, dict[str, Paper | None]]
 
 
-def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau_q: int) -> None:
-    decision = decide(candidate, screen, tau_q)
+def _record_screening(
+    db: Database, candidate: Candidate, screen: Screening, tau_q: int, insights: InsightRule | None = None,
+) -> None:
+    decision = decide(candidate, screen, tau_q, insights)
     scores = candidate.topic_scores
     best_topic = max(sorted(scores), key=scores.__getitem__) if scores else None
     db.insert_screening(
@@ -64,7 +68,8 @@ def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau
         output=screen.output, quality=decision.quality, score_capped=decision.score_capped,
         topic_id=decision.topic_id, suggested_topic=decision.suggested_topic, passed=decision.passed,
         reject_reason=decision.reject_reason, tokens_in=screen.tokens_in, tokens_cached=screen.tokens_cached,
-        tokens_out=screen.tokens_out, selection=candidate.selection,
+        tokens_out=screen.tokens_out, selection=candidate.selection, insight_id=decision.insight_id,
+        insight_relation=decision.insight_relation, insight_withheld=decision.insight_withheld,
     )
     if decision.reject_reason:
         db.set_status(candidate.paper_id, Status.REJECTED, decision.reject_reason)
@@ -208,6 +213,27 @@ def update_topic_facets(run: DailyRun, models: GateModels | None) -> dict[str, T
     return facets
 
 
+def update_topic_insights(run: DailyRun, facets: dict[str, TopicFacets]) -> dict[str, TopicInsights]:
+    """Grow each topic's list of known insights from newly read cards, consolidate it when due, and weigh its facets
+    by saturation and rest (`paperglean/insights.py`).
+
+    A failure is logged and recorded, and screening runs without insight labels.
+    """
+    rebuild = (run.stats.research_map or {}).get("status") == "rebuilt"
+    try:
+        insights, stats, usage = update_insights(
+            run.db, run.settings, run.profile, facets, run.run_date, rebuild=rebuild,
+        )
+    except (ValueError, MemoryError) as exc:
+        _log.warning("Insight update failed: %s", exc)
+        run.stats.insights = {"error": str(exc)}
+        return {}
+    run.stats.insights = stats
+    run.stats.llm.add(usage)
+    run.checkpoint()
+    return insights
+
+
 def plan_round(run: DailyRun) -> QueuePlan:
     """Count today's screenings per slot, then set each slot's card target and try budget.
 
@@ -224,7 +250,7 @@ def plan_round(run: DailyRun) -> QueuePlan:
 
 def pick_candidates(
     run: DailyRun, scores: list[PoolScore], plan: QueuePlan, *, models: GateModels | None = None,
-    facets: dict[str, TopicFacets] | None = None,
+    facets: dict[str, TopicFacets] | None = None, insights: dict[str, TopicInsights] | None = None,
 ) -> list[Candidate]:
     """Fill each slot's queue with up to its try budget of candidates, in screening order.
 
@@ -235,6 +261,7 @@ def pick_candidates(
     candidates = select_candidates(
         run.db, run.settings, run.profile, scores, run.run_date, remaining=plan.remaining, only=run.quota,
         models=models, facets=facets, exhausted=exhausted,
+        facet_factors={topic_id: item.factors for topic_id, item in (insights or {}).items() if item.factors},
     )
     for slot in exhausted & run.stats.queues.keys():
         run.stats.queues[slot].out_of_members = True
@@ -248,7 +275,26 @@ def pick_candidates(
     return candidates
 
 
-def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePlan) -> None:
+def _insight_rule(
+    run: DailyRun, candidate: Candidate, insights: dict[str, TopicInsights] | None,
+) -> InsightRule | None:
+    """What an Interest candidate is labelled against: its topic's known insights, its facet's first, up to
+    `insights.max_sent`; None for Explore candidates and topics with no known insights, screened as before."""
+    topic = (insights or {}).get(candidate.queue_topic) if candidate.path == "interest" else None
+    if topic is None or not topic.known:
+        return None
+    facet = (candidate.selection or {}).get("facet") or {}
+    since = run.run_date - timedelta(days=run.settings.insights.window_days - 1)
+    return InsightRule(
+        sent=insights_to_send(topic.known, facet.get("id"), run.settings.insights.max_sent),
+        variants=lambda insight_id: run.db.count_insight_variants(insight_id, since=since),
+        limit=run.settings.insights.variant_limit,
+    )
+
+
+def screen_candidates(
+    run: DailyRun, candidates: list[Candidate], plan: QueuePlan, insights: dict[str, TopicInsights] | None = None,
+) -> None:
     """Extract and screen candidates in order, skipping those whose slot is done (`QueuePlan.done`).
 
     Candidates are spares, so full text is fetched only while a slot still needs cards. Every outcome is
@@ -274,7 +320,14 @@ def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePla
                 continue
             entry.extracted += 1
             try:
-                screening = screen_paper(paper, extraction, run.profile, run.settings)
+                rule = _insight_rule(run, candidate, insights)
+                if rule is None:
+                    screening = screen_paper(paper, extraction, run.profile, run.settings)
+                else:
+                    screening = screen_paper(
+                        paper, extraction, run.profile, run.settings, insights=rule.sent,
+                        insight_topic=insights[candidate.queue_topic].name,
+                    )
             except ScreeningError as exc:
                 stats.count_usage(exc)
                 if exc.transient:
@@ -297,7 +350,7 @@ def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePla
             outages = 0
             with db.transaction():
                 stats.count_usage(screening)
-                _record_screening(db, candidate, screening, run.profile.tau_q)
+                _record_screening(db, candidate, screening, run.profile.tau_q, rule)
                 _refresh_screening_counts(db, stats)
                 run.checkpoint()
 
@@ -336,9 +389,10 @@ def _run(
         scores = score_papers(run, models)
         update_research_map(run)
         facets = update_topic_facets(run, models)
+        insights = update_topic_insights(run, facets)
         plan = plan_round(run)
-        candidates = pick_candidates(run, scores, plan, models=models, facets=facets)
-        screen_candidates(run, candidates, plan)
+        candidates = pick_candidates(run, scores, plan, models=models, facets=facets, insights=insights)
+        screen_candidates(run, candidates, plan, insights)
         label_new_clusters(run)
         publish_cards(run, facets)
     except BaseException as exc:

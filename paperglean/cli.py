@@ -70,6 +70,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     deep_list.add_argument("--date", type=_date_arg, help="Include all marks made on this date in the profile time zone")
     deep_done = deep_actions.add_parser("done", help="Record that a deep-reading conversation started")
     deep_done.add_argument("ref")
+    insights = commands.add_parser("insights", help="Show what you know per topic, and what was withheld for it")
+    insight_actions = insights.add_subparsers(dest="insight_action", required=True)
+    insight_list = insight_actions.add_parser("list", help="List each topic's known insights")
+    insight_list.add_argument("--topic")
+    withheld = insight_actions.add_parser("withheld", help="List papers withheld as repeats of known insights")
+    withheld.add_argument("--date", type=_date_arg)
+    withheld.add_argument("--topic")
+    seen = insight_actions.add_parser(
+        "seen-enough", help="Mark a card's insight or facet as seen enough (not a negative rating)",
+    )
+    seen.add_argument("ref")
+    seen.add_argument("scope", choices=("insight", "facet"))
+    seen.add_argument("--undo", action="store_true", help="Clear the mark")
     web = commands.add_parser("web", help="Open the local card page")
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
@@ -247,6 +260,16 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
             _print_json(mark_deep_done(db, args.ref))
         else:
             _print_json(list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read))
+    elif command == "insights":
+        from paperglean.feedback import write_feedback
+        from paperglean.insights import insight_report, withheld_report
+
+        if args.insight_action == "list":
+            _print_json(insight_report(db, profile, args.topic))
+        elif args.insight_action == "withheld":
+            _print_json(withheld_report(db, run_date=args.date, topic_id=args.topic))
+        else:
+            _print_json(write_feedback(db, args.ref, seen_enough="" if args.undo else args.scope))
     elif command == "quality-review":
         from paperglean.review import quality_review
 

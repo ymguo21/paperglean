@@ -24,6 +24,8 @@ from paperglean.store.migrations.database import DATABASE
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "db"
 CURRENT = (RESOURCES / "schema.sql").read_text(encoding="utf-8")
+# Unversioned databases predate versioning: the newest of them had the frozen version 1 schema, not today's.
+V1 = (ROOT / "paperglean/store/migrations/baseline_v1.sql").read_text(encoding="utf-8")
 
 
 def _schema(commit: str) -> str:
@@ -92,7 +94,7 @@ def _evolved_with_scripts(conn: sqlite3.Connection) -> None:
     _rebuild_screenings(conn, _schema("15c9c61"))
     _create(conn, _schema("3784ce8"))
     _rebuild_screenings(conn, _schema("3784ce8"), venue_quotas=True)
-    _create(conn, CURRENT)
+    _create(conn, V1)
     _alter(conn, "screenings", "selection_json", "TEXT")  # 72a94bc
 
 
@@ -105,7 +107,7 @@ def _fresh(commit: str):
 def _then_current_code(build):
     def evolved(conn: sqlite3.Connection) -> None:
         build(conn)
-        _create(conn, CURRENT)
+        _create(conn, V1)
         _alter(conn, "screenings", "selection_json", "TEXT")
     return evolved
 
@@ -130,7 +132,7 @@ SHAPES = {
     "fresh 3784ce8 (per-venue queues)": (_fresh("3784ce8"), True),
     "fresh 3784ce8 opened by 72a94bc": (_then_current_code(_fresh("3784ce8")), False),
     "evolved through every script": (_evolved_with_scripts, True),
-    "unversioned current": (lambda conn: _create(conn, CURRENT), False),
+    "unversioned current": (lambda conn: _create(conn, V1), False),
 }
 
 
@@ -369,6 +371,30 @@ def test_version_3_gains_declared_facet_columns_and_keeps_facets(tmp_path, fresh
         [facet] = db.topic_facets("t_icl")
         assert (facet.source, facet.declared_id, facet.members) == ("discovered", None, 3)
     assert not list(tmp_path.glob("*.bak"))
+
+
+def test_version_4_screenings_survive_the_insight_columns_with_a_backup(tmp_path, fresh_snapshot):
+    path = tmp_path / "paperglean.sqlite3"
+    with closing(_open(path)) as conn:
+        migrate(conn, DATABASE, path, target=4)
+        conn.execute(
+            "INSERT INTO papers (id, norm_title, title, abstract, authors_json, paper_date, first_seen_at, bucket, "
+            "url, status, updated_at) VALUES (1, 'p', 'P', 'A', '[]', '2026-11-21', 'x', 'arxiv', 'u', 'carded', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO screenings (paper_id, run_date, path, queue, queue_topic, llm_model, profile_hash, "
+            "output_json, quality, passed, reject_reason, card_no) "
+            "VALUES (1, '2026-11-21', 'interest', 'interest.arxiv', 't', 'm', 'h', '{}', 4, 1, NULL, 1)"
+        )
+        conn.execute("INSERT INTO feedback (paper_id, read, updated_at) VALUES (1, 1, 'x')")
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest
+        assert schema_snapshot(db.conn) == fresh_snapshot
+        row = db.conn.execute("SELECT card_no, insight_relation, insight_withheld FROM screenings").fetchone()
+        assert tuple(row) == (1, None, None)
+        assert db.conn.execute("SELECT read, seen_enough FROM feedback").fetchone()[:] == (1, None)
+        assert db.insights("t") == []
+    assert backup_path(path, 4).exists()
 
 
 def test_backup_before_the_first_rewriting_step_only(tmp_path):

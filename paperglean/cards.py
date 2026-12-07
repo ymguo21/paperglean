@@ -59,11 +59,22 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "quality": row["quality"],
             "reason": output["quality"]["reason"],
             "why": reader.why(row, output),
+            "insight": _insight(row, output),
             "feedback": feedback_fields(Feedback(
                 interest=row["feedback_interest"], quality=row["feedback_quality"],
                 note=row["note"], read=bool(row["feedback_read"]), read_at=row["read_at"],
                 deep_marked_at=row["deep_marked_at"], deep_done_at=row["deep_done_at"],
+                seen_enough=row["seen_enough"], seen_enough_at=row["seen_enough_at"],
             )),
         })
     return payload
 
+
+def _insight(row: dict, output: dict) -> dict | None:
+    """The card's insight and, for a known insight in a new setting, which one it extends and what is new."""
+    label = output.get("insight")
+    if not label:
+        return None
+    extends = row.get("known_insight") if label["relation"] != "new" else None
+    return {"relation": label["relation"], "statement": label["statement"], "extends": extends,
+            "difference": label.get("difference", "")}

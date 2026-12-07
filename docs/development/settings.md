@@ -16,6 +16,7 @@ registered section in turn; it knows no section's keys.
 | `gate` | `paperglean/gate_settings.py` | `GateSettings` |
 | `discovery` | `paperglean/discovery_settings.py` | `DiscoverySettings` |
 | `facets` | `paperglean/facet_settings.py` | `FacetSettings` |
+| `insights` | `paperglean/insight_settings.py` | `InsightSettings` |
 | `try_factor`, `screening` | `paperglean/screen/settings.py` | `int`, `ScreeningSettings` |
 | `fulltext` (`fetch_order`) | `paperglean/fulltext_settings.py` | fetcher names |
 | `search` (`search_sources`) | `paperglean/search_settings.py` | search source names |

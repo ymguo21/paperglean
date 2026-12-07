@@ -14,14 +14,21 @@ def feedback_fields(feedback: Feedback) -> dict:
         "read_at": feedback.read_at,
         "deep_marked_at": feedback.deep_marked_at,
         "deep_done_at": feedback.deep_done_at,
+        "seen_enough": feedback.seen_enough,
     }
 
 
 def write_feedback(
     db: Database, ref: str, *, interest: int | None = None, quality: int | None = None,
     note: str | None = None, read: bool | None = None, deep: bool | None = None,
-    deep_done: bool | None = None,
+    deep_done: bool | None = None, seen_enough: str | None = None,
 ) -> dict:
+    """Write the given feedback on a published card and return its whole feedback.
+
+    `seen_enough` is "insight" (later papers that repeat or extend the card's insight are withheld), "facet" (the
+    card's facet rests for `insights.rest_days`), or "" to clear it. It is never a negative example for the gate:
+    the paper still belongs to its topic.
+    """
     updates = {}
     for key, score in (("interest", interest), ("quality", quality)):
         if score is None:
@@ -35,6 +42,10 @@ def write_feedback(
         note.encode("utf-8")
         updates["note"] = note or None
     rated = bool(updates)
+    if seen_enough is not None:
+        if seen_enough not in ("insight", "facet", ""):
+            raise ValueError("seen_enough must be insight, facet or empty")
+        updates["seen_enough"] = seen_enough or None
     if read is not None:
         if type(read) is not bool:
             raise ValueError("read must be a boolean")
@@ -45,13 +56,15 @@ def write_feedback(
         raise ValueError("deep_done must be a boolean")
     if deep is False and deep_done is True:
         raise ValueError("Cannot mark deep_done while clearing deep")
-    if not updates and deep is None and deep_done is None:
+    if not updates and deep is None and deep_done is None and seen_enough is None:
         raise ValueError("Provide at least one feedback field")
     with db.transaction(immediate=True):
         paper_id = db.card_paper_id(ref)
         now = utc_now()
         if read is not None:
             updates["read_at"] = now if read else None
+        if seen_enough is not None:
+            updates["seen_enough_at"] = now if seen_enough else None
         if deep is not None:
             updates["deep_marked_at"] = now if deep else None
             if not deep:

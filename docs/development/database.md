@@ -24,7 +24,10 @@ version 1 schema (`baseline_v1.sql`), rebuilds the tables that differ, and creat
 tables and indexes. Never edit `baseline_v1.sql`. Step 2 clears cluster labels written in Chinese,
 from when labels followed `output_language`, so they are named again in English. Step 3 adds the
 `topic_facets` and `topic_facet_builds` tables, and step 4 the columns that record declared facets
-(`topic_facets.declared_id`, `topic_facet_builds.declared`).
+(`topic_facets.declared_id`, `topic_facet_builds.declared`). Step 5 adds what the reader knows per topic: the
+`insights`, `insight_cards` and `insight_consolidations` tables, the "seen enough" columns of `feedback`, and the
+screening's insight label (`insight_id`, `insight_relation`, `insight_withheld`) with the reject reason `repeat`, a
+rebuild of `screenings` that takes a backup when the table has rows.
 
 ## Add a migration
 
@@ -126,6 +129,7 @@ schema, so every query reads as `db.<method>()`:
 | `store/feedback.py` | `FeedbackQueries` | `feedback`: card references, ratings, read and deep-read marks |
 | `store/runs.py` | `RunQueries` | `runs`: run bookkeeping, daily-run checkpoints and the progress feeds record in their stats |
 | `store/research_map.py` | `ResearchMapQueries` | `research_map`, `clusters`, `paper_clusters` |
+| `store/insights.py` | `InsightQueries` | `insights` (each topic's known insights; merged and retired ones are kept), `insight_cards` (the read card behind each), `insight_consolidations` (when each topic's list was last tidied, and its cost), and the screenings labelled against them |
 | `store/facets.py` | `FacetQueries` | `topic_facets` (each topic's facets under stable ids; retired ones are kept) and `topic_facet_builds` (when and in which space a topic's facets were built) |
 | `store/embedding_cache.py` | `EmbeddingCache` | the shared cache file, opened with `open_embedding_cache()` |
 

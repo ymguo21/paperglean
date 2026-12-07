@@ -223,7 +223,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
     def extract(_db, _client, _settings, paper_id):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
-    def screen(paper, _extraction, _profile, _settings):
+    def screen(paper, _extraction, _profile, _settings, **_insights):
         calls.append(paper.id)
         if len(calls) == 2:
             raise RuntimeError("interrupted")
@@ -259,7 +259,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
         write_feedback(db, f"{DAY}/2", quality=5, interest=5)
         assert read_cards(db, profile, DAY)["cards"][0]["feedback"] == {
             "interest": None, "quality": 2, "note": "Too routine", "read": False, "read_at": None,
-            "deep_marked_at": None, "deep_done_at": None,
+            "deep_marked_at": None, "deep_done_at": None, "seen_enough": None,
         }
         with pytest.raises(ValueError, match="No card"):
             write_feedback(db, "3", interest=5)
@@ -285,7 +285,7 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
     def extract(_db, _client, _settings, paper_id):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
-    def screen(paper, _extraction, _profile, _settings):
+    def screen(paper, _extraction, _profile, _settings, **_insights):
         score = 2 if paper.title == "Paper 0" else 4
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
                          output={**output, "quality": {**quality, "score": score}})
@@ -331,7 +331,7 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML,
                           outline=("Intro",), intro="Intro", conclusion="Conclusion")
 
-    def screen(paper, _extraction, _profile, _settings):
+    def screen(paper, _extraction, _profile, _settings, **_insights):
         screened.append(paper.id)
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
                          output={**output, "quality": {**quality, "score": 4}},
@@ -419,7 +419,7 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
     def extract(_db, _client, _settings, paper_id):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
-    def screen(paper, _extraction, active_profile, _settings):
+    def screen(paper, _extraction, active_profile, _settings, **_insights):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active_profile.hash, output=output)
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -462,7 +462,7 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
     def extract(_db, _client, _settings, paper_id):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
-    def screen(paper, _extraction, active_profile, _settings):
+    def screen(paper, _extraction, active_profile, _settings, **_insights):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active_profile.hash, output=output)
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -511,7 +511,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
     def extract(_db, _client, _settings, paper_id):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
-    def screen(paper, _extraction, _profile, _settings):
+    def screen(paper, _extraction, _profile, _settings, **_insights):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -549,7 +549,7 @@ def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypat
     def extract(_db, _client, _settings, paper_id):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
-    def screen(paper, _extraction, active, _settings):
+    def screen(paper, _extraction, active, _settings, **_insights):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=output)
 
     def notices():

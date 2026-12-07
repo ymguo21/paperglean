@@ -42,6 +42,17 @@ facets:
   mass_exponent: 0.5               # in a topic that declares facets, how much a facet's size counts: 0 equal, 1 by
                                    # size; topics without declared facets always pick by size
 
+# What the reader knows per topic: Interest screenings name the paper's insight and compare it with the topic's
+# known insights, from cards the reader has read. Repeats are withheld and shown by `paperglean insights withheld`.
+insights:
+  enabled: true
+  max_sent: 20                     # known insights sent with one screening, the candidate's facet first
+  variant_limit: 2                 # cards extending one known insight in a new setting per window; more are withheld
+  window_days: 28                  # the window for variant_limit and for a facet's saturation
+  saturation_floor: 0.25           # a facet whose screenings are mostly repeats keeps at least this share of its weight
+  rest_days: 14                    # "seen enough of this facet" rests it this long, then it returns at half weight
+  consolidate: true                # merge duplicate insights and rewrite vague ones (one LLM call per topic, weekly)
+
 # Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
 # (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.
 embedding:

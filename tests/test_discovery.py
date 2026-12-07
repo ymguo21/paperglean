@@ -611,7 +611,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
             source="fixture", source_id=value, arxiv_id=value if kind == "arxiv" else None,
         )
 
-    def screen(paper, _extraction, _profile, _settings):
+    def screen(paper, _extraction, _profile, _settings, **_insights):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=OUTPUT)
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -737,7 +737,7 @@ def test_provider_outages_leave_papers_eligible_and_fail_the_run(monkeypatch, tm
     )
     calls = []
 
-    def screen(paper, _extraction, _profile, _settings):
+    def screen(paper, _extraction, _profile, _settings, **_insights):
         calls.append(paper.id)
         raise ScreeningError(f"Paper {paper.id} screening failed: APIConnectionError", calls=1, transient=True)
 

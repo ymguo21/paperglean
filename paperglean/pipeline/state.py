@@ -8,7 +8,7 @@ from typing import Any, Protocol
 QUEUE_COUNTERS = ("candidates", "extracted", "extract_failed", "screened", "screen_failed",
                   "rejected_negative", "rejected_low_quality", "cards", "permanent_extract_failed")
 # Counters refreshed from today's screenings, so they include earlier runs of the same day.
-SCREENING_COUNTERS = ("screened", "cards", "rejected_negative", "rejected_low_quality", "adjacent")
+SCREENING_COUNTERS = ("screened", "cards", "rejected_negative", "rejected_low_quality", "adjacent", "rejected_repeat")
 # Counters a run carries over from the day's previous run.
 CARRIED_COUNTERS = ("screen_failed", "permanent_extract_failed")
 USAGE_KEYS = ("calls", "tokens_in", "tokens_cached", "tokens_out")
@@ -49,6 +49,8 @@ class QueueStats:
     # The slot's venue ran out of papers that belong to its topic (an Interest slot of a topic with a membership
     # boundary), so the slot is done for the day whatever its cards; carried over from the day's previous run.
     out_of_members: bool = False
+    # Of the day's screenings, withheld for what the reader already knows (reject reason `repeat`).
+    rejected_repeat: int = 0
 
     @property
     def on_topic(self) -> int:
@@ -69,7 +71,7 @@ class QueueStats:
     def to_json(self) -> dict[str, int | bool]:
         return {
             **{key: getattr(self, key) for key in QUEUE_COUNTERS}, "quota": self.quota, "adjacent": self.adjacent,
-            "out_of_members": self.out_of_members,
+            "out_of_members": self.out_of_members, "rejected_repeat": self.rejected_repeat,
         }
 
 
@@ -109,6 +111,9 @@ class RunStats:
     # Per topic: its facets this run (`status`, `facets`, `members`), its candidates per facet id (`picks`) and the
     # collapse indicator over its last on-topic cards (`recent`); `{"error": ...}` when the facet update failed.
     facets: dict[str, Any] | None = None
+    # Per topic: insights added and linked from newly read cards, the list's size, a consolidation's outcome, and
+    # the weight factor of each facet that saturation or rest lowered; set once the insight stage ran.
+    insights: dict[str, Any] | None = None
     # Stored statistics list `llm_unavailable` first when an outage came before any LLM call was counted.
     _unavailable_first: bool = field(default=False, repr=False)
 
@@ -165,4 +170,6 @@ class RunStats:
         data.update(late)
         if self.facets is not None:
             data["facets"] = self.facets
+        if self.insights is not None:
+            data["insights"] = self.insights
         return data

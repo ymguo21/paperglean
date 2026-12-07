@@ -9,6 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Topics remember what you have read. Each topic keeps a list of insights from the cards you read, and Interest
+  screening compares every paper with it in the same call (no extra LLM call): a paper whose insight you already
+  have is withheld instead of shown, and one that shows a known insight in a new setting says which insight it
+  extends and what is new, at most two per insight in four weeks. Sub-areas whose recent papers are mostly repeats
+  get fewer picks until something new appears. On a card, **Seen enough of this** (insight or sub-area) withholds
+  later papers with that insight or rests the sub-area for two weeks; it is not a low rating and is undone by
+  clicking again. `paperglean insights list|withheld|seen-enough` shows the lists, what was withheld and why, and
+  sets the mark from the command line. Existing read cards start each topic's list, tidied by one LLM call per
+  topic on the research map's schedule. Settings under `insights`; `enabled: false` screens as before.
+
 - A topic can declare `facets` in the profile: sub-areas with an `id`, `name`, one-sentence `description` and their
   own `seeds`. The topic's seeds are the union of its facets' seeds and any listed under it. Declared facets anchor
   the topic's facets from the first run under their own id and name; facets are discovered only among the papers

@@ -2,68 +2,256 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["date", "status", "cards"],
+  "required": [
+    "date",
+    "status",
+    "cards"
+  ],
   "properties": {
-    "date": {"type": "string", "format": "date"},
-    "status": {"enum": ["pending", "done"]},
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "done"
+      ]
+    },
     "cards": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "ref", "paper_id", "path", "title", "url", "venue", "decision", "rating_mean",
-          "date", "classification", "topic_id", "topic", "gist", "problem", "idea", "contribution",
-          "interest", "quality", "reason", "why", "feedback"
+          "ref",
+          "paper_id",
+          "path",
+          "title",
+          "url",
+          "venue",
+          "decision",
+          "rating_mean",
+          "date",
+          "classification",
+          "topic_id",
+          "topic",
+          "gist",
+          "problem",
+          "idea",
+          "contribution",
+          "interest",
+          "quality",
+          "reason",
+          "why",
+          "feedback",
+          "insight"
         ],
         "properties": {
-          "ref": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}/[1-9]\\d*$"},
-          "paper_id": {"type": "integer", "minimum": 1},
-          "path": {"enum": ["interest", "explore"]},
-          "title": {"type": "string"},
-          "url": {"type": "string", "format": "uri"},
-          "venue": {"type": ["string", "null"]},
-          "decision": {"type": ["string", "null"]},
-          "rating_mean": {"type": ["number", "null"]},
-          "date": {"type": "string", "format": "date"},
-          "classification": {"type": "string", "minLength": 1},
-          "topic_id": {"type": ["string", "null"]},
-          "topic": {"type": "string"},
-          "gist": {"type": "string"},
-          "problem": {"type": "string"},
-          "idea": {"type": "string"},
-          "contribution": {"type": "string"},
-          "interest": {"type": ["number", "null"], "minimum": 1, "maximum": 5},
-          "quality": {"type": "integer", "minimum": 1, "maximum": 5},
-          "reason": {"type": "string"},
-          "why": {"$ref": "#/$defs/why"},
-          "feedback": {"$ref": "#/$defs/feedback"}
+          "ref": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}/[1-9]\\d*$"
+          },
+          "paper_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "path": {
+            "enum": [
+              "interest",
+              "explore"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "venue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating_mean": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "classification": {
+            "type": "string",
+            "minLength": 1
+          },
+          "topic_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "topic": {
+            "type": "string"
+          },
+          "gist": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "idea": {
+            "type": "string"
+          },
+          "contribution": {
+            "type": "string"
+          },
+          "interest": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 5
+          },
+          "quality": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "reason": {
+            "type": "string"
+          },
+          "why": {
+            "$ref": "#/$defs/why"
+          },
+          "feedback": {
+            "$ref": "#/$defs/feedback"
+          },
+          "insight": {
+            "description": "The paper's insight and its relation to what the reader already knew in the topic, when screening labelled it",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "relation",
+              "statement",
+              "extends",
+              "difference"
+            ],
+            "properties": {
+              "relation": {
+                "enum": [
+                  "new",
+                  "new_setting",
+                  "repeat"
+                ]
+              },
+              "statement": {
+                "type": "string"
+              },
+              "extends": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "difference": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }
   },
-  "if": {"properties": {"status": {"const": "pending"}}},
-  "then": {"properties": {"cards": {"maxItems": 0}}},
+  "if": {
+    "properties": {
+      "status": {
+        "const": "pending"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "cards": {
+        "maxItems": 0
+      }
+    }
+  },
   "$defs": {
     "why": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["recorded", "method", "pool", "topics", "neighbors", "cluster", "screening"],
+      "required": [
+        "recorded",
+        "method",
+        "pool",
+        "topics",
+        "neighbors",
+        "cluster",
+        "screening"
+      ],
       "properties": {
-        "recorded": {"type": "boolean"},
-        "method": {"enum": ["interest", "cluster", "random"]},
-        "pool": {"type": ["integer", "null"], "minimum": 0},
+        "recorded": {
+          "type": "boolean"
+        },
+        "method": {
+          "enum": [
+            "interest",
+            "cluster",
+            "random"
+          ]
+        },
+        "pool": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "topics": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "name", "score", "rank"],
+            "required": [
+              "id",
+              "name",
+              "score",
+              "rank"
+            ],
             "properties": {
-              "id": {"type": "string"},
-              "name": {"type": "string"},
-              "score": {"type": "number", "minimum": 0, "maximum": 1},
-              "rank": {"type": ["integer", "null"], "minimum": 1}
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "rank": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              }
             }
           }
         },
@@ -72,47 +260,166 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind", "title", "topic", "ref", "interest", "similarity"],
+            "required": [
+              "kind",
+              "title",
+              "topic",
+              "ref",
+              "interest",
+              "similarity"
+            ],
             "properties": {
-              "kind": {"enum": ["seed", "rated"]},
-              "title": {"type": "string"},
-              "topic": {"type": ["string", "null"]},
-              "ref": {"type": ["string", "null"]},
-              "interest": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
-              "similarity": {"type": "number"}
+              "kind": {
+                "enum": [
+                  "seed",
+                  "rated"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "topic": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ref": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "interest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 5
+              },
+              "similarity": {
+                "type": "number"
+              }
             }
           }
         },
         "cluster": {
-          "type": ["object", "null"],
+          "type": [
+            "object",
+            "null"
+          ],
           "additionalProperties": false,
           "required": [
-            "id", "label", "keywords", "kind", "liked", "disliked", "near_topics", "interest_share", "passed_over"
+            "id",
+            "label",
+            "keywords",
+            "kind",
+            "liked",
+            "disliked",
+            "near_topics",
+            "interest_share",
+            "passed_over"
           ],
           "properties": {
-            "id": {"type": "integer"},
-            "label": {"type": ["string", "null"]},
-            "keywords": {"type": "array", "items": {"type": "string"}},
-            "kind": {"enum": ["adjacent", "far"]},
-            "liked": {"type": "integer", "minimum": 0},
-            "disliked": {"type": "integer", "minimum": 0},
-            "near_topics": {"type": "array", "items": {"type": "string"}},
-            "interest_share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-            "passed_over": {"type": ["integer", "null"], "minimum": 0}
+            "id": {
+              "type": "integer"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "keywords": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "enum": [
+                "adjacent",
+                "far"
+              ]
+            },
+            "liked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "disliked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "near_topics": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "interest_share": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "passed_over": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
           }
         },
         "screening": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["topic_id", "topic", "matches", "reason", "adjacent", "queue_topic_id", "queue_topic"],
+          "required": [
+            "topic_id",
+            "topic",
+            "matches",
+            "reason",
+            "adjacent",
+            "queue_topic_id",
+            "queue_topic"
+          ],
           "properties": {
-            "topic_id": {"type": ["string", "null"]},
-            "topic": {"type": "string"},
-            "matches": {"type": ["boolean", "null"]},
-            "reason": {"type": "string"},
-            "adjacent": {"type": "boolean"},
-            "queue_topic_id": {"type": ["string", "null"]},
-            "queue_topic": {"type": ["string", "null"]}
+            "topic_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "topic": {
+              "type": "string"
+            },
+            "matches": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "adjacent": {
+              "type": "boolean"
+            },
+            "queue_topic_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "queue_topic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         }
       }
@@ -120,15 +427,70 @@
     "feedback": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["interest", "quality", "note", "read", "read_at", "deep_marked_at", "deep_done_at"],
+      "required": [
+        "interest",
+        "quality",
+        "note",
+        "read",
+        "read_at",
+        "deep_marked_at",
+        "deep_done_at",
+        "seen_enough"
+      ],
       "properties": {
-        "interest": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
-        "quality": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
-        "note": {"type": ["string", "null"]},
-        "read": {"type": "boolean"},
-        "read_at": {"type": ["string", "null"], "format": "date-time"},
-        "deep_marked_at": {"type": ["string", "null"], "format": "date-time"},
-        "deep_done_at": {"type": ["string", "null"], "format": "date-time"}
+        "interest": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 5
+        },
+        "quality": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 5
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "read_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "deep_marked_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "deep_done_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "seen_enough": {
+          "enum": [
+            "insight",
+            "facet",
+            null
+          ]
+        }
       }
     }
   }

@@ -1,6 +1,7 @@
 """Screen extracted papers with the configured language model and rubric."""
 
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
@@ -10,7 +11,9 @@ from paperglean.llm import LLMError, LLMOutputError, LLMRequest, Usage, open_llm
 from paperglean.models import Extraction, Paper, Screening
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
 from paperglean.screen import rubrics
+from paperglean.screen.insights import check_insight, insight_block, with_insight
 from paperglean.screen.rubrics import ActiveRubric
+from paperglean.store.records import Insight
 
 
 logger = logging.getLogger(__name__)
@@ -112,15 +115,26 @@ def _validate_output(
 
 def screen_paper(
     paper: Paper, extraction: Extraction, profile: Profile, settings: Settings, *,
-    max_calls: int | None = None,
+    max_calls: int | None = None, insights: Sequence[Insight] = (), insight_topic: str | None = None,
 ) -> Screening:
-    """Request and validate a screening. The daily runner owns replay and persistence."""
+    """Request and validate a screening. The daily runner owns replay and persistence.
+
+    With `insights` (the known insights of the topic named `insight_topic` that picked the paper), the request also
+    asks for the paper's insight and its relation to them (`paperglean/screen/insights.py`); without, it is the
+    request it always was.
+    """
     if extraction.paper_id != paper.id or extraction.error or not extraction.intro:
         raise ScreeningError(f"Paper {paper.id} has no successful introduction extraction")
     try:
         active = active_rubric(settings)
         instructions = _instructions(profile, active)
         schema = active.schema()
+        paper_input = _paper_input(paper, extraction)
+        if insights:
+            schema = with_insight(schema)
+            paper_input += "\n\n" + insight_block(
+                insight_topic or "", insights, OUTPUT_LANGUAGES[profile.output_language],
+            )
     except (OSError, KeyError, ValueError) as exc:
         raise ScreeningError(f"Cannot load screening instructions: {exc}") from exc
 
@@ -129,7 +143,7 @@ def screen_paper(
     if max_calls is not None:
         attempts = min(attempts, max_calls)
     request = LLMRequest(
-        name=SCHEMA_NAME, instructions=instructions, input=_paper_input(paper, extraction), schema=schema,
+        name=SCHEMA_NAME, instructions=instructions, input=paper_input, schema=schema,
         effort=settings.llm.reasoning.effort,
     )
     validator = Draft202012Validator(schema)
@@ -150,6 +164,8 @@ def screen_paper(
                 used += result.usage
                 output = result.output
                 score_capped = _validate_output(output, paper, profile, active, validator)
+                if insights:
+                    check_insight(output, insights)
             except (LLMError, ValueError, ValidationError) as exc:
                 if attempt == 0:
                     first_usage = _tokens(used)

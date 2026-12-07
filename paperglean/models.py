@@ -101,3 +101,8 @@ class Decision:
     passed: bool
     reject_reason: str | None
     tau_q: int
+    # The screening's label against its topic's known insights, the known insight it names, and why it was
+    # withheld for what the reader already knows (reject reason `repeat`).
+    insight_relation: str | None = None
+    insight_id: int | None = None
+    insight_withheld: str | None = None

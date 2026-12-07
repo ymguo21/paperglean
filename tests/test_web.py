@@ -29,7 +29,7 @@ EARLIER = DAY - timedelta(days=2)
 REF = f"{DAY}/1"
 EMPTY = {
     "interest": None, "quality": None, "note": None, "read": False, "read_at": None,
-    "deep_marked_at": None, "deep_done_at": None,
+    "deep_marked_at": None, "deep_done_at": None, "seen_enough": None,
 }
 
 

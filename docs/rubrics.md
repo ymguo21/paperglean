@@ -183,6 +183,21 @@ def test_statistics_profile():
 To run `screen_paper` end to end, register a backend whose client returns canned `LLMResult`s, as
 `tests/test_llm_rubrics.py` does ([LLM backends](llm-backends.md)).
 
+## Insight labels
+
+For a paper an Interest queue picked, and whose topic has insights the reader already knows, PaperGlean adds a
+`<known_insights>` block after the paper in the request's input and an `insight` object to the output schema:
+the paper's main insight in one setting-independent sentence, its relation to the known insights (`new`,
+`new_setting`, `repeat`), the one it names and, for `new_setting`, what is new. A repeat is withheld and does
+not become a card (`paperglean insights withheld` lists it). The rubric's instructions are untouched, so the
+prompt's cached prefix stays the same, and Explore papers and topics with nothing known yet get exactly the
+request they always did.
+
+A plugin rubric needs no change: its schema gets the same `insight` property, so it must be a JSON object schema
+with `properties`, which registration already requires. Its `validate` function sees the output with `insight` in
+it when one was asked for. A rubric that wants the label phrased differently cannot change the block's wording
+today; open an issue if it needs to.
+
 ## What changes for stored screenings
 
 - **Nothing already screened is screened again.** A paper with a stored screening never becomes a

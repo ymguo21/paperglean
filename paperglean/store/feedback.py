@@ -10,7 +10,7 @@ from paperglean.store.base import StoreBase
 from paperglean.store.encoding import placeholders
 from paperglean.store.records import Feedback
 
-_FEEDBACK_COLUMNS = "interest, quality, note, read, read_at, deep_marked_at, deep_done_at"
+_FEEDBACK_COLUMNS = "interest, quality, note, read, read_at, deep_marked_at, deep_done_at, seen_enough, seen_enough_at"
 # A card counts as rated once it has any Interest, Quality or note.
 RATED_FILTER = "(f.interest IS NOT NULL OR f.quality IS NOT NULL OR f.note IS NOT NULL)"
 # What the user's feedback on a card says about their interest, for the alias `f` of `feedback`.

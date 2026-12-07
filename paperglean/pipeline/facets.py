@@ -226,6 +226,8 @@ class FacetAllocator:
     reachable: frozenset[int] | None = None
     # How much each facet counts in the proportional picks (`allocation_weights`); its mass when None.
     weights: Mapping[int, float] | None = None
+    # Facets that take no picks this run, not even exploration ones (a facet the reader rested).
+    blocked: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
         self.shown = {facet: self.shown.get(facet, 0) for facet in self.mass}
@@ -249,7 +251,7 @@ class FacetAllocator:
 
         The caller takes the facet's best available paper and reports it with `record`.
         """
-        options = sorted(facet for facet in set(available) if facet in self.mass)
+        options = sorted(facet for facet in set(available) if facet in self.mass and facet not in self.blocked)
         if not options:
             return None
         if self._explore_turn() and (target := self.target()) in options:
@@ -261,7 +263,7 @@ class FacetAllocator:
     def copy(self) -> "FacetAllocator":
         """An independent allocator in the same state, to choose spare picks without counting them as shown."""
         return FacetAllocator(self.mass, dict(self.shown), self.explore_share, self.picked, self.explored,
-                              dict(self.picks), self.reachable, self.weights)
+                              dict(self.picks), self.reachable, self.weights, self.blocked)
 
     def record(self, facet: int, explore: bool) -> None:
         """Count a pick from `facet`; picks outside the facets (`choose` returned None) are not counted."""

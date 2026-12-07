@@ -98,14 +98,15 @@ def select_candidates(
     db: Database, settings: Settings, profile: Profile, scores: Sequence[PoolScore],
     run_date: date, *, remaining: dict[str, int] | None = None, only: RoundQuota | None = None,
     models: GateModels | None = None, facets: dict[str, TopicFacets] | None = None,
-    exhausted: set[str] | None = None,
+    exhausted: set[str] | None = None, facet_factors: dict[str, dict[int, float]] | None = None,
 ) -> list[Candidate]:
     """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`.
 
     `models` sort Explore's clusters by interest share. With a topic's `facets`, its Interest picks choose a facet
     first and then that facet's best member paper (`_FacetPicker`), and never a paper outside the topic: a slot
     whose venue has no member paper left gets no further candidates, and its slot key is added to `exhausted`.
-    A topic without facets (no usable membership boundary) follows its score.
+    A topic without facets (no usable membership boundary) follows its score. `facet_factors` scale a topic's facet
+    weights for saturation and rest (`paperglean/insights.py`); a facet at 0 rests and takes no picks.
     """
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)
@@ -136,7 +137,8 @@ def select_candidates(
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
     queues = list(quota_queues(profile, only))
     pickers = {
-        topic_id: _FacetPicker(db, settings, topic_facets, run_date, reachable={
+        topic_id: _FacetPicker(
+            db, settings, topic_facets, run_date, factors=(facet_factors or {}).get(topic_id), reachable={
             paper.id
             for path, venue, _, quotas in queues if path == Path.INTEREST and topic_id in quotas
             for paper in by_venue[venue] if paper.id in score_by_id
@@ -260,16 +262,22 @@ class _FacetPicker:
 
     def __init__(
         self, db: Database, settings: Settings, facets: TopicFacets, run_date: date, *, reachable: set[int],
+        factors: dict[int, float] | None = None,
     ):
         """`reachable` holds the papers of every venue whose Interest queue this run fills for the topic; their
         facets are the ones an exploration pick can aim at."""
         self.db, self.settings, self.facets = db, settings, facets
         recent = recent_cards(db, settings, facets, run_date)
+        self.factors = factors or {}
         weights = allocation_weights(facets.mass, facets.declared, settings.facets.mass_exponent)
+        weights = {facet: weight * self.factors.get(facet, 1.0) for facet, weight in weights.items()}
+        resting = frozenset(facet for facet, factor in self.factors.items() if factor == 0)
         self.allocator = FacetAllocator(
             facets.mass, recent.shown, settings.facets.explore_share, recent.picked, recent.explored,
-            reachable=frozenset(facets.facet_of[paper_id] for paper_id in reachable if paper_id in facets.facet_of),
-            weights=weights,
+            reachable=frozenset(
+                facets.facet_of[paper_id] for paper_id in reachable if paper_id in facets.facet_of
+            ) - resting,
+            weights=weights, blocked=resting,
         )
         total = sum(weights.values())
         self.share = {facet: weight / total if total else 0.0 for facet, weight in weights.items()}
@@ -307,6 +315,8 @@ class _FacetPicker:
             }
             if facet in self.facets.declared:
                 info["declared"] = self.facets.declared[facet]
+            if self.factors:
+                info["weight_factor"] = self.factors.get(facet, 1.0)
             allocator.record(facet, explore)
             return groups[facet].popleft(), info
 

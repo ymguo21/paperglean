@@ -143,7 +143,7 @@ def _failures(db, settings, profile, gate_dir, monkeypatch):
         "pass", "pass", "pass", "pass", "pass", "pass",
     ])
 
-    def screen(paper, _extraction, active, _settings):
+    def screen(paper, _extraction, active, _settings, **_insights):
         outcome = next(outcomes)
         if isinstance(outcome, Exception):
             raise outcome
@@ -179,7 +179,7 @@ def _resume(db, settings, profile, gate_dir, monkeypatch):
 
     calls = []
 
-    def screen(paper, _extraction, active, _settings):
+    def screen(paper, _extraction, active, _settings, **_insights):
         calls.append(paper.title)
         if paper.title == "Broken":
             raise ScreeningError("Invalid JSON", calls=1, tokens=(10, 0, 2))

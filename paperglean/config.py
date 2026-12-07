@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from paperglean.discovery_settings import DiscoverySettings
     from paperglean.embed.settings import EmbeddingSettings
     from paperglean.facet_settings import FacetSettings
+    from paperglean.insight_settings import InsightSettings
     from paperglean.gate_settings import GateSettings
     from paperglean.llm.settings import LLMSettings
     from paperglean.screen.settings import ScreeningSettings
@@ -39,6 +40,7 @@ SECTION_MODULES = (
     "paperglean.gate_settings",
     "paperglean.discovery_settings",
     "paperglean.facet_settings",
+    "paperglean.insight_settings",
     "paperglean.screen.settings",
     "paperglean.fulltext_settings",
     "paperglean.search_settings",
@@ -72,6 +74,7 @@ class Settings:
     gate: "GateSettings"
     discovery: "DiscoverySettings"
     facets: "FacetSettings"
+    insights: "InsightSettings"
     embedding: "EmbeddingSettings"
     llm: "LLMSettings"
     screening: "ScreeningSettings"  # selected rubric and extra contribution profiles

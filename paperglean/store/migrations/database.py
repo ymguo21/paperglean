@@ -112,6 +112,90 @@ def _add_declared_facets(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
 
 
+_SCREENINGS_V5 = """
+CREATE TABLE IF NOT EXISTS screenings (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+    run_date TEXT NOT NULL,
+    path TEXT NOT NULL CHECK (path IN ('interest', 'explore')),
+    queue TEXT NOT NULL,
+    queue_topic TEXT,
+    queue_pos INTEGER NOT NULL DEFAULT 1,
+    gate_score REAL CHECK (gate_score BETWEEN 0 AND 1),
+    gate_topic_id TEXT,
+    llm_model TEXT NOT NULL,
+    profile_hash TEXT NOT NULL,
+    output_json TEXT NOT NULL,
+    quality INTEGER NOT NULL CHECK (quality BETWEEN 1 AND 5),
+    score_capped INTEGER NOT NULL DEFAULT 0 CHECK (score_capped IN (0, 1)),
+    topic_id TEXT,
+    suggested_topic TEXT,
+    passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    reject_reason TEXT CHECK (reject_reason IN ('negative', 'low_quality', 'repeat')),
+    card_no INTEGER CHECK (card_no IS NULL OR (card_no > 0 AND passed = 1)),
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_cached INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    selection_json TEXT,
+    insight_id INTEGER,
+    insight_relation TEXT CHECK (insight_relation IN ('new', 'new_setting', 'repeat')),
+    insight_withheld TEXT CHECK (insight_withheld IN ('repeat', 'limit', 'seen_enough')),
+    CHECK (queue GLOB path || '.?*'),
+    UNIQUE (run_date, card_no)
+);
+"""
+_INSIGHT_TABLES_V5 = (
+    """
+    CREATE TABLE IF NOT EXISTS insights (
+        id INTEGER PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        statement TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('screening', 'card', 'consolidation')),
+        facet_id INTEGER,
+        created_on TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        merged_into INTEGER REFERENCES insights(id),
+        retired_on TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS insight_cards (
+        paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+        insight_id INTEGER NOT NULL REFERENCES insights(id),
+        added_on TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS insight_consolidations (
+        topic_id TEXT PRIMARY KEY,
+        built_on TEXT NOT NULL,
+        list_key TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        tokens_in INTEGER NOT NULL DEFAULT 0,
+        tokens_cached INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS insights_topic ON insights(topic_id, retired_on)",
+    "CREATE INDEX IF NOT EXISTS insight_cards_insight ON insight_cards(insight_id)",
+)
+
+
+def _add_insights(conn: sqlite3.Connection) -> None:
+    """Record what the reader knows per topic, and each screening's relation to it.
+
+    Screenings gain the reject reason `repeat` and the insight columns (a rebuild: SQLite cannot change a CHECK
+    constraint), feedback gains the "seen enough" mark, and the insight tables are created.
+    """
+    rebuild_table(conn, "screenings", _SCREENINGS_V5)
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(feedback)")}
+    if "seen_enough" not in existing:
+        conn.execute("ALTER TABLE feedback ADD COLUMN seen_enough TEXT CHECK (seen_enough IN ('insight', 'facet'))")
+    if "seen_enough_at" not in existing:
+        conn.execute("ALTER TABLE feedback ADD COLUMN seen_enough_at TEXT")
+    for statement in _INSIGHT_TABLES_V5:
+        conn.execute(statement)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
@@ -119,6 +203,10 @@ MIGRATIONS = (
     ),
     Migration(3, "Add topic facets", _add_topic_facets),
     Migration(4, "Add declared facets", _add_declared_facets),
+    Migration(
+        5, "Add insights", _add_insights,
+        rewrites_data=lambda conn: conn.execute("SELECT 1 FROM screenings LIMIT 1").fetchone() is not None,
+    ),
 )
 
 DATABASE = Schema(

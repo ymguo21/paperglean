@@ -9,6 +9,7 @@ from paperglean.store.embeddings import EmbeddingQueries
 from paperglean.store.encoding import decode_vector, encode_vector, utc_now  # noqa: F401  (re-exported for callers)
 from paperglean.store.extractions import ExtractionQueries
 from paperglean.store.facets import FacetQueries
+from paperglean.store.insights import InsightQueries
 from paperglean.store.feedback import FeedbackQueries
 from paperglean.store.migrations import check_version, migrate, schema_version
 from paperglean.store.migrations.database import DATABASE
@@ -24,7 +25,7 @@ from paperglean.store.screenings import ScreeningQueries
 
 class Database(
     PaperQueries, EmbeddingQueries, ExtractionQueries, ScreeningQueries, FeedbackQueries, RunQueries,
-    ResearchMapQueries, FacetQueries,
+    ResearchMapQueries, FacetQueries, InsightQueries,
 ):
     """Open a PaperGlean database with foreign keys enabled, migrating it to the latest schema."""
 

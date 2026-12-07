@@ -14,6 +14,8 @@ class Feedback:
     read_at: str | None = None
     deep_marked_at: str | None = None
     deep_done_at: str | None = None
+    seen_enough: str | None = None  # "insight" or "facet": the reader has seen enough of the card's insight or facet
+    seen_enough_at: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -79,3 +81,24 @@ class FacetBuild:
     dim: int
     members: int
     declared: str | None = None  # a signature of the declared facets the build used; None for builds without
+
+
+@dataclass(frozen=True, kw_only=True)
+class Insight:
+    """Something the reader has learned in a topic, as one setting-independent sentence.
+
+    `source` is `screening` (the statement screening gave a card the reader then read), `card` (taken from an
+    older card's central claim) or `consolidation` (rewritten when duplicates were merged). `support` counts the
+    read cards behind it; `seen_enough` is set when the reader marked one of them "seen enough of this insight".
+    `facet_id` is the facet most of its cards fall in.
+    """
+
+    id: int
+    topic_id: str
+    statement: str
+    source: str
+    facet_id: int | None
+    created_on: str
+    last_seen: str
+    support: int = 0
+    seen_enough: bool = False
