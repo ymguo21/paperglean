@@ -4,26 +4,27 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from paperglean.models import Candidate, Decision, Path, Screening
-from paperglean.pipeline.insights import NEW_SETTING, withhold
-from paperglean.store.records import Insight
+from paperglean.pipeline.theses import VARIANT, withhold
+from paperglean.store.records import Thesis
 
 
 @dataclass(frozen=True)
-class InsightRule:
-    """What an Interest screening labelled against its topic's known insights is decided with: the insights it was
-    compared with, the count of published new-setting cards of one insight in the window, and their limit."""
+class ThesisRule:
+    """What an Interest screening labelled against its topic's theses is decided with: the theses it was compared
+    with, the count of published variants of one thesis in the window, and their limit."""
 
-    sent: Sequence[Insight]
+    sent: Sequence[Thesis]
     variants: Callable[[int], int]
     limit: int
 
 
-def decide(candidate: Candidate, screening: Screening, tau_q: int, insights: InsightRule | None = None) -> Decision:
+def decide(candidate: Candidate, screening: Screening, tau_q: int, theses: ThesisRule | None = None) -> Decision:
     """Apply the same acceptance rule to interest and exploration candidates.
 
-    With `insights`, an Interest paper that passes and that screening placed under the topic whose queue picked it
-    is then withheld (reject reason `repeat`) when it repeats a known insight, extends one the reader has seen
-    enough of, or extends one that already had its share of new settings (`pipeline.insights.withhold`).
+    With `theses`, an Interest paper that passes and that screening placed under the topic whose queue picked it is
+    then withheld (reject reason `repeat`) when it repeats what its thesis's cards showed, is a variant of a thesis
+    that already had its share in the window, or is on a thesis the reader has seen enough of
+    (`pipeline.theses.withhold`).
     """
     output = screening.output
     quality = output["quality"]["score"]
@@ -38,17 +39,17 @@ def decide(candidate: Candidate, screening: Screening, tau_q: int, insights: Ins
     elif quality < tau_q:
         reject_reason = "low_quality"
 
-    label = output.get("insight") if insights is not None else None
+    label = output.get("thesis") if theses is not None else None
     relation = label["relation"] if label else None
-    known_id = label["known_id"] if label else None
+    known_id = label["thesis_id"] if label else None
     withheld = None
     if (
         label and reject_reason is None and candidate.path == Path.INTEREST
         and output["topic"]["topic_id"] == candidate.queue_topic
     ):
-        matched = next((item for item in insights.sent if item.id == known_id), None)
-        variants = insights.variants(known_id) if relation == NEW_SETTING and matched is not None else 0
-        withheld = withhold(relation, matched, variants, insights.limit)
+        matched = next((item for item in theses.sent if item.id == known_id), None)
+        variants = theses.variants(known_id) if relation == VARIANT and matched is not None else 0
+        withheld = withhold(relation, matched, variants, theses.limit)
         if withheld is not None:
             reject_reason = "repeat"
 
@@ -62,7 +63,7 @@ def decide(candidate: Candidate, screening: Screening, tau_q: int, insights: Ins
         passed=reject_reason is None,
         reject_reason=reject_reason,
         tau_q=tau_q,
-        insight_relation=relation,
-        insight_id=known_id,
-        insight_withheld=withheld,
+        thesis_relation=relation,
+        thesis_id=known_id,
+        thesis_withheld=withheld,
     )

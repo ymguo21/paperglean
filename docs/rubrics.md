@@ -183,20 +183,19 @@ def test_statistics_profile():
 To run `screen_paper` end to end, register a backend whose client returns canned `LLMResult`s, as
 `tests/test_llm_rubrics.py` does ([LLM backends](llm-backends.md)).
 
-## Insight labels
+## Thesis labels
 
-For a paper an Interest queue picked, and whose topic has insights the reader already knows, PaperGlean adds a
-`<known_insights>` block after the paper in the request's input and an `insight` object to the output schema:
-the paper's main insight in one setting-independent sentence, its relation to the known insights (`new`,
-`new_setting`, `repeat`), the one it names and, for `new_setting`, what is new. A repeat is withheld and does
-not become a card (`paperglean insights withheld` lists it). The rubric's instructions are untouched, so the
-prompt's cached prefix stays the same, and Explore papers and topics with nothing known yet get exactly the
-request they always did.
+For a paper an Interest queue picked, and whose topic has theses (the claims that summarise the lines of work its
+cards belong to), PaperGlean adds a `<known_theses>` block after the paper in the request's input and a `thesis`
+object to the output schema: the known thesis the paper's main claim is an instance of (or a new one it proposes),
+its relation (`new`, `advance`, `variant`, `repeat`) and what the paper adds. A repeat, a variant over the
+thesis's limit, or a paper on a thesis the reader has seen enough of, is withheld and does not become a card
+(`paperglean theses withheld` lists it). The rubric's instructions are untouched, so the prompt's cached prefix
+stays the same, and Explore papers and topics with no theses get exactly the request they always did.
 
-A plugin rubric needs no change: its schema gets the same `insight` property, so it must be a JSON object schema
-with `properties`, which registration already requires. Its `validate` function sees the output with `insight` in
-it when one was asked for. A rubric that wants the label phrased differently cannot change the block's wording
-today; open an issue if it needs to.
+A plugin rubric needs no change: its schema gets the same `thesis` property, so it must be a JSON object schema
+with `properties`, which registration already requires. Its `validate` function sees the output with `thesis` in
+it when one was asked for. A rubric cannot reword the block today; open an issue if it needs to.
 
 ## What changes for stored screenings
 

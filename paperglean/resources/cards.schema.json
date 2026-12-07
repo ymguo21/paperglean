@@ -45,7 +45,7 @@
           "reason",
           "why",
           "feedback",
-          "insight"
+          "thesis"
         ],
         "properties": {
           "ref": {
@@ -138,8 +138,8 @@
           "feedback": {
             "$ref": "#/$defs/feedback"
           },
-          "insight": {
-            "description": "The paper's insight and its relation to what the reader already knew in the topic, when screening labelled it",
+          "thesis": {
+            "description": "The thesis the paper is an instance of (or proposes), how it relates to the cards before it, and what it adds, when screening labelled it",
             "type": [
               "object",
               "null"
@@ -147,28 +147,25 @@
             "additionalProperties": false,
             "required": [
               "relation",
-              "statement",
-              "extends",
-              "difference"
+              "thesis",
+              "adds"
             ],
             "properties": {
               "relation": {
                 "enum": [
                   "new",
-                  "new_setting",
+                  "advance",
+                  "variant",
                   "repeat"
                 ]
               },
-              "statement": {
-                "type": "string"
-              },
-              "extends": {
+              "thesis": {
                 "type": [
                   "string",
                   "null"
                 ]
               },
-              "difference": {
+              "adds": {
                 "type": "string"
               }
             }
@@ -486,7 +483,7 @@
         },
         "seen_enough": {
           "enum": [
-            "insight",
+            "thesis",
             "facet",
             null
           ]

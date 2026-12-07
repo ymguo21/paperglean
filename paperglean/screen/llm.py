@@ -11,9 +11,9 @@ from paperglean.llm import LLMError, LLMOutputError, LLMRequest, Usage, open_llm
 from paperglean.models import Extraction, Paper, Screening
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
 from paperglean.screen import rubrics
-from paperglean.screen.insights import check_insight, insight_block, with_insight
+from paperglean.screen.theses import check_thesis, thesis_block, with_thesis
 from paperglean.screen.rubrics import ActiveRubric
-from paperglean.store.records import Insight
+from paperglean.store.records import Thesis
 
 
 logger = logging.getLogger(__name__)
@@ -115,13 +115,13 @@ def _validate_output(
 
 def screen_paper(
     paper: Paper, extraction: Extraction, profile: Profile, settings: Settings, *,
-    max_calls: int | None = None, insights: Sequence[Insight] = (), insight_topic: str | None = None,
+    max_calls: int | None = None, theses: Sequence[Thesis] = (), thesis_topic: str | None = None,
 ) -> Screening:
     """Request and validate a screening. The daily runner owns replay and persistence.
 
-    With `insights` (the known insights of the topic named `insight_topic` that picked the paper), the request also
-    asks for the paper's insight and its relation to them (`paperglean/screen/insights.py`); without, it is the
-    request it always was.
+    With `theses` (those of the topic named `thesis_topic` that picked the paper), the request also asks which thesis
+    the paper is an instance of and how it relates to it (`paperglean/screen/theses.py`); without, it is the request
+    it always was.
     """
     if extraction.paper_id != paper.id or extraction.error or not extraction.intro:
         raise ScreeningError(f"Paper {paper.id} has no successful introduction extraction")
@@ -130,10 +130,10 @@ def screen_paper(
         instructions = _instructions(profile, active)
         schema = active.schema()
         paper_input = _paper_input(paper, extraction)
-        if insights:
-            schema = with_insight(schema)
-            paper_input += "\n\n" + insight_block(
-                insight_topic or "", insights, OUTPUT_LANGUAGES[profile.output_language],
+        if theses:
+            schema = with_thesis(schema)
+            paper_input += "\n\n" + thesis_block(
+                thesis_topic or "", theses, OUTPUT_LANGUAGES[profile.output_language],
             )
     except (OSError, KeyError, ValueError) as exc:
         raise ScreeningError(f"Cannot load screening instructions: {exc}") from exc
@@ -164,8 +164,8 @@ def screen_paper(
                 used += result.usage
                 output = result.output
                 score_capped = _validate_output(output, paper, profile, active, validator)
-                if insights:
-                    check_insight(output, insights)
+                if theses:
+                    check_thesis(output, theses)
             except (LLMError, ValueError, ValidationError) as exc:
                 if attempt == 0:
                     first_usage = _tokens(used)

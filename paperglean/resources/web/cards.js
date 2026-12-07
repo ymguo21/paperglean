@@ -463,15 +463,15 @@ function renderCard(card) {
   main.append(top, heading);
   if (meta.childElementCount) main.append(meta);
   if (card.gist) main.append(node("p", "gist", card.gist));
-  if (card.insight && card.insight.extends) {
-    // A known insight in a new setting: say which one it extends and what is new.
-    const extension = node("p", "insight-extends");
-    extension.append(
-      node("span", "insight-label", "Extends what you know"),
-      node("span", "insight-known", card.insight.extends),
+  if (card.thesis && card.thesis.thesis && ["advance", "variant"].includes(card.thesis.relation)) {
+    // A paper on a thesis the topic has shown before: say which thesis, and what this paper adds to it.
+    const note = node("p", "thesis-note");
+    note.append(
+      node("span", "thesis-label", card.thesis.relation === "advance" ? "Advances what you know" : "Another case of"),
+      node("span", "thesis-known", card.thesis.thesis),
     );
-    if (card.insight.difference) extension.append(node("span", "insight-new", `New here: ${card.insight.difference}`));
-    main.append(extension);
+    if (card.thesis.adds) note.append(node("span", "thesis-adds", card.thesis.adds));
+    main.append(note);
   }
 
   const breakdown = node("dl", "breakdown");
@@ -606,14 +606,14 @@ function whyPanel(card) {
 }
 
 function seenEnoughControls(card, save) {
-  // "Seen enough of this": withhold later papers with the card's insight, or rest the card's facet for a while.
+  // "Seen enough of this": withhold later papers on the card's thesis, or rest the card's facet for a while.
   // Neither is a negative rating; the paper still belongs to its topic. Click again to undo.
   const group = node("div", "seen-enough");
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", "Seen enough of this");
   group.append(node("span", "seen-enough-label", "Seen enough of this"));
   const options = [
-    ["insight", "insight", "Withhold later papers that repeat or extend this card's insight"],
+    ["thesis", "thesis", "Withhold later papers on this card's thesis, except ones that start a new thesis"],
     ["facet", "sub-area", "Rest this card's sub-area of the topic for a while, then show less of it until something new appears"],
   ];
   const buttons = options.map(([value, label, hint]) => {

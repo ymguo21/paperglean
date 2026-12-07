@@ -14,7 +14,7 @@ class Feedback:
     read_at: str | None = None
     deep_marked_at: str | None = None
     deep_done_at: str | None = None
-    seen_enough: str | None = None  # "insight" or "facet": the reader has seen enough of the card's insight or facet
+    seen_enough: str | None = None  # "thesis" or "facet": the reader has seen enough of the card's thesis or facet
     seen_enough_at: str | None = None
 
 
@@ -84,13 +84,14 @@ class FacetBuild:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Insight:
-    """Something the reader has learned in a topic, as one setting-independent sentence.
+class Thesis:
+    """A claim that summarises a line of work in a topic, in English, with the cards published as instances of it.
 
-    `source` is `screening` (the statement screening gave a card the reader then read), `card` (taken from an
-    older card's central claim) or `consolidation` (rewritten when duplicates were merged). `support` counts the
-    read cards behind it; `seen_enough` is set when the reader marked one of them "seen enough of this insight".
-    `facet_id` is the facet most of its cards fall in.
+    `source` is `screening` (a screening proposed it), `grouping` (the call that grouped existing cards into
+    theses) or `upkeep` (written when theses were merged, split or rewritten). `cards` counts its cards;
+    `recent` holds the "what it added" lines of its most recent cards, newest first; `seen_enough` is set when
+    the reader marked one of its cards "seen enough of this thesis". `facet_id` is the facet most of its cards
+    fall in.
     """
 
     id: int
@@ -100,5 +101,6 @@ class Insight:
     facet_id: int | None
     created_on: str
     last_seen: str
-    support: int = 0
+    cards: int = 0
     seen_enough: bool = False
+    recent: tuple[str, ...] = ()

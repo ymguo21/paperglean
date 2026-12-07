@@ -25,8 +25,8 @@ def write_feedback(
 ) -> dict:
     """Write the given feedback on a published card and return its whole feedback.
 
-    `seen_enough` is "insight" (later papers that repeat or extend the card's insight are withheld), "facet" (the
-    card's facet rests for `insights.rest_days`), or "" to clear it. It is never a negative example for the gate:
+    `seen_enough` is "thesis" (later papers on the card's thesis, other than new theses, are withheld), "facet" (the
+    card's facet rests for `theses.rest_days`), or "" to clear it. It is never a negative example for the gate:
     the paper still belongs to its topic.
     """
     updates = {}
@@ -43,8 +43,8 @@ def write_feedback(
         updates["note"] = note or None
     rated = bool(updates)
     if seen_enough is not None:
-        if seen_enough not in ("insight", "facet", ""):
-            raise ValueError("seen_enough must be insight, facet or empty")
+        if seen_enough not in ("thesis", "facet", ""):
+            raise ValueError("seen_enough must be thesis, facet or empty")
         updates["seen_enough"] = seen_enough or None
     if read is not None:
         if type(read) is not bool:

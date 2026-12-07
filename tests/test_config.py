@@ -57,8 +57,8 @@ def test_system_values_are_not_user_settings():
     assert settings.pdf.timeout_seconds == 30
     assert settings.warnings == (
         "pdf is not a setting and is ignored (known top-level keys: arxiv_window_days, decision_overrides, "
-        "deep_read, discovery, embedding, facets, feeds, fulltext, gate, ingest, insights, llm, screening, search, "
-        "sources, try_factor, web)",
+        "deep_read, discovery, embedding, facets, feeds, fulltext, gate, ingest, llm, screening, search, sources, "
+        "theses, try_factor, web)",
         "llm.invalid_output_retries is not a setting and is ignored (known keys in llm: backend, options, reasoning, "
         "training_cutoff) (the model, key and endpoint go in user/shared/.env as LLM_MODEL, LLM_API_KEY and "
         "LLM_BASE_URL)",

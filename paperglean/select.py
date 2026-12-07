@@ -106,7 +106,7 @@ def select_candidates(
     first and then that facet's best member paper (`_FacetPicker`), and never a paper outside the topic: a slot
     whose venue has no member paper left gets no further candidates, and its slot key is added to `exhausted`.
     A topic without facets (no usable membership boundary) follows its score. `facet_factors` scale a topic's facet
-    weights for saturation and rest (`paperglean/insights.py`); a facet at 0 rests and takes no picks.
+    weights for saturation and rest (`paperglean/theses.py`); a facet at 0 rests and takes no picks.
     """
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)

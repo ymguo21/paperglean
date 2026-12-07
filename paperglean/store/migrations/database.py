@@ -136,36 +136,38 @@ CREATE TABLE IF NOT EXISTS screenings (
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
     selection_json TEXT,
-    insight_id INTEGER,
-    insight_relation TEXT CHECK (insight_relation IN ('new', 'new_setting', 'repeat')),
-    insight_withheld TEXT CHECK (insight_withheld IN ('repeat', 'limit', 'seen_enough')),
+    thesis_id INTEGER,
+    thesis_relation TEXT CHECK (thesis_relation IN ('new', 'advance', 'variant', 'repeat')),
+    thesis_withheld TEXT CHECK (thesis_withheld IN ('repeat', 'limit', 'seen_enough')),
     CHECK (queue GLOB path || '.?*'),
     UNIQUE (run_date, card_no)
 );
 """
-_INSIGHT_TABLES_V5 = (
+_THESIS_TABLES_V5 = (
     """
-    CREATE TABLE IF NOT EXISTS insights (
+    CREATE TABLE IF NOT EXISTS theses (
         id INTEGER PRIMARY KEY,
         topic_id TEXT NOT NULL,
         statement TEXT NOT NULL,
-        source TEXT NOT NULL CHECK (source IN ('screening', 'card', 'consolidation')),
+        source TEXT NOT NULL CHECK (source IN ('screening', 'grouping', 'upkeep')),
         facet_id INTEGER,
         created_on TEXT NOT NULL,
         last_seen TEXT NOT NULL,
-        merged_into INTEGER REFERENCES insights(id),
+        merged_into INTEGER REFERENCES theses(id),
         retired_on TEXT
     );
     """,
     """
-    CREATE TABLE IF NOT EXISTS insight_cards (
+    CREATE TABLE IF NOT EXISTS thesis_cards (
         paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
-        insight_id INTEGER NOT NULL REFERENCES insights(id),
+        thesis_id INTEGER NOT NULL REFERENCES theses(id),
+        relation TEXT NOT NULL CHECK (relation IN ('new', 'advance', 'variant', 'repeat', 'filed')),
+        adds TEXT NOT NULL DEFAULT '',
         added_on TEXT NOT NULL
     );
     """,
     """
-    CREATE TABLE IF NOT EXISTS insight_consolidations (
+    CREATE TABLE IF NOT EXISTS thesis_upkeep (
         topic_id TEXT PRIMARY KEY,
         built_on TEXT NOT NULL,
         list_key TEXT NOT NULL,
@@ -175,24 +177,24 @@ _INSIGHT_TABLES_V5 = (
         tokens_out INTEGER NOT NULL DEFAULT 0
     );
     """,
-    "CREATE INDEX IF NOT EXISTS insights_topic ON insights(topic_id, retired_on)",
-    "CREATE INDEX IF NOT EXISTS insight_cards_insight ON insight_cards(insight_id)",
+    "CREATE INDEX IF NOT EXISTS theses_topic ON theses(topic_id, retired_on)",
+    "CREATE INDEX IF NOT EXISTS thesis_cards_thesis ON thesis_cards(thesis_id)",
 )
 
 
-def _add_insights(conn: sqlite3.Connection) -> None:
-    """Record what the reader knows per topic, and each screening's relation to it.
+def _add_theses(conn: sqlite3.Connection) -> None:
+    """Record what the reader already knows per topic, as theses, and each screening's relation to them.
 
-    Screenings gain the reject reason `repeat` and the insight columns (a rebuild: SQLite cannot change a CHECK
-    constraint), feedback gains the "seen enough" mark, and the insight tables are created.
+    Screenings gain the reject reason `repeat` and the thesis columns (a rebuild: SQLite cannot change a CHECK
+    constraint), feedback gains the "seen enough" mark, and the thesis tables are created.
     """
     rebuild_table(conn, "screenings", _SCREENINGS_V5)
     existing = {row[1] for row in conn.execute("PRAGMA table_info(feedback)")}
     if "seen_enough" not in existing:
-        conn.execute("ALTER TABLE feedback ADD COLUMN seen_enough TEXT CHECK (seen_enough IN ('insight', 'facet'))")
+        conn.execute("ALTER TABLE feedback ADD COLUMN seen_enough TEXT CHECK (seen_enough IN ('thesis', 'facet'))")
     if "seen_enough_at" not in existing:
         conn.execute("ALTER TABLE feedback ADD COLUMN seen_enough_at TEXT")
-    for statement in _INSIGHT_TABLES_V5:
+    for statement in _THESIS_TABLES_V5:
         conn.execute(statement)
 
 
@@ -204,7 +206,7 @@ MIGRATIONS = (
     Migration(3, "Add topic facets", _add_topic_facets),
     Migration(4, "Add declared facets", _add_declared_facets),
     Migration(
-        5, "Add insights", _add_insights,
+        5, "Add theses", _add_theses,
         rewrites_data=lambda conn: conn.execute("SELECT 1 FROM screenings LIMIT 1").fetchone() is not None,
     ),
 )

@@ -9,15 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Topics remember what you have read. Each topic keeps a list of insights from the cards you read, and Interest
-  screening compares every paper with it in the same call (no extra LLM call): a paper whose insight you already
-  have is withheld instead of shown, and one that shows a known insight in a new setting says which insight it
-  extends and what is new, at most two per insight in four weeks. Sub-areas whose recent papers are mostly repeats
-  get fewer picks until something new appears. On a card, **Seen enough of this** (insight or sub-area) withholds
-  later papers with that insight or rests the sub-area for two weeks; it is not a low rating and is undone by
-  clicking again. `paperglean insights list|withheld|seen-enough` shows the lists, what was withheld and why, and
-  sets the mark from the command line. Existing read cards start each topic's list, tidied by one LLM call per
-  topic on the research map's schedule. Settings under `insights`; `enabled: false` screens as before.
+- Topics remember what they have shown you, as *theses*: the claims that each summarise a line of work. Every card
+  a topic publishes is filed under one, and Interest screening names the thesis a paper is an instance of and
+  whether it is new, an advance, a variant or a repeat, in the same call (no extra LLM call). Repeats are withheld
+  instead of shown, variants are shown at most twice per thesis in four weeks, and an advance says which thesis it
+  advances and how. Sub-areas whose recent papers are mostly variants and repeats get fewer picks until something
+  new appears. On a card, **Seen enough of this** (thesis or sub-area) withholds later papers on that thesis or
+  rests the sub-area for two weeks; it is not a low rating and is undone by clicking again. `paperglean theses
+  list|withheld|seen-enough` shows the theses, what was withheld and why, and sets the mark from the command line.
+  A topic's existing cards are grouped into theses by one LLM call the first time, and the theses are kept by one
+  call per topic on the research map's schedule. Settings under `theses`; `enabled: false` screens as before.
 
 - A topic can declare `facets` in the profile: sub-areas with an `id`, `name`, one-sentence `description` and their
   own `seeds`. The topic's seeds are the union of its facets' seeds and any listed under it. Declared facets anchor

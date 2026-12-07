@@ -20,13 +20,13 @@ class ScreeningQueries(StoreBase):
         gate_score: float | None, gate_topic_id: str | None, llm_model: str, profile_hash: str,
         output: dict[str, Any], quality: int, score_capped: bool, topic_id: str | None,
         suggested_topic: str | None, passed: bool, reject_reason: str | None, tokens_in: int, tokens_cached: int,
-        tokens_out: int, selection: dict[str, Any] | None, insight_id: int | None = None,
-        insight_relation: str | None = None, insight_withheld: str | None = None,
+        tokens_out: int, selection: dict[str, Any] | None, thesis_id: int | None = None,
+        thesis_relation: str | None = None, thesis_withheld: str | None = None,
     ) -> None:
         """Store a candidate's screening; `output` and a nonempty `selection` are stored as JSON.
 
-        `insight_relation` is the screening's label against the topic's known insights (`new`, `new_setting`,
-        `repeat`), `insight_id` the known insight it names, and `insight_withheld` why it was withheld, if it was.
+        `thesis_relation` is the screening's label against the topic's theses (`new`, `advance`, `variant`,
+        `repeat`), `thesis_id` the known thesis it names, and `thesis_withheld` why it was withheld, if it was.
         """
         self.conn.execute(
             """
@@ -34,7 +34,7 @@ class ScreeningQueries(StoreBase):
                 paper_id, run_date, path, queue, queue_topic, queue_pos, gate_score, gate_topic_id,
                 llm_model, profile_hash, output_json, quality, score_capped, topic_id,
                 suggested_topic, passed, reject_reason, tokens_in, tokens_cached, tokens_out, selection_json,
-                insight_id, insight_relation, insight_withheld
+                thesis_id, thesis_relation, thesis_withheld
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
@@ -44,7 +44,7 @@ class ScreeningQueries(StoreBase):
                 score_capped, topic_id, suggested_topic,
                 passed, reject_reason, tokens_in, tokens_cached,
                 tokens_out, json.dumps(selection, ensure_ascii=False) if selection else None,
-                insight_id, insight_relation, insight_withheld,
+                thesis_id, thesis_relation, thesis_withheld,
             ),
         )
 
@@ -143,17 +143,17 @@ class ScreeningQueries(StoreBase):
 
         Each row has every screenings column; the paper's title, url, venue, paper_date, decision_type and
         rating_mean; feedback_interest, feedback_quality, note, feedback_read, read_at, deep_marked_at,
-        deep_done_at, seen_enough and seen_enough_at; and known_insight, the statement of the insight it was matched
+        deep_done_at, seen_enough and seen_enough_at; and known_thesis, the statement of the thesis it was matched
         to.
         """
         query = """
             SELECT s.*, p.title, p.url, p.venue, p.paper_date, p.decision_type, p.rating_mean,
                    f.interest AS feedback_interest, f.quality AS feedback_quality, f.note,
                    COALESCE(f.read, 0) AS feedback_read, f.read_at, f.deep_marked_at, f.deep_done_at,
-                   f.seen_enough, f.seen_enough_at, i.statement AS known_insight
+                   f.seen_enough, f.seen_enough_at, t.statement AS known_thesis
             FROM screenings s JOIN papers p ON p.id = s.paper_id
             LEFT JOIN feedback f ON f.paper_id = s.paper_id
-            LEFT JOIN insights i ON i.id = s.insight_id
+            LEFT JOIN theses t ON t.id = s.thesis_id
             WHERE s.card_no IS NOT NULL
         """
         if run_date is None:

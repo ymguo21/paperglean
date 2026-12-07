@@ -33,10 +33,10 @@ try:
     scores = score_papers(run, models)
     update_research_map(run)
     facets = update_topic_facets(run, models)
-    insights = update_topic_insights(run, facets)
+    theses = update_topic_theses(run, facets)
     plan = plan_round(run)
-    candidates = pick_candidates(run, scores, plan, models=models, facets=facets, insights=insights)
-    screen_candidates(run, candidates, plan, insights)
+    candidates = pick_candidates(run, scores, plan, models=models, facets=facets, theses=theses)
+    screen_candidates(run, candidates, plan, theses)
     label_new_clusters(run)
     publish_cards(run, facets)
 except BaseException as exc:
@@ -65,10 +65,10 @@ names.
 | 5 | `score_papers` | `papers`, `embeddings`, gate models | — | Pool scores |
 | 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
 | 7 | `update_topic_facets` | `embeddings`, `topic_facets`, `topic_facet_builds`, gate models (membership), the map's status this run | `topic_facets`, `topic_facet_builds` (on a rebuild). Stats: `facets.<topic>` | Facets per topic |
-| 7b | `update_topic_insights` | `screenings`, `feedback` (the topic's read cards), `insights`, `insight_cards`, `embeddings`, facets; the LLM for consolidation | `insights`, `insight_cards`, `insight_consolidations`. Stats: `insights.<topic>`, `llm` | Known insights and facet weight factors per topic |
+| 7b | `update_topic_theses` | `screenings` (the topic's published cards), `feedback`, `theses`, `thesis_cards`, `thesis_upkeep`, `embeddings`, facets; the LLM for the upkeep call | `theses`, `thesis_cards`, `thesis_upkeep`. Stats: `theses.<topic>`, `llm` | Theses and facet weight factors per topic |
 | 8 | `plan_round` | `screenings` of the run date | Stats: `queues.<slot>` screening counters | `QueuePlan` (targets, remaining) |
 | 9 | `pick_candidates` | `papers`, `screenings` (and each topic's cards of the last `facets.recent_days` days), `clusters`, `paper_clusters`, `embeddings`, `feedback`, pool scores, plan, facets and their weight factors, gate models (to score every map paper once and sort clusters into core, adjacent and far by interest share) | `papers.status` (`aged_out` for feed papers past the window). Stats: `facets.<topic>.picks` | Candidates in screening order |
-| 10 | `screen_candidates` | Candidates, plan, known insights; full text over HTTP; the LLM | `extractions`, `screenings` (with the insight label and what it withheld), `papers.status` (`extract_failed`, `screen_failed`, `rejected`). Stats: `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
+| 10 | `screen_candidates` | Candidates, plan, theses; full text over HTTP; the LLM | `extractions`, `screenings` (with the thesis label and what it withheld), `papers.status` (`extract_failed`, `screen_failed`, `rejected`). Stats: `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
 | 11 | `label_new_clusters` | `clusters` behind today's cards; the LLM | `clusters.label`. Stats: `cluster_labels`, `llm` | — |
 | 12 | `publish_cards` | `screenings` (the run date's, and each topic's last on-topic cards), `embeddings`, facets | `screenings.card_no`; `runs` row finished as `succeeded`. Stats: `facets.<topic>.recent` | — |
 
@@ -216,35 +216,39 @@ paper is a current member. A card screening placed elsewhere is not charged to i
    paper, or one withheld as a repeat), the slot counters are refreshed from the day's screenings, and the usage
    is added.
 
-### What the reader knows
+### What the reader already knows: theses
 
-`update_topic_insights` keeps each active topic's list of insights (`paperglean/insights.py`). The list grows
-from the topic's cards the reader has read (marked read, rated, marked for deep reading or marked "seen enough"),
-in publication order: a card screened with an insight label brings its own statement when the label was `new`
-and supports the known insight it named otherwise; a card screened without one brings its stored central claim,
-or its gist, as a starting statement (`source: card`). When the list changed and the research map's schedule says
-so (the map was rebuilt this run, `discovery.rebuild_days` passed, or the topic was never consolidated),
-`insights.consolidate` makes one LLM call per topic that merges duplicates and rewrites vague statements; a
-failed call changes nothing. Each insight is placed in the facet most of its cards fall in.
+`update_topic_theses` keeps each active topic's theses (`paperglean/theses.py`). A thesis is the claim a researcher
+would use to summarise a line of work in one sentence (a survey's section heading, the point of a talk), in the
+field's terms, keeping the phenomenon and the family of models and dropping any one paper's task, data assumption
+and proof technique. Every card the topic published (screening placed it under the topic) is filed under one
+thesis, read or not, with its relation (`new`, `advance`, `variant`, `repeat`) and one line on what it added; the
+reader's read state stays on the card. A card screened with a thesis label is filed under the thesis it named, or
+under the one it proposed. Cards screened without one wait for the upkeep call: one LLM call per topic that, for a
+topic with waiting cards and no theses, groups them into theses at once, and otherwise runs on the research map's
+schedule (the map was rebuilt this run, or `discovery.rebuild_days` passed since the last call) when cards are
+waiting or the list changed, filing the waiting cards and merging, splitting, moving and rewriting theses. A failed
+call changes nothing. Each thesis is placed in the facet most of its cards fall in.
 
-The stage also weighs each facet: saturation, `1 - (repeat + new_setting) / (labelled + 2)` over the facet's
-labelled screenings of the last `insights.window_days`, never below `insights.saturation_floor`; and rest, 0 for
-`insights.rest_days` after the reader marked one of the facet's cards "seen enough of this facet", then 0.5 until
-a screening in the facet is labelled `new`. `select_candidates` multiplies the facet's allocation weight by the
-product (`facet_factors`); a facet at 0 takes no picks, not even exploration ones, and the factor is recorded in
-the selection as `facet.weight_factor`.
+The stage also weighs each facet: saturation, `1 - (variant + repeat) / (labelled + 2)` over the facet's labelled
+screenings of the last `theses.window_days`, never below `theses.saturation_floor`; and rest, 0 for
+`theses.rest_days` after the reader marked one of the facet's cards "seen enough of this sub-area", then 0.5 until a
+screening in the facet is labelled `new` or `advance`. `select_candidates` multiplies the facet's allocation weight
+by the product (`facet_factors`); a facet at 0 takes no picks, not even exploration ones, and the factor is
+recorded in the selection as `facet.weight_factor`.
 
-For an Interest candidate whose topic has known insights, `screen_candidates` sends at most
-`insights.max_sent` of them (the candidate's facet first, then by supporting cards and recency) after the paper in
-the request's input, and the output schema gains `insight` (`paperglean/screen/insights.py`): the paper's own
-insight in one setting-independent sentence, its relation (`new`, `new_setting`, `repeat`), the known insight it
-names, and for `new_setting` what is new. The instructions, the prompt's cached prefix, do not change. `decide`
-then withholds a paper that passed and that screening placed under the queue's topic when it repeats a known
-insight (`insight_withheld: repeat`), extends one the reader marked "seen enough" (`seen_enough`), or extends one
-that already had `insights.variant_limit` published new-setting cards in the window (`limit`). A withheld paper is
-rejected with the reason `repeat`, counted as `rejected_repeat`, and does not fill its slot, so the slot tries its
-next spare within its try budget. Explore candidates, and topics with no known insights, are screened and decided
-as before. `paperglean insights withheld` lists what was withheld and why.
+For an Interest candidate whose topic has theses, `screen_candidates` sends them (all of them up to
+`theses.max_sent`; beyond that the candidate's facet first), each with the "what it added" lines of its
+`theses.recent_lines` newest cards, after the paper in the request's input, and the output schema gains `thesis`
+(`paperglean/screen/theses.py`): the known thesis the paper's main claim is an instance of or a proposed new one,
+its relation, and what the paper adds. The instructions, the prompt's cached prefix, do not change. `decide` then
+withholds a paper that passed and that screening placed under the queue's topic when it is a repeat
+(`thesis_withheld: repeat`), a variant of a thesis that already had `theses.variant_limit` published variants in
+the window (`limit`), or anything but a new thesis on a thesis the reader marked "seen enough" (`seen_enough`). A
+withheld paper is rejected with the reason `repeat`, counted as `rejected_repeat`, and does not fill its slot, so
+the slot tries its next spare within its try budget. Variants are counted against the active thesis after merges.
+Explore candidates, and topics with no theses, are screened and decided as before. `paperglean theses withheld`
+lists what was withheld and why.
 
 ## Checkpoints
 
@@ -258,7 +262,7 @@ statistics.
 | After each feed, whether it succeeded or failed | — |
 | After the research map update (covers seeds, embeddings, gates and scores) | — |
 | After the topic facet update | — (`replace_topic_facets` commits each topic's rebuild on its own) |
-| After the insight update | — (each topic's new insights and each consolidation commit on their own) |
+| After the thesis update | — (each topic's filed cards and each upkeep call commit on their own) |
 | After each failed extraction | — |
 | After each provider outage, before the run stops on the third | — |
 | After each non-transient screening error | the paper's `screen_failed` status |
@@ -290,7 +294,7 @@ second daily or extra run fails at once with "A daily run is already active".
 | `llm` | object | `calls`, `tokens_in`, `tokens_cached`, `tokens_out` for screening and labels |
 | `llm_first_call` | object, optional | `tokens_in`, `tokens_cached`, `tokens_out` of the first attempt of the run's first screening that made an LLM call; set once |
 | `llm_unavailable` | int, optional | Screenings the provider could not serve. Listed before `llm_first_call` when the first outage came before any counted call |
-| `insights` | object, optional | Set once `update_topic_insights` ran: per topic, `added` (insights from newly read cards), `linked` (newly read cards that support a known one), `known` (the list's size), `consolidated` (`{merged, rewritten}` or `{failed: true}`, when a consolidation ran) and `facets` (each facet whose weight factor is below 1, by id); `{"error": ...}` when the stage failed. Missing from runs stored before it was added |
+| `theses` | object, optional | Set once `update_topic_theses` ran: per topic, `filed` (newly published cards filed from their labels), `upkeep` (what the upkeep call changed, `{filed, created, merged, moved, rewritten}`, or `{failed: true}`, when it ran), `theses` (how many), `unfiled` (cards waiting for the upkeep call) and `facets` (each facet whose weight factor is below 1, by id); `{"error": ...}` when the stage failed. Missing from runs stored before it was added |
 | `facets` | object, optional | Set once `update_topic_facets` ran: one entry per active topic with a membership model, see below, or `{"error": ...}` when the stage failed. Missing from runs stored before facets existed |
 
 A `facets` entry, in stored order:

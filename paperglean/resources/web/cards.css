@@ -1903,7 +1903,7 @@ button.score[aria-expanded="true"]::after {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 
-.insight-extends {
+.thesis-note {
   margin: 12px 0 0;
   padding: 10px 14px;
   border: 1px dashed var(--border);
@@ -1912,7 +1912,7 @@ button.score[aria-expanded="true"]::after {
   font: 450 13.5px/1.55 var(--sans);
 }
 
-.insight-label {
+.thesis-label {
   display: block;
   margin-bottom: 3px;
   color: var(--accent-strong);
@@ -1922,12 +1922,12 @@ button.score[aria-expanded="true"]::after {
   text-transform: uppercase;
 }
 
-.insight-known,
-.insight-new {
+.thesis-known,
+.thesis-adds {
   display: block;
 }
 
-.insight-new {
+.thesis-adds {
   margin-top: 4px;
   color: var(--text);
 }

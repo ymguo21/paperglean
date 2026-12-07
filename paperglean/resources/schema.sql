@@ -66,9 +66,9 @@ CREATE TABLE IF NOT EXISTS screenings (
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
     selection_json TEXT,
-    insight_id INTEGER,
-    insight_relation TEXT CHECK (insight_relation IN ('new', 'new_setting', 'repeat')),
-    insight_withheld TEXT CHECK (insight_withheld IN ('repeat', 'limit', 'seen_enough')),
+    thesis_id INTEGER,
+    thesis_relation TEXT CHECK (thesis_relation IN ('new', 'advance', 'variant', 'repeat')),
+    thesis_withheld TEXT CHECK (thesis_withheld IN ('repeat', 'limit', 'seen_enough')),
     CHECK (queue GLOB path || '.?*'),
     UNIQUE (run_date, card_no)
 );
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     deep_marked_at TEXT,
     deep_done_at TEXT,
     updated_at TEXT NOT NULL,
-    seen_enough TEXT CHECK (seen_enough IN ('insight', 'facet')),
+    seen_enough TEXT CHECK (seen_enough IN ('thesis', 'facet')),
     seen_enough_at TEXT
 );
 
@@ -142,25 +142,27 @@ CREATE TABLE IF NOT EXISTS topic_facet_builds (
     declared TEXT
 );
 
-CREATE TABLE IF NOT EXISTS insights (
+CREATE TABLE IF NOT EXISTS theses (
     id INTEGER PRIMARY KEY,
     topic_id TEXT NOT NULL,
     statement TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('screening', 'card', 'consolidation')),
+    source TEXT NOT NULL CHECK (source IN ('screening', 'grouping', 'upkeep')),
     facet_id INTEGER,
     created_on TEXT NOT NULL,
     last_seen TEXT NOT NULL,
-    merged_into INTEGER REFERENCES insights(id),
+    merged_into INTEGER REFERENCES theses(id),
     retired_on TEXT
 );
 
-CREATE TABLE IF NOT EXISTS insight_cards (
+CREATE TABLE IF NOT EXISTS thesis_cards (
     paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
-    insight_id INTEGER NOT NULL REFERENCES insights(id),
+    thesis_id INTEGER NOT NULL REFERENCES theses(id),
+    relation TEXT NOT NULL CHECK (relation IN ('new', 'advance', 'variant', 'repeat', 'filed')),
+    adds TEXT NOT NULL DEFAULT '',
     added_on TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS insight_consolidations (
+CREATE TABLE IF NOT EXISTS thesis_upkeep (
     topic_id TEXT PRIMARY KEY,
     built_on TEXT NOT NULL,
     list_key TEXT NOT NULL,
@@ -176,5 +178,5 @@ CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE INDEX IF NOT EXISTS runs_job_status ON runs(job, status);
 CREATE INDEX IF NOT EXISTS paper_clusters_cluster ON paper_clusters(cluster_id);
 CREATE INDEX IF NOT EXISTS topic_facets_topic ON topic_facets(topic_id, retired_on);
-CREATE INDEX IF NOT EXISTS insights_topic ON insights(topic_id, retired_on);
-CREATE INDEX IF NOT EXISTS insight_cards_insight ON insight_cards(insight_id);
+CREATE INDEX IF NOT EXISTS theses_topic ON theses(topic_id, retired_on);
+CREATE INDEX IF NOT EXISTS thesis_cards_thesis ON thesis_cards(thesis_id);

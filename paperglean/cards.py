@@ -59,7 +59,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "quality": row["quality"],
             "reason": output["quality"]["reason"],
             "why": reader.why(row, output),
-            "insight": _insight(row, output),
+            "thesis": _thesis(row, output),
             "feedback": feedback_fields(Feedback(
                 interest=row["feedback_interest"], quality=row["feedback_quality"],
                 note=row["note"], read=bool(row["feedback_read"]), read_at=row["read_at"],
@@ -70,11 +70,10 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
     return payload
 
 
-def _insight(row: dict, output: dict) -> dict | None:
-    """The card's insight and, for a known insight in a new setting, which one it extends and what is new."""
-    label = output.get("insight")
+def _thesis(row: dict, output: dict) -> dict | None:
+    """The card's thesis label: the thesis it is an instance of (or proposes), how it relates, and what it adds."""
+    label = output.get("thesis")
     if not label:
         return None
-    extends = row.get("known_insight") if label["relation"] != "new" else None
-    return {"relation": label["relation"], "statement": label["statement"], "extends": extends,
-            "difference": label.get("difference", "")}
+    statement = label["new_thesis"] if label["relation"] == "new" else row.get("known_thesis")
+    return {"relation": label["relation"], "thesis": statement, "adds": label.get("adds", "")}

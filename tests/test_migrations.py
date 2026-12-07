@@ -373,7 +373,7 @@ def test_version_3_gains_declared_facet_columns_and_keeps_facets(tmp_path, fresh
     assert not list(tmp_path.glob("*.bak"))
 
 
-def test_version_4_screenings_survive_the_insight_columns_with_a_backup(tmp_path, fresh_snapshot):
+def test_version_4_screenings_survive_the_thesis_columns_with_a_backup(tmp_path, fresh_snapshot):
     path = tmp_path / "paperglean.sqlite3"
     with closing(_open(path)) as conn:
         migrate(conn, DATABASE, path, target=4)
@@ -390,10 +390,10 @@ def test_version_4_screenings_survive_the_insight_columns_with_a_backup(tmp_path
     with Database(path) as db:
         assert db.schema_version == DATABASE.latest
         assert schema_snapshot(db.conn) == fresh_snapshot
-        row = db.conn.execute("SELECT card_no, insight_relation, insight_withheld FROM screenings").fetchone()
+        row = db.conn.execute("SELECT card_no, thesis_relation, thesis_withheld FROM screenings").fetchone()
         assert tuple(row) == (1, None, None)
         assert db.conn.execute("SELECT read, seen_enough FROM feedback").fetchone()[:] == (1, None)
-        assert db.insights("t") == []
+        assert db.theses("t") == []
     assert backup_path(path, 4).exists()
 
 

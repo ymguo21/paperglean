@@ -112,9 +112,10 @@ class RunStats:
     # Per topic: its facets this run (`status`, `facets`, `members`), its candidates per facet id (`picks`) and the
     # collapse indicator over its last on-topic cards (`recent`); `{"error": ...}` when the facet update failed.
     facets: dict[str, Any] | None = None
-    # Per topic: insights added and linked from newly read cards, the list's size, a consolidation's outcome, and
-    # the weight factor of each facet that saturation or rest lowered; set once the insight stage ran.
-    insights: dict[str, Any] | None = None
+    # Per topic: cards filed under theses from their labels, the upkeep call's outcome, the number of theses and of
+    # cards waiting to be filed, and the weight factor of each facet that saturation or rest lowered; set once the
+    # thesis stage ran.
+    theses: dict[str, Any] | None = None
     # Stored statistics list `llm_unavailable` first when an outage came before any LLM call was counted.
     _unavailable_first: bool = field(default=False, repr=False)
 
@@ -171,6 +172,6 @@ class RunStats:
         data.update(late)
         if self.facets is not None:
             data["facets"] = self.facets
-        if self.insights is not None:
-            data["insights"] = self.insights
+        if self.theses is not None:
+            data["theses"] = self.theses
         return data
