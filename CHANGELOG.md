@@ -18,7 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   selection records its facet, and `paperglean status` reports how each topic's last 20 on-topic
   cards spread over its facets, flagging `facet_collapse`. On a real multi-topic profile, the
   share of the collapsed topic's cards from its dominant research-map cluster fell from about 53% to
-  40% in an eight-day replay.
+  35% in an eight-day replay.
 - `gate.feedback_cap` (default 1.0) caps the weight of cards rated 4–5 and deep-marked cards at the
   seeds' weight, and ratings no longer decide which papers belong to a topic, only their order.
   Existing gates retrain with the cap on the next daily run.

@@ -191,12 +191,17 @@ class RecentCards:
 
 def recent_cards(db: Database, settings: Settings, facets: TopicFacets, today: date) -> RecentCards:
     """Count the topic's recent cards (today's earlier rounds included), placing each in the current facets by its
-    vector, so the counts do not depend on the facet ids stored with them."""
+    vector, so the counts do not depend on the facet ids stored with them.
+
+    A card counts as shown for a facet only when it belongs to the topic: screening placed it under the topic, or
+    its paper is a current member. A fallback pick from a venue without members, or a card screening placed under
+    another topic, would otherwise be charged to whichever facet sits nearest and cost it real picks.
+    """
     since = today - timedelta(days=settings.facets.recent_days - 1)
     cards = db.topic_cards(facets.topic_id, since=since, until=today)
-    placed = place(db, settings, facets, [paper_id for paper_id, _ in cards])
-    counts = Counter(placed.values())
-    picked = [facet for _, facet in cards if isinstance(facet, dict) and facet.get("member")]
+    belonging = [paper_id for paper_id, on_topic, _ in cards if on_topic or paper_id in facets.facet_of]
+    counts = Counter(place(db, settings, facets, belonging).values())
+    picked = [facet for _, _, facet in cards if isinstance(facet, dict) and facet.get("member")]
     return RecentCards(
         {facet_id: counts.get(facet_id, 0) for facet_id in facets.ids},
         len(picked), sum(bool(facet.get("explore")) for facet in picked),

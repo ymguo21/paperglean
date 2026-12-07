@@ -284,11 +284,13 @@ def _scores(db, settings, topic_id, paper_ids, score):
     ]
 
 
-def _screen(db, paper_id, day, topic_id, selection=None):
+def _screen(db, paper_id, day, topic_id, selection=None, *, placed="queue"):
+    """A passed screening picked by `topic_id`'s queue; `placed` is the topic screening put it under ("queue": the
+    same topic)."""
     db.insert_screening(
         paper_id=paper_id, run_date=day, path="interest", queue="interest.iclr", queue_topic=topic_id, queue_pos=1,
         gate_score=0.9, gate_topic_id=topic_id, llm_model="offline", profile_hash="hash", output={}, quality=4,
-        score_capped=False, topic_id=topic_id, suggested_topic=None, passed=True, reject_reason=None, tokens_in=0,
+        score_capped=False, topic_id=topic_id if placed == "queue" else placed, suggested_topic=None, passed=True, reject_reason=None, tokens_in=0,
         tokens_cached=0, tokens_out=0, selection=selection,
     )
     db.set_status(paper_id, Status.CARDED)
@@ -403,6 +405,25 @@ def test_recent_cards_count_exploration_from_stored_evidence():
         _screen(db, ids[3], TODAY - timedelta(days=settings.facets.recent_days), topic_id)
         recent = recent_cards(db, settings, facets, TODAY)
         assert (sum(recent.shown.values()), recent.picked, recent.explored) == (3, 2, 1)
+
+
+def test_only_cards_that_belong_to_the_topic_count_as_shown():
+    settings = _settings()
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        ids = _pool(db, settings, [30, 0, 0])
+        facets = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)[0][topic_id]
+        outsiders = [_paper(db, settings, f"Outsider {index}", [-1.0, -1.0, -1.0]) for index in range(3)]
+        # A member that screening placed elsewhere still belongs to the topic.
+        _screen(db, ids[0], TODAY, topic_id, placed=None)
+        # A fallback pick that is no member, placed outside the topic: not charged to any facet.
+        _screen(db, outsiders[0], TODAY, topic_id, {"facet": {"id": facets.ids[0], "member": False}}, placed=None)
+        _screen(db, outsiders[1], TODAY, topic_id, placed="t_other")
+        # A non-member that screening placed under the topic belongs to it.
+        _screen(db, outsiders[2], TODAY, topic_id, placed=topic_id)
+        recent = recent_cards(db, settings, facets, TODAY)
+        assert sum(recent.shown.values()) == 2
 
 
 # The collapse indicator in the status report.
