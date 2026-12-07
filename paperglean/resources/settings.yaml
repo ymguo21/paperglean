@@ -22,6 +22,15 @@ gate:
   n_background: 5000
   w_seed: 1.0
 
+# Interest: how likely you are to engage with a paper, learned from the cards you read (one model per reader).
+interest:
+  enabled: true                    # false: every paper gets the same Interest
+  min_examples: 10                 # engaged and not-engaged cards each needed; with fewer, Interest is neutral
+  weights:
+    positive: 1.0                  # rated 4-5 for Interest, or deep-marked without an Interest rating
+    weak_negative: 0.5             # marked read with neither
+    negative: 1.0                  # rated 1-2 for Interest
+
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%

@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 from scipy.stats import spearmanr
 
+from paperglean.attributes.interest import interest_status
 from paperglean.config import Settings
 from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
@@ -180,9 +181,11 @@ def _queue_fill(item: dict) -> dict:
 
 def status_report(
     db: Database, today: date, gate_dir: Path | None = None, *,
-    profile: Profile | None = None,
+    profile: Profile | None = None, interest_path: Path | None = None,
 ) -> dict:
+    """Recent runs, the pool, queues and usage, and the Interest model's report (None before its first training)."""
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
+    interest_path = user_paths().interest_model if interest_path is None else interest_path
     cutoff = (today - timedelta(days=6)).isoformat()
     recent = []
     daily_queues = {}
@@ -237,6 +240,7 @@ def status_report(
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
         "topics": _topic_status(db, gate_dir, profile, last_topics or {}),
+        "interest": interest_status(interest_path),
     }
 
 

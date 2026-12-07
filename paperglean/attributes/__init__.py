@@ -14,6 +14,7 @@ from paperglean.attributes.base import (  # noqa: F401  (re-exported)
     RunContext,
 )
 from paperglean.attributes.defaults import NEUTRAL_INTEREST, ConstantInterest, NoLabels, ScreeningScore  # noqa: F401
+from paperglean.attributes.interest import ReaderInterest
 
 
 def load_attributes(settings) -> Attributes:
@@ -24,5 +25,5 @@ def load_attributes(settings) -> Attributes:
     return Attributes(
         diversity=NoLabels(),
         quality=ScreenedQuality(),
-        interest=ConstantInterest(),
+        interest=ReaderInterest() if settings.interest.enabled else ConstantInterest(),
     )

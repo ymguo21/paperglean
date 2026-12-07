@@ -84,6 +84,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/<user_id>/data/` | Database, Membership Model reports, and logs |
 | `user/<user_id>/data/paperglean.sqlite3.v<N>.bak` | Automatic backup taken before a schema upgrade that rewrites tables |
 | `user/<user_id>/data/gate/<topic_id>.yaml` | The topic's Membership Model report: seeds, background, Members, seed recovery, screening agreement |
+| `user/<user_id>/data/interest.json` | The reader's Interest model and its report (`paperglean status` shows the report), replaced by each training |
 | `user/<user_id>/data/topic-themes.json` | Topic themes `paperglean discover` drafted, with their cache key and the embedding calibration the card page reuses |
 | `paperglean/resources/settings.yaml` | Bundled defaults for every user-tunable setting (developer-fixed values live in code) |
 | `.claude/skills/` (linked from `.agents/skills/`) | Project skills `paperglean-explainer` and `paperglean-archiver`, the defaults for `deep_read` in settings |

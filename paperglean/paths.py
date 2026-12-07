@@ -70,6 +70,11 @@ class UserPaths:
         return self.data_dir / "gate"
 
     @property
+    def interest_model(self) -> Path:
+        """The reader's Interest model and its report, which each training replaces."""
+        return self.data_dir / "interest.json"
+
+    @property
     def topic_themes(self) -> Path:
         """Topic themes `paperglean discover` drafted from engaged cards outside the topics, and their key."""
         return self.data_dir / TOPIC_THEMES_FILE
