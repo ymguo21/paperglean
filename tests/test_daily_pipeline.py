@@ -14,6 +14,7 @@ from paperglean.cards import read_cards
 from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
 from paperglean.daily import FILLED_NOTICE, run_daily
+from paperglean.attributes.interest import load_model as load_interest_model
 from paperglean.feedback import write_feedback
 from paperglean.membership import explore_auc, membership_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
@@ -412,6 +413,61 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert all(card["why"]["method"] == "select" and card["why"]["select"]["quality"] == 4 for card in interest_cards)
         assert all(card["diversity"] is None for card in cards)
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
+
+
+def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monkeypatch, tmp_path):
+    """The daily run uses the Interest module `load_attributes` wires in: it trains once enough cards are read, and
+    each card selected afterwards records the probability Select used."""
+    settings, profile = inputs
+    settings = replace(settings, interest=replace(settings.interest, min_examples=2))
+    profile = replace(profile, quotas={"interest": {"arxiv": 4}, "explore": {}})
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+
+    class Spread(Embeddings):
+        """Members of t_icl that differ along the second axis: "Paper n" at [1, (n - 4) / 10]."""
+
+        def embed(self, texts):
+            return np.array([
+                [1.0, (int(text.split()[1]) - 4) / 10] if text.startswith("Paper ") else row
+                for text, row in zip(texts, super().embed(texts))
+            ])
+
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id: Extraction(
+        paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="Conclusion",
+    ))
+    monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, *_: Screening(
+        paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output,
+        tokens_in=1, tokens_cached=0, tokens_out=1,
+    ))
+    gate_dir = tmp_path / "gate"
+    with Database(tmp_path / "db.sqlite") as db:
+        papers = {number: db.upsert_paper(_record(f"Paper {number}")) for number in range(9)}
+        _background(db)
+        first = run_daily(db, settings, profile, Spread(), DAY, gate_dir=gate_dir)
+        assert first["attributes"]["interest"]["state"] == "neutral"
+        cards = read_cards(db, profile, DAY)["cards"]
+        assert len(cards) == 4 and {card["why"]["select"]["interest"] for card in cards} == {0.5}
+        # The reader engages with the two cards highest on the second axis and only reads the other two.
+        number = {paper_id: n for n, paper_id in papers.items()}
+        ranked = sorted(cards, key=lambda card: -number[card["paper_id"]])
+        for card in ranked[:2]:
+            write_feedback(db, card["ref"], deep=True)
+        for card in ranked[2:]:
+            write_feedback(db, card["ref"], read=True)
+
+        second = run_daily(db, settings, profile, Spread(), DAY + timedelta(days=1), gate_dir=gate_dir)
+        report = second["attributes"]["interest"]
+        assert report["state"] == "trained" and report["examples"]["positive"] == 2
+        assert report["examples"]["weak_negative"] == 2 and "trained_at" not in report
+        model = load_interest_model(user_paths().interest_model, settings)
+        new_cards = read_cards(db, profile, DAY + timedelta(days=1))["cards"]
+        assert new_cards
+        used = {card["paper_id"]: card["why"]["select"]["interest"] for card in new_cards}
+        assert used == pytest.approx(model.scores(db, list(used)), abs=1e-4)  # cards round to 4 decimals
+        assert len(set(used.values())) == len(used) and 0.5 not in used.values()
+        # The highest paper on the axis the reader engaged along comes first.
+        assert new_cards[0]["paper_id"] == max(used, key=used.get)
 
 
 def test_status_counts_only_on_topic_cards_toward_a_quota_and_reads_older_runs(tmp_path):

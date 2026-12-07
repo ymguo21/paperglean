@@ -302,9 +302,11 @@ class ReaderInterest(Interest):
         return user_paths().interest_model if self._path is None else self._path
 
     def update(self, ctx: RunContext) -> dict[str, Any]:
+        """Train and store the model; the run's statistics get its report without `trained_at` (the run has its
+        own times, and statistics stay the same for the same data)."""
         self._model = train_interest(ctx.db, ctx.settings)
         save_model(self._model, self.path)
-        return self._model.report
+        return {key: value for key, value in self._model.report.items() if key != "trained_at"}
 
     def _current(self, ctx: RunContext) -> InterestModel | None:
         if self._model is None:
