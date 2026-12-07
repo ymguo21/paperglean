@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from paperglean.discovery_settings import DiscoverySettings
     from paperglean.embed.settings import EmbeddingSettings
     from paperglean.gate_settings import GateSettings
+    from paperglean.interest_settings import InterestSettings
     from paperglean.llm.settings import LLMSettings
     from paperglean.quality.settings import QualitySettings
     from paperglean.screen.settings import ScreeningSettings
@@ -46,6 +47,7 @@ SECTION_MODULES = (
     "paperglean.deep_read_settings",
     "paperglean.quality.settings",
     "paperglean.select_settings",
+    "paperglean.interest_settings",
 )
 
 
@@ -72,6 +74,7 @@ class Settings:
     try_factor: int
     arxiv_window_days: int
     gate: "GateSettings"
+    interest: "InterestSettings"  # what the Interest model learns from the reader's cards
     discovery: "DiscoverySettings"
     embedding: "EmbeddingSettings"
     llm: "LLMSettings"

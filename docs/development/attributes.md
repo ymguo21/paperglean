@@ -56,6 +56,30 @@ hit or with Quality under the profile's floor (`tau_q`), whatever the attributes
 composed in code, through the calibration its `update` refits from the reader's quality scores
 ([Screening rubrics](../rubrics.md#how-quality-is-composed)). `ScreeningScore` stays as the neutral fallback.
 
+## Interest
+
+`ReaderInterest` (`paperglean/attributes/interest.py`) replaces `ConstantInterest` while `interest.enabled` is true,
+the default. Its `update` trains one logistic regression per reader on the reader's Interest-path cards and stores it
+in `user/<user_id>/data/interest.json`, replacing the previous one; `values` and `estimate` both return its
+probability for any paper with a vector, and 0.5 for a paper without one.
+
+| Card | Example | Weight (`interest.weights`) |
+|---|---|---|
+| Rated 4-5 for Interest, or deep-marked without an Interest rating | positive | `positive` (1.0) |
+| Marked read with neither | weak negative | `weak_negative` (0.5) |
+| Rated 1-2 for Interest | negative | `negative` (1.0) |
+| Rated 3, or not read | none | |
+
+An Interest rating wins over a deep mark. The features are the first 16 principal components of the pool's unit
+vectors (fitted on up to 20,000 of them, drawn with a fixed seed); the regression has C = 1. The cards of every
+topic train the one model; it reads no seeds and does not decide membership.
+
+With fewer than `interest.min_examples` (10) engaged or not-engaged examples the model is neutral: every paper gets
+0.5. The report in `paperglean status` (`interest`) gives the examples of each kind, when the model was trained,
+whether it is neutral, and with enough data a cross-validated AUC over all examples (`cv_auc`) and over pairs of
+examples from one topic scored by the same fold's model (`cv_auc_within_topic`): Select compares papers
+inside one topic only, so that is the figure that matters.
+
 ## Wiring a module in
 
 `load_attributes(settings)` in `paperglean/attributes/__init__.py` builds the three modules, one line each.

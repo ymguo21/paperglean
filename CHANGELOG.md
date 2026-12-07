@@ -46,6 +46,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as much, the deep-read score. Each daily run refits a monotone correction of the composed value,
   shrunk toward no change (`quality.calibration`), so a handful of scores moves Quality only a
   little. `paperglean quality-review` reports it under `calibration`.
+- Interest, the smallest of the three weights Select multiplies, is a model of which papers you
+  engage with, trained on the Interest cards you read: a card rated 4-5 or deep-marked is a
+  positive, one only marked read a weak negative, one rated 1-2 a negative (`interest.weights`).
+  It learns what you prefer among papers of one topic, scores every paper with a vector before it
+  is read, and never decides which papers belong to a topic. Until you have
+  `interest.min_examples` (10) cards of each outcome every paper gets the same value.
+  `paperglean status` reports its examples, training time and cross-validated AUC under
+  `interest`.
 
 - `paperglean daily --extra --quota <interest|explore>.<venue>=N` adds a round of cards from one
   venue only, without editing the profile: N Interest cards for each active topic (or for one topic
