@@ -14,8 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the topic's facets from the first run under their own id and name; facets are discovered only among the papers
   they leave unclaimed. In a topic that declares facets, `facets.mass_exponent` (default 0.5) flattens the
   allocation so declared sub-areas are not crowded out by the largest facet; topics without declared facets pick
-  as before. On a real profile's collapsed topic, five sketched facets brought the share of its dominant
-  research-map cluster from 34% to 25% of an eight-day replay, with conference-venue precision at 96–100%.
+  as before. On a real profile's collapsed topic, five sketched facets spread its cards over more sub-areas
+  (25 research-map clusters against 21 in an eight-day replay) at 96–98% conference-venue precision; the share of
+  its dominant cluster was 30%, against 31% with discovered facets alone and 42.5% before facets.
 - `paperglean gate-status` and the gate report list each declared facet's seeds, member papers, unscreened
   candidates, how far it depends on its own seeds, and which facets its seeds sit closer to, and flag facets that
   overlap or claim no papers. `paperglean discover --draft FILE` previews a draft topic the same way, with

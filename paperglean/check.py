@@ -33,8 +33,6 @@ _CHECK_SCHEMA = {
 }
 
 
-
-
 def _report_facets(topic, references: dict, max_facets: int, report) -> None:
     """One line per topic that declares facets: each facet's seeds found, warning about a facet with none."""
     if not topic.facets:
@@ -50,6 +48,8 @@ def _report_facets(topic, references: dict, max_facets: int, report) -> None:
     if len(topic.facets) >= max_facets:
         detail += f"; {len(topic.facets)} declared facets leave no room for discovered ones (facets.max_facets)"
     report("Facets", not empty, detail, warning=True)
+
+
 def _llm(settings: Settings) -> str:
     """One structured call through the configured backend, as screening makes."""
     with open_llm(settings) as session:
