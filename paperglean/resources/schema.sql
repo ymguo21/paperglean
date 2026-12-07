@@ -140,9 +140,49 @@ CREATE TABLE IF NOT EXISTS quality_calibration (
     model_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS diversity_labels (
+    id INTEGER PRIMARY KEY,
+    topic_id TEXT NOT NULL,
+    statement TEXT NOT NULL,
+    criterion TEXT NOT NULL,
+    example TEXT NOT NULL,
+    example_paper_id INTEGER NOT NULL REFERENCES papers(id),
+    created_on TEXT NOT NULL,
+    merged_into INTEGER REFERENCES diversity_labels(id),
+    merged_on TEXT
+);
+
+CREATE TABLE IF NOT EXISTS diversity_papers (
+    topic_id TEXT NOT NULL,
+    paper_id INTEGER NOT NULL REFERENCES papers(id),
+    label_id INTEGER NOT NULL REFERENCES diversity_labels(id),
+    how TEXT NOT NULL CHECK (how IN ('first_table', 'assigned', 'new')),
+    assigned_on TEXT NOT NULL,
+    PRIMARY KEY (topic_id, paper_id)
+);
+
+CREATE TABLE IF NOT EXISTS diversity_checks (
+    id INTEGER PRIMARY KEY,
+    topic_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('upkeep', 'audit')),
+    run_on TEXT NOT NULL,
+    labels INTEGER NOT NULL,
+    sample INTEGER NOT NULL DEFAULT 0,
+    same INTEGER NOT NULL DEFAULT 0,
+    merges INTEGER NOT NULL DEFAULT 0,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    calls INTEGER NOT NULL DEFAULT 0,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_cached INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);
 CREATE INDEX IF NOT EXISTS papers_arxiv_id ON papers(arxiv_id);
 CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE INDEX IF NOT EXISTS runs_job_status ON runs(job, status);
 CREATE INDEX IF NOT EXISTS paper_clusters_cluster ON paper_clusters(cluster_id);
 CREATE INDEX IF NOT EXISTS reserve_topic ON reserve(topic_id, shown_on);
+CREATE INDEX IF NOT EXISTS diversity_labels_topic ON diversity_labels(topic_id, merged_into);
+CREATE INDEX IF NOT EXISTS diversity_papers_label ON diversity_papers(label_id);
+CREATE INDEX IF NOT EXISTS diversity_checks_topic ON diversity_checks(topic_id, kind, run_on);

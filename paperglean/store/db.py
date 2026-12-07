@@ -5,6 +5,7 @@ from pathlib import Path
 
 from paperglean.papers.titles import normalize_title  # noqa: F401  (re-exported for callers)
 from paperglean.paths import user_paths
+from paperglean.store.diversity import DiversityQueries
 from paperglean.store.embeddings import EmbeddingQueries
 from paperglean.store.encoding import decode_vector, encode_vector, utc_now  # noqa: F401  (re-exported for callers)
 from paperglean.store.extractions import ExtractionQueries
@@ -25,7 +26,7 @@ from paperglean.store.screenings import ScreeningQueries
 
 class Database(
     PaperQueries, EmbeddingQueries, ExtractionQueries, ScreeningQueries, FeedbackQueries, RunQueries,
-    ResearchMapQueries, ReserveQueries, QualityQueries,
+    ResearchMapQueries, ReserveQueries, QualityQueries, DiversityQueries,
 ):
     """Open a PaperGlean database with foreign keys enabled, migrating it to the latest schema."""
 

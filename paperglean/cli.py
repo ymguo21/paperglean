@@ -92,6 +92,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Make no LLM call: reuse drafted themes when the cards and topics are unchanged, else group by embedding",
     )
     commands.add_parser("status", help="Report runs, pool and queues")
+    labels = commands.add_parser("labels", help="Show each topic's Diversity labels and their audits")
+    label_actions = labels.add_subparsers(dest="label_action", required=True)
+    for action, text in (("list", "List each topic's labels with their papers"),
+                         ("audit", "Show the consistency audits and upkeep of each topic's labels")):
+        label_actions.add_parser(action, help=text).add_argument("--topic", help="Only this topic id")
     schedule = commands.add_parser(
         "schedule", help="Install or remove the daily user schedule (`paperglean check` reports it)",
     )
@@ -263,6 +268,11 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
             db, settings, profile, label=not args.no_llm, today=today, gate_dir=paths.gate_dir,
             themes_path=paths.topic_themes,
         ))
+    elif command == "labels":
+        from paperglean.diversity import audit_report, label_report
+
+        report = label_report if args.label_action == "list" else audit_report
+        _print_json(report(db, profile, args.topic))
     elif command == "status":
         from paperglean.review import status_report
 

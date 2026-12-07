@@ -12,6 +12,7 @@ from scipy.stats import spearmanr
 
 from paperglean.attributes.interest import interest_status
 from paperglean.config import Settings
+from paperglean.diversity import diversity_status
 from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
@@ -239,6 +240,7 @@ def status_report(
         "rejected_and_failed": db.rejected_and_failed_counts(),
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
+        "diversity_labels": diversity_status(db, profile) if profile is not None else None,
         "topics": _topic_status(db, gate_dir, profile, last_topics or {}),
         "interest": interest_status(interest_path),
     }

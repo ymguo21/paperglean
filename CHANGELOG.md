@@ -54,7 +54,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `interest.min_examples` (10) cards of each outcome every paper gets the same value.
   `paperglean status` reports its examples, training time and cross-validated AUC under
   `interest`.
-
+- Diversity labels: each screened paper of a topic gets one English sentence stating the insight of its
+  main claim (`diversity` settings). A topic's first label table comes from one call over its newest papers;
+  later papers are assigned against the stored table and never relabelled. Weekly upkeep only merges labels
+  that state the same insight, and a weekly audit labels a sample again and reports the share that agrees.
+  Select uses the labels to spread a topic's cards. `paperglean labels list|audit` shows them; `paperglean
+  status` shows the last audit under `diversity_labels`.
 - `paperglean daily --extra --quota <interest|explore>.<venue>=N` adds a round of cards from one
   venue only, without editing the profile: N Interest cards for each active topic (or for one topic
   with `--topic <topic_id>`), or N Explore cards. It runs after today's daily run has succeeded.

@@ -19,11 +19,12 @@ from paperglean.attributes.interest import ReaderInterest
 
 def load_attributes(settings) -> Attributes:
     """The modules a daily run uses, built from the settings."""
-    # Imported here: paperglean.quality imports the attribute bases from this package.
+    # Imported here: paperglean.quality and paperglean.diversity import the attribute bases from this package.
+    from paperglean.diversity import DiversityLabels
     from paperglean.quality import ScreenedQuality
 
     return Attributes(
-        diversity=NoLabels(),
+        diversity=DiversityLabels() if settings.diversity.enabled else NoLabels(),
         quality=ScreenedQuality(),
         interest=ReaderInterest() if settings.interest.enabled else ConstantInterest(),
     )

@@ -47,3 +47,19 @@ class PaperLinks:
     openreview_id: str | None
     title: str
     pdf_url: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class DiversityLabel:
+    """One Diversity label of a topic: its statement, inclusion criterion and fixed example (the claim of the first
+    paper that received it). `merged_into` is the label it was merged into, None while it is active."""
+
+    id: int
+    topic_id: str
+    statement: str
+    criterion: str
+    example: str
+    example_paper_id: int
+    created_on: str
+    merged_into: int | None = None
+    merged_on: str | None = None
