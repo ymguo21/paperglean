@@ -311,6 +311,15 @@ def test_feedback_api_sets_and_clears_partial_fields(post_feedback, server):
     assert json.loads(body)["cards"][0]["feedback"] == EMPTY
 
 
+def test_feedback_api_marks_and_clears_seen_enough(post_feedback, server):
+    assert post_feedback({"ref": REF, "seen_enough": "facet"}) == (200, EMPTY | {"seen_enough": "facet"})
+    _, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    assert json.loads(body)["cards"][0]["feedback"]["seen_enough"] == "facet"
+    assert post_feedback({"ref": REF, "seen_enough": ""}) == (200, EMPTY)
+    assert post_feedback({"ref": REF, "seen_enough": "topic"})[0] == 400
+    assert post_feedback({"ref": REF, "seen_enough": True})[0] == 400
+
+
 @pytest.mark.parametrize("fields", [
     {"interest": 6}, {"quality": -1}, {"interest": True}, {"quality": 3.0},
     {"note": None}, {"read": 1}, {"read": "yes"}, {"other": "field"}, {},
