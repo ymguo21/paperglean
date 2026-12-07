@@ -46,8 +46,9 @@ class QueueStats:
     cards: int = 0
     permanent_extract_failed: int = 0
     adjacent: int = 0
-    # The slot's venue ran out of papers that belong to its topic (an Interest slot of a topic with a membership
-    # boundary), so the slot is done for the day whatever its cards; carried over from the day's previous run.
+    # The slot's venue ran out of papers that belong to its topic when this run selected its candidates (an
+    # Interest slot of a topic with a membership boundary). The candidates it did get are still screened. Set by
+    # each run that selects for the slot, and carried over from the day's previous run otherwise.
     out_of_members: bool = False
 
     @property

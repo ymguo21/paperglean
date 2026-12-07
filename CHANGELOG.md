@@ -75,7 +75,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   seeds-only membership model scores at 0.5 or more): when a venue has no more of them, the topic's slot there stays
   empty for the day instead of showing the venue's best-scoring papers outside the topic. Expect fewer Interest
   cards from venues where a topic has little, such as a journal outside its field. `paperglean status` marks such a
-  slot `out_of_members`, and forced runs and extra rounds treat it as done. A topic whose membership model has no
+  slot `out_of_members`; a forced run or extra round looks at the venue again and fills the slot if it has gained
+  papers of the topic since. A topic whose membership model has no
   member papers keeps its score order.
 
 - Deep reads use the project skills `paperglean-explainer` and `paperglean-archiver`, which replace

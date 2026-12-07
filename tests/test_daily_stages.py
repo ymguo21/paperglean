@@ -358,23 +358,6 @@ def test_forced_run_on_a_done_day_points_to_an_extra_round(inputs, caplog, place
     assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is notice
 
 
-@pytest.mark.parametrize(("force", "extra"), [(True, False), (False, True)])
-def test_a_slot_that_ran_out_of_member_papers_is_done_for_the_rest_of_the_day(inputs, caplog, force, extra):
-    settings, profile = inputs
-    with Database(":memory:") as db:
-        first = open_run(db, settings, profile, DAY, force=False, extra=False)
-        _insert(db, "Only member")
-        first.stats.queues[SLOT].out_of_members = True
-        db.finish_run(first.run_id, stats=first.stats.to_json())
-        run = open_run(db, settings, profile, DAY, force=force, extra=extra)
-        plan = plan_round(run)
-    entry = run.stats.queues[SLOT]
-    # One card of a quota of two, and no budget left: the venue holds no more papers of the topic.
-    assert (entry.cards, entry.out_of_members) == (1, True)
-    assert plan.done(SLOT, entry) and plan.remaining[SLOT] == 0
-    assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is force
-
-
 @pytest.mark.parametrize("extra", [False, True])
 def test_slot_stops_at_its_adjacent_cap_with_budget_left(inputs, monkeypatch, extra):
     titles = ["Near 1", "Near 2", "Good 1", "Spare"]
