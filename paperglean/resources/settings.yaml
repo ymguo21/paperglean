@@ -72,3 +72,14 @@ deep_read:
   explain_skill: paperglean-explainer
   archive_skill: paperglean-archiver
 
+
+# How Select scores each paper of a topic's Reserve: Diversity factor x Quality factor x Interest factor
+# (docs/development/attributes.md). Diversity weighs most, then Quality, then Interest.
+select:
+  diversity_step: 0.5              # each card you already had with a paper's Diversity label halves its score
+  quality_range: [0.5, 1.0]        # Quality 1 to 5 maps linearly onto this range
+  interest_range: [0.9, 1.0]       # Interest, scaled over the topic's Reserve, maps onto this range
+
+# The read stage screens unread Members, newest first, and puts every one in its topic's Reserve.
+read:
+  max_per_run: 40                  # screenings per run over all topics (one LLM call each)

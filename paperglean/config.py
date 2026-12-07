@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from paperglean.gate_settings import GateSettings
     from paperglean.llm.settings import LLMSettings
     from paperglean.screen.settings import ScreeningSettings
+    from paperglean.select_settings import ReadSettings, SelectSettings
     from paperglean.sources.settings import IngestSettings
 
 __all__ = ["ConfigError", "Settings", "load_openreview_credentials", "load_settings", "load_web_port"]
@@ -42,6 +43,7 @@ SECTION_MODULES = (
     "paperglean.search_settings",
     "paperglean.web_settings",
     "paperglean.deep_read_settings",
+    "paperglean.select_settings",
 )
 
 
@@ -77,6 +79,8 @@ class Settings:
     search_sources: tuple[str, ...]  # `search.sources`
     web_port: int  # `web.port`
     deep_read: "DeepReadSettings"  # skills deep-read conversations use
+    select: "SelectSettings"  # how Select weighs Diversity, Quality and Interest
+    read: "ReadSettings"  # how many unread Members the read stage screens per run
     env: Mapping[str, str] = field(repr=False)
     warnings: tuple[str, ...] = ()  # ignored keys in settings.yaml, reported by `paperglean check`
 
