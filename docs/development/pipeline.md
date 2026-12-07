@@ -159,8 +159,11 @@ facet plus this run's picks; each card is placed in the current facets by its ve
 depend on stored facet ids and carry over when facets are split, merged or renumbered. A topic's cards are its
 passed screenings placed under it, from any path, and the passed Interest screenings its queue picked (adjacent
 cards included). While exploration picks are fewer than `facets.explore_share` of the topic's recent facet picks
-(read back from the stored `selection.facet.explore`) plus this run's, the pick goes instead to the facet with
-the fewest recent cards. A slot's first `quota` picks count as shown for the rest of the run; its spares follow
+(read back from the stored `selection.facet.explore`) plus this run's, an exploration pick is owed. It goes to the
+*target*: the facet with the fewest recent cards among those with a member paper in any venue the topic's
+Interest queues read this run. When the target has no available paper in the current venue, the pick is a
+proportional one and the exploration pick stays owed for a later venue or run, so a small pool such as the day's
+arXiv papers, which holds few facets, does not take the exploration picks for itself. A slot's first `quota` picks count as shown for the rest of the run; its spares follow
 a copy of the allocator, so they spread over facets too without counting against them in the next venue. When
 no facet has a member in the venue, the pick falls back to the best-scoring paper, recorded with
 `member: false`. Quotas, try budgets, disjoint queues and the order of slots are unchanged, and the output is

@@ -101,6 +101,20 @@ def test_allocator_explores_its_share_and_only_among_available_facets():
     assert sum(flags) == 10
 
 
+def test_an_owed_exploration_pick_waits_for_its_target_and_skips_unreachable_facets():
+    allocator = pure.FacetAllocator({1: 3, 2: 2, 3: 1}, {1: 2, 2: 1, 3: 0}, 0.2)
+    assert allocator.target() == 3
+    # The target is not in this venue: a proportional pick, and exploration stays owed.
+    facet, explore = allocator.choose([1, 2])
+    assert not explore
+    allocator.record(facet, explore)
+    assert allocator.choose([1, 3]) == (3, True)
+    # A facet with no paper in any venue of the run is never the target.
+    unreachable = pure.FacetAllocator({1: 3, 2: 2, 3: 1}, {1: 2, 2: 1, 3: 0}, 0.2, reachable=frozenset({1, 2}))
+    assert unreachable.target() == 2 and unreachable.choose([1, 2]) == (2, True)
+    assert pure.FacetAllocator({1: 1}, {}, 0.2, reachable=frozenset()).target() is None
+
+
 def test_allocator_copy_is_independent():
     allocator = pure.FacetAllocator({1: 1, 2: 1}, {}, 0.0)
     shadow = allocator.copy()
@@ -162,11 +176,12 @@ def _profile(settings):
                    quotas={"interest": {"iclr": 1}, "explore": {}})
 
 
-def _paper(db, settings, title, vector, *, bucket=Bucket.CONFERENCE, status=Status.EMBEDDED):
+def _paper(db, settings, title, vector, *, bucket=Bucket.CONFERENCE, status=Status.EMBEDDED, venue="ICLR"):
     paper_id = db.upsert_paper(SourceRecord(
-        title=title, abstract="Abstract", authors=(), paper_date=TODAY - timedelta(days=30), bucket=bucket,
-        source="fixture", source_id=title, url="https://example.test/paper",
-        venue="ICLR" if bucket == Bucket.CONFERENCE else None, venue_year=2026,
+        title=title, abstract="Abstract", authors=(),
+        paper_date=TODAY - timedelta(days=1 if bucket == Bucket.ARXIV else 30),
+        bucket=bucket, source="fixture", source_id=title, url="https://example.test/paper",
+        venue=None if bucket == Bucket.ARXIV else venue, venue_year=2026,
     ))
     db.save_embedding(paper_id, settings.embedding.space, np.asarray(vector, dtype=np.float32))
     if status != Status.INGESTED:
@@ -249,7 +264,8 @@ def test_update_facets_rebuilds_when_membership_grows_and_skips_topics_without_m
         constant = _models(settings, topic_id, coefficients=(0.0, 0.0, 0.0), intercept=0.0)
         assert update_facets(db, settings, profile, constant, TODAY)[1][topic_id]["status"] == "no_members"
         fewer = replace(settings, facets=replace(settings.facets, max_facets=1))
-        assert update_facets(db, settings, profile, models, TODAY + timedelta(days=1))[1][topic_id]["status"] == "current"
+        _, stats = update_facets(db, settings, profile, models, TODAY + timedelta(days=1))
+        assert stats[topic_id]["status"] == "current"
         _, stats = update_facets(db, fewer, profile, models, TODAY + timedelta(days=1))
         assert (stats[topic_id]["status"], stats[topic_id]["facets"]) == ("rebuilt", 1)
         nobody = _models(settings, topic_id, intercept=-100.0)
@@ -314,6 +330,47 @@ def test_interest_picks_spread_over_facets_in_proportion_instead_of_following_th
         assert sum(recent.shown.values()) == 3 and recent.picked == 0
         later = select_candidates(db, settings, profile, scores, TODAY, facets=facets)
         assert later[0].paper_id in middle
+
+
+def test_an_exploration_pick_waits_for_a_venue_that_has_its_starved_facet():
+    """Five venues a day; the starved facet has papers only in the fourth, so the first venues pay no exploration."""
+    settings = replace(_settings(), try_factor=1)
+    settings = replace(settings, facets=replace(settings.facets, explore_share=0.2, max_facets=3))
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    profile = replace(profile, quotas={"interest": {"arxiv": 1, "iclr": 1, "icml": 1, "neurips": 1, "jmlr": 1},
+                                       "explore": {}})
+    venues = {
+        # (bucket, venue): papers per facet direction (dense, middle, starved)
+        (Bucket.ARXIV, None): (6, 0, 0), (Bucket.CONFERENCE, "ICLR"): (6, 6, 0),
+        (Bucket.CONFERENCE, "NeurIPS"): (6, 6, 8), (Bucket.CONFERENCE, "ICML"): (6, 6, 0),
+        (Bucket.JOURNAL, "JMLR"): (16, 8, 8),
+    }
+    with Database(":memory:") as db:
+        by_facet = {0: [], 1: [], 2: []}
+        rng = np.random.default_rng(1)
+        for (bucket, venue), counts in venues.items():
+            for axis, count in enumerate(counts):
+                for index in range(count):
+                    vector = DIRECTIONS[axis] + rng.normal(0, 0.05, 3)
+                    title = f"{venue or 'arXiv'} {axis} {index}"
+                    by_facet[axis].append(_paper(db, settings, title, vector, bucket=bucket, venue=venue))
+        facets = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)[0][topic_id]
+        assert len(facets.ids) == 3
+        facet = {axis: facets.facet_of[papers[0]] for axis, papers in by_facet.items()}
+        # Recent cards: the dense facet had two, the middle one one, the starved one none.
+        for paper_id in (*by_facet[0][:2], by_facet[1][0]):
+            _screen(db, paper_id, TODAY - timedelta(days=1), topic_id)
+        ids = [paper_id for papers in by_facet.values() for paper_id in papers]
+        scores = _scores(db, settings, topic_id, ids, lambda paper_id: 0.9 if paper_id in by_facet[0] else 0.5)
+        candidates = select_candidates(db, settings, profile, scores, TODAY, facets={topic_id: facets})
+        picks = {candidate.queue: candidate.selection["facet"] for candidate in candidates}
+        assert list(picks) == ["interest.arxiv", "interest.iclr", "interest.icml", "interest.neurips",
+                               "interest.jmlr"]
+        # Exploration is owed from the first pick, but the starved facet first appears at NeurIPS.
+        assert [picks[queue]["explore"] for queue in picks] == [False, False, False, True, False]
+        assert picks["interest.neurips"]["id"] == facet[2]
+        assert picks["interest.arxiv"]["id"] == facet[0]
 
 
 def test_interest_picks_fall_back_to_the_score_without_member_papers():

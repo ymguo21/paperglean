@@ -133,7 +133,11 @@ def select_candidates(
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
     queues = list(quota_queues(profile, only))
     pickers = {
-        topic_id: _FacetPicker(db, settings, topic_facets, run_date)
+        topic_id: _FacetPicker(db, settings, topic_facets, run_date, reachable={
+            paper.id
+            for path, venue, _, quotas in queues if path == Path.INTEREST and topic_id in quotas
+            for paper in by_venue[venue] if paper.id in score_by_id
+        })
         for topic_id, topic_facets in (facets or {}).items()
         if any(path == Path.INTEREST and topic_id in quotas for path, _, _, quotas in queues)
     }
@@ -247,11 +251,16 @@ class _FacetPicker:
     paper in the venue, the pick falls back to the best-scoring paper, which is recorded with `member: false`.
     """
 
-    def __init__(self, db: Database, settings: Settings, facets: TopicFacets, run_date: date):
+    def __init__(
+        self, db: Database, settings: Settings, facets: TopicFacets, run_date: date, *, reachable: set[int],
+    ):
+        """`reachable` holds the papers of every venue whose Interest queue this run fills for the topic; their
+        facets are the ones an exploration pick can aim at."""
         self.db, self.settings, self.facets = db, settings, facets
         recent = recent_cards(db, settings, facets, run_date)
         self.allocator = FacetAllocator(
             facets.mass, recent.shown, settings.facets.explore_share, recent.picked, recent.explored,
+            reachable=frozenset(facets.facet_of[paper_id] for paper_id in reachable if paper_id in facets.facet_of),
         )
         total = sum(facets.mass.values())
         self.share = {facet: mass / total if total else 0.0 for facet, mass in facets.mass.items()}

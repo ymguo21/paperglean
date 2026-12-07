@@ -86,11 +86,14 @@ class FacetAllocator:
     made earlier in this run, so a facet's cards approach its share of the topic and a facet that already had
     many waits. Ties go to the larger mass, then the lower id.
 
-    A pick is an exploration pick instead while exploration picks are fewer than `explore_share` of the topic's
-    facet picks (`picked` of them recent, `explored` of those exploration picks, plus this run's): it goes to the
-    facet with the fewest recent cards, whatever its mass. Counting the shortfall rather than spacing picks evenly
-    keeps the share whatever number of cards a day brings. Only facets with an available paper in the venue take
-    part (`choose`'s `available`).
+    Exploration picks are owed while they are fewer than `explore_share` of the topic's facet picks (`picked` of
+    them recent, `explored` of those exploration picks, plus this run's); counting the shortfall rather than
+    spacing picks evenly keeps the share whatever number of cards a day brings. An exploration pick goes to the
+    *target*: of the facets in `reachable` (those with a member paper in some venue of the run; every facet with
+    mass when None), the one with the fewest recent cards, whatever its mass. When the target has no available
+    paper in this venue, the pick is a proportional one and the exploration pick stays owed, so a later venue of
+    the run, or the next run, pays it; a facet reachable in no venue of the run is never the target. Otherwise only
+    facets with an available paper in the venue take part (`choose`'s `available`).
     """
 
     mass: Mapping[int, float]
@@ -99,14 +102,23 @@ class FacetAllocator:
     picked: int = 0
     explored: int = 0
     picks: dict[int, int] = field(default_factory=dict)
+    reachable: frozenset[int] | None = None
 
     def __post_init__(self) -> None:
         self.shown = {facet: self.shown.get(facet, 0) for facet in self.mass}
+        candidates = self.mass if self.reachable is None else self.reachable
+        self._targets = sorted(facet for facet in candidates if self.mass.get(facet, 0) > 0)
         total = sum(self.mass.values())
         self._share = {facet: mass / total if total else 0.0 for facet, mass in self.mass.items()}
 
     def _explore_turn(self) -> bool:
         return self.explore_share > 0 and self.explored < self.explore_share * (self.picked + 1) - 1e-9
+
+    def target(self) -> int | None:
+        """The facet the next exploration pick is for: the reachable facet with the fewest recent cards."""
+        if not self._targets:
+            return None
+        return min(self._targets, key=lambda facet: (self.shown[facet], -self.mass[facet], facet))
 
     def choose(self, available: Iterable[int]) -> tuple[int, bool] | None:
         """The facet the next pick comes from and whether it is an exploration pick; None when none is available.
@@ -116,8 +128,8 @@ class FacetAllocator:
         options = sorted(facet for facet in set(available) if facet in self.mass)
         if not options:
             return None
-        if self._explore_turn():
-            return min(options, key=lambda facet: (self.shown[facet], -self.mass[facet], facet)), True
+        if self._explore_turn() and (target := self.target()) in options:
+            return target, True
         return max(
             options, key=lambda facet: (self._share[facet] / (2 * self.shown[facet] + 1), self.mass[facet], -facet),
         ), False
@@ -125,7 +137,7 @@ class FacetAllocator:
     def copy(self) -> "FacetAllocator":
         """An independent allocator in the same state, to choose spare picks without counting them as shown."""
         return FacetAllocator(self.mass, dict(self.shown), self.explore_share, self.picked, self.explored,
-                              dict(self.picks))
+                              dict(self.picks), self.reachable)
 
     def record(self, facet: int, explore: bool) -> None:
         """Count a pick from `facet`; picks outside the facets (`choose` returned None) are not counted."""
