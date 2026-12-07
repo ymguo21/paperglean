@@ -241,7 +241,8 @@ def test_daily_run_matches_recorded_statistics(setup, monkeypatch, caplog, name)
             "run_writes": writes,
             "screenings": [dict(row) for row in db.conn.execute(
                 """
-                SELECT paper_id, run_date, path, queue, queue_topic, queue_pos, gate_score, gate_topic_id,
+                SELECT paper_id, run_date, path, queue, queue_topic, queue_pos,
+                       ROUND(gate_score, 6) AS gate_score, gate_topic_id,
                        quality, topic_id, passed, reject_reason, card_no, tokens_in, tokens_cached, tokens_out,
                        selection_json
                 FROM screenings ORDER BY paper_id
@@ -259,6 +260,7 @@ def test_daily_run_matches_recorded_statistics(setup, monkeypatch, caplog, name)
         path.write_text(json.dumps(actual, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     expected = json.loads(path.read_text(encoding="utf-8"))
     actual = json.loads(json.dumps(actual, ensure_ascii=False))
-    # Stored statistics are compared as text, so their key order is fixed too.
+    # Stored statistics are compared as text, so their key order is fixed too. Membership probabilities (gate_score)
+    # are compared to 6 decimals: the float32 arithmetic behind them differs in the last digits between machines.
     for key in expected:
         assert actual[key] == expected[key], key
