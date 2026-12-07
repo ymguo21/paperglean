@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from paperglean.config import load_settings
-from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, screen_candidates
+from paperglean.daily import (
+    FILLED_NOTICE, DailyRun, open_run, plan_round, publish_cards, screen_candidates, update_topic_facets,
+)
 from paperglean.models import Bucket, Candidate, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.models import Path as QueuePath
 from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
@@ -138,6 +140,9 @@ def test_run_stats_keep_the_stored_key_order():
     ]
     stats.research_map = {"status": "too_small"}
     assert stats.to_json()["discovery"] == {"map": {"status": "too_small"}}
+    stats.llm_unavailable = 1
+    stats.facets = {"t_icl": {"status": "current", "facets": 3, "members": 40}}
+    assert list(stats.to_json())[-2:] == ["llm_unavailable", "facets"]
 
     outage_first = RunStats.start("2026-11-21", (), {})
     outage_first.count_usage(ScreeningError("Down", transient=True))
@@ -372,3 +377,33 @@ def test_slot_stops_at_its_adjacent_cap_with_budget_left(inputs, monkeypatch, ex
     # The round stops at its second adjacent card, with four tries of its budget left and no on-topic card.
     assert extracted == ["Near 1", "Near 2"]
     assert (entry.candidates, entry.cards, entry.adjacent, entry.on_topic) == (2, 2 * (1 + extra), 2 * (1 + extra), 0)
+
+
+def test_topic_facet_stage_records_its_statistics_and_survives_a_failure(inputs, monkeypatch, caplog):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+        run.stats.research_map = {"status": "rebuilt"}
+        calls = []
+
+        def update(_db, _settings, _profile, models, today, *, rebuild):
+            calls.append((models, today, rebuild))
+            return {"t_icl": "facets"}, {"t_icl": {"status": "rebuilt", "facets": 2, "members": 30}}
+
+        monkeypatch.setattr("paperglean.daily.update_facets", update)
+        assert update_topic_facets(run, "models") == {"t_icl": "facets"}
+        assert calls == [("models", DAY, True)]
+        assert _stored(db, run)["facets"] == {"t_icl": {"status": "rebuilt", "facets": 2, "members": 30}}
+
+        monkeypatch.setattr("paperglean.daily.coverage", lambda _db, _settings, facets: {"cards": 0, "of": facets})
+        publish_cards(run, {"t_icl": "facets"})
+        assert _stored(db, run)["facets"]["t_icl"]["recent"] == {"cards": 0, "of": "facets"}
+
+        def broken(*_args, **_kwargs):
+            raise ValueError("no vectors")
+
+        monkeypatch.setattr("paperglean.daily.update_facets", broken)
+        later = open_run(db, settings, profile, DAY, force=True, extra=False)
+        assert update_topic_facets(later, None) == {}
+        assert _stored(db, later)["facets"] == {"error": "no vectors"}
+        assert "Topic facet update failed: no vectors" in caplog.text

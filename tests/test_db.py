@@ -113,7 +113,7 @@ def test_tables_and_wal(tmp_path):
     with Database(tmp_path / "test.sqlite3") as db:
         assert {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
             "papers", "embeddings", "extractions", "screenings", "feedback", "runs",
-            "research_map", "clusters", "paper_clusters",
+            "research_map", "clusters", "paper_clusters", "topic_facets", "topic_facet_builds",
         }
         assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert db.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000

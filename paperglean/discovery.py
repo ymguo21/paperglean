@@ -117,7 +117,7 @@ def _rebuild(db: Database, settings: Settings, ids: np.ndarray, vectors: np.ndar
     centroids, members = centroids[kept], np.searchsorted(kept, members)
     areas = _areas(centroids)
     cluster_ids, cluster_labels = _stable_ids(db, centroids, settings.embedding.space)
-    keywords = _keywords(db, ids, members, len(centroids))
+    keywords = title_keywords(db, ids, members, len(centroids))
     sizes = np.bincount(members, minlength=len(centroids))
     db.replace_research_map(
         (
@@ -162,8 +162,8 @@ def _stable_ids(db: Database, centroids: np.ndarray, space: str) -> tuple[list[i
     return ids, labels
 
 
-def _keywords(db: Database, ids: np.ndarray, members: np.ndarray, count: int) -> list[list[str]]:
-    """Rank each cluster's distinctive terms with class-based TF-IDF over titles.
+def title_keywords(db: Database, ids: np.ndarray, members: np.ndarray, count: int) -> list[list[str]]:
+    """Rank each group's distinctive terms with class-based TF-IDF over titles (research-map clusters, topic facets).
 
     Titles give more specific phrases than abstracts and take a fraction of the time.
     """

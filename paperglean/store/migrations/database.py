@@ -69,11 +69,45 @@ def _clear_chinese_labels(conn: sqlite3.Connection) -> None:
     conn.executemany("UPDATE clusters SET label = NULL WHERE id = ?", [(cluster_id,) for cluster_id in _chinese_labels(conn)])
 
 
+_TOPIC_FACETS_V3 = (
+    """
+    CREATE TABLE IF NOT EXISTS topic_facets (
+        id INTEGER PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'discovered' CHECK (source IN ('discovered', 'declared')),
+        centroid BLOB NOT NULL,
+        members INTEGER NOT NULL,
+        keywords_json TEXT NOT NULL DEFAULT '[]',
+        label TEXT,
+        created_on TEXT NOT NULL,
+        retired_on TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS topic_facet_builds (
+        topic_id TEXT PRIMARY KEY,
+        built_on TEXT NOT NULL,
+        embedding_model TEXT NOT NULL,
+        dim INTEGER NOT NULL CHECK (dim > 0),
+        members INTEGER NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS topic_facets_topic ON topic_facets(topic_id, retired_on)",
+)
+
+
+def _add_topic_facets(conn: sqlite3.Connection) -> None:
+    """Add the tables that hold each topic's facets and when they were built."""
+    for statement in _TOPIC_FACETS_V3:
+        conn.execute(statement)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
         2, "Clear Chinese cluster labels", _clear_chinese_labels, rewrites_data=lambda conn: bool(_chinese_labels(conn)),
     ),
+    Migration(3, "Add topic facets", _add_topic_facets),
 )
 
 DATABASE = Schema(

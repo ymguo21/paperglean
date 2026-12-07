@@ -99,6 +99,9 @@ class RunStats:
     llm: LlmUsage = field(default_factory=LlmUsage)
     llm_first_call: dict[str, int] | None = None
     llm_unavailable: int = 0
+    # Per topic: its facets this run (`status`, `facets`, `members`), its candidates per facet id (`picks`) and the
+    # collapse indicator over its last on-topic cards (`recent`); `{"error": ...}` when the facet update failed.
+    facets: dict[str, Any] | None = None
     # Stored statistics list `llm_unavailable` first when an outage came before any LLM call was counted.
     _unavailable_first: bool = field(default=False, repr=False)
 
@@ -153,4 +156,6 @@ class RunStats:
         if self._unavailable_first:
             late.reverse()
         data.update(late)
+        if self.facets is not None:
+            data["facets"] = self.facets
         return data

@@ -13,6 +13,8 @@ The code lives in two places:
 | `paperglean/daily.py` | `run_daily` (the run lock), `_run` (the stage list), the stage functions and `DailyRun` |
 | `paperglean/pipeline/state.py` | `RunStats`, `QueueStats` and `LlmUsage`: the typed statistics and their stored JSON |
 | `paperglean/pipeline/queues.py` | `open_queues` and `plan_queues`: per-slot counters, card targets and try budgets |
+| `paperglean/pipeline/facets.py` | Facet clustering, matching across rebuilds, `FacetAllocator` and the coverage measure; pure functions |
+| `paperglean/facets.py` | `update_facets`, `recent_cards` and `coverage`: the facets stored per topic and the cards counted against them |
 
 Stages are plain functions. Each takes the `DailyRun` (database, settings, profile, run date,
 whether it is an extra round, its row id in `runs` and its `RunStats`) and the values earlier
@@ -30,11 +32,12 @@ try:
     models = train_gates(run, client, seed_resolver, gate_dir, seeds)
     scores = score_papers(run, models)
     update_research_map(run)
+    facets = update_topic_facets(run, models)
     plan = plan_round(run)
-    candidates = pick_candidates(run, scores, plan)
+    candidates = pick_candidates(run, scores, plan, models=models, facets=facets)
     screen_candidates(run, candidates, plan)
     label_new_clusters(run)
-    publish_cards(run)
+    publish_cards(run, facets)
 except BaseException as exc:
     db.finish_run(run.run_id, stats=run.stats.to_json(), error=str(exc) or type(exc).__name__)
     raise
@@ -57,14 +60,15 @@ names.
 | 1 | `collect_feeds` | OpenReview token cache; each feed in `settings.feeds`; `runs` (where each feed resumes) | `papers` (new feed papers). Stats: `feeds.<id>`, plus `feeds.<id>.error` when a feed fails | — |
 | 2 | `resolve_seeds` | Profile seeds; the seed resolver (arXiv, OpenReview, Semantic Scholar, OpenAlex) | `papers` (seed papers) | Seeds per topic and ref |
 | 3 | `embed_new_papers` | `papers` without a vector; the shared embedding cache | `embeddings`, `papers.status` (`embedded`), `user/shared/embeddings.sqlite3`. Stats: `embedded`, `embedding_cache_hits`, `embedding_retries` | — |
-| 4 | `train_gates` | `papers`, `embeddings`, `feedback`, `screenings`, seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` | Gate models, or `None` |
+| 4 | `train_gates` | `papers`, `embeddings`, `feedback`, `screenings`, seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` (each topic's gate and its membership model) | Gate models, or `None` |
 | 5 | `score_papers` | `papers`, `embeddings`, gate models | — | Pool scores |
 | 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
-| 7 | `plan_round` | `screenings` of the run date | Stats: `queues.<slot>` screening counters | `QueuePlan` (targets, remaining) |
-| 8 | `pick_candidates` | `papers`, `screenings`, `clusters`, `paper_clusters`, `embeddings`, `feedback`, pool scores, plan, gate models (to score every map paper once and sort clusters into core, adjacent and far by interest share) | `papers.status` (`aged_out` for feed papers past the window) | Candidates in screening order |
-| 9 | `screen_candidates` | Candidates, plan; full text over HTTP; the LLM | `extractions`, `screenings`, `papers.status` (`extract_failed`, `screen_failed`, `rejected`). Stats: `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
-| 10 | `label_new_clusters` | `clusters` behind today's cards; the LLM | `clusters.label`. Stats: `cluster_labels`, `llm` | — |
-| 11 | `publish_cards` | `screenings` of the run date | `screenings.card_no`; `runs` row finished as `succeeded` | — |
+| 7 | `update_topic_facets` | `embeddings`, `topic_facets`, `topic_facet_builds`, gate models (membership), the map's status this run | `topic_facets`, `topic_facet_builds` (on a rebuild). Stats: `facets.<topic>` | Facets per topic |
+| 8 | `plan_round` | `screenings` of the run date | Stats: `queues.<slot>` screening counters | `QueuePlan` (targets, remaining) |
+| 9 | `pick_candidates` | `papers`, `screenings` (and each topic's cards of the last `facets.recent_days` days), `clusters`, `paper_clusters`, `embeddings`, `feedback`, pool scores, plan, facets, gate models (to score every map paper once and sort clusters into core, adjacent and far by interest share) | `papers.status` (`aged_out` for feed papers past the window). Stats: `facets.<topic>.picks` | Candidates in screening order |
+| 10 | `screen_candidates` | Candidates, plan; full text over HTTP; the LLM | `extractions`, `screenings`, `papers.status` (`extract_failed`, `screen_failed`, `rejected`). Stats: `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
+| 11 | `label_new_clusters` | `clusters` behind today's cards; the LLM | `clusters.label`. Stats: `cluster_labels`, `llm` | — |
+| 12 | `publish_cards` | `screenings` (the run date's, and each topic's last on-topic cards), `embeddings`, facets | `screenings.card_no`; `runs` row finished as `succeeded`. Stats: `facets.<topic>.recent` | — |
 
 ### Opening a run
 
@@ -129,6 +133,39 @@ Two consequences are intended:
   stderr, and a scheduled run writes it to `daily.err.log`. Stdout and the stored statistics are
   unchanged.
 
+### Topic facets and Interest picks
+
+The gate decides which papers belong to a topic; facets decide which of them a topic shows. Each topic has
+two models (`gate.train_gate`): the gate, trained on seeds, feedback (capped by `gate.feedback_cap` relative to
+the seeds) and negatives, which scores and ranks papers; and a membership model, the same fit without the
+feedback positives, so ratings and deep marks, which only shown cards can get, never narrow the topic.
+
+`update_topic_facets` scores every paper with a vector with each topic's membership model; those at
+`MEMBER_PROBABILITY` (0.5) or more are the topic's members. It rebuilds a topic's facets when the research map
+was rebuilt this run, when the topic has none, when the embedding space changed, after `discovery.rebuild_days`,
+or when the member count moved by more than 20% since the last build. A rebuild clusters the members into at
+most `facets.max_facets` facets of about 15 members or more (k-means, seeded, so the same members give the same
+facets), and gives each new facet the id of the old facet whose members it mostly shares (Hungarian matching on
+shared members; at least half of the smaller facet). Unmatched old facets are retired, not deleted. Between
+rebuilds the stored centroids place the members. A topic without members gets no facets, and its Interest picks
+keep the plain score order; a failure of the stage is logged and recorded as `facets: {"error": ...}`, with the
+same fallback.
+
+`select_candidates` gives each topic a `FacetAllocator` shared by every venue of the run. A slot's next pick
+takes the facet with the highest Sainte-Laguë priority `share / (2 * shown + 1)` among the facets that still have
+a member paper in the venue's pool, then that facet's best paper by the gate's score. `share` is the facet's
+members over the topic's, and `shown` counts the topic's cards of the last `facets.recent_days` days in that
+facet plus this run's picks; each card is placed in the current facets by its vector, so the counts do not
+depend on stored facet ids and carry over when facets are split, merged or renumbered. A topic's cards are its
+passed screenings placed under it, from any path, and the passed Interest screenings its queue picked (adjacent
+cards included). While exploration picks are fewer than `facets.explore_share` of the topic's recent facet picks
+(read back from the stored `selection.facet.explore`) plus this run's, the pick goes instead to the facet with
+the fewest recent cards. A slot's first `quota` picks count as shown for the rest of the run; its spares follow
+a copy of the allocator, so they spread over facets too without counting against them in the next venue. When
+no facet has a member in the venue, the pick falls back to the best-scoring paper, recorded with
+`member: false`. Quotas, try budgets, disjoint queues and the order of slots are unchanged, and the output is
+deterministic for a given database state and run date.
+
 ### The candidate loop
 
 `screen_candidates` walks the candidates in order:
@@ -158,6 +195,7 @@ statistics.
 | Right after the run's row is inserted | — |
 | After each feed, whether it succeeded or failed | — |
 | After the research map update (covers seeds, embeddings, gates and scores) | — |
+| After the topic facet update | — (`replace_topic_facets` commits each topic's rebuild on its own) |
 | After each failed extraction | — |
 | After each provider outage, before the run stops on the third | — |
 | After each non-transient screening error | the paper's `screen_failed` status |
@@ -189,6 +227,17 @@ second daily or extra run fails at once with "A daily run is already active".
 | `llm` | object | `calls`, `tokens_in`, `tokens_cached`, `tokens_out` for screening and labels |
 | `llm_first_call` | object, optional | `tokens_in`, `tokens_cached`, `tokens_out` of the first attempt of the run's first screening that made an LLM call; set once |
 | `llm_unavailable` | int, optional | Screenings the provider could not serve. Listed before `llm_first_call` when the first outage came before any counted call |
+| `facets` | object, optional | Set once `update_topic_facets` ran: one entry per active topic with a membership model, see below, or `{"error": ...}` when the stage failed. Missing from runs stored before facets existed |
+
+A `facets` entry, in stored order:
+
+| Key | Meaning |
+|---|---|
+| `status` | `rebuilt`, `current` or `no_members` (then no further keys but `facets: 0` and `members: 0`) |
+| `facets` | The topic's facets this run |
+| `members` | Papers the membership model scores at 0.5 or more |
+| `picks` | Candidates per facet id (string keys), member picks only; set by `pick_candidates` |
+| `recent` | The collapse indicator over the topic's last 20 on-topic cards, set by `publish_cards`: `cards`, `largest_facet`, `largest_share`, `largest_mass_share` (that facet's share of the members) and `facets_covered` |
 
 A `queues` entry, in stored order:
 
@@ -205,7 +254,9 @@ A `queues` entry, in stored order:
 | `quota` | The slot's quota |
 | `adjacent` | Of the day's `cards`, Interest cards that screening placed under another topic or none; they do not count toward `quota` (always 0 for Explore). Missing from runs stored before it was added |
 
-Readers: `review.status_report` (recent runs, `queues`, including `adjacent` when stored, `llm`), `summary.read_summary` and
+Readers: `review.status_report` (recent runs, `queues`, including `adjacent` when stored, `llm`, and
+`facets.<topic>.recent` of the newest succeeded run that has it, which it flags as `facet_collapse` per
+`facets.collapsed`), `summary.read_summary` and
 `sources.ingest.feed_errors` (`feeds.<id>.error`), `sources.ingest._feed_since` (`feeds.<id>.since`
 and `completed`), `cards` and the CLI's "already completed" check (`run_date`). Runs stored before
 feeds became an extension point keep arXiv's entry under a top-level `arxiv` key; the readers

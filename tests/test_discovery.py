@@ -637,7 +637,9 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
         assert stats["queues"]["interest.iclr/t_icl"]["adjacent"] == 1
         assert interest[0]["recorded"] and interest[0]["topics"][0]["id"] == "t_icl"
-        assert interest[0]["topics"][0]["rank"] == 1 and interest[0]["pool"] == 120
+        # The pick is its facet's best paper, not necessarily the topic's best in the venue.
+        assert interest[0]["topics"][0]["rank"] >= 1 and interest[0]["pool"] == 120
+        assert stats["facets"]["t_icl"]["status"] == "rebuilt" and sum(stats["facets"]["t_icl"]["picks"].values()) >= 1
         assert interest[0]["neighbors"] and interest[0]["neighbors"][0]["kind"] == "seed"
         assert all(why["method"] == "cluster" for why in explore)
         assert len({why["cluster"]["id"] for why in explore}) == 3

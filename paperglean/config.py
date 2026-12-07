@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from paperglean.deep_read_settings import DeepReadSettings
     from paperglean.discovery_settings import DiscoverySettings
     from paperglean.embed.settings import EmbeddingSettings
+    from paperglean.facet_settings import FacetSettings
     from paperglean.gate_settings import GateSettings
     from paperglean.llm.settings import LLMSettings
     from paperglean.screen.settings import ScreeningSettings
@@ -37,6 +38,7 @@ SECTION_MODULES = (
     "paperglean.llm.settings",
     "paperglean.gate_settings",
     "paperglean.discovery_settings",
+    "paperglean.facet_settings",
     "paperglean.screen.settings",
     "paperglean.fulltext_settings",
     "paperglean.search_settings",
@@ -69,6 +71,7 @@ class Settings:
     arxiv_window_days: int
     gate: "GateSettings"
     discovery: "DiscoverySettings"
+    facets: "FacetSettings"
     embedding: "EmbeddingSettings"
     llm: "LLMSettings"
     screening: "ScreeningSettings"  # selected rubric and extra contribution profiles

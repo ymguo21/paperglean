@@ -47,3 +47,32 @@ class PaperLinks:
     openreview_id: str | None
     title: str
     pdf_url: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class TopicFacet:
+    """One active facet of a topic; `centroid` is encoded (its length tells the dimensions it was built with).
+
+    `source` is `discovered` (clustered from the topic's member papers); `declared` is reserved for facets a
+    topic will list in the profile. `members` counts its member papers at the last build.
+    """
+
+    id: int
+    topic_id: str
+    source: str
+    centroid: bytes
+    members: int
+    keywords: list[str]
+    label: str | None
+    created_on: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class FacetBuild:
+    """When and in which embedding space a topic's facets were last rebuilt, and its member papers then."""
+
+    topic_id: str
+    built_on: str
+    embedding_model: str
+    dim: int
+    members: int

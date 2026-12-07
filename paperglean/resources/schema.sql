@@ -115,8 +115,29 @@ CREATE TABLE IF NOT EXISTS paper_clusters (
     cluster_id INTEGER NOT NULL REFERENCES clusters(id)
 );
 
+CREATE TABLE IF NOT EXISTS topic_facets (
+    id INTEGER PRIMARY KEY,
+    topic_id TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'discovered' CHECK (source IN ('discovered', 'declared')),
+    centroid BLOB NOT NULL,
+    members INTEGER NOT NULL,
+    keywords_json TEXT NOT NULL DEFAULT '[]',
+    label TEXT,
+    created_on TEXT NOT NULL,
+    retired_on TEXT
+);
+
+CREATE TABLE IF NOT EXISTS topic_facet_builds (
+    topic_id TEXT PRIMARY KEY,
+    built_on TEXT NOT NULL,
+    embedding_model TEXT NOT NULL,
+    dim INTEGER NOT NULL CHECK (dim > 0),
+    members INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);
 CREATE INDEX IF NOT EXISTS papers_arxiv_id ON papers(arxiv_id);
 CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE INDEX IF NOT EXISTS runs_job_status ON runs(job, status);
 CREATE INDEX IF NOT EXISTS paper_clusters_cluster ON paper_clusters(cluster_id);
+CREATE INDEX IF NOT EXISTS topic_facets_topic ON topic_facets(topic_id, retired_on);

@@ -342,6 +342,19 @@ def test_english_cluster_labels_migrate_without_a_backup(tmp_path):
     assert not list(tmp_path.glob("*.bak"))
 
 
+def test_version_2_gains_the_topic_facet_tables_without_a_backup(tmp_path, fresh_snapshot):
+    path = tmp_path / "paperglean.sqlite3"
+    _labeled_database(path, {1: "In-context learning theory"})
+    with closing(_open(path)) as conn:
+        migrate(conn, DATABASE, path, target=2)
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest
+        assert schema_snapshot(db.conn) == fresh_snapshot
+        assert db.topic_facets("t_icl") == [] and db.facet_build("t_icl") is None
+        assert dict(db.conn.execute("SELECT id, label FROM clusters").fetchall()) == {1: "In-context learning theory"}
+    assert not list(tmp_path.glob("*.bak"))
+
+
 def test_backup_before_the_first_rewriting_step_only(tmp_path):
     path = tmp_path / "data.sqlite3"
     with closing(_open(path)) as conn:

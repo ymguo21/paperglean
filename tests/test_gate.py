@@ -162,12 +162,14 @@ def test_train_gate_ranks_seed_clusters_and_records_feedback(tmp_path):
         assert report["hyperparameters"] == {
             "C": 2.0, "penalty": "l2", "n_background": 100, "w_seed": 1.5,
             "w_pos": {4: 1.0, 5: 3.0}, "w_neg": {1: 2.0, 2: 1.0}, "w_deep": 1.0, "w_mismatch": 0.0,
-            "w_background": 22.5 / 8,
+            "feedback_cap": 1.0, "w_background": 15.0 / 8,
         }
         assert [paper["paper_id"] for paper in report["positives"]["feedback_papers"]] == positive_ids
         assert [paper["paper_id"] for paper in report["negatives"]["explicit_papers"]] == negative_ids
         assert report["negatives"]["background"] == 8
-        assert report["negatives"]["background_total_weight"] == report["positives"]["total_weight"] == 22.5
+        # The seeds weigh 7.5 and the feedback 15, so the feedback is scaled to half and the positives weigh 15.
+        assert report["positives"]["feedback_scale"] == 0.5
+        assert report["negatives"]["background_total_weight"] == report["positives"]["total_weight"] == 15.0
         assert report["metrics"]["explicit_auc"] == 1.0
         assert report["metrics"]["pool_top10"][0].startswith("Alpha")
         beta_report = yaml.safe_load((tmp_path / "t_beta.yaml").read_text())
@@ -179,9 +181,11 @@ def test_train_gate_ranks_seed_clusters_and_records_feedback(tmp_path):
         assert gate_status(tmp_path)[0]["seeds_missing"] == 1
         assert gate_status(tmp_path)[1]["explicit_auc"] is None
         model_file = tmp_path / "models" / f"{models.model_version}.json"
-        parameters = json.loads(model_file.read_text())["topics"]
-        assert parameters.keys() == {"t_alpha", "t_beta"}
+        stored = json.loads(model_file.read_text())
+        parameters = stored["topics"]
+        assert parameters.keys() == stored["membership"].keys() == {"t_alpha", "t_beta"}
         assert all(model.keys() == {"coefficients", "intercept"} for model in parameters.values())
+        assert models.membership.keys() == {"t_alpha", "t_beta"}
 
         loaded = load_models(tmp_path)
         assert (loaded.model_version, loaded.embedding_model) == (models.model_version, models.embedding_model)
@@ -573,3 +577,31 @@ def test_gate_settings_add_new_weights_to_older_files(tmp_path):
     profile_file.write_text(profile_text.replace("w_deep: 0", "w_deep: -1"))
     with pytest.raises(ConfigError, match=r"t_alpha\.gate\.w_deep"):
         load_profile(profile_file, settings.gate)
+
+
+def test_feedback_moves_the_gate_but_never_the_membership_model(tmp_path):
+    settings = load_settings()
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
+    model_name = settings.embedding.model
+    with Database(":memory:") as db:
+        for index in range(1, 6):
+            _paper(db, f"Beta seed {index}", model_name, [-1, 0])
+        for index in range(5):
+            deep = _paper(db, f"Deep {index}", model_name, [-0.2, 1])
+            _screened(db, deep, "t_beta", "t_beta", deep=True)
+        disliked = _paper(db, "Disliked", model_name, [1, 0])
+        _screened(db, disliked, "t_alpha", "t_beta", interest=1)
+        for index in range(6):
+            _paper(db, f"Background {index}", model_name, [0.5, -0.5 + 0.2 * index])
+
+        with_feedback = train_gate(db, settings, _beta_only(settings, w_deep=1.0, feedback_cap=1.0), SeedEmbedder(),
+                                   lambda ref: None, tmp_path)
+        without = train_gate(db, settings, _beta_only(settings, w_deep=0), SeedEmbedder(), lambda ref: None, tmp_path)
+        capped = train_gate(db, settings, _beta_only(settings, w_deep=1.0, feedback_cap=0.0), SeedEmbedder(),
+                            lambda ref: None, tmp_path)
+    assert not np.allclose(with_feedback.topics["t_beta"].coefficients, without.topics["t_beta"].coefficients)
+    assert np.allclose(capped.topics["t_beta"].coefficients, without.topics["t_beta"].coefficients)
+    # The explicit negative still trains the membership model; the deep marks never do.
+    for models in (with_feedback, capped):
+        assert np.allclose(models.membership["t_beta"].coefficients, without.membership["t_beta"].coefficients)
+        assert models.membership["t_beta"].intercept == pytest.approx(without.membership["t_beta"].intercept)

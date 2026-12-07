@@ -1,0 +1,380 @@
+"""Topic facets: building and matching them, the allocation that spreads Interest picks over them, and their use
+in selection, the daily stages and the status report."""
+
+from dataclasses import replace
+from datetime import date, timedelta
+
+import numpy as np
+import pytest
+
+from paperglean.config import ConfigError, load_settings
+from paperglean.facets import TopicFacets, collapsed, coverage, recent_cards, update_facets
+from paperglean.gate import GateModels, _cap_feedback, _Example, _TopicModel
+from paperglean.gate_settings import gate_settings
+from paperglean.models import Bucket, PoolScore, SourceRecord, Status
+from paperglean.pipeline import facets as pure
+from paperglean.profile import load_profile
+from paperglean.review import status_report
+from paperglean.select import select_candidates
+from paperglean.store.db import Database, encode_vector
+
+TODAY = date(2026, 11, 21)
+DIRECTIONS = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _blobs(sizes, seed=0, spread=0.05):
+    """Unit vectors in tight groups around the axes, `sizes[k]` around axis k, in that order."""
+    rng = np.random.default_rng(seed)
+    return np.concatenate([
+        DIRECTIONS[axis] + rng.normal(0, spread, size=(size, 3)) for axis, size in enumerate(sizes)
+    ])
+
+
+# Pure functions.
+
+def test_facet_count_bounds_facets_by_size():
+    assert pure.facet_count(200, 8, 15) == 8
+    assert pure.facet_count(50, 8, 15) == 3
+    assert pure.facet_count(5, 8, 15) == 1
+
+
+def test_cluster_members_finds_groups_deterministically():
+    vectors = _blobs([30, 20, 10])
+    centroids, labels = pure.cluster_members(vectors, 3)
+    again = pure.cluster_members(vectors, 3)
+    assert np.array_equal(labels, again[1]) and np.allclose(centroids, again[0])
+    groups = [set(labels[start:stop].tolist()) for start, stop in ((0, 30), (30, 50), (50, 60))]
+    assert all(len(group) == 1 for group in groups) and len(set().union(*groups)) == 3
+    assert np.allclose(np.linalg.norm(centroids, axis=1), 1)
+    assert np.array_equal(pure.assign(vectors, centroids), labels)
+
+
+def test_cluster_members_with_one_facet_or_too_few_members():
+    centroids, labels = pure.cluster_members(_blobs([4]), 8)
+    assert centroids.shape == (1, 3) and set(labels.tolist()) == {0}
+
+
+def test_match_facets_keeps_ids_through_relabeling_and_retires_split_facets():
+    # Same members, facet indices permuted: every facet keeps its old id.
+    old = np.array([0] * 10 + [1] * 10 + [2] * 10)
+    new = np.array([2] * 10 + [0] * 10 + [1] * 10)
+    assert pure.match_facets(new, old, 3, [7, 8, 9]) == [8, 9, 7]
+    # Old facet 9 split in two halves: the larger part continues it only if it holds half of the smaller facet.
+    new = np.array([0] * 10 + [1] * 10 + [2] * 5 + [3] * 5)
+    matched = pure.match_facets(new, old, 4, [7, 8, 9])
+    assert matched[:2] == [7, 8] and sorted(matched[2:], key=str) == [9, None]
+    # Nothing in common: every facet is new.
+    assert pure.match_facets(np.array([0, 0]), np.array([0, 0]), 1, []) == [None]
+
+
+def test_allocator_follows_mass_and_saturates_on_recent_cards():
+    allocator = pure.FacetAllocator({1: 3, 2: 1}, {}, 0.0)
+    order = []
+    for _ in range(8):
+        facet, explore = allocator.choose([1, 2])
+        assert not explore
+        allocator.record(facet, explore)
+        order.append(facet)
+    # Sainte-Laguë: 3:1 mass gives three picks from facet 1 for each from facet 2, not a strict rotation.
+    assert order.count(1) == 6 and order.count(2) == 2 and order[:2] == [1, 1]
+    # A facet that already had many recent cards waits.
+    saturated = pure.FacetAllocator({1: 3, 2: 1}, {1: 10}, 0.0)
+    assert saturated.choose([1, 2]) == (2, False)
+
+
+def test_allocator_explores_its_share_and_only_among_available_facets():
+    allocator = pure.FacetAllocator({1: 10, 2: 5, 3: 1}, {1: 2, 2: 1, 3: 0}, 0.2, picked=3, explored=0)
+    # Exploration is short of 20% of the facet picks, so this pick explores the facet with the fewest cards.
+    assert allocator.choose([1, 2, 3]) == (3, True)
+    allocator.record(3, True)
+    assert not allocator.choose([1, 2, 3])[1]
+    # Only available facets take part, and None when none is.
+    assert allocator.choose([2])[0] == 2
+    assert allocator.choose([]) is None and allocator.choose([99]) is None
+    # Over many picks exploration settles at its share.
+    run = pure.FacetAllocator({1: 10, 2: 5, 3: 1}, {}, 0.2)
+    flags = []
+    for _ in range(50):
+        facet, explore = run.choose([1, 2, 3])
+        run.record(facet, explore)
+        flags.append(explore)
+    assert sum(flags) == 10
+
+
+def test_allocator_copy_is_independent():
+    allocator = pure.FacetAllocator({1: 1, 2: 1}, {}, 0.0)
+    shadow = allocator.copy()
+    shadow.record(1, False)
+    assert allocator.shown == {1: 0, 2: 0} and shadow.shown == {1: 1, 2: 0}
+
+
+def test_coverage_reports_the_largest_facet_against_its_mass():
+    assert pure.coverage([3, 3, 3, 4], {3: 1, 4: 3}) == {
+        "cards": 4, "largest_facet": 3, "largest_share": 0.75, "largest_mass_share": 0.25, "facets_covered": 2,
+    }
+    assert pure.coverage([], {})["largest_share"] is None
+    assert collapsed({"cards": 20, "largest_share": 0.5, "largest_mass_share": 0.2})
+    # A large facet getting its share is not collapse, and too few cards say nothing.
+    assert not collapsed({"cards": 20, "largest_share": 0.45, "largest_mass_share": 0.34})
+    assert not collapsed({"cards": 5, "largest_share": 1.0, "largest_mass_share": 0.1})
+    assert not collapsed(None)
+
+
+# The gate's feedback cap.
+
+def test_feedback_positives_are_capped_relative_to_the_seeds():
+    gate = gate_settings({"C": 1, "n_background": 10, "w_seed": 1, "w_pos": {4: 1, 5: 2}, "w_neg": {1: 2, 2: 1},
+                          "w_deep": 1, "w_mismatch": 0, "feedback_cap": 1.0}, "gate")
+    seeds = [_Example(paper_id, 1, 1.0) for paper_id in range(3)]
+    rated = [_Example(10 + index, 1, 2.0) for index in range(3)]
+    deep = [_Example(20, 1, 1.0)]
+    positives, deep_positives, scale = _cap_feedback(seeds, rated, deep, gate)
+    assert scale == pytest.approx(3 / 7)
+    assert sum(example.weight for example in positives + deep_positives) == pytest.approx(3.0)
+    assert _cap_feedback(seeds, rated[:1], [], gate) == (rated[:1], [], 1.0)
+    assert _cap_feedback(seeds, rated, deep, replace(gate, feedback_cap=0.0)) == ([], [], 0.0)
+
+
+def test_feedback_cap_is_validated():
+    with pytest.raises(ConfigError, match=r"gate\.feedback_cap must be a finite nonnegative number"):
+        gate_settings({"feedback_cap": -1}, "gate", load_settings(credentials=False).gate)
+
+
+def test_facet_settings_are_validated(tmp_path, isolated_home):
+    (isolated_home / "alice" / "settings.yaml").write_text("facets: {explore_share: 1.5}\n")
+    with pytest.raises(ConfigError, match=r"facets\.explore_share must be between 0 and 1"):
+        load_settings(credentials=False)
+    (isolated_home / "alice" / "settings.yaml").write_text("facets: {max_facets: 0}\n")
+    with pytest.raises(ConfigError, match=r"facets\.max_facets"):
+        load_settings(credentials=False)
+
+
+# Storage, building and matching across rebuilds.
+
+def _settings():
+    settings = load_settings(credentials=False)
+    return replace(settings, embedding=replace(settings.embedding, dimensions=3))
+
+
+def _profile(settings):
+    loaded = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    return replace(loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
+                   quotas={"interest": {"iclr": 1}, "explore": {}})
+
+
+def _paper(db, settings, title, vector, *, bucket=Bucket.CONFERENCE, status=Status.EMBEDDED):
+    paper_id = db.upsert_paper(SourceRecord(
+        title=title, abstract="Abstract", authors=(), paper_date=TODAY - timedelta(days=30), bucket=bucket,
+        source="fixture", source_id=title, url="https://example.test/paper",
+        venue="ICLR" if bucket == Bucket.CONFERENCE else None, venue_year=2026,
+    ))
+    db.save_embedding(paper_id, settings.embedding.space, np.asarray(vector, dtype=np.float32))
+    if status != Status.INGESTED:
+        db.set_status(paper_id, status)
+    return paper_id
+
+
+def _models(settings, topic_id, coefficients=(1.0, 1.0, 1.0), intercept=-0.5):
+    """A membership model that accepts every paper near the positive octant."""
+    model = _TopicModel(np.array(coefficients), intercept)
+    return GateModels(model_version="v", embedding_model=settings.embedding.space, topics={topic_id: model},
+                      membership={topic_id: model})
+
+
+def _pool(db, settings, sizes, seed=0):
+    return [_paper(db, settings, f"Paper {seed}-{index}", vector) for index, vector in enumerate(_blobs(sizes, seed))]
+
+
+def test_store_keeps_continued_facet_ids_and_retires_the_rest():
+    with Database(":memory:") as db:
+        centroid = encode_vector(np.ones(3, dtype=np.float32))
+        first = db.replace_topic_facets("t", [(None, centroid, 5, ["a"]), (None, centroid, 3, ["b"])],
+                                        built_on=TODAY, embedding_model="m", dim=3, members=8)
+        assert first == [1, 2]
+        db.conn.execute("UPDATE topic_facets SET label = 'Named' WHERE id = 1")
+        second = db.replace_topic_facets("t", [(1, centroid, 6, ["a2"]), (None, centroid, 4, [])],
+                                         built_on=TODAY + timedelta(days=7), embedding_model="m", dim=3, members=10)
+        assert second == [1, 3]
+        facets = db.topic_facets("t")
+        assert [(facet.id, facet.members, facet.label, facet.created_on) for facet in facets] == [
+            (1, 6, "Named", TODAY.isoformat()), (3, 4, None, (TODAY + timedelta(days=7)).isoformat()),
+        ]
+        assert db.conn.execute("SELECT retired_on FROM topic_facets WHERE id = 2").fetchone()[0] == "2026-11-28"
+        build = db.facet_build("t")
+        assert (build.built_on, build.members, build.dim) == ("2026-11-28", 10, 3)
+        assert db.topic_facets("other") == [] and db.facet_build("other") is None
+
+
+def test_update_facets_builds_then_reuses_and_keeps_ids_across_a_rebuild():
+    settings = _settings()
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        _pool(db, settings, [60, 40, 20])
+        # A paper the membership model rejects is no member.
+        outsider = _paper(db, settings, "Outsider", [-1.0, -1.0, -1.0])
+        models = _models(settings, topic_id)
+        facets, stats = update_facets(db, settings, profile, models, TODAY)
+        built = facets[topic_id]
+        assert stats[topic_id] == {"status": "rebuilt", "facets": len(built.ids), "members": 120}
+        assert outsider not in built.facet_of and sum(built.mass.values()) == 120
+        assert 3 <= len(built.ids) <= settings.facets.max_facets
+        assert all(facet.keywords is not None for facet in db.topic_facets(topic_id))
+
+        again, stats = update_facets(db, settings, profile, models, TODAY + timedelta(days=1))
+        assert stats[topic_id]["status"] == "current"
+        assert again[topic_id].ids == built.ids and again[topic_id].facet_of == built.facet_of
+
+        rebuilt, stats = update_facets(db, settings, profile, models, TODAY + timedelta(days=2), rebuild=True)
+        assert stats[topic_id]["status"] == "rebuilt"
+        # The same members cluster the same way, so every facet keeps its id.
+        assert rebuilt[topic_id].ids == built.ids and rebuilt[topic_id].facet_of == built.facet_of
+
+
+def test_update_facets_rebuilds_when_membership_grows_and_skips_topics_without_members():
+    settings = _settings()
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        _pool(db, settings, [30, 0, 0])
+        models = _models(settings, topic_id)
+        first, _ = update_facets(db, settings, profile, models, TODAY)
+        _pool(db, settings, [0, 30, 0], seed=1)
+        grown, stats = update_facets(db, settings, profile, models, TODAY + timedelta(days=1))
+        assert stats[topic_id]["status"] == "rebuilt" and stats[topic_id]["members"] == 60
+        # The old group keeps its facet id; the new group gets a new one.
+        old_ids = set(first[topic_id].ids)
+        assert old_ids & set(grown[topic_id].ids) and set(grown[topic_id].ids) - old_ids
+
+        constant = _models(settings, topic_id, coefficients=(0.0, 0.0, 0.0), intercept=0.0)
+        assert update_facets(db, settings, profile, constant, TODAY)[1][topic_id]["status"] == "no_members"
+        fewer = replace(settings, facets=replace(settings.facets, max_facets=1))
+        assert update_facets(db, settings, profile, models, TODAY + timedelta(days=1))[1][topic_id]["status"] == "current"
+        _, stats = update_facets(db, fewer, profile, models, TODAY + timedelta(days=1))
+        assert (stats[topic_id]["status"], stats[topic_id]["facets"]) == ("rebuilt", 1)
+        nobody = _models(settings, topic_id, intercept=-100.0)
+        facets, stats = update_facets(db, settings, profile, nobody, TODAY + timedelta(days=2))
+        assert facets == {} and stats[topic_id] == {"status": "no_members", "facets": 0, "members": 0}
+        assert update_facets(db, settings, profile, None, TODAY) == ({}, {})
+
+
+# Selection.
+
+def _scores(db, settings, topic_id, paper_ids, score):
+    return [
+        PoolScore(paper_id=paper_id, gate_score=score(paper_id), topic_scores={topic_id: score(paper_id)},
+                  gate_model_version="v")
+        for paper_id in paper_ids
+    ]
+
+
+def _screen(db, paper_id, day, topic_id, selection=None):
+    db.insert_screening(
+        paper_id=paper_id, run_date=day, path="interest", queue="interest.iclr", queue_topic=topic_id, queue_pos=1,
+        gate_score=0.9, gate_topic_id=topic_id, llm_model="offline", profile_hash="hash", output={}, quality=4,
+        score_capped=False, topic_id=topic_id, suggested_topic=None, passed=True, reject_reason=None, tokens_in=0,
+        tokens_cached=0, tokens_out=0, selection=selection,
+    )
+    db.set_status(paper_id, Status.CARDED)
+
+
+def test_interest_picks_spread_over_facets_in_proportion_instead_of_following_the_score():
+    settings = replace(_settings(), try_factor=3)
+    settings = replace(settings, facets=replace(settings.facets, explore_share=0.0, max_facets=3))
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        ids = _pool(db, settings, [60, 40, 20])
+        dense, middle = ids[:60], ids[60:100]
+        models = _models(settings, topic_id)
+        facets, _ = update_facets(db, settings, profile, models, TODAY)
+        # The score prefers the dense group: plain score order would take three papers from it.
+        score = lambda paper_id: 0.9 if paper_id in dense else 0.6 if paper_id in middle else 0.5  # noqa: E731
+        scores = _scores(db, settings, topic_id, ids, score)
+        plain = select_candidates(db, settings, profile, scores, TODAY)
+        assert all(candidate.paper_id in dense for candidate in plain)
+
+        candidates = select_candidates(db, settings, profile, scores, TODAY, facets=facets)
+        again = select_candidates(db, settings, profile, scores, TODAY, facets=facets)
+        assert [c.paper_id for c in candidates] == [c.paper_id for c in again]
+        first, *spares = candidates
+        assert first.paper_id in dense
+        # The spares follow the allocation too: the middle facet next, then a tie between the dense facet (one pick)
+        # and the small one (none), which goes to the larger mass. The spares do not count as shown.
+        assert spares[0].paper_id in middle and spares[1].paper_id in dense
+        assert spares[1].selection["facet"]["recent"] == 1
+        facet = first.selection["facet"]
+        assert facet == {"id": facets[topic_id].facet_of[first.paper_id], "member": True, "share": 0.5,
+                         "recent": 0, "explore": False}
+
+        # Once the dense facet has had recent cards, the first pick moves to the next facet.
+        for paper_id in dense[:3]:
+            _screen(db, paper_id, TODAY - timedelta(days=1), topic_id)
+        recent = recent_cards(db, settings, facets[topic_id], TODAY)
+        assert sum(recent.shown.values()) == 3 and recent.picked == 0
+        later = select_candidates(db, settings, profile, scores, TODAY, facets=facets)
+        assert later[0].paper_id in middle
+
+
+def test_interest_picks_fall_back_to_the_score_without_member_papers():
+    settings = _settings()
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        ids = _pool(db, settings, [30, 0, 0])
+        facets, _ = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)
+        for paper_id in ids:
+            _screen(db, paper_id, TODAY - timedelta(days=60), topic_id)
+        outsider = _paper(db, settings, "Outsider", [-1.0, -1.0, -1.0])
+        scores = _scores(db, settings, topic_id, [outsider], lambda _: 0.4)
+        [candidate] = select_candidates(db, settings, profile, scores, TODAY, facets=facets)[:1]
+        assert candidate.paper_id == outsider
+        assert candidate.selection["facet"]["member"] is False
+        assert candidate.selection["facet"]["id"] in facets[topic_id].ids
+
+
+def test_recent_cards_count_exploration_from_stored_evidence():
+    settings = _settings()
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        ids = _pool(db, settings, [30, 20, 0])
+        facets = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)[0][topic_id]
+        _screen(db, ids[0], TODAY, topic_id, {"facet": {"id": 1, "member": True, "explore": True}})
+        _screen(db, ids[1], TODAY - timedelta(days=1), topic_id, {"facet": {"id": 1, "member": True, "explore": False}})
+        _screen(db, ids[2], TODAY - timedelta(days=2), topic_id, {"facet": {"id": 1, "member": False}})
+        _screen(db, ids[3], TODAY - timedelta(days=settings.facets.recent_days), topic_id)
+        recent = recent_cards(db, settings, facets, TODAY)
+        assert (sum(recent.shown.values()), recent.picked, recent.explored) == (3, 2, 1)
+
+
+# The collapse indicator in the status report.
+
+def test_status_report_flags_a_topic_whose_cards_crowd_into_one_facet(tmp_path):
+    settings = _settings()
+    profile = _profile(settings)
+    topic_id = profile.active_topics[0].id
+    with Database(":memory:") as db:
+        ids = _pool(db, settings, [20, 20, 20])
+        facets = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)[0][topic_id]
+        for paper_id in ids[:12]:
+            _screen(db, paper_id, TODAY, topic_id)
+        recent = coverage(db, settings, facets)
+        assert recent["cards"] == 12 and recent["largest_share"] == 1.0 and recent["facets_covered"] == 1
+        run_id = db.start_run("daily")
+        db.finish_run(run_id, stats={"run_date": TODAY.isoformat(), "queues": {}, "facets": {
+            topic_id: {"status": "current", "facets": len(facets.ids), "members": 60, "picks": {}, "recent": recent},
+        }})
+        report = status_report(db, TODAY, tmp_path, profile=profile)["topic_facets"]
+        assert report[topic_id]["attention"] == ["facet_collapse"]
+        assert report[topic_id]["recent_cards"] == recent
+        # Runs stored before facets existed report nothing.
+        older = db.start_run("daily")
+        db.finish_run(older, stats={"run_date": TODAY.isoformat(), "queues": {}})
+        assert status_report(db, TODAY, tmp_path, profile=profile)["topic_facets"] == report
+
+
+def test_topic_facets_record_fields():
+    facets = TopicFacets("t", [5, 6], pure.normalize(DIRECTIONS[:2]), {1: 5, 2: 5, 3: 6}, "current")
+    assert facets.mass == {5: 2, 6: 1}
+    assert facets.nearest(np.array([[0.1, 1.0, 0.0]])) == [6]

@@ -19,7 +19,8 @@ notes stay on your machine.
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
    join the same local pool whenever you ask.
 2. **Rank.** Each research topic learns your taste from its seed papers and then from your
-   ratings. An **Explore** queue looks beyond your topics: it maps the pool into weekly research
+   ratings, and spreads its cards over the topic's sub-areas rather than the one it has shown most
+   so far. An **Explore** queue looks beyond your topics: it maps the pool into weekly research
    clusters and draws from each, favouring clusters near your topics and those you rate highly.
 3. **Screen.** PaperGlean fetches the full text, reads the introduction and conclusion, and writes
    a one-line gist, a **Problem / Idea / Contribution** breakdown and a **1–5 quality score** with

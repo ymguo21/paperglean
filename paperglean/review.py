@@ -10,6 +10,7 @@ import yaml
 from scipy.stats import spearmanr
 
 from paperglean.config import Settings
+from paperglean.facets import collapsed
 from paperglean.gate import profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
@@ -131,6 +132,24 @@ def _queue_fill(item: dict) -> dict:
     return fill
 
 
+def _topic_facets(data: dict) -> dict:
+    """Each topic's facets and how its last on-topic cards spread over them, from a run's statistics.
+
+    `attention` holds `facet_collapse` when one facet has at least `COLLAPSE_SHARE` of those cards (see
+    `facets.collapsed`).
+    """
+    report = {}
+    for topic_id, entry in data.get("facets", {}).items():
+        if not isinstance(entry, dict) or "facets" not in entry:
+            continue
+        recent = entry.get("recent")
+        report[topic_id] = {
+            "facets": entry["facets"], "members": entry.get("members"), "recent_cards": recent,
+            "attention": ["facet_collapse"] if collapsed(recent) else [],
+        }
+    return report
+
+
 def status_report(
     db: Database, today: date, gate_dir: Path | None = None, *,
     profile: Profile | None = None,
@@ -140,8 +159,12 @@ def status_report(
     recent = []
     daily_queues = {}
     tokens = {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0}
+    topic_facets = None
     for row in db.daily_runs():
         data = json.loads(row["stats_json"] or "{}")
+        # The newest succeeded run that measured facets; runs stored before facets existed have none.
+        if topic_facets is None and row["status"] == "succeeded" and "facets" in data:
+            topic_facets = _topic_facets(data)
         run = {key: row[key] for key in ("id", "job", "status", "started_at", "finished_at", "error")}
         if errors := feed_errors(data):
             run["feed_errors"] = errors
@@ -183,4 +206,5 @@ def status_report(
         "rejected_and_failed": db.rejected_and_failed_counts(),
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
+        "topic_facets": topic_facets or {},
     }

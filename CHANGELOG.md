@@ -9,6 +9,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Interest no longer fills a topic's cards from one dense corner of it. Each topic's member papers
+  (those a seeds-only membership model scores at 0.5 or more) are grouped into up to 8 facets, kept
+  under stable ids across rebuilds. Each pick chooses a facet in proportion to its share of the
+  topic, discounted by the topic's cards from the last 28 days already in it, then takes the
+  facet's best paper; 20% of picks go to the facet with the fewest recent cards. Settings:
+  `facets.max_facets`, `facets.explore_share`, `facets.recent_days`. Each candidate's stored
+  selection records its facet, and `paperglean status` reports how each topic's last 20 on-topic
+  cards spread over its facets, flagging `facet_collapse`. On a real multi-topic profile, the
+  share of the collapsed topic's cards from its dominant research-map cluster fell from about 53% to
+  40% in an eight-day replay.
+- `gate.feedback_cap` (default 1.0) caps the weight of cards rated 4–5 and deep-marked cards at the
+  seeds' weight, and ratings no longer decide which papers belong to a topic, only their order.
+  Existing gates retrain with the cap on the next daily run.
+
 - `paperglean daily --extra --quota <interest|explore>.<venue>=N` adds a round of cards from one
   venue only, without editing the profile: N Interest cards for each active topic (or for one topic
   with `--topic <topic_id>`), or N Explore cards. It runs after today's daily run has succeeded.

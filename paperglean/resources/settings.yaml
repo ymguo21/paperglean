@@ -24,6 +24,7 @@ gate:
   w_deep: 1.0                      # a deep-marked card without an Interest rating counts as a positive
   w_mismatch: 0                    # off; 0.1-0.3 makes Interest cards screened as another topic (or none) weak
                                    # negatives, which can cost seed recovery on broad topics
+  feedback_cap: 1.0                # rated and deep-marked cards together weigh at most this many times the seeds
 
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
@@ -31,6 +32,13 @@ discovery:
   adjacent_share: 0.7              # share of Explore picks from clusters near your topics
   passed_over_weight: 0            # off; 0.5 makes an Explore card you marked read without rating or deep-marking
                                    # it count as half a miss for its cluster (only if you mark what you like)
+
+# Interest picks a topic's facet first, in proportion to the facet's share of the topic and discounted by the
+# cards it already had, then that facet's best paper.
+facets:
+  max_facets: 8                    # facets per topic, clustered from the papers that belong to it
+  explore_share: 0.2               # share of a topic's picks that go to its facet with the fewest recent cards
+  recent_days: 28                  # a topic's cards from this many days count as already shown
 
 # Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
 # (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.

@@ -3,7 +3,7 @@
 import json
 import logging
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from random import Random
@@ -59,6 +59,9 @@ class GateModels:
     embedding_model: str
     topics: dict[str, _TopicModel]
     seed_ids: frozenset[int] = frozenset()
+    # Each topic's membership model (`_membership`): what belongs to the topic, which feedback cannot narrow.
+    # Models trained before it existed load without it.
+    membership: dict[str, _TopicModel] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -221,6 +224,28 @@ def _explicit_auc(
     return float(np.mean(scores))
 
 
+def _cap_feedback(
+    seeds: list[_Example], positives: list[_Example], deep: list[_Example], gate: GateSettings,
+) -> tuple[list[_Example], list[_Example], float]:
+    """Scale feedback positives down so together they weigh at most `gate.feedback_cap` times the seeds.
+
+    Only shown cards can be rated, so uncapped feedback is a closed loop: it pulls the topic toward the part of it
+    already shown, and the next cards come from there too. Returns the scaled examples and the factor (1 when the
+    feedback is within the cap).
+    """
+    feedback = sum(example.weight for example in positives + deep)
+    limit = gate.feedback_cap * sum(example.weight for example in seeds)
+    if feedback <= limit:
+        return positives, deep, 1.0
+    scale = limit / feedback
+
+    def scaled(examples: list[_Example]) -> list[_Example]:
+        # A weight of zero would break the solver's sample weights; such examples are dropped instead.
+        return [replace(example, weight=example.weight * scale) for example in examples if scale > 0]
+
+    return scaled(positives), scaled(deep), scale
+
+
 def _train_topic(
     topic: Topic,
     seeds: dict[str, Paper | None],
@@ -265,6 +290,7 @@ def _train_topic(
         ):
             mismatch_negatives.append(_Example(entry.paper_id, 0, gate.w_mismatch))
             mismatch_records.append({**record, "screened_topic": entry.llm_topic})
+    positives, deep_positives, feedback_scale = _cap_feedback(seed_examples, positives, deep_positives, gate)
     positive_weight = sum(example.weight for example in seed_examples + positives + deep_positives)
     excluded = (
         seed_ids
@@ -281,6 +307,7 @@ def _train_topic(
     baseline = seed_examples + background + mismatch_negatives
     explicit = positives + deep_positives + explicit_negatives
     model = _fit(topic, baseline + explicit, vectors)
+    membership = _membership(topic, seed_examples, background_ids, mismatch_negatives + explicit_negatives, vectors)
     top_titles = []
     pool_matrix = np.stack([vectors[paper_id] for paper_id in pool]) if pool else None
     if pool_matrix is not None:
@@ -299,9 +326,10 @@ def _train_topic(
         ],
         "positives": {
             "seeds": len(seed_ids),
-            "feedback": len(positives),
-            "deep": len(deep_positives),
+            "feedback": len(positive_records),
+            "deep": len(deep_records),
             "total_weight": positive_weight,
+            "feedback_scale": feedback_scale,
             "feedback_papers": positive_records,
             "deep_papers": deep_records,
         },
@@ -323,7 +351,23 @@ def _train_topic(
             },
         },
     }
-    return model, report
+    return model, membership, report
+
+
+def _membership(
+    topic: Topic, seeds: list[_Example], background_ids: list[int], negatives: list[_Example],
+    vectors: dict[int, np.ndarray],
+) -> _TopicModel:
+    """The topic's membership model: the gate without feedback positives, which decides what belongs to the topic.
+
+    Seeds alone define the boundary, with the same background (weighing as much as the seeds) and the explicit and
+    mismatch negatives, so ratings and deep marks, which only shown cards can get, never narrow it. The gate
+    itself, with capped feedback, ranks papers inside a facet (see `paperglean/facets.py`).
+    """
+    seed_weight = sum(example.weight for example in seeds)
+    weight = seed_weight / len(background_ids) if background_ids else 0.0
+    background = [_Example(paper_id, 0, weight) for paper_id in background_ids]
+    return _fit(topic, seeds + background + negatives, vectors)
 
 
 def fit_preview_gate(
@@ -465,9 +509,9 @@ def train_gate(
     ]
     background_pool = sorted(vectors)
     ranking = _ranking(vectors, seed_ids)
-    models, reports = {}, {}
+    models, membership, reports = {}, {}, {}
     for topic in trainable:
-        models[topic.id], reports[topic.id] = _train_topic(
+        models[topic.id], membership[topic.id], reports[topic.id] = _train_topic(
             topic, topic_seeds[topic.id], feedback, papers, vectors, background_pool,
             pool=pool, ranking=ranking, screening=screening.get(topic.id),
         )
@@ -485,6 +529,10 @@ def train_gate(
                 }
                 for topic_id, model in models.items()
             },
+            "membership": {
+                topic_id: {"coefficients": model.coefficients.tolist(), "intercept": model.intercept}
+                for topic_id, model in membership.items()
+            },
     }
     _write_artifact(models_dir / f"{version}.json", json.dumps(parameters))
     for topic_id, report in reports.items():
@@ -493,7 +541,7 @@ def train_gate(
             yaml.safe_dump({**report, "model_version": version}, sort_keys=False, allow_unicode=True),
         )
     return GateModels(model_version=version, embedding_model=model_name, topics=models,
-                      seed_ids=seed_ids)
+                      seed_ids=seed_ids, membership=membership)
 
 
 def score_pool(
@@ -548,8 +596,14 @@ def load_models(gate_dir: Path) -> GateModels | None:
     }
     if not topics:
         return None
+    membership = {
+        topic_id: _TopicModel(np.array(model["coefficients"], dtype=float), float(model["intercept"]))
+        for topic_id, model in parameters.get("membership", {}).items()
+        if topic_id in topics
+    }
     return GateModels(
         model_version=parameters["model_version"], embedding_model=parameters["embedding_model"], topics=topics,
+        membership=membership,
     )
 
 

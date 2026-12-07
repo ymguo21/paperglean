@@ -23,6 +23,7 @@ from paperglean.discovery import card_cluster_ids, ensure_map, label_clusters
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
+from paperglean.facets import TopicFacets, coverage, update_facets
 from paperglean.gate import GateModels, resolve_profile_seeds, score_pool, train_gate
 from paperglean.models import Candidate, Paper, PoolScore, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
@@ -189,6 +190,24 @@ def update_research_map(run: DailyRun) -> None:
     run.checkpoint()
 
 
+def update_topic_facets(run: DailyRun, models: GateModels | None) -> dict[str, TopicFacets]:
+    """Rebuild each topic's facets when the research map was rebuilt or they are stale, and load them.
+
+    A failure is logged and recorded, and the Interest queues fall back to their score order.
+    """
+    rebuild = (run.stats.research_map or {}).get("status") == "rebuilt"
+    try:
+        facets, stats = update_facets(run.db, run.settings, run.profile, models, run.run_date, rebuild=rebuild)
+    except (ValueError, MemoryError) as exc:
+        _log.warning("Topic facet update failed: %s", exc)
+        run.stats.facets = {"error": str(exc)}
+        facets = {}
+    else:
+        run.stats.facets = stats
+    run.checkpoint()
+    return facets
+
+
 def plan_round(run: DailyRun) -> QueuePlan:
     """Count today's screenings per slot, then set each slot's card target and try budget.
 
@@ -205,12 +224,24 @@ def plan_round(run: DailyRun) -> QueuePlan:
 
 def pick_candidates(
     run: DailyRun, scores: list[PoolScore], plan: QueuePlan, *, models: GateModels | None = None,
+    facets: dict[str, TopicFacets] | None = None,
 ) -> list[Candidate]:
-    """Fill each slot's queue with up to its try budget of candidates, in screening order."""
-    return select_candidates(
+    """Fill each slot's queue with up to its try budget of candidates, in screening order.
+
+    Records how many of each topic's candidates came from each facet (`facets.<topic>.picks`).
+    """
+    candidates = select_candidates(
         run.db, run.settings, run.profile, scores, run.run_date, remaining=plan.remaining, only=run.quota,
-        models=models,
+        models=models, facets=facets,
     )
+    for topic_id in facets or {}:
+        picks: dict[str, int] = {}
+        for candidate in candidates:
+            facet = candidate.selection.get("facet")
+            if candidate.queue_topic == topic_id and facet is not None and facet["member"]:
+                picks[str(facet["id"])] = picks.get(str(facet["id"]), 0) + 1
+        run.stats.facets[topic_id]["picks"] = dict(sorted(picks.items(), key=lambda item: int(item[0])))
+    return candidates
 
 
 def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePlan) -> None:
@@ -274,8 +305,11 @@ def label_new_clusters(run: DailyRun) -> None:
     run.stats.llm.add(labels)
 
 
-def publish_cards(run: DailyRun) -> None:
-    """Number today's new cards and close the run as succeeded, in one transaction."""
+def publish_cards(run: DailyRun, facets: dict[str, TopicFacets] | None = None) -> None:
+    """Measure how each topic's recent cards spread over its facets, then number today's new cards and close the
+    run as succeeded, in one transaction."""
+    for topic_id, topic_facets in (facets or {}).items():
+        run.stats.facets[topic_id]["recent"] = coverage(run.db, run.settings, topic_facets)
     with run.db.transaction():
         assign_card_numbers(run.db, run.run_date)
         run.db.finish_run(run.run_id, stats=run.stats.to_json())
@@ -297,11 +331,12 @@ def _run(
         models = train_gates(run, client, seed_resolver, gate_dir, seeds)
         scores = score_papers(run, models)
         update_research_map(run)
+        facets = update_topic_facets(run, models)
         plan = plan_round(run)
-        candidates = pick_candidates(run, scores, plan, models=models)
+        candidates = pick_candidates(run, scores, plan, models=models, facets=facets)
         screen_candidates(run, candidates, plan)
         label_new_clusters(run)
-        publish_cards(run)
+        publish_cards(run, facets)
     except BaseException as exc:
         db.finish_run(run.run_id, stats=run.stats.to_json(), error=str(exc) or type(exc).__name__)
         raise

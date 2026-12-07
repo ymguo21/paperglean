@@ -22,7 +22,8 @@ versioning. Every normal open runs `migrate()` (`paperglean/store/migrations/eng
 Step 1 of the user database adopts unversioned files. It compares each table with the frozen
 version 1 schema (`baseline_v1.sql`), rebuilds the tables that differ, and creates any missing
 tables and indexes. Never edit `baseline_v1.sql`. Step 2 clears cluster labels written in Chinese,
-from when labels followed `output_language`, so they are named again in English.
+from when labels followed `output_language`, so they are named again in English. Step 3 adds the
+`topic_facets` and `topic_facet_builds` tables.
 
 ## Add a migration
 
@@ -124,6 +125,7 @@ schema, so every query reads as `db.<method>()`:
 | `store/feedback.py` | `FeedbackQueries` | `feedback`: card references, ratings, read and deep-read marks |
 | `store/runs.py` | `RunQueries` | `runs`: run bookkeeping, daily-run checkpoints and the progress feeds record in their stats |
 | `store/research_map.py` | `ResearchMapQueries` | `research_map`, `clusters`, `paper_clusters` |
+| `store/facets.py` | `FacetQueries` | `topic_facets` (each topic's facets under stable ids; retired ones are kept) and `topic_facet_builds` (when and in which space a topic's facets were built) |
 | `store/embedding_cache.py` | `EmbeddingCache` | the shared cache file, opened with `open_embedding_cache()` |
 
 A query that joins several tables goes in the module of the table it is about: the rows it

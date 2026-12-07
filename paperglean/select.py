@@ -10,7 +10,9 @@ from typing import Any
 
 from paperglean.config import Settings
 from paperglean.discovery import ExploreSelector, has_map
+from paperglean.facets import TopicFacets, place, recent_cards
 from paperglean.gate import GateModels, profile_seed_ids
+from paperglean.pipeline.facets import FacetAllocator
 from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
@@ -95,11 +97,12 @@ def quota_queues(
 def select_candidates(
     db: Database, settings: Settings, profile: Profile, scores: Sequence[PoolScore],
     run_date: date, *, remaining: dict[str, int] | None = None, only: RoundQuota | None = None,
-    models: GateModels | None = None,
+    models: GateModels | None = None, facets: dict[str, TopicFacets] | None = None,
 ) -> list[Candidate]:
     """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`.
 
-    `models` sort Explore's clusters by interest share.
+    `models` sort Explore's clusters by interest share. With a topic's `facets`, its Interest picks choose a facet
+    first and then that facet's best paper (`_FacetPicker`); without, they follow the topic's score.
     """
     score_by_id = {score.paper_id: score for score in scores}
     seed_ids = profile_seed_ids(db, profile)
@@ -129,6 +132,11 @@ def select_candidates(
     chosen = set()
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
     queues = list(quota_queues(profile, only))
+    pickers = {
+        topic_id: _FacetPicker(db, settings, topic_facets, run_date)
+        for topic_id, topic_facets in (facets or {}).items()
+        if any(path == Path.INTEREST and topic_id in quotas for path, _, _, quotas in queues)
+    }
     explorer = (
         ExploreSelector(db, settings, profile, run_date, models=models)
         if any(path == Path.EXPLORE for path, *_ in queues) and has_map(db) else None
@@ -145,8 +153,8 @@ def select_candidates(
             scored = [paper for paper in papers if paper.id in score_by_id]
             ranks = _topic_ranks(scored, score_by_id)
             picks = (
-                (paper, topic, _interest_selection(venue, len(scored), score_by_id[paper.id], topic, ranks))
-                for paper, topic in _interest_picks(scored, score_by_id, limits, chosen)
+                (paper, topic, _interest_selection(venue, len(scored), score_by_id[paper.id], topic, ranks, facet))
+                for paper, topic, facet in _interest_picks(scored, score_by_id, limits, chosen, pickers, quotas)
             )
         else:
             journal = registry.get(venue).bucket == Bucket.JOURNAL
@@ -220,28 +228,113 @@ def _top_topics(
 
 def _interest_selection(
     venue: str, pool: int, score: PoolScore, topic: str | None, ranks: dict[str, dict[int, int]],
+    facet: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {"method": "interest", "venue": venue, "pool": pool, "topics": _top_topics(score, topic, ranks, limit=2)}
+    selection = {
+        "method": "interest", "venue": venue, "pool": pool, "topics": _top_topics(score, topic, ranks, limit=2),
+    }
+    if facet is not None:
+        selection["facet"] = facet
+    return selection
+
+
+class _FacetPicker:
+    """One topic's Interest picks across the venues of a run: a facet first, then its best available paper.
+
+    The facet comes from a `FacetAllocator` shared by every venue of the run, so picks made for one venue count
+    against their facet in the next, and the topic's cards of the last `facets.recent_days` days count from the
+    start. Spare candidates for the try budget follow the same allocation. When no facet has an available member
+    paper in the venue, the pick falls back to the best-scoring paper, which is recorded with `member: false`.
+    """
+
+    def __init__(self, db: Database, settings: Settings, facets: TopicFacets, run_date: date):
+        self.db, self.settings, self.facets = db, settings, facets
+        recent = recent_cards(db, settings, facets, run_date)
+        self.allocator = FacetAllocator(
+            facets.mass, recent.shown, settings.facets.explore_share, recent.picked, recent.explored,
+        )
+        total = sum(facets.mass.values())
+        self.share = {facet: mass / total if total else 0.0 for facet, mass in facets.mass.items()}
+
+    def venue(self, ranked: list[Paper], cards: int):
+        """A function that returns the next pick from `ranked` (best first) and its facet evidence, or None.
+
+        The first `cards` picks are the ones the slot expects to show, and count as shown for the rest of the run.
+        Later picks are spares, screened only when an earlier pick fails; they follow a copy of the allocation,
+        so they spread over facets as well but do not count against their facets in the next venue.
+        """
+        groups: dict[int, deque[Paper]] = defaultdict(deque)
+        for paper in ranked:
+            if (facet := self.facets.facet_of.get(paper.id)) is not None:
+                groups[facet].append(paper)
+        rest = iter(ranked)
+        taken = 0
+        spares: FacetAllocator | None = None
+
+        def take(chosen: set[int]) -> tuple[Paper, dict[str, Any]] | None:
+            nonlocal taken, spares
+            for queue in groups.values():
+                while queue and queue[0].id in chosen:
+                    queue.popleft()
+            if taken >= cards and spares is None:
+                spares = self.allocator.copy()
+            allocator = self.allocator if spares is None else spares
+            taken += 1
+            choice = allocator.choose(facet for facet, queue in groups.items() if queue)
+            if choice is None:
+                paper = next((paper for paper in rest if paper.id not in chosen), None)
+                if paper is None:
+                    return None
+                nearest = place(self.db, self.settings, self.facets, [paper.id]).get(paper.id)
+                return paper, {"id": nearest, "member": False}
+            facet, explore = choice
+            info = {
+                "id": facet, "member": True, "share": round(self.share[facet], 3),
+                "recent": allocator.shown[facet], "explore": explore,
+            }
+            allocator.record(facet, explore)
+            return groups[facet].popleft(), info
+
+        return take
 
 
 def _interest_picks(
     papers: list[Paper], scores: dict[int, PoolScore],
-    limits: dict[str | None, int], chosen: set[int],
-) -> Iterator[tuple[Paper, str | None]]:
+    limits: dict[str | None, int], chosen: set[int], pickers: dict[str, _FacetPicker] | None = None,
+    quotas: dict[str | None, int] | None = None,
+) -> Iterator[tuple[Paper, str | None, dict[str, Any] | None]]:
+    """Take turns over the venue's topic slots, one pick per turn, until each slot has its limit or runs out.
+
+    A slot's first `quotas[topic]` picks are the ones it expects to show (see `_FacetPicker.venue`).
+    """
     slots = deque()
     for topic, limit in limits.items():
         if not limit:
             continue
         ranked = sorted(papers, key=lambda paper: (-scores[paper.id].topic_scores[topic], paper.id))
-        slots.append((topic, limit, iter(ranked)))
+        picker = (pickers or {}).get(topic)
+        take = picker.venue(ranked, (quotas or {}).get(topic, limit)) if picker is not None else _by_score(ranked)
+        slots.append((topic, limit, take))
     while slots:
-        topic, limit, ranked = slots.popleft()
-        paper = next((paper for paper in ranked if paper.id not in chosen), None)
-        if paper is not None:
+        topic, limit, take = slots.popleft()
+        found = take(chosen)
+        if found is not None:
+            paper, facet = found
             chosen.add(paper.id)
-            yield paper, topic
+            yield paper, topic, facet
             if limit > 1:
-                slots.append((topic, limit - 1, ranked))
+                slots.append((topic, limit - 1, take))
+
+
+def _by_score(ranked: list[Paper]):
+    """A function that returns the next paper of `ranked` not yet chosen, with no facet evidence."""
+    rest = iter(ranked)
+
+    def take(chosen: set[int]) -> tuple[Paper, None] | None:
+        paper = next((paper for paper in rest if paper.id not in chosen), None)
+        return None if paper is None else (paper, None)
+
+    return take
 
 
 def _conference_exploration(papers: list[Paper], run_date: date) -> list[Paper]:

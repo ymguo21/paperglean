@@ -57,6 +57,41 @@ class ScreeningQueries(StoreBase):
             """, (run_date.isoformat(),),
         )]
 
+    def topic_cards(self, topic_id: str, *, since: date, until: date) -> list[tuple[int, dict[str, Any] | None]]:
+        """(paper id, facet evidence) of the topic's cards on run dates `since` to `until`, newest first.
+
+        A topic's cards are the passed screenings placed under the topic, from any path, and the passed Interest
+        screenings its queue picked (adjacent cards included). The facet evidence is the `facet` entry of the
+        selection its queue stored, or None (another queue, or picked before facets existed). Cards of the current
+        run count before they are numbered.
+        """
+        return [
+            (row["paper_id"], row["facet"] and json.loads(row["facet"])) for row in self.conn.execute(
+                """
+                SELECT paper_id,
+                    CASE WHEN path = 'interest' AND queue_topic = ? THEN json_extract(selection_json, '$.facet') END
+                        AS facet
+                FROM screenings
+                WHERE passed = 1 AND run_date BETWEEN ? AND ?
+                    AND (topic_id = ? OR (path = 'interest' AND queue_topic = ?))
+                ORDER BY run_date DESC, card_no IS NULL DESC, card_no DESC, paper_id DESC
+                """,
+                (topic_id, since.isoformat(), until.isoformat(), topic_id, topic_id),
+            )
+        ]
+
+    def on_topic_cards(self, topic_id: str, limit: int) -> list[int]:
+        """Paper ids of the topic's last `limit` on-topic cards (screening placed them under it), newest first."""
+        return [
+            row["paper_id"] for row in self.conn.execute(
+                """
+                SELECT paper_id FROM screenings WHERE passed = 1 AND topic_id = ?
+                ORDER BY run_date DESC, card_no IS NULL DESC, card_no DESC, paper_id DESC LIMIT ?
+                """,
+                (topic_id, limit),
+            )
+        ]
+
     def screened_paper_ids(self) -> set[int]:
         return {row[0] for row in self.conn.execute("SELECT paper_id FROM screenings")}
 

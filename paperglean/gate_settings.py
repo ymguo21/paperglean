@@ -9,7 +9,7 @@ from typing import Any
 
 from paperglean.settings import ConfigError, Section, integer, known_keys, mapping, number, register
 
-GATE_KEYS = ("C", "n_background", "w_seed", "w_pos", "w_neg", "w_deep", "w_mismatch")
+GATE_KEYS = ("C", "n_background", "w_seed", "w_pos", "w_neg", "w_deep", "w_mismatch", "feedback_cap")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -21,6 +21,9 @@ class GateSettings:
     w_neg: dict[int, float]
     w_deep: float  # a deep-marked card without an Interest rating, as a positive
     w_mismatch: float  # an Interest card screening placed outside the topic that picked it, as a negative
+    # Feedback positives (rated and deep-marked cards) together weigh at most this many times the seeds, so
+    # cards the topic already showed cannot pull its boundary onto one part of it. 0 trains on seeds alone.
+    feedback_cap: float
 
 
 def _weights(raw: Any, name: str, scores: set[int], defaults: dict[int, float] | None) -> dict[int, float]:
@@ -49,6 +52,10 @@ def gate_settings(value: Any, name: str, defaults: GateSettings | None = None) -
         w_deep=number(raw.get("w_deep", defaults.w_deep if defaults else None), f"{name}.w_deep", allow_zero=True),
         w_mismatch=number(
             raw.get("w_mismatch", defaults.w_mismatch if defaults else None), f"{name}.w_mismatch", allow_zero=True,
+        ),
+        feedback_cap=number(
+            raw.get("feedback_cap", defaults.feedback_cap if defaults else None), f"{name}.feedback_cap",
+            allow_zero=True,
         ),
     )
 
