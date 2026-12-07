@@ -24,7 +24,9 @@ version 1 schema (`baseline_v1.sql`), rebuilds the tables that differ, and creat
 tables and indexes. Never edit `baseline_v1.sql`. Step 2 clears cluster labels written in Chinese,
 from when labels followed `output_language`, so they are named again in English. Step 3 adds the Reserve (`reserve`), empty: the read stage fills it. Step 4
 (`QUALITY_VERSION`) adds `deep_read_scores`, the score each deep read ended with, and
-`quality_calibration`, the one-row calibration each daily run refits (`paperglean/quality/`).
+`quality_calibration`, the one-row calibration each daily run refits (`paperglean/quality/`). Step 5
+(`DIVERSITY_VERSION`) adds the tables of each topic's Diversity labels (`diversity_labels`, `diversity_papers`,
+`diversity_checks`).
 
 ## Add a migration
 

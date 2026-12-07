@@ -21,6 +21,7 @@ from paperglean.settings import registry as sections
 if TYPE_CHECKING:
     from paperglean.deep_read_settings import DeepReadSettings
     from paperglean.discovery_settings import DiscoverySettings
+    from paperglean.diversity_settings import DiversitySettings
     from paperglean.embed.settings import EmbeddingSettings
     from paperglean.gate_settings import GateSettings
     from paperglean.interest_settings import InterestSettings
@@ -48,6 +49,7 @@ SECTION_MODULES = (
     "paperglean.quality.settings",
     "paperglean.select_settings",
     "paperglean.interest_settings",
+    "paperglean.diversity_settings",
 )
 
 
@@ -87,6 +89,7 @@ class Settings:
     quality: "QualitySettings"  # how Quality is composed from sub-scores and calibrated
     select: "SelectSettings"  # how Select weighs Diversity, Quality and Interest
     read: "ReadSettings"  # how many unread Members the read stage screens per run
+    diversity: "DiversitySettings"  # Diversity labels of screened papers
     env: Mapping[str, str] = field(repr=False)
     warnings: tuple[str, ...] = ()  # ignored keys in settings.yaml, reported by `paperglean check`
 

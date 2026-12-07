@@ -115,6 +115,7 @@ def test_tables_and_wal(tmp_path):
             "papers", "embeddings", "extractions", "screenings", "feedback", "runs",
             "research_map", "clusters", "paper_clusters", "reserve", "deep_read_scores",
             "quality_calibration",
+            "diversity_labels", "diversity_papers", "diversity_checks",
         }
         assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert db.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000

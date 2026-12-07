@@ -116,6 +116,61 @@ def _quality_tables(conn: sqlite3.Connection) -> None:
     run_script(conn, _QUALITY_TABLES)
 
 
+# Version 5: each topic's Diversity labels.
+DIVERSITY_VERSION = 5
+_DIVERSITY_LABELS = (
+    """
+    CREATE TABLE IF NOT EXISTS diversity_labels (
+        id INTEGER PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        statement TEXT NOT NULL,
+        criterion TEXT NOT NULL,
+        example TEXT NOT NULL,
+        example_paper_id INTEGER NOT NULL REFERENCES papers(id),
+        created_on TEXT NOT NULL,
+        merged_into INTEGER REFERENCES diversity_labels(id),
+        merged_on TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS diversity_papers (
+        topic_id TEXT NOT NULL,
+        paper_id INTEGER NOT NULL REFERENCES papers(id),
+        label_id INTEGER NOT NULL REFERENCES diversity_labels(id),
+        how TEXT NOT NULL CHECK (how IN ('first_table', 'assigned', 'new')),
+        assigned_on TEXT NOT NULL,
+        PRIMARY KEY (topic_id, paper_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS diversity_checks (
+        id INTEGER PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('upkeep', 'audit')),
+        run_on TEXT NOT NULL,
+        labels INTEGER NOT NULL,
+        sample INTEGER NOT NULL DEFAULT 0,
+        same INTEGER NOT NULL DEFAULT 0,
+        merges INTEGER NOT NULL DEFAULT 0,
+        detail_json TEXT NOT NULL DEFAULT '{}',
+        calls INTEGER NOT NULL DEFAULT 0,
+        tokens_in INTEGER NOT NULL DEFAULT 0,
+        tokens_cached INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS diversity_labels_topic ON diversity_labels(topic_id, merged_into)",
+    "CREATE INDEX IF NOT EXISTS diversity_papers_label ON diversity_papers(label_id)",
+    "CREATE INDEX IF NOT EXISTS diversity_checks_topic ON diversity_checks(topic_id, kind, run_on)",
+)
+
+
+def _add_diversity_labels(conn: sqlite3.Connection) -> None:
+    """Add each topic's Diversity labels, the papers labelled with them, and the record of upkeep and audits."""
+    for statement in _DIVERSITY_LABELS:
+        conn.execute(statement)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
@@ -123,6 +178,7 @@ MIGRATIONS = (
     ),
     Migration(RESERVE_VERSION, "Add the Reserve", _add_reserve),
     Migration(QUALITY_VERSION, "Add deep-read scores and the Quality calibration", _quality_tables),
+    Migration(DIVERSITY_VERSION, "Add Diversity labels", _add_diversity_labels),
 )
 
 DATABASE = Schema(

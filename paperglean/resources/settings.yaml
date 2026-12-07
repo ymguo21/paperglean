@@ -100,3 +100,13 @@ select:
 # The read stage screens unread Members slot by slot (newest first within a slot) and puts every one in a Reserve.
 read:
   max_per_run: 40                  # screenings per run over all topics (one LLM call each)
+
+# Diversity labels: each screened paper of a topic gets one sentence stating the insight of its main claim, and a
+# topic's cards are spread over its labels. Labels are assigned against the topic's stored table, never redone.
+diversity:
+  enabled: true                    # false: no labelling calls, and every paper counts as unlabelled
+  batch_size: 24                   # papers per call that assigns new papers against the table
+  first_table_size: 100            # a topic's first table: one call over its newest papers, up to this many
+  upkeep_days: 7                   # merge labels that state the same insight this often (0: never)
+  audit_days: 7                    # relabel a sample against the table this often, to measure consistency (0: never)
+  audit_sample: 10                 # labelled papers per audit
