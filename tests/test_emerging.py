@@ -21,7 +21,7 @@ from paperglean.emerging import (
     validate_themes,
 )
 from paperglean.feedback import write_feedback
-from paperglean.gate import fit_preview_gate
+from paperglean.membership import fit_preview_gate
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.profile import load_profile
 from paperglean.store.db import Database

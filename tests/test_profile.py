@@ -26,8 +26,7 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
     assert topic.seeds[0] == "arxiv:2601.98761"
     assert topic.seeds[3] == "title: Fake Seed: In-Context Induction"
     assert topic.gate.C == 0.2
-    assert topic.gate.w_pos == {5: 3.0, 4: 1.0}
-    assert topic.gate.w_neg == gate_defaults.w_neg
+    assert topic.gate.w_seed == gate_defaults.w_seed
     assert topic.gate.n_background == gate_defaults.n_background
     assert profile.paths == {"interest": True, "explore": True}
     assert profile.version == 1

@@ -28,7 +28,7 @@ from paperglean.discovery import (
     label_clusters,
 )
 from paperglean.feedback import write_feedback
-from paperglean.gate import GateModels, _TopicModel, load_models
+from paperglean.membership import MembershipModels, _TopicModel, load_models
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.paths import RESOURCES
 from paperglean.profile import load_profile
@@ -244,7 +244,7 @@ def _hand_map(db, settings, layout, titles=None):
 
 def _gates(settings, **axes):
     """Topic gates that score 1 on their axis at probability ~0.99 and 0 at ~0.01; 0.5 on it scores exactly 0.5."""
-    return GateModels(model_version="v", embedding_model=settings.embedding.space, topics={
+    return MembershipModels(model_version="v", embedding_model=settings.embedding.space, topics={
         topic: _TopicModel(10.0 * np.eye(DIM)[axis], -5.0) for topic, axis in axes.items()
     })
 
@@ -631,13 +631,12 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
             {"date": DAY.isoformat(), "status": "done", "cards": cards})
         interest = [card["why"] for card in cards if card["path"] == "interest"]
         explore = [card["why"] for card in cards if card["path"] == "explore"]
-        # Screening places every paper outside the topics, so the Interest card is adjacent: it does not fill the
-        # slot, which stops at its adjacent cap (the quota, 1) with try budget left.
+        # Screening places every paper outside the topics; Membership decides, so the Interest card fills its slot.
         assert len(interest) == 1 and len(explore) == 3
-        assert interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
-        assert stats["queues"]["interest.iclr/t_icl"]["adjacent"] == 1
-        assert interest[0]["recorded"] and interest[0]["topics"][0]["id"] == "t_icl"
-        assert interest[0]["topics"][0]["rank"] == 1 and interest[0]["pool"] == 120
+        assert not interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
+        assert stats["queues"]["interest.iclr/t_icl"]["cards"] == 1
+        assert interest[0]["recorded"] and interest[0]["method"] == "select" and interest[0]["topics"][0]["id"] == "t_icl"
+        assert interest[0]["topics"][0]["score"] >= 0.5 and interest[0]["pool"] >= 1
         assert interest[0]["neighbors"] and interest[0]["neighbors"][0]["kind"] == "seed"
         assert all(why["method"] == "cluster" for why in explore)
         assert len({why["cluster"]["id"] for why in explore}) == 3

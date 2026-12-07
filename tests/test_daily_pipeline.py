@@ -15,7 +15,7 @@ from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
 from paperglean.daily import FILLED_NOTICE, run_daily
 from paperglean.feedback import write_feedback
-from paperglean.gate import explore_auc, gate_status
+from paperglean.membership import explore_auc, membership_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.models import Path as PathKind
 from paperglean.papers.errors import SourceError
@@ -35,8 +35,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Embeddings:
+    """Seeds and test papers at [1, 0], so they are Members of t_icl; "Second ..." at [0, 1] (t_second's seeds and
+    Members); "Background ..." at [-1, 0], outside every topic."""
+
     def embed(self, texts):
-        return np.tile([1.0, 0.0], (len(texts), 1))
+        return np.array([
+            [-1.0, 0.0] if text.startswith("Background") else [0.0, 1.0] if text.startswith("Second") else [1.0, 0.0]
+            for text in texts
+        ])
+
+
+def _background(db, count=20):
+    """Papers outside every topic, at no venue with a queue: the background the Membership Models learn against."""
+    for number in range(count):
+        db.upsert_paper(_record(f"Background {number}", Bucket.CONFERENCE, venue="Unlisted venue"))
+
+
+def _second_topic(topic):
+    return replace(topic, id="t_second", seeds=tuple(f"title: Second seed {number}" for number in range(5)))
 
 
 @pytest.fixture
@@ -198,24 +214,25 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
+        _background(db)
         db.upsert_paper(_record("First paper"))
-        db.upsert_paper(_record("Second paper"))
+        db.upsert_paper(_record("Later paper"))
         first = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         second = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
 
+    # The read stage tries both Members; a forced run tries again only the one whose failure was not permanent.
     assert len(selections) == 3
     assert selections[2] == selections[1] != selections[0]
+    assert (first["topics"]["t_icl"]["extract_failed"], second["topics"]["t_icl"]["extract_failed"]) == (2, 1)
+    assert first["topics"]["t_icl"]["unread"] == 2 and second["topics"]["t_icl"]["unread"] == 1
     for stats in (first, second):
-        queue = stats["queues"]["interest.arxiv/t_icl"]
-        assert queue["extract_failed"] == 2
-        assert queue["permanent_extract_failed"] == 1
-        assert queue["screened"] == 0
+        assert stats["topics"]["t_icl"]["read"] == stats["queues"]["interest.arxiv/t_icl"]["cards"] == 0
+        assert stats["topics"]["t_icl"]["empty"] == {"interest.arxiv/t_icl": {"missing": 2, "reason": "reserve_empty"}}
 
 
 def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
-    # The screenings place every paper outside the topics, so its cards are adjacent: the slot stops at its
-    # adjacent cap (the quota, 2), after the two papers this test follows.
+    # The screenings place every paper outside the topics; Membership decides, so they are cards all the same.
     calls = []
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
     quality = output["quality"]
@@ -237,15 +254,17 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(tmp_path / "db.sqlite") as db:
-        for number in range(4):
+        for number in range(2):
             db.upsert_paper(_record(f"Paper {number}"))
+        _background(db)
         with pytest.raises(RuntimeError, match="interrupted"):
             run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert read_cards(db, profile, DAY) == {"date": str(DAY), "status": "pending", "cards": []}
         stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert calls == [1, 2, 2]
         queue = stats["queues"]["interest.arxiv/t_icl"]
-        assert queue["cards"] == queue["adjacent"] == 2
+        assert (queue["cards"], queue["adjacent"]) == (2, 0)
+        assert stats["topics"]["t_icl"]["read"] == 1
         assert stats["llm"] == {"calls": 1, "tokens_in": 100, "tokens_cached": 25, "tokens_out": 10}
         cards = read_cards(db, profile, DAY)
         validator = Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text()))
@@ -296,19 +315,24 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
     with Database(tmp_path / "db.sqlite") as db:
         for number in range(3):
             db.upsert_paper(_record(f"Paper {number}"))
+        _background(db)
         stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
-        rejected = db.find_paper_by_title("Paper 0")
+        low = db.find_paper_by_title("Paper 0")
         row = db.conn.execute(
-            "SELECT passed, reject_reason, card_no FROM screenings WHERE paper_id = ?", (rejected.id,)
+            "SELECT passed, reject_reason, card_no FROM screenings WHERE paper_id = ?", (low.id,)
         ).fetchone()
         cards = read_cards(db, profile, DAY)["cards"]
+        reserve = [entry["paper_id"] for entry in db.reserve_rows("t_icl")]
 
-    queue = stats["queues"]["interest.arxiv/t_icl"]
-    assert (queue["screened"], queue["rejected_low_quality"], queue["cards"]) == (3, 1, 2)
-    assert tuple(row) == (0, "low_quality", None)
-    assert rejected.status == Status.REJECTED
+    # No quality gate when reading: the paper under the floor stays in the Reserve, and Select never takes it.
+    topic = stats["topics"]["t_icl"]
+    assert (topic["read"], topic["reserve"], topic["eligible"], topic["excluded"], topic["cards"]) == (
+        3, 3, 2, {"below_floor": 1}, 2,
+    )
+    assert tuple(row) == (0, None, None)
+    assert low.status == Status.EMBEDDED and reserve == [low.id]
     assert [card["ref"] for card in cards] == [f"{DAY}/1", f"{DAY}/2"]
-    assert rejected.id not in {card["paper_id"] for card in cards}
+    assert low.id not in {card["paper_id"] for card in cards}
 
 
 def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch, tmp_path):
@@ -316,11 +340,10 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     topic, = profile.active_topics
     profile = replace(
         profile, paths={"interest": True, "explore": True},
-        topics=(topic, replace(topic, id="t_second", quota={"arxiv": 1})),
+        topics=(topic, replace(_second_topic(topic), quota={"arxiv": 1})),
         quotas={"interest": {"arxiv": 1}, "explore": {"jmlr": 1}},
     )
-    # Screening places every paper under t_icl, so t_second's cards are adjacent; its slot stops at one adjacent
-    # card per round (its quota) rather than spending its whole try budget.
+    # Screening places every paper under t_icl; Membership decides, so t_second's cards still fill its slot.
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     quality = output["quality"]
     screened = []
@@ -343,30 +366,37 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     gate_dir = tmp_path / "gate"
     slots = {"interest.arxiv/t_icl", "interest.arxiv/t_second", "explore.jmlr"}
     with Database(tmp_path / "db.sqlite") as db:
-        for number in range(6):
-            db.upsert_paper(_record(f"Paper {number}"))
         for number in range(3):
-            db.upsert_paper(_record(f"Journal paper {number}", Bucket.JOURNAL, venue="JMLR"))
+            db.upsert_paper(_record(f"Paper {number}"))
+            db.upsert_paper(_record(f"Second paper {number}"))
+        for number in range(3):
+            db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
+        _background(db)
         daily_stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
-        assert len(read_cards(db, profile, DAY)["cards"]) == len(extracted) == 3
+        # The read stage screens every Member once; Select takes one card per slot; Explore screens one paper.
+        assert len(read_cards(db, profile, DAY)["cards"]) == 3
+        assert len(extracted) == 6 + 1
+        assert {topic_id: entry["read"] for topic_id, entry in daily_stats["topics"].items()} == {
+            "t_icl": 3, "t_second": 3,
+        }
         assert set(daily_stats["queues"]) == slots
-        assert all(
-            item["cards"] == item["candidates"] == item["quota"] == 1
-            for item in daily_stats["queues"].values()
-        )
+        assert all(item["cards"] == item["quota"] == 1 for item in daily_stats["queues"].values())
         write_feedback(db, f"{DAY}/1", read=True, interest=5)
         extra_stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
         assert set(extra_stats["queues"]) == slots
-        assert all(item["cards"] == 2 and item["candidates"] == 1 for item in extra_stats["queues"].values())
+        assert all(item["cards"] == 2 for item in extra_stats["queues"].values())
+        # Nothing is read twice: the extra round selects from what the Reserve still holds.
+        assert {entry["read"] for entry in extra_stats["topics"].values()} == {0}
+        assert {entry["reserve"] for entry in extra_stats["topics"].values()} == {2}
         assert [tuple(row) for row in db.conn.execute("""
-            SELECT queue_topic, topic_id, COUNT(*) FROM screenings WHERE path = 'interest'
-            GROUP BY queue_topic, topic_id ORDER BY queue_topic
-        """)] == [("t_icl", "t_icl", 2), ("t_second", "t_icl", 2)]
+            SELECT queue_topic, COUNT(*) FROM screenings WHERE path = 'interest' AND card_no IS NOT NULL
+            GROUP BY queue_topic ORDER BY queue_topic
+        """)] == [("t_icl", 2), ("t_second", 2)]
         cards = read_cards(db, profile, DAY)["cards"]
         assert [card["ref"] for card in cards] == [f"{DAY}/{number}" for number in range(1, 7)]
         assert cards[0]["feedback"]["read"] is True
         assert cards[0]["feedback"]["interest"] == 5
-        assert len(set(screened)) == len(extracted) == 6
+        assert len(set(screened)) == len(extracted) == 8
         jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
         assert jobs == ["daily", "extra"]
         assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
@@ -374,17 +404,13 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert status["paths"] == profile.paths
         assert [run["job"] for run in status["recent_runs"]] == ["extra", "daily"]
         queues = status["queues_last_7_days"][DAY.isoformat()]
-        assert queues == {
-            slot: {"cards": 1, "quota": 1, "adjacent": int(slot == "interest.arxiv/t_second"),
-                   "filled": slot != "interest.arxiv/t_second"}
-            for slot in slots
-        }
-        assert daily_stats["queues"]["interest.arxiv/t_second"]["adjacent"] == 1
-        assert extra_stats["queues"]["interest.arxiv/t_second"]["adjacent"] == 2
-        adjacent = [card for card in cards if card["why"]["screening"]["adjacent"]]
-        assert len(adjacent) == 2
-        assert {card["why"]["screening"]["queue_topic_id"] for card in adjacent} == {"t_second"}
-        assert all(card["topic_id"] == "t_icl" for card in adjacent)
+        assert queues == {slot: {"cards": 1, "quota": 1, "adjacent": 0, "filled": True} for slot in slots}
+        assert status["topics"]["t_second"]["reserve"] == 1
+        assert status["topics"]["t_second"]["last_run"] == {"read": 0, "cards": 1, "empty": {}}
+        interest_cards = [card for card in cards if card["path"] == "interest"]
+        assert not any(card["why"]["screening"]["adjacent"] for card in cards)
+        assert all(card["why"]["method"] == "select" and card["why"]["select"]["quality"] == 4 for card in interest_cards)
+        assert all(card["diversity"] is None for card in cards)
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
 
 
@@ -411,7 +437,7 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
     topic, = profile.active_topics
     profile = replace(
         profile, paths={"interest": True, "explore": True},
-        topics=(topic, replace(topic, id="t_second")),
+        topics=(topic, _second_topic(topic)),
         quotas={"interest": {"arxiv": 1}, "explore": {"jmlr": 1}},
     )
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
@@ -427,9 +453,12 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     gate_dir = tmp_path / "gate"
     with Database(":memory:") as db:
-        for number in range(6):
+        for number in range(3):
             db.upsert_paper(_record(f"arXiv {number}"))
-            db.upsert_paper(_record(f"Journal {number}", Bucket.JOURNAL, venue="JMLR"))
+            db.upsert_paper(_record(f"Second arXiv {number}"))
+            db.upsert_paper(_record(f"Second journal {number}", Bucket.JOURNAL, venue="JMLR"))
+            db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
+        _background(db)
         interest = RoundQuota(PathKind.INTEREST, "jmlr", 2, "t_second")
         with pytest.raises(RuntimeError, match="run `paperglean daily` first"):
             run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
@@ -440,6 +469,8 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
         stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
         assert set(stats["queues"]) == {"interest.jmlr/t_second"}
         assert stats["queues"]["interest.jmlr/t_second"]["cards"] == 2
+        # The round reads only its queue's Members: t_second's journal papers, which the profile's quotas skip.
+        assert (stats["topics"]["t_second"]["read"], stats["topics"]["t_icl"]["read"]) == (3, 0)
         explore = RoundQuota(PathKind.EXPLORE, "jmlr", 1)
         stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=explore)
         assert set(stats["queues"]) == {"explore.jmlr"}
@@ -473,6 +504,7 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
         for number in range(3):
             db.upsert_paper(_record(f"arXiv {number}"))
             db.upsert_paper(_record(f"Journal {number}", Bucket.JOURNAL, venue="JMLR"))
+        _background(db)
         gate_dir = tmp_path / "gate"
         initial = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert set(initial["queues"]) == {"interest.arxiv/t_icl", "interest.jmlr/t_icl"}
@@ -487,12 +519,12 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
         assert len(after_extra) == 3
         assert after_extra[:2] == cards
         assert [tuple(row) for row in db.conn.execute("""
-            SELECT queue, queue_topic, card_no FROM screenings ORDER BY card_no
+            SELECT queue, queue_topic, card_no FROM screenings WHERE card_no IS NOT NULL ORDER BY card_no
         """)] == [("interest.arxiv", "t_icl", 1), ("interest.jmlr", "t_icl", 2), ("interest.jmlr", "t_icl", 3)]
 
         forced = run_daily(db, settings, edited, Embeddings(), DAY, force=True, gate_dir=gate_dir)
         assert set(forced["queues"]) == {"interest.jmlr/t_icl"}
-        assert forced["queues"]["interest.jmlr/t_icl"]["candidates"] == 0
+        assert forced["topics"]["t_icl"]["cards"] == 0
         assert read_cards(db, edited, DAY)["cards"] == after_extra
 
 
@@ -534,7 +566,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
         assert all(card["path"] == "explore" for card in cards["cards"])
         if topics == "mixed":
             assert all(1.0 <= card["interest"] <= 5.0 for card in cards["cards"])
-            assert {row["topic_id"] for row in gate_status(gate_dir)} == {topic.id}
+            assert {row["topic_id"] for row in membership_status(gate_dir)} == {topic.id}
             assert all(row["gate_topic_id"] == topic.id for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
         else:
             assert all(card["interest"] is None for card in cards["cards"])
@@ -565,11 +597,12 @@ def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypat
     with Database(":memory:") as db:
         for number in range(6):
             db.upsert_paper(_record(f"Paper {number}"))
+        _background(db)
         daily = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         assert notices() == 0
         forced = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
         assert notices() == 1
-        assert forced["queues"]["interest.arxiv/t_icl"]["candidates"] == 0
+        assert forced["topics"]["t_icl"]["cards"] == 0
         assert set(forced) <= set(daily)
         stored = json.loads(db.last_successful_run("daily")["stats_json"])
         assert stored == forced
@@ -578,7 +611,7 @@ def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypat
         assert notices() == 0
         topped_up = run_daily(db, settings, raised, Embeddings(), DAY, force=True, gate_dir=gate_dir)
         assert notices() == 0
-        assert topped_up["queues"]["interest.arxiv/t_icl"]["candidates"] == 1
+        assert topped_up["topics"]["t_icl"]["cards"] == 1
 
 
 def test_daily_extra_before_daily_success_runs_as_daily(inputs, monkeypatch, tmp_path):

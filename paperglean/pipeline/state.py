@@ -67,6 +67,36 @@ class QueueStats:
 
 
 @dataclass
+class TopicStats:
+    """One active topic's Interest path in a run: its Members, the read stage, its Reserve and Select.
+
+    `unread` counts the Members the read stage could screen when it started; `read` those it screened into the
+    Reserve, `extract_failed` and `screen_failed` those it could not. `reserve` is the topic's Reserve after the read
+    stage (unshown screened Members, current Members only), `eligible` the part Select may take, `excluded` why the
+    rest may not (`below_floor`, `negative`, `no_quality`), `cards` the cards Select took this run and `empty` the
+    slots it left short, each with `missing` and its `reason` (`reserve_empty`, `all_excluded` or `ran_out`).
+    """
+
+    members: int = 0
+    unread: int = 0
+    read: int = 0
+    extract_failed: int = 0
+    screen_failed: int = 0
+    reserve: int = 0
+    eligible: int = 0
+    excluded: dict[str, int] = field(default_factory=dict)
+    cards: int = 0
+    empty: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "members": self.members, "unread": self.unread, "read": self.read, "extract_failed": self.extract_failed,
+            "screen_failed": self.screen_failed, "reserve": self.reserve, "eligible": self.eligible,
+            "excluded": self.excluded, "cards": self.cards, "empty": self.empty,
+        }
+
+
+@dataclass
 class LlmUsage:
     """LLM calls and tokens spent by a run on screening and cluster labels."""
 
@@ -99,6 +129,9 @@ class RunStats:
     llm: LlmUsage = field(default_factory=LlmUsage)
     llm_first_call: dict[str, int] | None = None
     llm_unavailable: int = 0
+    # The Interest path per active topic (`TopicStats`), and each attribute's `update` statistics by name.
+    topics: dict[str, TopicStats] = field(default_factory=dict)
+    attributes: dict[str, dict[str, Any]] | None = None
     # Stored statistics list `llm_unavailable` first when an outage came before any LLM call was counted.
     _unavailable_first: bool = field(default=False, repr=False)
 
@@ -153,4 +186,8 @@ class RunStats:
         if self._unavailable_first:
             late.reverse()
         data.update(late)
+        if self.topics:
+            data["topics"] = {topic_id: entry.to_json() for topic_id, entry in self.topics.items()}
+        if self.attributes is not None:
+            data["attributes"] = self.attributes
         return data

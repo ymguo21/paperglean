@@ -2,7 +2,8 @@
 
 A fixture holds every write to the `runs` table (so each checkpoint, in order), the statistics each call
 returned, the final screenings and paper statuses, and the pipeline's log lines. The fixtures were recorded
-from the daily run before it was split into stages. Re-record them only for an intended change to the stored
+from the daily run before it was split into stages, and again when the Interest path began to read its Members
+first and select cards from the Reserve. Re-record them only for an intended change to the stored
 statistics, with `PAPERGLEAN_RECORD_DAILY_FIXTURES=1 uv run python -m pytest tests/test_daily_stats_compat.py`,
 and review the fixture diff.
 """
@@ -33,8 +34,16 @@ OUTPUT = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
 
 class Embeddings:
+    """Seeds and test papers at [1, 0], Members of the topic; "Background ..." papers at [-1, 0], outside it."""
+
     def embed(self, texts):
-        return np.tile([1.0, 0.0], (len(texts), 1))
+        return np.array([[-1.0, 0.0] if text.startswith("Background") else [1.0, 0.0] for text in texts])
+
+
+def _background(db, count=20):
+    """Papers outside the topic at no venue with a queue: the background its Membership Model learns against."""
+    for number in range(count):
+        db.upsert_paper(_record(f"Background {number}", Bucket.CONFERENCE, venue="Unlisted venue"))
 
 
 def _record(title, bucket=Bucket.ARXIV, **metadata):
@@ -92,7 +101,7 @@ def _normal(db, settings, profile, gate_dir, monkeypatch):
     """A daily run with one low-quality rejection, then a repeat that finds today's run complete."""
     _feed(monkeypatch, [f"Feed paper {number}" for number in range(5)])
     for number in range(2):
-        db.upsert_paper(_record(f"Journal paper {number}", Bucket.JOURNAL, venue="JMLR"))
+        db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
     monkeypatch.setattr("paperglean.daily.extract_paper", _extract_ok)
     monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, _e, active, _s: _screening(
         paper, active, score=2 if paper.title == "Feed paper 0" else 4,
@@ -105,7 +114,7 @@ def _extra(db, settings, profile, gate_dir, monkeypatch):
     """A daily run, two extra rounds, and a forced daily run on the same day."""
     _feed(monkeypatch, [f"Feed paper {number}" for number in range(8)])
     for number in range(4):
-        db.upsert_paper(_record(f"Journal paper {number}", Bucket.JOURNAL, venue="JMLR"))
+        db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
     monkeypatch.setattr("paperglean.daily.extract_paper", _extract_ok)
     monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, _e, active, _s: _screening(
         paper, active, tokens_in=50, tokens_cached=10, tokens_out=10, first_usage=(40, 10, 8),
@@ -124,7 +133,7 @@ def _failures(db, settings, profile, gate_dir, monkeypatch):
     _feed(monkeypatch, ["Feed paper 0", "Feed paper 1"], error="incomplete results page — retry")
     for title in ("Permanent", "Retryable", "Paper 2", "Paper 3", "Paper 4", "Paper 5", "Paper 6", "Paper 7"):
         db.upsert_paper(_record(title))
-    db.upsert_paper(_record("Journal paper", Bucket.JOURNAL, venue="JMLR"))
+    db.upsert_paper(_record("Background journal", Bucket.JOURNAL, venue="JMLR"))
 
     def extract(db, _client, _settings, paper_id):
         title = db.get_paper(paper_id).title
@@ -169,7 +178,7 @@ def _resume(db, settings, profile, gate_dir, monkeypatch):
     _feed(monkeypatch, [])
     for title in ("Permanent", "Broken", "Paper 2", "Paper 3", "Paper 4", "Paper 5", "Paper 6"):
         db.upsert_paper(_record(title))
-    db.upsert_paper(_record("Journal paper", Bucket.JOURNAL, venue="JMLR"))
+    db.upsert_paper(_record("Background journal", Bucket.JOURNAL, venue="JMLR"))
 
     def extract(db, _client, _settings, paper_id):
         if db.get_paper(paper_id).title == "Permanent":
@@ -220,6 +229,7 @@ def test_daily_run_matches_recorded_statistics(setup, monkeypatch, caplog, name)
 
     caplog.set_level(logging.INFO, logger="paperglean")
     with Database(":memory:") as db:
+        _background(db)
         db.conn.set_trace_callback(trace)
         returned = SCENARIOS[name](db, settings, profile, gate_dir, monkeypatch)
         db.conn.set_trace_callback(None)

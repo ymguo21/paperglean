@@ -1,4 +1,4 @@
-"""Stages of the daily run tested on their own: opening a run, queue planning and the candidate loop."""
+"""Stages of the daily run tested on their own: opening a run, queue planning and the Explore candidate loop."""
 
 import json
 from dataclasses import replace
@@ -20,6 +20,7 @@ from paperglean.store.db import Database
 DAY = date(2026, 11, 21)
 ROOT = Path(__file__).resolve().parents[1]
 SLOT = "interest.arxiv/t_icl"
+EXPLORE = "explore.jmlr"
 OUTPUT = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
 
@@ -46,7 +47,7 @@ def _candidates(db, titles):
         paper_id = db.upsert_paper(_record(title))
         db.set_status(paper_id, Status.EMBEDDED)
         candidates.append(Candidate(
-            paper_id=paper_id, run_date=DAY, path=QueuePath.INTEREST, queue="interest.arxiv", queue_topic="t_icl",
+            paper_id=paper_id, run_date=DAY, path=QueuePath.EXPLORE, queue=EXPLORE, queue_topic=None,
             queue_pos=position, gate_score=0.5, topic_scores={"t_icl": 0.5}, gate_model_version=None,
         ))
     return candidates
@@ -228,8 +229,10 @@ def test_a_previous_run_without_usable_queue_counters_carries_nothing_over(input
 
 
 def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacent_cap=2):
-    """Run `screen_candidates` over papers named `titles`; `outcomes` maps a title to its screening result."""
+    """Run `screen_candidates` over Explore papers named `titles`; `outcomes` maps a title to its screening result."""
     settings, profile = inputs
+    profile = replace(profile, paths={"interest": False, "explore": True},
+                      quotas={"interest": {}, "explore": {"jmlr": 2}})
     extracted = []
 
     def extract(db, _client, _settings, paper_id):
@@ -253,7 +256,8 @@ def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacen
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     run = open_run(db, settings, profile, DAY, force=False, extra=False)
     candidates = _candidates(db, titles)
-    plan = QueuePlan(targets={SLOT: target}, remaining={SLOT: len(titles)}, adjacent_caps={SLOT: adjacent_cap})
+    plan = QueuePlan(targets={EXPLORE: target}, remaining={EXPLORE: len(titles)},
+                     adjacent_caps={EXPLORE: adjacent_cap})
     return run, extracted, lambda plan=plan: screen_candidates(run, candidates, plan)
 
 
@@ -264,7 +268,7 @@ def test_candidate_loop_counts_each_outcome_and_skips_full_slots(inputs, monkeyp
             monkeypatch, inputs, db, titles, {"Invalid": ScreeningError("Invalid JSON", calls=1, tokens=(7, 0, 3))},
         )
         loop()
-        entry = run.stats.queues[SLOT]
+        entry = run.stats.queues[EXPLORE]
         assert extracted == titles[:5]
         assert (entry.candidates, entry.extracted, entry.extract_failed, entry.permanent_extract_failed) == (5, 3, 2, 1)
         assert (entry.screen_failed, entry.screened, entry.cards) == (1, 2, 2)
@@ -286,7 +290,7 @@ def test_candidate_loop_stops_after_three_outages_in_a_row(inputs, monkeypatch):
         run, extracted, loop = _screen_loop(monkeypatch, inputs, db, titles, outcomes, target=5)
         with pytest.raises(RuntimeError, match="failed 3 times in a row"):
             loop()
-        entry = run.stats.queues[SLOT]
+        entry = run.stats.queues[EXPLORE]
         assert "Never" not in extracted
         assert run.stats.llm_unavailable == 5
         assert (entry.screen_failed, entry.screened, entry.extract_failed) == (0, 1, 1)
@@ -297,19 +301,6 @@ def test_candidate_loop_stops_after_three_outages_in_a_row(inputs, monkeypatch):
 def _placed(topic_id):
     """The matched screening output, placed under `topic_id` (None for outside the topics)."""
     return {**OUTPUT, "topic": {**OUTPUT["topic"], "topic_id": topic_id}}
-
-
-def test_candidate_loop_keeps_screening_past_adjacent_cards_below_the_cap(inputs, monkeypatch):
-    titles = ["Near 1", "Good 1", "Near 2", "Good 2", "Spare"]
-    outcomes = {"Near 1": _placed(None), "Near 2": _placed("t_inactive")}
-    with Database(":memory:") as db:
-        run, extracted, loop = _screen_loop(monkeypatch, inputs, db, titles, outcomes, adjacent_cap=3)
-        loop()
-        entry = run.stats.queues[SLOT]
-        # Both adjacent cards are published, and the slot stops only at its second on-topic card.
-        assert extracted == titles[:4]
-        assert (entry.screened, entry.cards, entry.adjacent, entry.on_topic) == (4, 4, 2, 2)
-        assert _stored(db, run)["queues"][SLOT]["adjacent"] == 2
 
 
 def _insert(db, title, *, path="interest", queue_topic="t_icl", topic_id="t_icl", passed=True):
@@ -335,40 +326,18 @@ def test_screening_counts_count_passed_interest_screenings_outside_the_queue_top
     assert (counts["explore.arxiv"]["cards"], counts["explore.arxiv"]["adjacent"]) == (2, 0)
 
 
-@pytest.mark.parametrize(("placed", "adjacent", "notice"), [
-    (("t_icl", "t_icl"), 0, True),  # filled with on-topic cards
-    (("t_icl", None), 1, False),  # one on-topic and one adjacent card: still open
-    ((None, "t_inactive"), 2, True),  # at the adjacent cap
-])
-def test_forced_run_on_a_done_day_points_to_an_extra_round(inputs, caplog, placed, adjacent, notice):
+@pytest.mark.parametrize(("selected", "notice"), [(2, True), (1, False)])
+def test_forced_run_on_a_done_day_points_to_an_extra_round(inputs, caplog, selected, notice):
     settings, profile = inputs
     with Database(":memory:") as db:
         run = open_run(db, settings, profile, DAY, force=True, extra=False)
-        _insert(db, "First", topic_id=placed[0])
-        _insert(db, "Second", topic_id=placed[1])
+        for index in range(selected):
+            _insert(db, f"Card {index}", passed=False)
+            paper_id = db.find_paper_by_title(f"Card {index}").id
+            db.add_to_reserve(paper_id, topic_id="t_icl", venue="arxiv", membership=0.9, read_on=DAY)
+            db.select_from_reserve(paper_id, day=DAY, queue_pos=index + 1, selection={"method": "select"})
         plan = plan_round(run)
-    entry = run.stats.queues[SLOT]
-    assert (entry.cards, entry.adjacent) == (2, adjacent)
-    assert plan.remaining[SLOT] == (0 if notice else 4)
+    # An Interest slot counts the cards Select took from the Reserve today, whatever screening placed them under.
+    assert run.stats.queues[SLOT].cards == selected
+    assert plan.done(SLOT, run.stats.queues[SLOT]) is notice
     assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is notice
-
-
-@pytest.mark.parametrize("extra", [False, True])
-def test_slot_stops_at_its_adjacent_cap_with_budget_left(inputs, monkeypatch, extra):
-    titles = ["Near 1", "Near 2", "Good 1", "Spare"]
-    outcomes = {"Near 1": _placed(None), "Near 2": _placed("t_inactive")}
-    with Database(":memory:") as db:
-        if extra:
-            # The day's earlier round already gave the slot its quota (2) of adjacent cards.
-            _insert(db, "Earlier 1", topic_id=None)
-            _insert(db, "Earlier 2", topic_id=None)
-        run, extracted, loop = _screen_loop(monkeypatch, inputs, db, titles, outcomes)
-        run.extra = extra
-        plan = plan_round(run)
-        assert plan.adjacent_caps[SLOT] == (4 if extra else 2)
-        assert plan.remaining[SLOT] == 6
-        loop(plan)
-        entry = run.stats.queues[SLOT]
-    # The round stops at its second adjacent card, with four tries of its budget left and no on-topic card.
-    assert extracted == ["Near 1", "Near 2"]
-    assert (entry.candidates, entry.cards, entry.adjacent, entry.on_topic) == (2, 2 * (1 + extra), 2 * (1 + extra), 0)

@@ -5,12 +5,13 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from statistics import mean
+from typing import Any
 
 import yaml
 from scipy.stats import spearmanr
 
 from paperglean.config import Settings
-from paperglean.gate import profile_seed_ids
+from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
 from paperglean.sources.ingest import feed_errors, ingest_list
@@ -140,8 +141,11 @@ def status_report(
     recent = []
     daily_queues = {}
     tokens = {"calls": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0}
+    last_topics = None
     for row in db.daily_runs():
         data = json.loads(row["stats_json"] or "{}")
+        if last_topics is None and isinstance(data.get("topics"), dict):
+            last_topics = data["topics"]
         run = {key: row[key] for key in ("id", "job", "status", "started_at", "finished_at", "error")}
         if errors := feed_errors(data):
             run["feed_errors"] = errors
@@ -173,7 +177,10 @@ def status_report(
             missing_seeds[report["topic_id"]] = missing
     capped = db.count_capped_screenings(cutoff, today.isoformat())
     seeds = profile_seed_ids(db, profile) if profile is not None else frozenset()
-    pool = Counter(bucket for paper_id, bucket in db.embedded_paper_buckets() if paper_id not in seeds)
+    reserved = db.reserve_paper_ids()
+    pool = Counter(
+        bucket for paper_id, bucket in db.embedded_paper_buckets() if paper_id not in seeds and paper_id not in reserved
+    )
     return {
         "paths": profile.paths if profile is not None else None,
         "recent_runs": recent,
@@ -183,4 +190,25 @@ def status_report(
         "rejected_and_failed": db.rejected_and_failed_counts(),
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
+        "topics": _topic_status(db, gate_dir, profile, last_topics or {}),
+    }
+
+
+def _topic_status(
+    db: Database, gate_dir: Path, profile: Profile | None, last: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Each topic's Interest path: its Members (when its Membership Model was trained), its Reserve now, and what the
+    latest run that recorded topics read and selected, with the slots it left empty and why."""
+    members = {row["topic_id"]: row["members"] for row in membership_status(gate_dir)}
+    reserve = db.reserve_sizes()
+    topic_ids = [topic.id for topic in profile.active_topics] if profile is not None else sorted(
+        set(members) | set(reserve) | set(last),
+    )
+    return {
+        topic_id: {
+            "members": members.get(topic_id), "reserve": reserve.get(topic_id, 0),
+            "last_run": {key: last[topic_id].get(key) for key in ("read", "cards", "empty")}
+            if topic_id in last else None,
+        }
+        for topic_id in topic_ids
     }

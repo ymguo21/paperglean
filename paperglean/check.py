@@ -11,7 +11,7 @@ from paperglean.embed import create_embedding_client, embedding_context
 from paperglean.embed import registry as embedding_registry
 from paperglean.embed.base import EmbeddingError, normalize_vectors
 from paperglean.embed.service import describe_backlog, embedding_backlog
-from paperglean.gate import prepare_seeds, seed_shortfalls
+from paperglean.membership import prepare_seeds, seed_shortfalls
 from paperglean.llm import LLMError, LLMRequest, open_llm
 from paperglean.llm import registry as llm_registry
 from paperglean.papers import plugins

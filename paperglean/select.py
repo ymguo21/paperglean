@@ -1,17 +1,21 @@
-"""Select and order the interest and exploration candidate queues."""
+"""The queues of a round (`quota_queues`) and the Explore path's candidates.
+
+The Interest path does not pick candidates: it reads its Members first and selects cards from the Reserve
+(`paperglean/read.py`, `paperglean/select_cards.py`). Explore still picks a few candidates per venue, screens them
+and keeps those that pass.
+"""
 
 import re
-from collections import defaultdict, deque
-from collections.abc import Iterator, Sequence
+from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from random import Random
-from typing import Any
 
 from paperglean.config import Settings
 from paperglean.discovery import ExploreSelector, has_map
-from paperglean.gate import GateModels, profile_seed_ids
-from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, PoolScore, Status
+from paperglean.membership import MembershipModels, profile_seed_ids, topic_probabilities
+from paperglean.models import Bucket, Candidate, DecisionType, Paper, Path, Status
 from paperglean.profile import Profile
 from paperglean.store.db import Database
 from paperglean.sources import registry
@@ -93,95 +97,76 @@ def quota_queues(
 
 
 def select_candidates(
-    db: Database, settings: Settings, profile: Profile, scores: Sequence[PoolScore],
-    run_date: date, *, remaining: dict[str, int] | None = None, only: RoundQuota | None = None,
-    models: GateModels | None = None,
+    db: Database, settings: Settings, profile: Profile, run_date: date, *, remaining: dict[str, int] | None = None,
+    only: RoundQuota | None = None, models: MembershipModels | None = None, members: frozenset[int] = frozenset(),
 ) -> list[Candidate]:
-    """Build disjoint in-memory queues in screening order, for the profile's quotas or only `only`.
+    """Build each Explore queue in screening order, for the profile's quotas or only `only`.
 
-    `models` sort Explore's clusters by interest share.
+    Unscreened embedded papers of the queue's venue are eligible, except Seeds and the topics' `members` (they
+    belong to the Interest path); feed papers age out of the recency window as before. `models` (the Membership
+    Models) tell Explore's clusters which the topics already cover, and give each candidate its topics'
+    membership probabilities.
     """
-    score_by_id = {score.paper_id: score for score in scores}
+    from paperglean.read import age_out_feed_papers
+
     seed_ids = profile_seed_ids(db, profile)
     screened_ids = db.screened_paper_ids()
+    age_out_feed_papers(db, settings, run_date, skip=set(seed_ids) | screened_ids)
     by_venue: dict[str, list[Paper]] = defaultdict(list)
-    aged_out = {}
-    cutoff = run_date - timedelta(days=settings.arxiv_window_days)
     for paper in db.iter_papers(status=Status.EMBEDDED):
-        if paper.id in seed_ids or paper.id in screened_ids:
+        if paper.id in seed_ids or paper.id in screened_ids or paper.id in members:
+            continue
+        if paper.bucket == Bucket.FEED and paper.paper_date > run_date:
             continue
         venue = venue_id(paper)
-        if paper.bucket == Bucket.FEED:
-            # Feed papers are eligible within the recency window and age out after it.
-            if paper.paper_date < cutoff:
-                spec = registry.get(venue) if venue is not None else None
-                aged_out[paper.id] = f"outside the {spec.name if spec else 'feed'} window"
-                continue
-            if paper.paper_date > run_date:
-                continue
         if venue is not None:
             by_venue[venue].append(paper)
-    with db.transaction():
-        for paper_id, detail in aged_out.items():
-            db.set_status(paper_id, Status.AGED_OUT, detail)
 
     candidates = []
     chosen = set()
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
-    queues = list(quota_queues(profile, only))
-    explorer = (
-        ExploreSelector(db, settings, profile, run_date, models=models)
-        if any(path == Path.EXPLORE for path, *_ in queues) and has_map(db) else None
-    )
-    for path, venue, queue, quotas in queues:
-        limits = {
-            topic: quota * settings.try_factor if remaining is None else remaining[slot_key(queue, topic)]
-            for topic, quota in quotas.items()
-        }
-        if not any(limits.values()):
+    queues = [queue for queue in quota_queues(profile, only) if queue[0] == Path.EXPLORE]
+    explorer = ExploreSelector(db, settings, profile, run_date, models=models) if queues and has_map(db) else None
+    for _, venue, queue, quotas in queues:
+        limit = quotas[None] * settings.try_factor if remaining is None else remaining[slot_key(queue, None)]
+        if not limit:
             continue
         papers = [paper for paper in by_venue[venue] if paper.id not in chosen]
-        if path == Path.INTEREST:
-            scored = [paper for paper in papers if paper.id in score_by_id]
-            ranks = _topic_ranks(scored, score_by_id)
-            picks = (
-                (paper, topic, _interest_selection(venue, len(scored), score_by_id[paper.id], topic, ranks))
-                for paper, topic in _interest_picks(scored, score_by_id, limits, chosen)
-            )
+        journal = registry.get(venue).bucket == Bucket.JOURNAL
+        if journal:
+            order = _journal_order
         else:
-            journal = registry.get(venue).bucket == Bucket.JOURNAL
-            if journal:
-                order = _journal_order
-            else:
-                papers = [paper for paper in papers if paper.decision_type in _EXPLORE_TIERS]
-                order = _conference_order
-            if explorer is not None:
-                picks = (
-                    (paper, None, {"method": "cluster", "venue": venue, "cluster": cluster})
-                    for paper, cluster in explorer.picks(papers, limits[None], order)
-                )
-            else:
-                ordered = (
-                    sorted(papers, key=lambda paper: (*order(paper), paper.id))
-                    if journal else _conference_exploration(papers, run_date)
-                )
-                picks = ((paper, None, {"method": "random", "venue": venue}) for paper in ordered[:limits[None]])
-        for position, (paper, topic, selection) in enumerate(picks, start=1):
+            papers = [paper for paper in papers if paper.decision_type in _EXPLORE_TIERS]
+            order = _conference_order
+        if explorer is not None:
+            picks = [
+                (paper, {"method": "cluster", "venue": venue, "cluster": cluster})
+                for paper, cluster in explorer.picks(papers, limit, order)
+            ]
+        else:
+            ordered = (
+                sorted(papers, key=lambda paper: (*order(paper), paper.id))
+                if journal else _conference_exploration(papers, run_date)
+            )
+            picks = [(paper, {"method": "random", "venue": venue}) for paper in ordered[:limit]]
+        scores = topic_probabilities(db, settings, models, [paper.id for paper, _ in picks])
+        for position, (paper, selection) in enumerate(picks, start=1):
             chosen.add(paper.id)
-            score = score_by_id.get(paper.id)
-            if path == Path.EXPLORE and score is not None:
-                selection["topics"] = _top_topics(score, None, {}, limit=1)
-            selection["neighbors"] = evidence.nearest(paper.id, topic=topic)
+            score = scores.get(paper.id, {})
+            if score:
+                best = min(score, key=lambda topic: (-score[topic], topic))
+                selection["topics"] = [{"id": best, "score": round(score[best], 4), "rank": None}]
+            selection["neighbors"] = evidence.nearest(paper.id)
             candidates.append(Candidate(
                 paper_id=paper.id,
                 run_date=run_date,
-                path=path,
+                path=Path.EXPLORE,
                 queue=queue,
-                queue_topic=topic,
+                queue_topic=None,
                 queue_pos=position,
-                gate_score=score.gate_score if score else None,
-                topic_scores=score.topic_scores if score else {},
-                gate_model_version=score.gate_model_version if score else None,
+                gate_score=max(score.values()) if score else None,
+                topic_scores=score,
+                gate_model_version=models.model_version if models is not None and score else None,
                 selection=selection,
             ))
     return candidates
@@ -193,55 +178,6 @@ def _journal_order(paper: Paper) -> tuple:
 
 def _conference_order(paper: Paper) -> tuple:
     return (-(paper.venue_year or paper.paper_date.year), _EXPLORE_TIERS[paper.decision_type])
-
-
-def _topic_ranks(papers: list[Paper], scores: dict[int, PoolScore]) -> dict[str, dict[int, int]]:
-    topics = {topic for paper in papers for topic in scores[paper.id].topic_scores}
-    return {
-        topic: {
-            paper.id: rank for rank, paper in enumerate(
-                sorted(papers, key=lambda paper: (-scores[paper.id].topic_scores[topic], paper.id)), start=1,
-            )
-        }
-        for topic in topics
-    }
-
-
-def _top_topics(
-    score: PoolScore, topic: str | None, ranks: dict[str, dict[int, int]], *, limit: int,
-) -> list[dict[str, Any]]:
-    """List the selecting topic first, then the highest-scoring others."""
-    ordered = sorted(score.topic_scores, key=lambda key: (key != topic, -score.topic_scores[key], key))
-    return [
-        {"id": key, "score": round(score.topic_scores[key], 4), "rank": ranks.get(key, {}).get(score.paper_id)}
-        for key in ordered[:limit]
-    ]
-
-
-def _interest_selection(
-    venue: str, pool: int, score: PoolScore, topic: str | None, ranks: dict[str, dict[int, int]],
-) -> dict[str, Any]:
-    return {"method": "interest", "venue": venue, "pool": pool, "topics": _top_topics(score, topic, ranks, limit=2)}
-
-
-def _interest_picks(
-    papers: list[Paper], scores: dict[int, PoolScore],
-    limits: dict[str | None, int], chosen: set[int],
-) -> Iterator[tuple[Paper, str | None]]:
-    slots = deque()
-    for topic, limit in limits.items():
-        if not limit:
-            continue
-        ranked = sorted(papers, key=lambda paper: (-scores[paper.id].topic_scores[topic], paper.id))
-        slots.append((topic, limit, iter(ranked)))
-    while slots:
-        topic, limit, ranked = slots.popleft()
-        paper = next((paper for paper in ranked if paper.id not in chosen), None)
-        if paper is not None:
-            chosen.add(paper.id)
-            yield paper, topic
-            if limit > 1:
-                slots.append((topic, limit - 1, ranked))
 
 
 def _conference_exploration(papers: list[Paper], run_date: date) -> list[Paper]:

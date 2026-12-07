@@ -17,13 +17,14 @@ from paperglean.store.papers import (  # noqa: F401  (re-exported for callers)
     PaperQueries,
 )
 from paperglean.store.research_map import ResearchMapQueries
+from paperglean.store.reserve import ReserveQueries
 from paperglean.store.runs import RunQueries
 from paperglean.store.screenings import ScreeningQueries
 
 
 class Database(
     PaperQueries, EmbeddingQueries, ExtractionQueries, ScreeningQueries, FeedbackQueries, RunQueries,
-    ResearchMapQueries,
+    ResearchMapQueries, ReserveQueries,
 ):
     """Open a PaperGlean database with foreign keys enabled, migrating it to the latest schema."""
 

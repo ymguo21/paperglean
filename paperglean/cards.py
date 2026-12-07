@@ -40,7 +40,11 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
     for row in db.card_rows(None if unread else day):
         output = json.loads(row["output_json"])
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
-        gate_score = row["gate_score"]
+        selection = json.loads(row["selection_json"]) if row["selection_json"] else {}
+        selected = selection.get("method") == "select"
+        # Cards Select took carry the Interest attribute's probability; older cards the ranking gate's score.
+        interest = selection.get("interest") if selected else row["gate_score"]
+        diversity = selection.get("diversity") if selected else None
         payload["cards"].append({
             "ref": f"{row['run_date']}/{row['card_no']}",
             "paper_id": row["paper_id"],
@@ -55,10 +59,12 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "topic_id": topic_id,
             "topic": topics.get(topic_id, "Other"),
             **output["summary"],
-            "interest": round(1 + 4 * gate_score, 1) if gate_score is not None else None,
+            "interest": round(1 + 4 * interest, 1) if interest is not None else None,
             "quality": row["quality"],
             "reason": output["quality"]["reason"],
             "why": reader.why(row, output),
+            # The card's Diversity label and how many cards with it the reader had before this one.
+            "diversity": {"label": diversity["label"], "earlier": diversity["earlier"]} if diversity else None,
             "feedback": feedback_fields(Feedback(
                 interest=row["feedback_interest"], quality=row["feedback_quality"],
                 note=row["note"], read=bool(row["feedback_read"]), read_at=row["read_at"],

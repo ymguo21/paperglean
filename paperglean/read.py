@@ -1,0 +1,85 @@
+"""The read stage's choice: which unread Members to screen this run (the screening loop is in `paperglean/daily.py`).
+
+An unread Member is a Member of an active topic, embedded, never screened, and published at a venue where the topic
+has an Interest quota (a paper at any other venue could never become a card). A feed paper must be inside
+`arxiv_window_days`; older ones age out as before. Full mode reads every unread Member, in `read_order`, up to
+`read.max_per_run` per run over all topics.
+"""
+
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
+
+from paperglean.attributes import Attributes, RunContext
+from paperglean.config import Settings
+from paperglean.models import Bucket, Paper, Status
+from paperglean.pipeline.reading import ReadCandidate, read_order
+from paperglean.profile import Profile
+from paperglean.select import RoundQuota
+from paperglean.sources import registry
+from paperglean.store.db import Database
+from paperglean.venues import venue_id
+
+# Each active topic's Members: paper id -> membership probability.
+Members = dict[str, dict[int, float]]
+
+
+def age_out_feed_papers(db: Database, settings: Settings, run_date: date, *, skip: set[int]) -> None:
+    """Mark embedded feed papers older than `arxiv_window_days` as aged out, except the papers in `skip`."""
+    cutoff = run_date - timedelta(days=settings.arxiv_window_days)
+    aged_out = {}
+    for paper in db.iter_papers(status=Status.EMBEDDED):
+        if paper.id in skip or paper.bucket != Bucket.FEED or paper.paper_date >= cutoff:
+            continue
+        venue = venue_id(paper)
+        spec = registry.get(venue) if venue is not None else None
+        aged_out[paper.id] = f"outside the {spec.name if spec else 'feed'} window"
+    with db.transaction():
+        for paper_id, detail in aged_out.items():
+            db.set_status(paper_id, Status.AGED_OUT, detail)
+
+
+def _readable(paper: Paper, run_date: date) -> bool:
+    return paper.status == Status.EMBEDDED and not (paper.bucket == Bucket.FEED and paper.paper_date > run_date)
+
+
+def unread_members(
+    db: Database, profile: Profile, members: Members, run_date: date, *, only: RoundQuota | None = None,
+) -> dict[str, list[tuple[Paper, str]]]:
+    """Each active topic's unread Members as (paper, venue id), in no particular order.
+
+    `only` (an extra round's one queue) limits them to its venue and topic: none for an Explore queue.
+    """
+    screened = db.screened_paper_ids()
+    result: dict[str, list[tuple[Paper, str]]] = {}
+    for topic in profile.active_topics:
+        venues = {venue for venue, count in profile.topic_quota(topic).items() if count > 0}
+        if only is not None:
+            # An extra round's one queue replaces the profile's quotas, as it does for the slots.
+            venues = {only.venue} if only.path == "interest" and only.topic in (None, topic.id) else set()
+        found = []
+        for paper_id in members.get(topic.id, {}):
+            if paper_id in screened:
+                continue
+            paper = db.get_paper(paper_id)
+            if paper is None or not _readable(paper, run_date):
+                continue
+            venue = venue_id(paper)
+            if venue in venues:
+                found.append((paper, venue))
+        result[topic.id] = found
+    return result
+
+
+def reading_list(
+    ctx: RunContext, attributes: Attributes, unread: Mapping[str, Sequence[tuple[Paper, str]]], limit: int,
+) -> list[ReadCandidate]:
+    """The unread Members to screen this run: every topic's, with the attributes' estimates, in `read_order`, cut at
+    `limit`."""
+    candidates = []
+    for topic_id, entries in unread.items():
+        ids = [paper.id for paper, _ in entries]
+        estimates = {item.name: item.estimate(ctx, topic_id, ids) if ids else {} for item in attributes}
+        for paper, venue in entries:
+            known = {name: values[paper.id] for name, values in estimates.items() if paper.id in values}
+            candidates.append(ReadCandidate(paper.id, topic_id, venue, paper.paper_date, known))
+    return read_order(candidates)[:limit]

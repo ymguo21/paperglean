@@ -15,15 +15,12 @@ decision_overrides: {}
 try_factor: 3
 arxiv_window_days: 7               # days a feed paper (arXiv or another feed) stays eligible
 
+# Each topic's Membership Model: its Seeds against a random background of the pool, no reader feedback. A paper is a
+# Member of a topic at probability 0.5 or more. A topic's `gate` block in profile.yaml overrides these for it.
 gate:
   C: 100
   n_background: 5000
   w_seed: 1.0
-  w_pos: { 5: 2.0, 4: 1.0 }
-  w_neg: { 1: 2.0, 2: 1.0 }
-  w_deep: 1.0                      # a deep-marked card without an Interest rating counts as a positive
-  w_mismatch: 0                    # off; 0.1-0.3 makes Interest cards screened as another topic (or none) weak
-                                   # negatives, which can cost seed recovery on broad topics
 
 discovery:
   papers_per_cluster: 150          # average research-map cluster size

@@ -17,7 +17,6 @@ topics:
     gate:
       C: 2.0
       w_seed: 1.5
-      w_pos: {5: 3.0}
       n_background: 100
   - id: t_beta
     name: Topic Beta

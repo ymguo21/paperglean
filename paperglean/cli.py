@@ -197,11 +197,11 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         return 0
     if command == "gate-status":
         from paperglean.discovery import discovery_report
-        from paperglean.gate import explore_auc, gate_status
+        from paperglean.membership import explore_auc, membership_status
 
         passed_over = settings.discovery.passed_over_weight > 0
         _print_json({
-            "topics": gate_status(paths.gate_dir),
+            "topics": membership_status(paths.gate_dir),
             "explore_feedback": explore_auc(db, passed_over=passed_over),
             "discovery": discovery_report(db, passed_over=passed_over),
         })
