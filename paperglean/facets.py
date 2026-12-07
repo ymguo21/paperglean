@@ -30,6 +30,8 @@ from paperglean.store.db import Database, decode_vector, encode_vector
 # profile: at 0.5 about 90% of the members of the collapsed topic mention it in their title or abstract, at 0.4
 # about 80% and at 0.3 about 40%, and a looser membership let facet allocation reach into neighbouring topics.
 MEMBER_PROBABILITY = 0.5
+# A membership model whose scores (logits) over the pool span less than this separates nothing.
+SEPARATION = 1e-6
 # A facet holds about this many member papers or more, so a small topic gets fewer facets.
 MIN_FACET_MEMBERS = 15
 # Rebuild a topic's facets when its member count moves beyond this factor of the count at the last build.
@@ -72,12 +74,13 @@ class TopicFacets:
 def _member_rows(model, matrix: np.ndarray) -> np.ndarray:
     """Row indices of the papers the membership model scores at `MEMBER_PROBABILITY` or more.
 
-    A constant model (trained without negatives) scores every paper alike and so separates nothing: no members.
+    A model that scores every paper alike (trained without negatives, or on identical vectors) separates nothing,
+    so the topic has no members; comparing such scores with the threshold would depend on rounding.
     """
-    if not model.coefficients.any():
+    logits = matrix @ model.coefficients + model.intercept
+    if not len(logits) or np.ptp(logits) < SEPARATION:
         return np.empty(0, dtype=np.int64)
-    threshold = np.log(MEMBER_PROBABILITY / (1 - MEMBER_PROBABILITY))
-    return np.flatnonzero(matrix @ model.coefficients + model.intercept >= threshold)
+    return np.flatnonzero(logits >= np.log(MEMBER_PROBABILITY / (1 - MEMBER_PROBABILITY)))
 
 
 def _stale(build, facets, settings: Settings, today: date, members: int, rebuild: bool) -> bool:
