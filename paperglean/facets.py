@@ -126,7 +126,8 @@ def update_facets(
     """Rebuild stale facets and load every active topic's facets; returns them and their run statistics.
 
     `rebuild` forces a rebuild (the research map was rebuilt this run). A topic without a membership model, or
-    without member papers and declared facets, gets no facets, and its Interest queue keeps the plain score order.
+    without member papers (whatever facets it declares), gets no facets, and its Interest queue keeps the plain
+    score order.
     """
     if models is None or not models.membership:
         return {}, {}
@@ -144,7 +145,8 @@ def update_facets(
             continue
         rows = pure.member_rows(matrix @ model.coefficients + model.intercept)
         declared = _declared(db, topic, row_of)
-        if not len(rows) and not declared:
+        if not len(rows):
+            # No usable boundary, even with declared facets: the queue keeps its score order.
             stats[topic.id] = {"status": "no_members", "facets": 0, "members": 0}
             continue
         stored = db.topic_facets(topic.id)
@@ -267,8 +269,8 @@ def recent_cards(db: Database, settings: Settings, facets: TopicFacets, today: d
     vector, so the counts do not depend on the facet ids stored with them.
 
     A card counts as shown for a facet only when it belongs to the topic: screening placed it under the topic, or
-    its paper is a current member. A fallback pick from a venue without members, or a card screening placed under
-    another topic, would otherwise be charged to whichever facet sits nearest and cost it real picks.
+    its paper is a current member. A card screening placed under another topic, or one picked before the topic
+    had a membership boundary, would otherwise be charged to whichever facet sits nearest and cost it real picks.
     """
     since = today - timedelta(days=settings.facets.recent_days - 1)
     cards = db.topic_cards(facets.topic_id, since=since, until=today)

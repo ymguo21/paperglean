@@ -124,11 +124,15 @@ def _queue_fill(item: dict) -> dict:
     """A slot's cards against its quota; adjacent cards are listed but do not fill it.
 
     Runs stored before `adjacent` was recorded lack the key, so their slots show no adjacent count.
+    `out_of_members` is listed only when the slot's venue ran out of papers that belong to its topic.
     """
     fill = {"cards": item["cards"], "quota": item["quota"]}
     if "adjacent" in item:
         fill["adjacent"] = item["adjacent"]
     fill["filled"] = item["cards"] - item.get("adjacent", 0) >= item["quota"]
+    if item.get("out_of_members"):
+        # Fewer cards than the quota because the venue held no more papers of the topic, not for lack of tries.
+        fill["out_of_members"] = True
     return fill
 
 

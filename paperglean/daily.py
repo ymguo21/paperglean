@@ -228,12 +228,16 @@ def pick_candidates(
 ) -> list[Candidate]:
     """Fill each slot's queue with up to its try budget of candidates, in screening order.
 
-    Records how many of each topic's candidates came from each facet (`facets.<topic>.picks`).
+    Records how many of each topic's candidates came from each facet (`facets.<topic>.picks`), and marks the
+    Interest slots whose venue ran out of papers that belong to their topic (`queues.<slot>.out_of_members`).
     """
+    exhausted: set[str] = set()
     candidates = select_candidates(
         run.db, run.settings, run.profile, scores, run.run_date, remaining=plan.remaining, only=run.quota,
-        models=models, facets=facets,
+        models=models, facets=facets, exhausted=exhausted,
     )
+    for slot in exhausted & run.stats.queues.keys():
+        run.stats.queues[slot].out_of_members = True
     for topic_id in facets or {}:
         picks: dict[str, int] = {}
         for candidate in candidates:

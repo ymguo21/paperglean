@@ -33,8 +33,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `facets.max_facets`, `facets.explore_share`, `facets.recent_days`. Each candidate's stored
   selection records its facet, and `paperglean status` reports how each topic's last 20 on-topic
   cards spread over its facets, flagging `facet_collapse`. On a real multi-topic profile, the
-  share of the collapsed topic's cards from its dominant research-map cluster fell from about 53% to
-  35% in an eight-day replay.
+  share of the collapsed topic's on-topic cards from its dominant research-map cluster fell from 68% to
+  50% in an eight-day replay.
 - `gate.feedback_cap` (default 1.0) caps the weight of cards rated 4–5 and deep-marked cards at the
   seeds' weight, and ratings no longer decide which papers belong to a topic, only their order.
   Existing gates retrain with the cap on the next daily run.
@@ -70,6 +70,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `2..5`, or `main`), reading the copy already in `--out DIR` when there is one.
 
 ### Changed
+
+- An Interest quota is now an upper bound per venue. A topic shows only papers that belong to it (those its
+  seeds-only membership model scores at 0.5 or more): when a venue has no more of them, the topic's slot there stays
+  empty for the day instead of showing the venue's best-scoring papers outside the topic. Expect fewer Interest
+  cards from venues where a topic has little, such as a journal outside its field. `paperglean status` marks such a
+  slot `out_of_members`, and forced runs and extra rounds treat it as done. A topic whose membership model has no
+  member papers keeps its score order.
 
 - Deep reads use the project skills `paperglean-explainer` and `paperglean-archiver`, which replace
   `paperglean-deep-read` and `paperglean-archive`; update `deep_read` settings that name the old

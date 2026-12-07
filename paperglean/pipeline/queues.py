@@ -39,8 +39,9 @@ def carried_queues(stats: Any) -> dict[str, Mapping[str, Any]] | None:
 
 
 def _done(entry: QueueStats, target: int, adjacent_cap: int) -> bool:
-    """A slot is done once it has its on-topic cards or this round's share of adjacent cards."""
-    return entry.on_topic >= target or entry.adjacent >= adjacent_cap
+    """A slot is done once it has its on-topic cards or this round's share of adjacent cards, or once its venue
+    has run out of papers that belong to its topic today."""
+    return entry.on_topic >= target or entry.adjacent >= adjacent_cap or entry.out_of_members
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,8 @@ def plan_queues(queues: Mapping[str, QueueStats], try_factor: int, *, extra: boo
     what is left of `quota * try_factor` after the day's screenings and failures; a slot that is done gets no
     budget. An extra round aims at `quota` more on-topic cards than the slot has and gets a fresh
     `quota * try_factor` budget. Either way a slot also stops once the round has given it `quota` adjacent
-    cards, so a round shows at most `2 * quota` cards per slot.
+    cards, so a round shows at most `2 * quota` cards per slot. A slot whose venue ran out of its topic's papers
+    earlier in the day (`QueueStats.out_of_members`) is done and gets no budget in any round.
     """
     targets = {}
     remaining = {}
@@ -74,7 +76,7 @@ def plan_queues(queues: Mapping[str, QueueStats], try_factor: int, *, extra: boo
         if extra:
             targets[slot] = entry.on_topic + entry.quota
             adjacent_caps[slot] = entry.adjacent + entry.quota
-            remaining[slot] = entry.quota * try_factor
+            remaining[slot] = 0 if entry.out_of_members else entry.quota * try_factor
         else:
             targets[slot] = entry.quota
             adjacent_caps[slot] = entry.quota
