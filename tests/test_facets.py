@@ -405,7 +405,7 @@ def test_status_lists_a_slot_that_ran_out_of_member_papers():
     assert "out_of_members" not in _queue_fill({**item, "out_of_members": False})
 
 
-def test_a_slot_out_of_members_is_done_for_the_day():
+def test_an_out_of_members_mark_carries_over_but_does_not_end_a_slot():
     from paperglean.pipeline.queues import plan_queues
     from paperglean.pipeline.state import QueueStats
 
@@ -413,7 +413,7 @@ def test_a_slot_out_of_members_is_done_for_the_day():
     assert entry.out_of_members and entry.to_json()["out_of_members"] is True
     for extra in (False, True):
         plan = plan_queues({"s": entry}, 3, extra=extra)
-        assert plan.done("s", entry) and plan.remaining["s"] == 0
+        assert not plan.done("s", entry) and plan.remaining["s"] == 6
     # Older runs stored no such key: nothing carries over.
     assert not QueueStats.open(2, {"screen_failed": 0, "permanent_extract_failed": 0}).out_of_members
 
@@ -482,3 +482,82 @@ def test_topic_facets_record_fields():
     facets = TopicFacets("t", [5, 6], pure.normalize(DIRECTIONS[:2]), {1: 5, 2: 5, 3: 6}, "current")
     assert facets.mass == {5: 2, 6: 1}
     assert facets.nearest(np.array([[0.1, 1.0, 0.0]])) == [6]
+
+
+def _stage_inputs(monkeypatch):
+    """Settings, profile (one topic, one ICLR Interest slot with the default try budget) and fake extraction and
+    screening for running the daily stages on a small pool."""
+    import json
+    from pathlib import Path
+
+    from paperglean.models import Extraction, ExtractionMethod, Screening
+
+    monkeypatch.setenv("LLM_MODEL", "offline-model")
+    settings = load_settings()
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=3))
+    profile = _profile(settings)
+    output = json.loads((Path(__file__).parent / "fixtures/screen/matched.json").read_text())
+    output["topic"]["topic_id"] = profile.active_topics[0].id
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, paper_id: Extraction(
+        paper_id=paper_id, method=ExtractionMethod.HTML))
+    monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, *_args, **_kwargs: Screening(
+        paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output))
+    return settings, profile
+
+
+def test_a_slot_that_runs_out_of_member_papers_still_screens_the_ones_it_picked(monkeypatch):
+    from paperglean.daily import open_run, pick_candidates, plan_round, screen_candidates
+
+    settings, profile = _stage_inputs(monkeypatch)
+    topic_id = profile.active_topics[0].id
+    slot = f"interest.iclr/{topic_id}"
+    with Database(":memory:") as db:
+        member = _paper(db, settings, "Member", [1.0, 0.0, 0.0])
+        outsiders = [_paper(db, settings, f"Outsider {index}", [-1.0, -1.0, -0.5 * index]) for index in range(3)]
+        facets, facet_stats = update_facets(db, settings, profile, _models(settings, topic_id), TODAY)
+        assert list(facets[topic_id].facet_of) == [member]
+        scores = _scores(db, settings, topic_id, [member, *outsiders], lambda _: 0.5)
+        run = open_run(db, settings, profile, TODAY, force=False, extra=False)
+        run.stats.facets = facet_stats
+        plan = plan_round(run)
+        assert plan.remaining[slot] == settings.try_factor
+        candidates = pick_candidates(run, scores, plan, facets=facets)
+        assert [candidate.paper_id for candidate in candidates] == [member]
+        screen_candidates(run, candidates, plan)
+        entry = run.stats.queues[slot]
+        assert (entry.screened, entry.cards, entry.out_of_members) == (1, 1, True)
+
+
+def test_later_runs_of_the_day_check_the_venue_again(monkeypatch, caplog):
+    from paperglean.daily import FILLED_NOTICE, open_run, pick_candidates, plan_round, publish_cards, screen_candidates
+
+    settings, profile = _stage_inputs(monkeypatch)
+    topic_id = profile.active_topics[0].id
+    slot = f"interest.iclr/{topic_id}"
+    models = _models(settings, topic_id)
+
+    def run_once(db, ids, *, force=False, extra=False):
+        facets, facet_stats = update_facets(db, settings, profile, models, TODAY)
+        run = open_run(db, settings, profile, TODAY, force=force, extra=extra)
+        run.stats.facets = facet_stats
+        plan = plan_round(run)
+        candidates = pick_candidates(run, _scores(db, settings, topic_id, ids, lambda _: 0.5), plan, facets=facets)
+        screen_candidates(run, candidates, plan)
+        publish_cards(run, facets)
+        return run.stats.queues[slot], candidates
+
+    with Database(":memory:") as db:
+        member = _paper(db, settings, "Member", [1.0, 0.0, 0.0])
+        outsider = _paper(db, settings, "Outsider", [-1.0, -1.0, -1.0])
+        entry, _ = run_once(db, [member, outsider])
+        assert (entry.cards, entry.out_of_members) == (1, True)
+        # A forced run finds the venue still without papers of the topic: nothing to screen, and it says so.
+        entry, candidates = run_once(db, [outsider], force=True)
+        assert candidates == [] and entry.out_of_members
+        assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records)
+        # The venue gains a member paper (a new ingest): an extra round picks and screens it.
+        caplog.clear()
+        added = _paper(db, settings, "New member", [0.9, 0.1, 0.0])
+        entry, candidates = run_once(db, [outsider, added], extra=True)
+        assert [candidate.paper_id for candidate in candidates] == [added]
+        assert entry.cards == 2 and not any(record.getMessage() == FILLED_NOTICE for record in caplog.records)

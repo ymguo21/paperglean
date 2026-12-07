@@ -169,10 +169,12 @@ too without counting against them in the next venue.
 
 A topic with facets never takes a paper outside its membership boundary. When no facet has an available member
 paper in the venue, the slot gets no further candidates, even with try budget left, and `pick_candidates` marks it
-`out_of_members`. The mark carries over to the day's later runs, and a marked slot counts as done
-(`QueuePlan.done`): it gets no budget in a forced run or an extra round, and the `FILLED_NOTICE` check treats it as
-filled. A topic's Interest quota is therefore an upper bound per venue, reached only when the venue holds enough of
-its papers. A topic without facets (no membership model, a model that separates nothing, or a failed facet
+`out_of_members`. The candidates it did get are screened as usual. The mark is a record, not a state that ends the
+slot: each later run of the day (forced or extra) selects for the slot again and sets the mark from what it finds,
+so a venue that has gained papers of the topic since (a feed collected again, a venue ingested) fills the slot,
+and one that has not costs nothing because it yields no candidates. A forced run whose open slots all yield none
+logs `FILLED_NOTICE`, as `plan_round` does when they are all done. A topic's Interest quota is therefore an upper
+bound per venue, reached only when the venue holds enough of its papers. A topic without facets (no membership model, a model that separates nothing, or a failed facet
 update) keeps its plain score order. Try budgets, disjoint queues and the order of slots are unchanged, and the
 output is deterministic for a given database state and run date.
 
@@ -266,7 +268,7 @@ A `queues` entry, in stored order:
 | `permanent_extract_failed` | Papers whose extraction failed for good, carried over through the day |
 | `quota` | The slot's quota |
 | `adjacent` | Of the day's `cards`, Interest cards that screening placed under another topic or none; they do not count toward `quota` (always 0 for Explore). Missing from runs stored before it was added |
-| `out_of_members` | The slot's venue ran out of papers that belong to its topic (an Interest slot of a topic with facets), so the slot is done for the day; carried over from the day's previous run. Always false for Explore. Missing from runs stored before it was added |
+| `out_of_members` | The slot's venue ran out of papers that belong to its topic (an Interest slot of a topic with facets) when this run selected its candidates; the candidates it got are screened. Set by each run that selects for the slot, carried over from the day's previous run otherwise. Always false for Explore. Missing from runs stored before it was added |
 
 Readers: `review.status_report` (recent runs, `queues`, including `adjacent` when stored, `llm`, and
 `facets.<topic>.recent` of the newest succeeded run that has it, which it flags as `facet_collapse` per
