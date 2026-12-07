@@ -34,6 +34,7 @@ from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, p
 from paperglean.pipeline.state import RunStats, TopicStats
 from paperglean.profile import Profile
 from paperglean.read import Members, age_out_feed_papers, read_slots, reading_list, unread_members
+from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import RoundQuota, select_candidates, slot_key
 from paperglean.select_cards import SlotNeed, selection_record, select_topic
@@ -59,15 +60,20 @@ MAX_TRANSIENT_FAILURES = 3
 PreparedSeeds = dict[str, dict[str, Paper | None]]
 
 
-def _record_screening(db: Database, candidate: Candidate, screen: Screening, tau_q: int) -> None:
-    decision = decide(candidate, screen, tau_q)
+def _record_screening(
+    db: Database, candidate: Candidate, screen: Screening, tau_q: float, quality: QualitySettings,
+    calibration: Calibration,
+) -> None:
+    """Store a screening with its composed Quality; the floor applies to the calibrated Quality."""
+    composition = compose(screen.output, quality)
+    decision = decide(candidate, screen, tau_q, calibration.apply(composition.value))
     scores = candidate.topic_scores
     best_topic = max(sorted(scores), key=scores.__getitem__) if scores else None
     db.insert_screening(
         paper_id=candidate.paper_id, run_date=candidate.run_date, path=candidate.path, queue=candidate.queue,
         queue_topic=candidate.queue_topic, queue_pos=candidate.queue_pos, gate_score=candidate.gate_score,
         gate_topic_id=best_topic, llm_model=screen.llm_model, profile_hash=screen.profile_hash,
-        output=screen.output, quality=decision.quality, score_capped=decision.score_capped,
+        output=screen.output, quality=composition.value, score_capped=composition.capped,
         topic_id=decision.topic_id, suggested_topic=decision.suggested_topic, passed=decision.passed,
         reject_reason=decision.reject_reason, tokens_in=screen.tokens_in, tokens_cached=screen.tokens_cached,
         tokens_out=screen.tokens_out, selection=candidate.selection,
@@ -91,7 +97,7 @@ def _refresh_screening_counts(db: Database, stats: RunStats) -> None:
 
 def _record_read(
     db: Database, paper: Paper, topic_id: str, venue: str, membership: float, run_date: date, position: int,
-    screen: Screening, tau_q: int,
+    screen: Screening, tau_q: float, quality: QualitySettings,
 ) -> None:
     """Store a read Member's Screening and put it in the Reserve of `topic_id` (with `membership`, its probability).
 
@@ -102,12 +108,13 @@ def _record_read(
         paper_id=paper.id, run_date=run_date, path=QueuePath.INTEREST, queue=f"interest.{venue}", queue_topic=topic_id,
         queue_pos=position, gate_score=membership, topic_scores={topic_id: membership}, gate_model_version=None,
     )
-    decision = decide(candidate, screen, tau_q)
+    composition = compose(screen.output, quality)
+    decision = decide(candidate, screen, tau_q, composition.value)
     db.insert_screening(
         paper_id=paper.id, run_date=run_date, path=candidate.path, queue=candidate.queue, queue_topic=topic_id,
         queue_pos=position, gate_score=membership, gate_topic_id=topic_id, llm_model=screen.llm_model,
-        profile_hash=screen.profile_hash, output=screen.output, quality=decision.quality,
-        score_capped=decision.score_capped, topic_id=decision.topic_id, suggested_topic=decision.suggested_topic,
+        profile_hash=screen.profile_hash, output=screen.output, quality=composition.value,
+        score_capped=composition.capped, topic_id=decision.topic_id, suggested_topic=decision.suggested_topic,
         passed=False, reject_reason=None, tokens_in=screen.tokens_in, tokens_cached=screen.tokens_cached,
         tokens_out=screen.tokens_out, selection={"method": "read", "venue": venue, "membership": round(membership, 4)},
     )
@@ -321,7 +328,7 @@ def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
             with db.transaction():
                 stats.count_usage(screening)
                 _record_read(db, paper, topic_id, item.venue, accepted[topic_id], run.run_date, position, screening,
-                             run.profile.tau_q)
+                             run.profile.tau_q, quality_settings(run.settings))
                 entry.read += 1
                 run.checkpoint()
 
@@ -412,6 +419,7 @@ def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePla
     """
     db, stats = run.db, run.stats
     outages = 0
+    quality, calibration = quality_settings(run.settings), load_calibration(db)
     with http_client(run.settings) as http:
         for candidate in candidates:
             slot = slot_key(candidate.queue, candidate.queue_topic)
@@ -452,7 +460,7 @@ def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePla
             outages = 0
             with db.transaction():
                 stats.count_usage(screening)
-                _record_screening(db, candidate, screening, run.profile.tau_q)
+                _record_screening(db, candidate, screening, run.profile.tau_q, quality, calibration)
                 _refresh_screening_counts(db, stats)
                 run.checkpoint()
 

@@ -58,7 +58,7 @@ class TopicSelection:
     excluded: dict[str, int] = field(default_factory=dict)
 
 
-def _exclusion(row: Mapping[str, Any], quality: float | None, floor: int) -> str | None:
+def _exclusion(row: Mapping[str, Any], quality: float | None, floor: float) -> str | None:
     if row["negative_hits"]:
         return "negative"
     if quality is None:

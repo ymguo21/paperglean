@@ -20,6 +20,7 @@ registered section in turn; it knows no section's keys.
 | `search` (`search_sources`) | `paperglean/search_settings.py` | search source names |
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
 | `deep_read` | `paperglean/deep_read_settings.py` | `DeepReadSettings` |
+| `quality` | `paperglean/quality/settings.py` | `QualitySettings` |
 | `select`, `read` | `paperglean/select_settings.py` | `SelectSettings`, `ReadSettings` ([attributes.md](attributes.md)) |
 
 `Settings` also carries `pdf` (PDF download limits, fixed in `paperglean/papers/config.py`), `env`

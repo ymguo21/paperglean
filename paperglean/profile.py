@@ -14,11 +14,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from paperglean.gate_settings import GateSettings, gate_settings
 from paperglean.models import Path as ReadingPath
 from paperglean.papers.refs import is_arxiv_id, unversioned
-from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, read_yaml, strings, text
+from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, number, read_yaml, strings, text
 from paperglean.sources.builtin import ARXIV_CATEGORY
 from paperglean.sources.settings import venue_quotas
 
 MIN_TOPIC_SEEDS = 5
+
+
+def _quality_floor(value: object) -> float:
+    """`tau_q`: the lowest Quality (1 to 5, halves allowed such as 3.5) a paper may have to become a card."""
+    floor = number(value, "tau_q")
+    if not 1 <= floor <= 5:
+        raise ConfigError("tau_q must be a number from 1 to 5")
+    return floor
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,7 +62,7 @@ class Profile:
     arxiv_categories: tuple[str, ...]
     paths: dict[str, bool]
     quotas: dict[str, dict[str, int]]
-    tau_q: int
+    tau_q: float  # the Quality floor, 1 to 5
     topics: tuple[Topic, ...]
     negative_constraints: tuple[str, ...]
     quality_preferences: QualityPreferences
@@ -182,7 +190,7 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
             path.value: venue_quotas(quota_data.get(path, {}), f"quotas.{path}", explore=path == ReadingPath.EXPLORE)
             for path in ReadingPath
         },
-        tau_q=integer(raw.get("tau_q", 3), "tau_q", 1, 5),
+        tau_q=_quality_floor(raw.get("tau_q", 3)),
         topics=tuple(topics),
         negative_constraints=strings(raw.get("negative_constraints"), "negative_constraints"),
         quality_preferences=QualityPreferences(

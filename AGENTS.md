@@ -104,12 +104,13 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean cards [--date D \| --unread]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
+| `paperglean deep-read score <ref> <1-5> [--by agent\|reader] [--reason TEXT]` | Agent | Record the quality score a deep read ended with (the reader's own with `--by reader`); it calibrates Quality |
 | `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), each topic's Members, Reserve and what the latest run read and selected (`topics`, with empty slots and why), and processing diagnostics |
 | `paperglean gate-status` | Agent | Show each topic's Membership Model (seeds, background, Member count, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
 | `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose Membership Model needs attention |
-| `paperglean quality-review` | Agent | Show quality agreement, threshold suggestion, and disagreements |
+| `paperglean quality-review` | Agent | Show quality agreement, the calibration, threshold suggestion, and disagreements |
 
 ### Setup and maintenance
 

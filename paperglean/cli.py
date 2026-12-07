@@ -70,6 +70,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     deep_list.add_argument("--date", type=_date_arg, help="Include all marks made on this date in the profile time zone")
     deep_done = deep_actions.add_parser("done", help="Record that a deep-reading conversation started")
     deep_done.add_argument("ref")
+    deep_score = deep_actions.add_parser(
+        "score", help="Record the quality score (1-5) a deep read ended with; a later score replaces it",
+    )
+    deep_score.add_argument("ref")
+    deep_score.add_argument("score", type=int, choices=range(1, 6), metavar="SCORE")
+    deep_score.add_argument("--by", choices=("agent", "reader"), default="agent",
+                            help="Who gave the score: the explaining agent (default) or the reader")
+    deep_score.add_argument("--reason", help="The reason given with the score, in one line")
     web = commands.add_parser("web", help="Open the local card page")
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
@@ -238,6 +246,10 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
 
         if args.deep_action == "done":
             _print_json(mark_deep_done(db, args.ref))
+        elif args.deep_action == "score":
+            from paperglean.quality import record_deep_read_score
+
+            _print_json(record_deep_read_score(db, args.ref, args.score, source=args.by, reason=args.reason))
         else:
             _print_json(list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read))
     elif command == "quality-review":

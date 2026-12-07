@@ -70,6 +70,17 @@ deep_read:
   archive_skill: paperglean-archiver
 
 
+# How a paper's Quality (1-5) is composed from its screening's sub-scores, and calibrated to your own quality
+# scores: the Quality rating on a card, and the score a deep read ends with (docs/rubrics.md).
+quality:
+  weights: { originality: 1.0, significance: 1.0 }  # the base: weighted mean of the two 1-5 ratings
+  minor_concerns: 0.5              # points off for minor soundness concerns (major concerns cap Quality at 2)
+  weak_presentation: 0.5           # points off when the presentation prevents understanding the contribution
+  preference: 0.5                  # points on for a match with quality_preferences.prefer, off for .avoid; 0 ignores them
+  calibration:
+    prior_weight: 10               # your scores move Quality by about n / (n + 10) of how far they differ from it
+    deep_read_weight: 2            # a deep-read score counts as this many Quality ratings on cards
+
 # How Select scores each paper of a topic's Reserve: Diversity factor x Quality factor x Interest factor
 # (docs/development/attributes.md). Diversity weighs most, then Quality, then Interest.
 select:

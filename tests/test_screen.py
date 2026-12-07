@@ -15,6 +15,7 @@ from paperglean.config import load_settings
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Paper, Status
 from paperglean.paths import RESOURCES
 from paperglean.profile import load_profile
+from paperglean.quality import compose
 from paperglean.screen import rubrics
 from paperglean.screen.llm import ScreeningError, _instructions, screen_paper
 from paperglean.screen.settings import ScreeningSettings
@@ -76,19 +77,23 @@ def _output(name="matched"):
 
 def test_bundled_prompt_keeps_reviewed_wording():
     assert sha256((RESOURCES / "screen.md").read_bytes()).hexdigest() == (
-        "585ce65596d96fb3176289a79cd74f061eaa72a57a7a97b0c0bef6ac3a48b3bd"
+        "2ba1c72d3cafbda61082e07b08f9482cec686af7be70adbcde634a4bcdd87d19"
     )
 
 
-def test_ml_with_ai4science_plugin_sends_the_prompt_and_schema_of_before_rubrics(ai4science, openai_client):
-    """prompt_v1.md and schema_v1.json were rendered by the code before AI4Science became a plugin."""
+def test_ml_with_ai4science_plugin_sends_the_reviewed_prompt_and_schema(ai4science, openai_client):
+    """prompt_v2.md and schema_v2.json are the 1-5 sub-score rubric with the AI4Science plugin, as reviewed.
+
+    prompt_v1.md and schema_v1.json, the rubric with a model-computed total score, were rendered by the code before
+    AI4Science became a plugin; schema_v1.json still serves as a plugin rubric in the old format.
+    """
     paper, extraction, profile, settings = ai4science
     _, create = openai_client
     create.return_value = _response(_output("suggested"))
     screen_paper(paper, extraction, profile, settings)
     request = create.call_args.kwargs
-    assert request["input"][0]["content"] == (_FIXTURES / "screen" / "prompt_v1.md").read_text(encoding="utf-8")
-    snapshot = json.loads((_FIXTURES / "screen" / "schema_v1.json").read_text(encoding="utf-8"))
+    assert request["input"][0]["content"] == (_FIXTURES / "screen" / "prompt_v2.md").read_text(encoding="utf-8")
+    snapshot = json.loads((_FIXTURES / "screen" / "schema_v2.json").read_text(encoding="utf-8"))
     # Same keys in the same order, so the SDK serialises the same bytes.
     assert json.dumps(request["text"]["format"]["schema"]) == json.dumps(snapshot)
     assert request["text"]["format"]["name"] == "paper_screening"
@@ -98,7 +103,7 @@ def test_ml_rubric_alone_offers_only_the_ml_profile(screen_input):
     _, _, profile, settings = screen_input
     active = rubrics.select("ml")
     text = _instructions(profile, active)
-    before = (_FIXTURES / "screen" / "prompt_v1.md").read_text(encoding="utf-8")
+    before = (_FIXTURES / "screen" / "prompt_v2.md").read_text(encoding="utf-8")
     section = before[before.index("\n\n## ai4science\n"):before.index("\n\n# Researcher's quality preferences")]
     expected = before.replace(section, "")
     for line in ("- `ai4science`: ", "  - (`ai4science`) "):
@@ -121,7 +126,16 @@ def test_screen_schema_accepts_hand_written_fixtures_and_is_strict(ai4science):
     del invalid["summary"]["gist"]
     assert not validator.is_valid(invalid)
     invalid = _output()
-    invalid["quality"]["score"] = 6
+    invalid["quality"]["originality"]["rating"] = 6
+    assert not validator.is_valid(invalid)
+    invalid = _output()
+    invalid["quality"]["significance"]["rating"] = "high"
+    assert not validator.is_valid(invalid)
+    invalid = _output()
+    invalid["quality"]["score"] = 4
+    assert not validator.is_valid(invalid)
+    invalid = _output()
+    del invalid["quality"]["preferences"]
     assert not validator.is_valid(invalid)
     invalid = _output()
     invalid["quality"]["originality"]["extra"] = "Unexpected"
@@ -207,7 +221,7 @@ def test_profile_mismatch_retries_and_repairs_suggestion_and_score(ai4science, o
     screening = screen_paper(*ai4science)
     assert create.call_count == 2
     assert screening.output["topic"]["suggested_topic"] == "Paired prompts"
-    assert screening.output["quality"]["score"] == 2
+    assert compose(screening.output).value == 2
     assert screening.score_capped
     assert (screening.tokens_in, screening.tokens_cached, screening.tokens_out) == (86, 24, 34)
     assert "Retrying invalid screening output for paper 1 (ValueError)" in caplog.text

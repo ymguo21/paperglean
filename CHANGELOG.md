@@ -37,6 +37,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `paperglean deep-read score <ref> <1-5>` records the quality score a deep read ended with
+  (`--by reader` for the reader's own, `--reason` for its reason). The deep-read first message tells
+  the conversation to record its score and every change to it. A later score replaces the earlier
+  one; the agent's score never replaces one the reader gave. Database schema version 4 adds the
+  `deep_read_scores` and `quality_calibration` tables.
+- Quality is calibrated to the reader's own scores: the Quality rating on a card and, counting twice
+  as much, the deep-read score. Each daily run refits a monotone correction of the composed value,
+  shrunk toward no change (`quality.calibration`), so a handful of scores moves Quality only a
+  little. `paperglean quality-review` reports it under `calibration`.
+
 - `paperglean daily --extra --quota <interest|explore>.<venue>=N` adds a round of cards from one
   venue only, without editing the profile: N Interest cards for each active topic (or for one topic
   with `--topic <topic_id>`), or N Explore cards. It runs after today's daily run has succeeded.
@@ -64,6 +74,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The screening rubric rates `originality` and `significance` from 1 to 5, each level with its own
+  anchor, instead of high, medium or low with "when torn, choose the lower", and the model no longer
+  computes a total score. It lists the researcher's preferences the paper matches in
+  `quality.preferences` instead of adding or taking a point inside the total. Quality is composed in
+  code (`paperglean/quality/`): the mean of the two ratings, 0.5 off for minor soundness concerns or
+  a presentation that prevents understanding, 0.5 on or off for a preference match, capped at 2 for
+  major soundness concerns; the weights and points are the new `quality` settings section. Screenings
+  stored before keep their old score as their Quality. Contribution profiles from plugins need no
+  change; a plugin rubric that still asks for `quality.score` keeps working with that score
+  (docs/rubrics.md).
+- `tau_q` is a floor on the 1-5 Quality and accepts half points such as 3.5. Cards show Quality with
+  one decimal and the sub-scores it was composed from.
 - Deep reads use the project skills `paperglean-explainer` and `paperglean-archiver`, which replace
   `paperglean-deep-read` and `paperglean-archive`; update `deep_read` settings that name the old
   skills. The archiver files each paper under one topic from the user's `profile.yaml` (a new topic

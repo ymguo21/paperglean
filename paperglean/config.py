@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from paperglean.embed.settings import EmbeddingSettings
     from paperglean.gate_settings import GateSettings
     from paperglean.llm.settings import LLMSettings
+    from paperglean.quality.settings import QualitySettings
     from paperglean.screen.settings import ScreeningSettings
     from paperglean.select_settings import ReadSettings, SelectSettings
     from paperglean.sources.settings import IngestSettings
@@ -43,6 +44,7 @@ SECTION_MODULES = (
     "paperglean.search_settings",
     "paperglean.web_settings",
     "paperglean.deep_read_settings",
+    "paperglean.quality.settings",
     "paperglean.select_settings",
 )
 
@@ -79,6 +81,7 @@ class Settings:
     search_sources: tuple[str, ...]  # `search.sources`
     web_port: int  # `web.port`
     deep_read: "DeepReadSettings"  # skills deep-read conversations use
+    quality: "QualitySettings"  # how Quality is composed from sub-scores and calibrated
     select: "SelectSettings"  # how Select weighs Diversity, Quality and Interest
     read: "ReadSettings"  # how many unread Members the read stage screens per run
     env: Mapping[str, str] = field(repr=False)

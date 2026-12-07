@@ -18,8 +18,11 @@ from paperglean.attributes.defaults import NEUTRAL_INTEREST, ConstantInterest, N
 
 def load_attributes(settings) -> Attributes:
     """The modules a daily run uses, built from the settings."""
+    # Imported here: paperglean.quality imports the attribute bases from this package.
+    from paperglean.quality import ScreenedQuality
+
     return Attributes(
         diversity=NoLabels(),
-        quality=ScreeningScore(),
+        quality=ScreenedQuality(),
         interest=ConstantInterest(),
     )
