@@ -110,7 +110,7 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), each topic's Members, Reserve and what the latest run read and selected (`topics`, with empty slots and why), processing diagnostics, and each topic's Diversity labels and last audit (`diversity_labels`) |
 | `paperglean labels list\|audit [--topic ID]` | Agent | List each topic's Diversity labels with their papers and cards shown, or the consistency audits and merges of its labels |
-| `paperglean gate-status` | Agent | Show each topic's Membership Model (seeds, background, Member count, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method |
+| `paperglean gate-status` | Agent | Show each topic's Membership Model (seeds, background, Member count, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method, cluster kind (core, adjacent, far) and interest tier (high, medium, low) |
 | `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose Membership Model needs attention |
 | `paperglean quality-review` | Agent | Show quality agreement, the calibration, threshold suggestion, and disagreements |
 

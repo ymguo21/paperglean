@@ -7,7 +7,7 @@ calls every registered section in turn; it knows no section's keys itself.
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Literal
 
 from paperglean.settings.validate import ConfigError, known_keys, mapping
@@ -27,6 +27,8 @@ class Section:
     a mapping and then handles keys outside `keys`: `unknown="reject"` raises "<name> contains
     unknown parameters: ..." and `unknown="warn"` ignores them and records a warning that
     `paperglean check` prints; `hint` is appended to either message for the section's own keys.
+    `retired_keys` maps top-level keys the section once accepted and no longer reads to their replacement:
+    a user file that still sets one keeps loading, and the warning says it no longer has an effect.
     Leave `keys` as None for a scalar, a list or a mapping keyed by ids, and validate it in `load`.
 
     Every key in `keys` needs a default in `paperglean/resources/settings.yaml` unless it is listed in
@@ -43,6 +45,7 @@ class Section:
     unknown: Literal["reject", "warn"] = "reject"
     hint: str = ""
     optional: tuple[str, ...] = ()
+    retired_keys: Mapping[str, str] = field(default_factory=dict)
     missing: Any = None
     env: tuple[str, ...] = ()
     finish: Callable[[Any, Mapping[str, str]], Any] | None = None
@@ -104,6 +107,10 @@ def _unknown_keys(section: Section, value: dict, warnings: list[str]) -> None:
             continue  # the loader reports a value of the wrong type
         name = ".".join((section.key, *path))
         hint = "" if path else section.hint
+        retired = section.retired_keys if not path else {}
+        for key in sorted(raw.keys() & retired.keys(), key=str):
+            warnings.append(f"{name}.{key} no longer has an effect and is ignored; use {retired[key]} instead")
+        known = known | retired.keys()
         if section.unknown == "reject":
             known_keys(raw, name, known, hint=hint)
             continue

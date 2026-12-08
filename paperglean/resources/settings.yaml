@@ -34,7 +34,19 @@ interest:
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
-  adjacent_share: 0.7              # share of Explore picks from clusters near your topics
+  # Each Explore queue ranks the clusters it can draw from by interest (how likely you are to engage with a card
+  # from them) and cuts them into tiers by rank. A cluster in a higher tier must stay more likely to be drawn:
+  # each tier's share divided by its size has to fall from high to low.
+  tier_sizes:
+    high: 0.1                      # top 10% of the queue's clusters
+    medium: 0.2                    # the next 20%; the rest are low
+  tier_shares:                     # chance that a pick draws each tier (add up to 1); an empty tier passes it on
+    high: 0.5
+    medium: 0.3
+    low: 0.2
+  recency_discount: 0.5            # within a tier, a cluster's weight halves for each Explore card it gave in the
+  recency_days: 14                 # last 14 days (today included) and each pick from it earlier in the run; a
+                                   # cluster may give several cards a day. recency_discount 1 turns this off
   passed_over_weight: 0            # off; 0.5 makes an Explore card you marked read without rating or deep-marking
                                    # it count as half a miss for its cluster (only if you mark what you like)
 

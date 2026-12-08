@@ -9,6 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Screening rates on a re-anchored scale. The `ml` profile's calibration line now reads: against papers
+  accepted at top ML venues, 3 is a typical accepted paper, 4 clearly stronger than typical (about the
+  top quarter), 5 among the best few percent, and 1–2 below what such venues accept; the bundled
+  AI4Science profile says the same against its field's top journals. The earlier line made 4 "a solid
+  contribution at a top ML venue", which nearly every paper in a pool of conference papers is, so
+  ratings fell on 3 and 4. This has not been measured with a model yet. Papers screened from now on
+  get lower ratings than before and are not comparable with earlier screenings; a `tau_q` of 3 may now
+  hide typical papers with minor soundness concerns (Quality 2.5), so review it with `paperglean
+  quality-review` after re-screening. If you copied `ai4science.py` into `user/shared/plugins/`, copy
+  it again so both profiles rate on the same scale.
 - The Interest path reads first and selects afterwards. Each topic's papers (its *Members*) are
   decided by its seeds alone: a Membership Model trained on the seeds against random pool papers,
   with no reader feedback; a paper is a Member at probability 0.5 or more. A paper several topics
@@ -30,8 +40,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   examples or `explicit_auc`. `try_factor` applies to Explore slots only. Interest cards no longer
   count as *adjacent*: membership, not the screening's topic, decides whose card a paper is.
 - Explore excludes the topics' Members and asks the Membership Models which research-map clusters
-  the topics cover; its picking, screening and quality gate are unchanged. An Explore card's topic fit
+  the topics cover; its screening and quality gate are unchanged. It no longer skips the core
+  clusters (20% or more of their papers fit a topic): it draws their non-Member papers too. Before,
+  a paper in a core cluster that no topic accepted was read by neither path. An
+  Explore card's `why.cluster.map_kind` says whether its cluster is core, adjacent or far (null on
+  older cards; `why.cluster.kind` is the prior it was drawn with, `adjacent` for core clusters), and
+  the card page says when it came from a core cluster. `paperglean gate-status` adds
+  `explore_hit_rate.cluster.core`; `cluster.adjacent` and `cluster.far` now count by the cluster's own
+  kind, and cards picked before it was recorded by their draw as before. An Explore card's topic fit
   (`interest` on the card, the gate AUC in `gate-status`) is now the best membership probability.
+- Explore chooses clusters by interest tier instead of by near-or-far arms. A cluster's interest is
+  the mean of its posterior on engaging with a card from it (the prior from how near it lies to the
+  topics, updated by feedback as before); it replaces the Thompson draw. Each Explore queue ranks the
+  clusters it can draw from by interest and cuts them into tiers: the top 10% are high, the next 20%
+  medium, the rest low (`discovery.tier_sizes`). Each pick draws a tier with shares 50% / 30% / 20%
+  (`discovery.tier_shares`); a tier with no cluster left passes the pick to the nearest tier that has
+  one, medium to high first. A cluster in a higher tier is always likelier to be drawn: settings
+  whose share-to-size ratio does not fall from high to low are rejected, and with few clusters the
+  tier sizes are adjusted to keep the order. Within a tier, a cluster's weight halves for each
+  Explore card it gave in the last 14 days, the run date included, and for each pick from it earlier
+  in the same run (`discovery.recency_discount`, `discovery.recency_days`), so the same clusters no
+  longer come back day after day. The rule that a cluster gives at most one Explore card a day is
+  gone: a venue with a large quota can take several papers from a cluster it ranks high, each
+  repeat discounted, and a queue with no eligible paper left stays short. Feedback can now move a
+  cluster into any tier, wherever it lies on the map. While the Interest path is on, the feedback on
+  the Interest cards that fall in a cluster counts toward its interest for at most four cards in all,
+  whatever the cluster's kind, so the clusters nearest your topics no longer sit at their prior below
+  far clusters with one liked card; a cluster's Explore cards count in full and can move it down a
+  tier, and only Explore cards reach the neighbouring clusters of an area. With the Interest path
+  off, every card counts in full, as before.
+  `discovery.adjacent_share` and `discovery.core_share` no longer have an effect: a settings file
+  that sets them still loads, and `paperglean check` names `discovery.tier_shares` instead. An
+  Explore card's `why.cluster` adds `tier`, `interest`, `recent_cards`, `recent_days` and
+  `run_picks` (null on older cards); the card page shows the tier and the cluster's recent cards, and `paperglean
+  gate-status` adds hit rates by tier (`explore_hit_rate.cluster.tier`).
 - Cards that Select took carry `why.method: select`, their score and factors (`why.select`) and
   their Diversity label with how many cards with it came before (`diversity`).
 
@@ -114,8 +156,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `why.screening.adjacent`, `queue_topic_id` and `queue_topic`; `runs.stats_json` records `adjacent`
   per queue slot, and `paperglean status` counts a slot as filled only by its on-topic cards.
 - Explore sorts research-map clusters by how many of their papers your trained topic gates score at
-  0.5 or more: clusters at 20% or more stay with Interest, clusters with at least the map-wide share
-  are adjacent, and the rest are far. Without trained gates the earlier rule (clusters holding seeds,
+  0.5 or more: clusters at 20% or more are core, clusters with at least the map-wide share are
+  adjacent, and the rest are far. Without trained gates the earlier rule (clusters holding seeds,
   and their areas) still applies. Explore cards show that share.
 - Explore learns from deep marks (as likes), and feedback on one cluster also reaches the other
   Explore clusters in its area, at half weight and never for more than four cards' worth. An opt-in

@@ -161,3 +161,39 @@ def test_check_warns_about_ignored_settings(monkeypatch, capsys):
         f"WARN Settings — {paths.user_settings}: llm.store is not a setting and is ignored (known keys in llm: "
         f"backend, options, reasoning, training_cutoff){LLM_HINT}",
     ]
+
+
+RETIRED_SHARES = (
+    "no longer has an effect and is ignored; use discovery.tier_shares (high, medium and low tiers of clusters "
+    "ranked by interest) instead"
+)
+
+
+def test_retired_discovery_shares_still_load_and_name_their_replacement(monkeypatch, capsys):
+    # Settings files written for the near-or-far and core-or-adjacent splits keep loading.
+    _user_settings("discovery:\n  adjacent_share: 0.9\n  core_share: 0.5\n  rebuild_days: 3\n")
+    settings = load_settings(credentials=False)
+    assert settings.discovery.rebuild_days == 3
+    assert not hasattr(settings.discovery, "adjacent_share") and not hasattr(settings.discovery, "core_share")
+    assert settings.discovery.tier_shares == (0.5, 0.3, 0.2)
+    assert settings.warnings == (f"discovery.adjacent_share {RETIRED_SHARES}", f"discovery.core_share {RETIRED_SHARES}")
+    # A key that never existed is still rejected.
+    _user_settings("discovery:\n  adjacent_shares: 0.9\n")
+    with pytest.raises(ConfigError, match="discovery contains unknown parameters: adjacent_shares"):
+        load_settings(credentials=False)
+
+    for key in ("LLM_API_KEY", "LLM_MODEL", "EMBED_API_KEY"):
+        monkeypatch.setenv(key, "offline")
+    _user_settings("discovery:\n  core_share: 0.5\n")
+    settings = load_settings()
+    for probe in ("_llm", "_embedding", "_openreview"):
+        monkeypatch.setattr(check, probe, lambda *_: "Reachable")
+    monkeypatch.setattr(check, "create_embedding_client", lambda _: object())
+    monkeypatch.setattr(check, "prepare_seeds", lambda *_: {})
+    monkeypatch.setattr(check, "schedule_action", lambda *_, **__: {"registered": False})
+    paths = user_paths()
+    paths.profile.write_text((Path(__file__).with_name("fixtures") / "profile_with_seeds.yaml").read_text())
+    with Database(":memory:") as db:
+        check.run_check(db, settings, paths, REPO_ROOT)
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARN Settings")]
+    assert lines == [f"WARN Settings — {paths.user_settings}: discovery.core_share {RETIRED_SHARES}"]

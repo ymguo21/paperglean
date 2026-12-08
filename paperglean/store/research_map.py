@@ -172,10 +172,11 @@ class ResearchMapQueries(StoreBase):
             )
         }
 
-    def cluster_ratings(self) -> dict[int, tuple[int, int, int]]:
+    def cluster_ratings(self, *, path: str | None = None) -> dict[int, tuple[int, int, int]]:
         """(engaged, disliked, passed over) published cards by cluster, for clusters with any of them.
 
         Engaged and disliked follow `ENGAGED` and `DISLIKED`; passed over are cards marked read that are neither.
+        With `path` (`interest` or `explore`), only the cards of that reading path count.
         """
         return {
             row["cluster_id"]: (row["liked"], row["disliked"], row["passed_over"])
@@ -188,9 +189,10 @@ class ResearchMapQueries(StoreBase):
                 FROM feedback f
                 JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
                 JOIN paper_clusters pc ON pc.paper_id = f.paper_id
+                WHERE ? IS NULL OR s.path = ?
                 GROUP BY pc.cluster_id
                 HAVING liked + disliked + passed_over > 0
-                """
+                """, (path, path),
             )
         }
 
@@ -213,16 +215,21 @@ class ResearchMapQueries(StoreBase):
         vectors = np.frombuffer(buffer, dtype=FLOAT16).reshape(len(rows), dim).astype(np.float32)
         return clusters, vectors
 
-    def explore_clusters_used(self, run_date: date) -> set[int]:
-        """Clusters of the papers screened on the Explore path on a day."""
-        return {
-            row[0] for row in self.conn.execute(
-                """
-                SELECT pc.cluster_id FROM screenings s JOIN paper_clusters pc USING (paper_id)
-                WHERE s.run_date = ? AND s.path = 'explore'
-                """, (run_date.isoformat(),),
-            )
-        }
+    def count_explore_screenings(self, run_date: date) -> int:
+        """Papers screened on the Explore path on a day (earlier rounds); seeds the day's Explore draws."""
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM screenings WHERE run_date = ? AND path = 'explore'", (run_date.isoformat(),),
+        ).fetchone()[0]
+
+    def explore_cards_by_cluster(self, start: date, end: date) -> dict[int, int]:
+        """Published Explore cards per cluster (by the current map) with a run date from `start` to before `end`."""
+        return dict(self.conn.execute(
+            """
+            SELECT pc.cluster_id, COUNT(*) FROM screenings s JOIN paper_clusters pc USING (paper_id)
+            WHERE s.path = 'explore' AND s.card_no IS NOT NULL AND s.run_date >= ? AND s.run_date < ?
+            GROUP BY pc.cluster_id
+            """, (start.isoformat(), end.isoformat()),
+        ).fetchall())
 
     def rated_cluster_cards(self) -> list[dict[str, Any]]:
         """Interest-rated cards of clustered papers, highest rating and newest first.

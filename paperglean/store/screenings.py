@@ -169,23 +169,35 @@ class ScreeningQueries(StoreBase):
             """
         ).fetchall()]
 
-    def explore_ratings(self, *, passed_over: bool = False) -> list[tuple[str, str | None, bool]]:
-        """(selection method, cluster kind, engaged) for every Explore card the user responded to.
+    def explore_ratings(
+        self, *, passed_over: bool = False,
+    ) -> list[tuple[str, str | None, str | None, str | None, bool]]:
+        """(selection method, cluster kind, cluster map kind, tier, engaged) for every Explore card the user responded to.
+
+        The kind is the prior the cluster was drawn with (adjacent or far; the near-or-far draw on cards picked
+        before interest tiers), the map kind the cluster's own (core, adjacent or far; None on cards picked before
+        it was recorded) and the tier the interest tier the pick came from (high, medium or low; None on cards picked
+        before tiers).
 
         A card counts once it has an Interest rating or is engaged (a deep mark without a rating); with
         `passed_over`, a card that is only marked read counts too. It is engaged by `ENGAGED`.
         """
         responded = f"f.interest IS NOT NULL OR COALESCE({ENGAGED}, 0)" + (" OR f.read = 1" if passed_over else "")
-        return [(row["method"], row["kind"], bool(row["engaged"])) for row in self.conn.execute(
-            f"""
-            SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
-                   json_extract(s.selection_json, '$.cluster.kind') AS kind,
-                   CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged
-            FROM screenings s JOIN feedback f USING (paper_id)
-            WHERE s.path = 'explore' AND s.card_no IS NOT NULL
-              AND ({responded})
-            """
-        )]
+        return [
+            (row["method"], row["kind"], row["map_kind"], row["tier"], bool(row["engaged"]))
+            for row in self.conn.execute(
+                f"""
+                SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
+                       json_extract(s.selection_json, '$.cluster.kind') AS kind,
+                       json_extract(s.selection_json, '$.cluster.map_kind') AS map_kind,
+                       json_extract(s.selection_json, '$.cluster.tier') AS tier,
+                       CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged
+                FROM screenings s JOIN feedback f USING (paper_id)
+                WHERE s.path = 'explore' AND s.card_no IS NOT NULL
+                  AND ({responded})
+                """
+            )
+        ]
 
     def card_cluster_ids(self, run_date: date) -> list[int]:
         """Distinct Explore clusters recorded in a day's passed screenings."""

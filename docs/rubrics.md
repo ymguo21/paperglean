@@ -6,7 +6,7 @@ the JSON schema the answer must match. PaperGlean core targets machine-learning 
 one rubric, `ml`.
 
 A rubric offers the model one or more **contribution profiles**. A profile describes one field: when
-to choose it, what a rating of 4 means there (its calibration), its contribution types (the
+to choose it, where the ratings sit for that field (its calibration), its contribution types (the
 `classification` values, such as `Theory` or `Method`) with rating guidance, and optional extra
 soundness checks. The model first picks the profile that fits the paper, then a contribution type of
 that profile, and rates the paper with that profile's guidance. The `ml` rubric has one profile of
@@ -175,6 +175,18 @@ each, add `presentation` and `preferences` if missing, drop `score` and the scor
 template, and tell the model not to compute a total. Contribution profiles need no change: their
 guidance may keep saying high, medium or low, which the `ml` template maps to 4–5, 3 and 1–2, and
 their calibration line now says what a rating of 4 means.
+
+### What the built-in calibration means
+
+The `ml` profile calibrates against papers accepted at top ML venues: 3 is a typical accepted paper,
+4 is clearly stronger than typical (about the top quarter of accepted papers), 5 is among the best
+few percent, and 1–2 is below what such venues accept. The bundled AI4Science profile does the same
+against its field's top journals. Earlier the line read "score 4 = solid contribution at a top ML
+venue"; since almost every paper in a pool of conference papers is one, 4 was the expected answer
+and ratings fell on 3 and 4. A paper screened under the new line therefore gets a lower rating than
+it would have before, and the two are not comparable: review `tau_q` with `paperglean
+quality-review` once papers have been screened under it. A plugin profile's own calibration line is
+not changed; write it relative to the papers its field's pool holds, for the same reason.
 
 ## How Quality is composed
 
