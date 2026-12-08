@@ -620,16 +620,19 @@ function whyPanel(card) {
         + "is drawn less often for each card it gave recently and each earlier pick in the same run";
     }
     const passed = cluster.passed_over ?? 0;
-    // While the Interest path is on, a core cluster's own counts are its Explore cards; its Interest cards count
-    // apart, capped (see the tooltip).
-    const cards = core ? "Explore cards" : "cards";
+    // While the Interest path is on, a cluster's own counts are its Explore cards and its Interest cards count apart,
+    // capped (see the tooltip). That holds for every cluster on cards picked by interest tier (tier set), and for
+    // core clusters on older cards.
+    const exploreOnly = core || Boolean(cluster.tier);
+    const cards = exploreOnly ? "Explore cards" : "cards";
     const history = row("History", cluster.liked || cluster.disliked || passed
       ? `Earlier ${cards} from this cluster: ${cluster.liked} liked, ${cluster.disliked} rated 1–2`
         + (passed ? `, ${passed} read and passed over` : "")
       : `No feedback on ${cards} from this cluster yet`);
     history.title = "Liked: rated 4–5, or marked for deep reading without a rating. "
       + "Feedback on nearby Explore clusters in the same area also counts a little, at most as much as four cards"
-      + (core ? ". So does your feedback on this cluster's Interest cards, at most as much as four cards" : "");
+      + (cluster.tier ? ". While the Interest path is on, so does your feedback on this cluster's Interest cards, "
+        + "at most as much as four cards" : "");
   } else {
     row("Pick", `Newest ${card.venue} papers (no research map yet)`);
   }

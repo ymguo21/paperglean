@@ -42,18 +42,16 @@ PRIORS = {"adjacent": (2.0, 2.0), "far": (1.0, 2.0)}
 # cluster: with ~140 eligible clusters and ~11 Explore cards a day, per-cluster posteriors stayed at their priors.
 AREA_SHARE = 0.5
 # The area term is a prior of bounded strength: past this many weighted observations its weight shrinks so it never
-# counts for more, and a cluster's own cards decide. Without the cap, an area's ~30 Interest cards a day would make
-# its posteriors sharp within weeks and fix Explore's interest ranking on the user's existing topics.
+# counts for more, and a cluster's own cards decide. Without the cap, a busy area's many cards would make its
+# posteriors sharp within weeks and fix Explore's interest ranking on the user's existing topics.
 AREA_MAX_EVIDENCE = 4.0
-# While the Interest path is on, the feedback on a core cluster's Interest-path cards (its Members) says how much the
-# reader likes the cluster's subject, so it counts toward the cluster's interest, but with bounded strength: together
-# those cards count for at most this many cards. Uncapped, one reader's 156 Interest cards in core clusters (against
-# 4 Explore cards) would pin every core cluster in the high tier whatever its Explore cards say; with no count at
-# all, core clusters stayed at their prior and far clusters with one or two liked cards outranked them.
+# While the Interest path is on, the feedback on the Interest-path cards in a cluster (Members of a topic) says how much
+# the reader likes the cluster's subject, so it counts toward the cluster's interest, whatever its kind, but with
+# bounded strength: together those cards count for at most this many cards. Uncapped, one reader's 156 Interest cards
+# in core clusters (against 4 Explore cards) would pin every core cluster in the high tier whatever its Explore cards
+# say; with no count at all, core clusters stayed at their prior and far clusters with one or two liked cards
+# outranked them.
 INTEREST_PATH_MAX_EVIDENCE = 4.0
-# The map kinds whose Interest-path cards count with that bound while the Interest path is on; the Interest-path cards
-# of other clusters count in full, as their Explore cards do. A replay can widen it to compare rules.
-CAPPED_INTEREST_PATH_KINDS = frozenset({"core"})
 TIERS = ("high", "medium", "low")
 # Where a pick goes when its tier has no cluster with a paper left: the nearest tier that has one. Medium is as near to high
 # as to low and falls back to high first, so the share of an empty medium tier never lifts low clusters above high
@@ -236,9 +234,9 @@ class ClusterState:
     """How a cluster relates to the user's topics and to feedback on cards from it and its area.
 
     `liked`, `disliked` and `passed_over` count the cluster's own published cards (engaged, rated 1-2, read and
-    neither); the `path_` counts are a core cluster's Interest-path cards, kept apart while the Interest path is on
-    because they count with bounded strength (`INTEREST_PATH_MAX_EVIDENCE`); the `area_` counts sum the other
-    clusters of its area (see `cluster_states` for which cards a core cluster counts). `interest_share` and `topic_shares` are set when the kind came from trained gates
+    neither); while the Interest path is on, those are its Explore cards, and the `path_` counts are its Interest-path
+    cards, kept apart because they count with bounded strength (`INTEREST_PATH_MAX_EVIDENCE`); the `area_` counts sum
+    the other clusters' own counts in its area (see `cluster_states`). `interest_share` and `topic_shares` are set when the kind came from trained gates
     (see `cluster_states`), and are None otherwise. `passed_over_weight` is `discovery.passed_over_weight`: how
     much of a failure a passed-over card is, 0 (the default) when such cards are not counted.
     """
@@ -307,9 +305,10 @@ def tier_sizes(count: int, fractions: Sequence[float], shares: Sequence[float]) 
     High holds `fractions[0]` of them, rounded half up and at least one; high and medium together hold
     `fractions[0] + fractions[1]`, rounded; low holds the rest. Settings validation makes each tier's share over
     its fraction fall from high to low, so a cluster in a higher tier is drawn more often whenever the tiers hold
-    their fractions. With few clusters rounding can break that (three clusters split 1 / 1 / 1 give medium and
-    low the same 30%), so while two nonempty tiers in a row are out of order (`tier_chances`, which includes the
-    shares empty tiers pass on), the upper one gives its lowest cluster to the tier below. Each step moves a
+    their fractions. With few clusters rounding can break that (with shares 0.4 / 0.3 / 0.3, three clusters split
+    1 / 1 / 1 give medium and low the same 30%), so while two nonempty tiers in a row are out of order
+    (`tier_chances`, which includes the shares empty tiers pass on), the upper one gives its lowest cluster to the
+    tier below. Each step moves a
     cluster down, so this ends, at the latest with every cluster in one tier.
     """
     if count <= 0:
@@ -388,14 +387,15 @@ def cluster_states(
     the map's embedding space, a cluster holding topic seeds is core, one sharing an area with a core cluster is
     adjacent and the rest are far, with `near_topics` the topics seeded in its area.
 
-    While the Interest path is on, a core cluster's Interest-path cards count apart from its Explore cards (the
-    `path_` counts), and together for at most `INTEREST_PATH_MAX_EVIDENCE` cards: they show its Members, which
-    Explore never picks, and they are many (156 of one user's 268 cards, against 4 Explore cards), so in full they
-    would pin every core cluster in the high tier. Its Explore cards count in full, so feedback on them can still
-    move it down. Only its Explore cards reach its area's totals: its neighbours already carry the near prior from
-    the Membership Models, and the same few observations from every core cluster would flatten the differences their
-    own Explore cards make. `passed_over_weight` is what a card read without a rating or deep mark counts as a
-    failure in the posteriors (0: not at all).
+    While the Interest path is on, every cluster's Interest-path cards count apart from its Explore cards (the
+    `path_` counts), and together for at most `INTEREST_PATH_MAX_EVIDENCE` cards: they show topic Members, which
+    Explore never picks, and they are many (156 of one user's 268 cards fell in core clusters, against 4 Explore
+    cards), so in full they would pin the clusters around the topics in the high tier. A cluster's Explore cards count
+    in full, so feedback on them can still move it down. Only Explore cards reach the area totals: the clusters near a
+    topic already carry the near prior from the Membership Models, and the same few Interest observations reaching
+    every neighbour would flatten the differences their own Explore cards make. With the Interest path off, every
+    card counts in full and reaches the area, as before. `passed_over_weight` is what a card read without a rating
+    or deep mark counts as a failure in the posteriors (0: not at all).
     """
     area = db.cluster_areas()
     if not area:
@@ -431,13 +431,7 @@ def cluster_states(
     explore_cards = db.cluster_ratings(path="explore") if split else all_cards
     path_cards = db.cluster_ratings(path="interest") if split else {}
 
-    def capped(cluster_id: int) -> bool:
-        return split and kinds[cluster_id][0] in CAPPED_INTEREST_PATH_KINDS
-
-    ratings = {
-        cluster_id: (explore_cards if capped(cluster_id) else all_cards).get(cluster_id, (0, 0, 0))
-        for cluster_id in area
-    }
+    ratings = {cluster_id: explore_cards.get(cluster_id, (0, 0, 0)) for cluster_id in area}
     area_totals = defaultdict(lambda: np.zeros(3, dtype=np.int64))
     for cluster_id, counts in ratings.items():
         area_totals[area[cluster_id]] += counts
@@ -445,7 +439,7 @@ def cluster_states(
     for cluster_id, cluster_area in area.items():
         kind, near_topics, interest_share, topic_shares = kinds[cluster_id]
         own = ratings[cluster_id]
-        path = path_cards.get(cluster_id, (0, 0, 0)) if capped(cluster_id) else (0, 0, 0)
+        path = path_cards.get(cluster_id, (0, 0, 0))
         others = area_totals[cluster_area] - own
         states[cluster_id] = ClusterState(
             id=cluster_id, area=cluster_area, kind=kind, seed_topics=tuple(sorted(cluster_topics[cluster_id])),
@@ -466,7 +460,7 @@ class ExploreSelector:
     low. Ranking per queue gives a venue with few near clusters all three tiers too. Clusters of equal interest
     are ordered by a draw for the day, so a tie at a tier boundary does not favour the same cluster every day.
 
-    **Tier draw.** Each pick draws a tier with `discovery.tier_shares` (40% / 30% / 30% by default). When the drawn
+    **Tier draw.** Each pick draws a tier with `discovery.tier_shares` (50% / 30% / 20% by default). When the drawn
     tier has no cluster with a paper left, the pick goes to the nearest tier that has one (`FALLBACK`): high falls
     back to medium, then low; low to medium, then high; medium, between the two, to high first, then low. A cluster
     with no paper left for the queue is no candidate, and a queue with none left at all stays short.
@@ -484,8 +478,8 @@ class ExploreSelector:
     which belong to the Interest path, so a core cluster offers only its other papers and one with none left is
     not ranked. The tiers are the same whether the Interest path is on or off.
 
-    A cluster's posterior pools its own feedback with a bounded share of its area's, and a core cluster's with a
-    bounded share of its Interest-path cards' (`ClusterState.posterior`):
+    A cluster's posterior pools its own feedback with a bounded share of its area's and of its Interest-path cards'
+    (`ClusterState.posterior`):
 
         n     = area_liked + area_disliked + passed_over_weight * area_passed_over
         w     = AREA_SHARE * min(1, AREA_MAX_EVIDENCE / (AREA_SHARE * n))      (w = AREA_SHARE when n = 0)
@@ -497,10 +491,10 @@ class ExploreSelector:
                 + w * (area_disliked + passed_over_weight * area_passed_over)
 
     where `liked` counts engaged cards (rated 4-5, or deep-marked without a rating), `disliked` cards rated 1-2,
-    `passed_over` cards marked read that are neither, the `path_` counts are a core cluster's Interest-path cards
-    while the Interest path is on (0 otherwise; there its other counts are its Explore cards), and the `area_`
-    counts are those of the other clusters in the same area (a core cluster's Explore cards only, while the
-    Interest path is on). The area thus adds `w * n <= AREA_MAX_EVIDENCE` observations and the Interest-path cards
+    `passed_over` cards marked read that are neither. While the Interest path is on, those count the cluster's
+    Explore cards and the `path_` counts its Interest-path cards; with it off, they count all its cards and the
+    `path_` counts are 0. The `area_` counts are the other clusters' own counts in the same area (Explore cards only,
+    while the Interest path is on). The area thus adds `w * n <= AREA_MAX_EVIDENCE` observations and the Interest-path cards
     `v * m <= INTEREST_PATH_MAX_EVIDENCE`, and a cluster's own Explore cards always count in full. The prior is
     `PRIORS[kind]`, where a core cluster's `kind` is adjacent: core and adjacent clusters share the prior and the
     recorded `kind`, and the recorded `map_kind` tells them apart.

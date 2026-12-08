@@ -42,8 +42,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Explore excludes the topics' Members and asks the Membership Models which research-map clusters
   the topics cover; its screening and quality gate are unchanged. It no longer skips the core
   clusters (20% or more of their papers fit a topic): it draws their non-Member papers too. Before,
-  a paper in a core cluster that no topic accepted was read by neither path. While the Interest path
-  is on, a core cluster's share of its area's feedback counts only its Explore cards. An
+  a paper in a core cluster that no topic accepted was read by neither path. An
   Explore card's `why.cluster.map_kind` says whether its cluster is core, adjacent or far (null on
   older cards; `why.cluster.kind` is the prior it was drawn with, `adjacent` for core clusters), and
   the card page says when it came from a core cluster. `paperglean gate-status` adds
@@ -54,7 +53,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the mean of its posterior on engaging with a card from it (the prior from how near it lies to the
   topics, updated by feedback as before); it replaces the Thompson draw. Each Explore queue ranks the
   clusters it can draw from by interest and cuts them into tiers: the top 10% are high, the next 20%
-  medium, the rest low (`discovery.tier_sizes`). Each pick draws a tier with shares 40% / 30% / 30%
+  medium, the rest low (`discovery.tier_sizes`). Each pick draws a tier with shares 50% / 30% / 20%
   (`discovery.tier_shares`); a tier with no cluster left passes the pick to the nearest tier that has
   one, medium to high first. A cluster in a higher tier is always likelier to be drawn: settings
   whose share-to-size ratio does not fall from high to low are rejected, and with few clusters the
@@ -65,9 +64,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gone: a venue with a large quota can take several papers from a cluster it ranks high, each
   repeat discounted, and a queue with no eligible paper left stays short. Feedback can now move a
   cluster into any tier, wherever it lies on the map. While the Interest path is on, the feedback on
-  a core cluster's Interest cards (its Members) counts toward its interest again, for at most four
-  cards in all, so the clusters nearest your topics no longer sit at their prior below far clusters
-  with one liked card; its Explore cards still count in full and can move it down a tier.
+  the Interest cards that fall in a cluster counts toward its interest for at most four cards in all,
+  whatever the cluster's kind, so the clusters nearest your topics no longer sit at their prior below
+  far clusters with one liked card; a cluster's Explore cards count in full and can move it down a
+  tier, and only Explore cards reach the neighbouring clusters of an area. With the Interest path
+  off, every card counts in full, as before.
   `discovery.adjacent_share` and `discovery.core_share` no longer have an effect: a settings file
   that sets them still loads, and `paperglean check` names `discovery.tier_shares` instead. An
   Explore card's `why.cluster` adds `tier`, `interest`, `recent_cards`, `recent_days` and

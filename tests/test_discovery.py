@@ -134,7 +134,7 @@ class FixedDraws:
     """Stand in for the selector's `Random`: every draw is `value`.
 
     The selector first draws one tie-breaker per cluster (all equal here, so ties go to the lower id), then per pick
-    the tier (`value` below 0.4 is high with the default shares) and the cluster within it (0 takes the first
+    the tier (`value` below 0.5 is high with the default shares) and the cluster within it (0 takes the first
     untried cluster in rank order).
     """
 
@@ -210,7 +210,7 @@ def test_discovery_settings_are_validated(tmp_path):
     path = tmp_path / "settings.yaml"
     defaults = load_settings().discovery
     assert defaults.tier_sizes == (0.1, 0.2) and defaults.tier_fractions == pytest.approx((0.1, 0.2, 0.7))
-    assert defaults.tier_shares == (0.4, 0.3, 0.3)
+    assert defaults.tier_shares == (0.5, 0.3, 0.2)
     assert (defaults.recency_discount, defaults.recency_days) == (0.5, 14)
 
     def load(old, new):
@@ -228,19 +228,19 @@ def test_discovery_settings_are_validated(tmp_path):
     with pytest.raises(ConfigError, match="low"):
         load("    medium: 0.2 ", "    medium: 0.2\n    low: 0.7 ")
     # Tier shares add up to 1 and give a higher tier a higher chance per cluster.
-    assert load("    high: 0.4\n    medium: 0.3\n    low: 0.3", "    high: 0.5\n    medium: 0.3\n    low: 0.2").tier_shares \
-        == (0.5, 0.3, 0.2)
+    assert load("    high: 0.5\n    medium: 0.3\n    low: 0.2", "    high: 0.4\n    medium: 0.3\n    low: 0.3").tier_shares == (0.4, 0.3, 0.3)
     with pytest.raises(ConfigError, match=r"discovery\.tier_shares must add up to 1, not 1\.1"):
-        load("    high: 0.4\n", "    high: 0.5\n")
+        load("    high: 0.5\n", "    high: 0.6\n")
     # 0.1 / 0.1 = 1 for high against 0.3 / 0.2 = 1.5 for medium: a medium cluster would be likelier than a high one.
     with pytest.raises(ConfigError, match=r"must fall from high to medium to low, but it is 1 / 1\.5 / 0\.857"):
-        load("    high: 0.4\n    medium: 0.3\n    low: 0.3", "    high: 0.1\n    medium: 0.3\n    low: 0.6")
+        load("    high: 0.5\n    medium: 0.3\n    low: 0.2", "    high: 0.1\n    medium: 0.3\n    low: 0.6")
     # Equal chances in two tiers are rejected too: 0.2 / 0.2 for medium against 0.7 / 0.7 for low.
     with pytest.raises(ConfigError, match="tier_shares must give"):
-        load("    high: 0.4\n    medium: 0.3\n    low: 0.3", "    high: 0.1\n    medium: 0.2\n    low: 0.7")
+        load("    high: 0.5\n    medium: 0.3\n    low: 0.2", "    high: 0.1\n    medium: 0.2\n    low: 0.7")
     # The low tier may have no share of its own; it is then drawn only when the other tiers are empty.
-    assert load("    medium: 0.3\n    low: 0.3", "    medium: 0.6\n    low: 0").tier_shares == (0.4, 0.6, 0.0)
-    # The recency discount is a factor from 0 to 1 (1 turns it off) over a whole number of days (0 turns it off).
+    assert load("    medium: 0.3\n    low: 0.2", "    medium: 0.5\n    low: 0").tier_shares == (0.5, 0.5, 0.0)
+    # The recency discount is a factor from 0 to 1 (1 turns it off) over a whole number of days (0 counts only the
+    # run's own picks).
     assert load("recency_discount: 0.5", "recency_discount: 1").recency_discount == 1
     assert load("recency_days: 14", "recency_days: 0").recency_days == 0
     with pytest.raises(ConfigError, match=r"discovery\.recency_discount must be between 0 and 1"):
@@ -397,7 +397,7 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         assert (default[1].path_liked, default[1].path_disliked, default[1].path_passed_over) == (1, 1, 2)
         # Two Interest cards count (the passed-over ones weigh nothing): within INTEREST_PATH_MAX_EVIDENCE, in full.
         assert default[1].posterior("adjacent") == pytest.approx((2 + 1 + 1 + AREA_SHARE * 1, 2 + 1))
-        # Adjacent and far clusters keep no separate Interest-path counts.
+        # The adjacent and far clusters here have no Interest cards.
         assert all(default[cluster].path_liked == default[cluster].path_disliked == 0 for cluster in (2, 3, 4))
         assert default[2].passed_over == 1 and default[2].posterior("adjacent") == pytest.approx(
             (2 + 1 + AREA_SHARE * 1, 2))
@@ -466,15 +466,17 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         assert selector.states[2].interest == pytest.approx(3.5 / 6)
 
 
-def test_a_core_clusters_interest_path_cards_count_with_a_cap():
+def test_interest_path_cards_count_with_a_cap_in_every_cluster():
     settings = _settings()
     loaded = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
     profile = replace(loaded, paths={"interest": True, "explore": True})
     gates = _gates(settings, t_alpha=2)
     background, alpha, edge = np.eye(DIM)[0], np.eye(DIM)[2], 0.5 * np.eye(DIM)[2]
-    # Each cluster in its own area. Core 1: 10 of 30 papers fit. Adjacent 2: one paper at exactly 0.5. Far: the rest.
+    # Core 1: 10 of 30 papers fit. Adjacent 2: one paper at exactly 0.5. Far: the rest. Each cluster has its own
+    # area, except far clusters 3 and 4, which share one.
     layout = {1: (1, [alpha] * 10 + [background] * 20), 2: (2, [edge] + [background] * 9)}
     layout.update({cluster: (cluster, [background] * 20) for cluster in range(3, 11)})
+    layout[4] = (3, [background] * 20)
     with Database(":memory:") as db:
         members = _hand_map(db, settings, layout)
         numbers = iter(range(1, 100))
@@ -486,8 +488,11 @@ def test_a_core_clusters_interest_path_cards_count_with_a_cap():
         for paper_id in members[1][:10]:
             card(paper_id, path="interest", interest=5)
         card(members[2][1], interest=5)
+        # A far cluster's Interest cards (a topic's Members can sit in a far cluster): six liked and two rated 2.
+        for index, paper_id in enumerate(members[3][:8]):
+            card(paper_id, path="interest", interest=5 if index < 6 else 2)
         papers = [db.get_paper(paper_id) for cluster, ids in members.items()
-                  for paper_id in ids[(13 if cluster == 1 else 2):]]
+                  for paper_id in ids[(13 if cluster == 1 else 8 if cluster == 3 else 2):]]
 
         def high_cluster():
             selector = ExploreSelector(db, settings, profile, DAY, models=gates)
@@ -502,11 +507,17 @@ def test_a_core_clusters_interest_path_cards_count_with_a_cap():
         assert states[1].kind == "core" and states[1].path_liked == 10 and states[1].liked == 0
         assert states[1].interest == pytest.approx((2 + INTEREST_PATH_MAX_EVIDENCE) / (4 + INTEREST_PATH_MAX_EVIDENCE))
         assert top == 1
-        # Only its Explore cards reach the area: no other cluster sees the ten Interest cards.
-        assert all(state.area_liked == 0 for state in states.values())
+        # The far cluster's eight Interest cards count for four, (1 + 3) / (1 + 3 + 2 + 1) = 0.571, below the
+        # adjacent cluster; in full they would give (1 + 6) / 11 = 0.636.
+        assert (states[3].path_liked, states[3].path_disliked, states[3].liked) == (6, 2, 0)
+        assert states[3].interest == pytest.approx(4 / 7)
+        # Only Explore cards reach an area: neither far cluster 4, which shares cluster 3's area, nor any other
+        # cluster sees an Interest card.
+        assert all(state.area_liked == state.area_disliked == 0 for state in states.values())
 
         # Three of its Explore cards rated 1 count in full: (2 + 4) / (2 + 4 + 2 + 3) = 0.545 drops it below the
-        # adjacent cluster. Uncapped, the ten Interest cards would have kept it at (2 + 10) / 17 = 0.71.
+        # adjacent cluster. Uncapped, the ten Interest cards would have kept it at (2 + 10) / 17 = 0.71, and the far
+        # cluster's would have put that one first.
         for paper_id in members[1][10:13]:
             card(paper_id, interest=1)
         top, states = high_cluster()
@@ -516,6 +527,8 @@ def test_a_core_clusters_interest_path_cards_count_with_a_cap():
         # With the Interest path off, nothing changes: every card of the cluster counts in full, as before.
         off = cluster_states(db, replace(profile, paths={"interest": False, "explore": True}), gates)
         assert (off[1].liked, off[1].disliked, off[1].path_liked) == (10, 3, 0)
+        assert (off[3].liked, off[3].disliked, off[3].path_liked) == (6, 2, 0)
+        assert (off[4].area_liked, off[4].area_disliked) == (6, 2)
 
 
 def test_scoring_the_map_is_one_pass_over_the_stored_vectors(monkeypatch):
@@ -725,7 +738,7 @@ def test_a_day_keeps_the_order_across_its_picks():
             repeats += len(picks) - len({info["id"] for _, info in picks})
         per_cluster_day = [tiers[tier] / (days * size) for tier, size in zip(TIERS, sizes, strict=True)]
         assert per_cluster_day[0] > per_cluster_day[1] > per_cluster_day[2]
-        # Without a daily cap a cluster sometimes gives two cards a day: the high tier's three clusters share 2.4
+        # Without a daily cap a cluster sometimes gives two cards a day: the high tier's three clusters share 3
         # picks a day.
         assert repeats > 0
 

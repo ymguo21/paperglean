@@ -41,9 +41,9 @@ discovery:
     high: 0.1                      # top 10% of the queue's clusters
     medium: 0.2                    # the next 20%; the rest are low
   tier_shares:                     # chance that a pick draws each tier (add up to 1); an empty tier passes it on
-    high: 0.4
+    high: 0.5
     medium: 0.3
-    low: 0.3
+    low: 0.2
   recency_discount: 0.5            # within a tier, a cluster's weight halves for each Explore card it gave in the
   recency_days: 14                 # last 14 days (today included) and each pick from it earlier in the run; a
                                    # cluster may give several cards a day. recency_discount 1 turns this off

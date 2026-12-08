@@ -175,7 +175,7 @@ def test_retired_discovery_shares_still_load_and_name_their_replacement(monkeypa
     settings = load_settings(credentials=False)
     assert settings.discovery.rebuild_days == 3
     assert not hasattr(settings.discovery, "adjacent_share") and not hasattr(settings.discovery, "core_share")
-    assert settings.discovery.tier_shares == (0.4, 0.3, 0.3)
+    assert settings.discovery.tier_shares == (0.5, 0.3, 0.2)
     assert settings.warnings == (f"discovery.adjacent_share {RETIRED_SHARES}", f"discovery.core_share {RETIRED_SHARES}")
     # A key that never existed is still rejected.
     _user_settings("discovery:\n  adjacent_shares: 0.9\n")
