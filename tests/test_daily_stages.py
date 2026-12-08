@@ -303,13 +303,13 @@ def _placed(topic_id):
     return {**OUTPUT, "topic": {**OUTPUT["topic"], "topic_id": topic_id}}
 
 
-def _insert(db, title, *, path="interest", queue_topic="t_icl", topic_id="t_icl", passed=True):
+def _insert(db, title, *, path="interest", queue_topic="t_icl", topic_id="t_icl", passed=True, selection=None):
     paper_id = db.upsert_paper(_record(title))
     db.insert_screening(
         paper_id=paper_id, run_date=DAY, path=path, queue=f"{path}.arxiv", queue_topic=queue_topic, queue_pos=1,
         gate_score=None, gate_topic_id=None, llm_model="offline", profile_hash="hash", output=OUTPUT, quality=4,
         score_capped=False, topic_id=topic_id, suggested_topic=None, passed=passed,
-        reject_reason=None if passed else "low_quality", tokens_in=0, tokens_cached=0, tokens_out=0, selection=None,
+        reject_reason=None if passed else "low_quality", tokens_in=0, tokens_cached=0, tokens_out=0, selection=selection,
     )
 
 
@@ -321,8 +321,11 @@ def test_screening_counts_count_passed_interest_screenings_outside_the_queue_top
         _insert(db, "Rejected elsewhere", topic_id=None, passed=False)
         _insert(db, "Explore", path="explore", queue_topic=None, topic_id="t_icl")
         _insert(db, "Explore outside", path="explore", queue_topic=None, topic_id=None)
+        # Membership decides for the cards the Interest loop (or Select before it) took: never adjacent.
+        _insert(db, "Loop card elsewhere", topic_id=None, selection={"method": "coverage"})
+        _insert(db, "Reserve card elsewhere", topic_id="t_inactive", selection={"method": "select"})
         counts = {row["queue"]: row for row in db.screening_counts(DAY)}
-    assert (counts["interest.arxiv"]["cards"], counts["interest.arxiv"]["adjacent"]) == (3, 2)
+    assert (counts["interest.arxiv"]["cards"], counts["interest.arxiv"]["adjacent"]) == (5, 2)
     assert (counts["explore.arxiv"]["cards"], counts["explore.arxiv"]["adjacent"]) == (2, 0)
 
 
@@ -332,12 +335,11 @@ def test_forced_run_on_a_done_day_points_to_an_extra_round(inputs, caplog, selec
     with Database(":memory:") as db:
         run = open_run(db, settings, profile, DAY, force=True, extra=False)
         for index in range(selected):
-            _insert(db, f"Card {index}", passed=False)
-            paper_id = db.find_paper_by_title(f"Card {index}").id
-            db.add_to_reserve(paper_id, topic_id="t_icl", venue="arxiv", membership=0.9, read_on=DAY)
-            db.select_from_reserve(paper_id, day=DAY, queue_pos=index + 1, selection={"method": "select"})
+            _insert(db, f"Card {index}", topic_id=None, selection={"method": "coverage"})
+        _insert(db, "Rejected", passed=False, selection={"method": "coverage"})
         plan = plan_round(run)
-    # An Interest slot counts the cards Select took from the Reserve today, whatever screening placed them under.
+    # An Interest slot counts the cards the Interest loop published in its queue today, whatever screening placed
+    # them under.
     assert run.stats.queues[SLOT].cards == selected
     assert plan.done(SLOT, run.stats.queues[SLOT]) is notice
     assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is notice

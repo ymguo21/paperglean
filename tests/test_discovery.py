@@ -1179,7 +1179,8 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert len(interest) == 1 and len(explore) == 3
         assert not interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
         assert stats["queues"]["interest.iclr/t_icl"]["cards"] == 1
-        assert interest[0]["recorded"] and interest[0]["method"] == "select" and interest[0]["topics"][0]["id"] == "t_icl"
+        assert interest[0]["recorded"] and interest[0]["method"] == "coverage" and interest[0]["topics"][0]["id"] == "t_icl"
+        assert interest[0]["coverage"]["tier"] is None and interest[0]["coverage"]["nearest_covered"] is None
         assert interest[0]["topics"][0]["score"] >= 0.5 and interest[0]["pool"] >= 1
         assert interest[0]["neighbors"] and interest[0]["neighbors"][0]["kind"] == "seed"
         assert all(why["method"] == "cluster" for why in explore)

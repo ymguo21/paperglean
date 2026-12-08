@@ -19,6 +19,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   hide typical papers with minor soundness concerns (Quality 2.5), so review it with `paperglean
   quality-review` after re-screening. If you copied `ai4science.py` into `user/shared/plugins/`, copy
   it again so both profiles rate on the same scale.
+- The Interest path screens each topic's Members one at a time, by coverage, instead of reading
+  them all into the Reserve and selecting by Diversity labels; this replaces the Reserve, Select and
+  Diversity labels described below, which were never released. Each pick takes the unread Member
+  that best covers the part of its topic that the topic's cards of the last `select.window_days`
+  (30) days leave uncovered: vectors are centred on the topic's mean (a topic's papers otherwise
+  look alike, median cosine about 0.8), a card covers a Member up to `select.tau` (0.55), and each
+  Member counts by its membership probability. The gain is multiplied by a prior on quality from
+  the venue (review rating and decision; for feeds and journals a neutral value nudged by date).
+  The pick is screened at once and, when it passes, becomes a card and covers its neighbours for
+  the topic's next picks; a slot tries at most `quota * try_factor` papers, so `try_factor` now
+  applies to Interest slots too. Once every Member is covered, the pick goes to the paper least like
+  any recent card. Interest only draws tiers (`select.tier_sizes` 0.2 / 0.3, `select.tier_shares`
+  0.4 / 0.35 / 0.25), and only once the Interest model's within-topic AUC reaches
+  `select.min_interest_auc` (0.65). Outage handling, checkpoints, `daily --extra`, `--quota`
+  and the arXiv age-out are unchanged. The defaults come from a replay of two readers' pools with
+  no LLM calls: picking by coverage needed 163 and 122 screenings for a topic's first 30 cards where
+  reading every Member took 775 and 519 (plus 40 and 27 label calls), spread cards over about as
+  many distinct proxy labels as Diversity labels did (17.2 against 18.2, and 17.5 against 15.8), and
+  the prior on quality raised the share of well-rated papers among them (0.64 against 0.43 without
+  it). `tau` from 0.55 to 0.75 and windows of 14 days or more made little difference. The AUC gate
+  is 0.65 rather than lower because at the one reader with a trained model (within-topic AUC 0.61)
+  tiers made cards less diverse (16.4 proxy labels against 17.5) and found fewer engaged papers.
+  `paperglean status` shows each topic's covering cards (`topics.<id>.covered`) and whether tiers
+  are on (`interest_tiers`); a run's topic statistics add `covered`, `tiered`, `tiers` and
+  `fallback` (`reserve` stays, always 0). Interest cards carry `why.method: coverage` and
+  `why.coverage` (tier, score, coverage gain, prior, the nearest covering card), shown on the card
+  page. The `reserve` and `diversity_*` tables stay in the database, unused.
 - The Interest path reads first and selects afterwards. Each topic's papers (its *Members*) are
   decided by its seeds alone: a Membership Model trained on the seeds against random pool papers,
   with no reader feedback; a paper is a Member at probability 0.5 or more. A paper several topics
@@ -230,6 +257,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- `paperglean labels`, the `diversity` and `read` settings (`read.max_per_run`), and
+  `select.diversity_step`, `select.quality_range` and `select.interest_range`: the Interest loop
+  needs no Diversity labels and reads nothing ahead. `paperglean check` names these keys when a
+  settings file still sets them. `paperglean status` no longer reports `reading` or
+  `diversity_labels`. A run's `attributes.diversity` statistics stay, always skipped with no calls.
 - `paperglean deep-read archive`: the archive skill writes the Markdown note itself.
 - `Attribute.estimate` and `ReadCandidate.estimates`, the values estimated before reading for an
   ordering that was never built. The read stage no longer calls `estimate`; an attribute module that

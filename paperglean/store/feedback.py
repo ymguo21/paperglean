@@ -161,9 +161,9 @@ class FeedbackQueries(StoreBase):
         ]
 
     def screening_agreement(self) -> dict[str, dict[str, int]]:
-        """Interest-path screenings by the topic they were read for (or, before the Reserve, picked by).
+        """Interest-path screenings by the topic they were screened for.
 
-        Maps each topic to `screened` (all its Interest-path screenings, in the Reserve, carded or not) and
+        Maps each topic to `screened` (all its Interest-path screenings, carded or not) and
         `mismatched` (those the screening LLM placed under another topic or none).
         """
         return {

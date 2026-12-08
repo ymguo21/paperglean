@@ -1,19 +1,18 @@
-"""What an attribute module provides to Select: the interface Diversity, Quality and Interest implement.
+"""What an attribute module provides to the Interest path: the interface Quality and Interest implement.
 
 docs/development/attributes.md explains the interface for module authors. In short, each attribute is one object
 with two methods:
 
-- `update(ctx)`: the attribute's work in a daily run (label new papers, refit a model, ...), once per run after the
-  read stage and before Select. Returns its run statistics as a JSON-ready dict.
-- the raw value Select needs for papers of a topic: `labels` and `shown` for Diversity, `values` for Quality and
-  Interest.
+- `update(ctx)`: the attribute's work in a daily run (refit a calibration, retrain a model, ...), once per run before
+  the Interest path screens anything. Returns its run statistics as a JSON-ready dict.
+- `values(ctx, topic_id, paper_ids)`: the raw value for papers of a topic.
 
-A module never maps its raw value onto a weight: Select does that (`paperglean/pipeline/scoring.py`, settings
-`select`), so the combination can change without touching any attribute.
+A module never decides what is shown: the Interest loop (`paperglean/daily.py`, settings `select`) does, so the
+selection can change without touching any attribute.
 """
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
@@ -25,27 +24,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class RunContext:
-    """What a daily run hands an attribute.
-
-    `reserve` maps each active topic id to the paper ids in its Reserve (screened Members not shown yet), as the
-    read stage left it; `cards` maps each active topic id to the paper ids of the cards the topic has published,
-    oldest first. Both are empty outside a daily run (for example in `paperglean status`).
-    """
+    """What a daily run hands an attribute: the database, settings, profile and run date."""
 
     db: "Database"
     settings: "Settings"
     profile: "Profile"
     run_date: date
-    reserve: Mapping[str, Sequence[int]] = field(default_factory=dict)
-    cards: Mapping[str, Sequence[int]] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Label:
-    """A Diversity label: its id (unique within the database) and its one-sentence statement."""
-
-    id: int
-    statement: str
 
 
 class Attribute:
@@ -62,52 +46,38 @@ class Attribute:
         return {}
 
 
-class Diversity(Attribute):
-    """The raw value is n, the number of cards the reader has had in this topic with the paper's label.
-
-    Select computes n itself as `shown(...)[label.id]` plus the cards it selects with that label in the run, so the
-    module provides the label of each paper and the count per label. An unlabelled paper has n = 0.
-    """
-
-    name = "diversity"
-
-    def labels(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, Label]:
-        """Each paper's label in the topic; unlabelled papers are left out."""
-        raise NotImplementedError
-
-    def shown(self, ctx: RunContext, topic_id: str) -> dict[int, int]:
-        """Label id: the number of cards the topic has published with that label."""
-        raise NotImplementedError
-
-
 class Quality(Attribute):
     """The raw value is a number from 1 to 5 for every screened paper."""
 
     name = "quality"
 
     def values(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        """Each screened paper's Quality, 1 to 5; papers without a Screening are left out (and never selected)."""
+        """Each screened paper's Quality, 1 to 5; papers without a Screening are left out."""
         raise NotImplementedError
 
 
 class Interest(Attribute):
     """The raw value is a probability from 0 to 1 that the reader engages with the paper, for any paper with a
-    vector. Do not rescale it: Select maps it onto its own range."""
+    vector. The Interest loop ranks a slot's unread Members by it to cut them into tiers."""
 
     name = "interest"
 
     def values(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        """Each paper's probability; a paper left out counts as the lowest value among the topic's Reserve."""
+        """Each paper's probability; a paper left out counts as the lowest value among the slot's Members."""
         raise NotImplementedError
+
+    def within_topic_auc(self, ctx: RunContext) -> float | None:
+        """How well the values rank papers within one topic (a cross-validated AUC), or None when they rank
+        nothing (a neutral model). Tiers are used only when this reaches `select.min_interest_auc`."""
+        return None
 
 
 @dataclass(frozen=True)
 class Attributes:
-    """The three modules a run uses."""
+    """The modules a run uses."""
 
-    diversity: Diversity
     quality: Quality
     interest: Interest
 
     def __iter__(self):
-        return iter((self.diversity, self.quality, self.interest))
+        return iter((self.quality, self.interest))

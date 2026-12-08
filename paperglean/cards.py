@@ -50,10 +50,12 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
         output = json.loads(row["output_json"])
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
         selection = json.loads(row["selection_json"]) if row["selection_json"] else {}
-        selected = selection.get("method") == "select"
-        # Cards Select took carry the Interest attribute's probability; older cards the ranking gate's score.
-        interest = selection.get("interest") if selected else row["gate_score"]
-        diversity = selection.get("diversity") if selected else None
+        method = selection.get("method")
+        # Cards the Interest loop (or Select before it) took carry the Interest attribute's probability; older cards
+        # the ranking gate's score.
+        interest = selection.get("interest") if method in ("coverage", "select") else row["gate_score"]
+        # Only cards Select took from the Reserve have a Diversity label.
+        diversity = selection.get("diversity") if method == "select" else None
         payload["cards"].append({
             "ref": f"{row['run_date']}/{row['card_no']}",
             "paper_id": row["paper_id"],
@@ -73,7 +75,8 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "quality_scores": _quality_scores(output),
             "reason": output["quality"]["reason"],
             "why": reader.why(row, output),
-            # The card's Diversity label and how many cards with it the reader had before this one.
+            # The card's Diversity label and how many cards with it the reader had before this one; None for cards the
+            # Interest loop picked, which has no labels.
             "diversity": {"label": diversity["label"], "earlier": diversity["earlier"]} if diversity else None,
             "feedback": feedback_fields(Feedback(
                 interest=row["feedback_interest"], quality=row["feedback_quality"],

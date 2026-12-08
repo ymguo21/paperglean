@@ -84,6 +84,14 @@ class Evidence:
         return neighbors
 
 
+def _coverage(selection: Mapping[str, Any]) -> dict[str, Any]:
+    nearest = selection.get("nearest_covered")
+    return {
+        key: selection[key]
+        for key in ("tier", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered")
+    } | {"nearest_covered": {"title": nearest["title"], "similarity": nearest["similarity"]} if nearest else None}
+
+
 def _embedding_model(db: Database) -> tuple[str, int] | None:
     if (meta := db.research_map()) is not None:
         return meta.embedding_model, meta.dim
@@ -158,16 +166,19 @@ class WhyReader:
                 for neighbor in selection.get("neighbors", [])
             ],
             "cluster": cluster,
-            # How Select scored an Interest card from the Reserve; None for other methods.
+            # How Select scored an Interest card from the Reserve, for cards selected before the Interest loop; None
+            # for other methods.
             "select": {key: selection[key] for key in ("score", "factors", "quality", "interest")}
             if selection["method"] == "select" else None,
+            # How the Interest loop picked the card: coverage gain (or distance, on fallback) times the prior on quality.
+            "coverage": _coverage(selection) if selection["method"] == "coverage" else None,
             "screening": {
                 "topic_id": screened_topic,
                 "topic": self.names[screened_topic] if screened_topic else "Other",
                 "matches": matches,
                 "reason": output["topic"]["reason"],
                 # An Interest card picked by the ranking gate that screening placed outside its queue's topic: it did
-                # not count toward that topic's quota. Membership decides for cards selected from the Reserve.
+                # not count toward that topic's quota. Membership decides for cards the Interest loop or Select took.
                 "adjacent": matches is False and selection["method"] == "interest",
                 "queue_topic_id": queue_topic,
                 "queue_topic": self.names.get(queue_topic, queue_topic) if queue_topic else None,

@@ -1,13 +1,11 @@
-"""The read stage's choice: which unread Members to screen this run (the screening loop is in `paperglean/daily.py`).
+"""The unread Members the Interest loop chooses from (the loop itself is in `paperglean/daily.py`).
 
 An unread Member is a Member of an active topic, embedded, never screened, and published at a venue where the topic
 has an Interest quota (a paper at any other venue could never become a card). A feed paper must be inside
-`arxiv_window_days`; older ones age out as before. Every Member is read once: a run reads unread Members slot by slot
-(`read_order`), up to `read.max_per_run` over all topics, and the rest wait for the next run. `unread_counts` counts
+`arxiv_window_days`; older ones age out as before. Every Member is screened at most once. `unread_counts` counts
 what the next run would find, for `paperglean status`.
 """
 
-from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,7 +13,6 @@ from pathlib import Path
 from paperglean.config import Settings
 from paperglean.membership import group_members, load_models, membership_probabilities, profile_seed_ids
 from paperglean.models import Bucket, Paper, Status
-from paperglean.pipeline.reading import ReadCandidate, ReadSlot, read_order
 from paperglean.profile import Profile
 from paperglean.select import RoundQuota
 from paperglean.sources import registry
@@ -64,7 +61,7 @@ def unread_members(
     screened = db.screened_paper_ids()
     result: dict[str, list[tuple[Paper, str]]] = {}
     for topic in profile.active_topics:
-        venues = set(_quotas(profile, topic.id, only))
+        venues = set(interest_quotas(profile, topic.id, only))
         found = []
         for paper_id in members.get(topic.id, {}):
             if paper_id in screened:
@@ -89,11 +86,11 @@ def placed_topic(profile: Profile, topic_id: str | None, venue: str) -> str | No
 
 
 def placed_topics(db: Database, profile: Profile) -> dict[int, str]:
-    """Each read paper's topic, when its Screening may decide it (`placed_topic`): the topic `find_members` prefers
-    for it among those that accept it."""
+    """Each screened Interest paper's topic, when its Screening may decide it (`placed_topic`): the topic
+    `find_members` prefers for it among those that accept it."""
     return {
-        paper_id: topic_id for paper_id, (placed, venue) in db.reserve_placements().items()
-        if (topic_id := placed_topic(profile, placed, venue)) is not None
+        paper_id: topic_id for paper_id, (placed, queue) in db.interest_placements().items()
+        if (topic_id := placed_topic(profile, placed, queue.split(".", 1)[-1])) is not None
     }
 
 
@@ -121,31 +118,10 @@ def unread_counts(
     }
 
 
-def _quotas(profile: Profile, topic_id: str, only: RoundQuota | None) -> dict[str, int]:
+def interest_quotas(profile: Profile, topic_id: str, only: RoundQuota | None = None) -> dict[str, int]:
     """Venue: quota of a topic's Interest slots this round, in the profile's order; an extra round's one queue
     (`only`) replaces the profile's quotas, as it does for the slots."""
     if only is not None:
         return {only.venue: only.quota} if only.path == "interest" and only.topic in (None, topic_id) else {}
     topic = next(item for item in profile.active_topics if item.id == topic_id)
     return {venue: count for venue, count in profile.topic_quota(topic).items() if count > 0}
-
-
-def read_slots(db: Database, profile: Profile, *, only: RoundQuota | None = None) -> list[ReadSlot]:
-    """The round's Interest slots in the profile's order (topics, then each topic's venues), with their quotas and
-    the unshown papers in their Reserves."""
-    held = db.reserve_slot_sizes()
-    return [
-        ReadSlot(topic.id, venue, quota, held.get((topic.id, venue), 0))
-        for topic in profile.active_topics for venue, quota in _quotas(profile, topic.id, only).items()
-    ]
-
-
-def reading_list(
-    unread: Mapping[str, Sequence[tuple[Paper, str]]], limit: int, slots: Sequence[ReadSlot] = (),
-) -> list[ReadCandidate]:
-    """The unread Members to screen this run: every topic's, in `read_order` over `slots`, cut at `limit`."""
-    candidates = [
-        ReadCandidate(paper.id, topic_id, venue, paper.paper_date)
-        for topic_id, entries in unread.items() for paper, venue in entries
-    ]
-    return read_order(candidates, slots)[:limit]

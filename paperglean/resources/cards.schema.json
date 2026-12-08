@@ -67,10 +67,34 @@
     "why": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["recorded", "method", "pool", "topics", "neighbors", "cluster", "select", "screening"],
+      "required": ["recorded", "method", "pool", "topics", "neighbors", "cluster", "select", "coverage", "screening"],
       "properties": {
         "recorded": {"type": "boolean"},
-        "method": {"enum": ["interest", "select", "cluster", "random"]},
+        "method": {"enum": ["interest", "select", "coverage", "cluster", "random"]},
+        "coverage": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": [
+            "tier", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered",
+            "nearest_covered"
+          ],
+          "properties": {
+            "tier": {"enum": ["high", "medium", "low", null]},
+            "score": {"type": "number", "minimum": 0},
+            "coverage_gain": {"type": "number", "minimum": 0},
+            "fallback": {"type": "boolean"},
+            "pre_quality": {"type": "number", "minimum": 0.6, "maximum": 1},
+            "interest": {"type": "number", "minimum": 0, "maximum": 1},
+            "membership": {"type": "number", "minimum": 0, "maximum": 1},
+            "covered": {"type": "integer", "minimum": 0},
+            "nearest_covered": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["title", "similarity"],
+              "properties": {"title": {"type": "string"}, "similarity": {"type": "number", "minimum": 0}}
+            }
+          }
+        },
         "select": {
           "type": ["object", "null"],
           "additionalProperties": false,

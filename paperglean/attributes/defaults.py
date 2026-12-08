@@ -1,24 +1,15 @@
-"""The neutral built-in attributes: what Select uses until a real module is wired in.
+"""The neutral built-in attributes: what the Interest path uses until a real module is wired in.
 
-- Diversity: no labels, so every paper has n = 0 and Diversity changes nothing.
 - Quality: the score stored with the paper's Screening (`screenings.quality`, 1 to 5).
 - Interest: the same probability for every paper, so Interest changes nothing.
 """
 
 from collections.abc import Sequence
 
-from paperglean.attributes.base import Diversity, Interest, Label, Quality, RunContext
+from paperglean.attributes.base import Interest, Quality, RunContext
 
 # The probability the constant Interest gives every paper.
 NEUTRAL_INTEREST = 0.5
-
-
-class NoLabels(Diversity):
-    def labels(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, Label]:
-        return {}
-
-    def shown(self, ctx: RunContext, topic_id: str) -> dict[int, int]:
-        return {}
 
 
 class ScreeningScore(Quality):

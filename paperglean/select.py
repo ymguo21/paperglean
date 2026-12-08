@@ -1,7 +1,7 @@
 """The queues of a round (`quota_queues`) and the Explore path's candidates.
 
-The Interest path does not pick candidates: it reads its Members first and selects cards from the Reserve
-(`paperglean/read.py`, `paperglean/select_cards.py`). Explore still picks a few candidates per venue, screens them
+The Interest path does not pick candidates here: its loop screens each topic's unread Members one at a time, best
+pick first (`screen_interest` in `paperglean/daily.py`). Explore still picks a few candidates per venue, screens them
 and keeps those that pass.
 """
 

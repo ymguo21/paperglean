@@ -10,12 +10,12 @@ Interest-path cards, from both outcomes:
 
 An explicit Interest rating wins over a deep mark, as everywhere else in PaperGlean, so a deep-marked card
 rated 3 is no example, and neither is a card nobody read. The model never decides which papers belong to a
-topic; it does not read seeds or the membership model. Select compares its values inside one topic only, so the
-report's `cv_auc_within_topic` is the figure that matters.
+topic; it does not read seeds or the membership model. The Interest loop compares its values inside one slot only,
+so the report's `cv_auc_within_topic` is the figure that matters, and it decides whether the loop uses Interest
+tiers at all (`select.min_interest_auc`).
 
 With fewer than `interest.min_examples` engaged or not-engaged examples, the model is neutral: every paper
-gets `NEUTRAL`, so Interest changes nothing. The module returns probabilities; Select maps them onto its
-range.
+gets `NEUTRAL`, so Interest changes nothing. The module returns probabilities; the Interest loop ranks by them.
 """
 
 import json
@@ -170,7 +170,7 @@ def _cv_auc(
 
     `CV_FOLDS`-fold cross-validation, repeated with `CV_REPEATS` fixed shuffles. `all` is the mean AUC of the
     pooled held-out predictions. `within_topic` counts only the pairs one model scored (same fold) in one topic,
-    as Select compares papers: pooling scores of different folds would let each fold's intercept decide pairs.
+    as the Interest loop compares papers: pooling scores of different folds would let each fold's intercept decide pairs.
     """
     folds = min(CV_FOLDS, int(labels.sum()), int(len(labels) - labels.sum()))
     if folds < 2:
@@ -322,3 +322,10 @@ class ReaderInterest(Interest):
         if model is None:
             return dict.fromkeys(paper_ids, NEUTRAL)
         return model.scores(ctx.db, paper_ids)
+
+    def within_topic_auc(self, ctx: RunContext) -> float | None:
+        """The trained model's `cv_auc_within_topic`; None for a neutral model or before the first training."""
+        model = self._current(ctx)
+        if model is None or model.neutral:
+            return None
+        return model.report.get("cv_auc_within_topic")
