@@ -4,7 +4,7 @@ Use this standard for initial topics and any newly added topic.
 
 ## 1. Role
 
-Seeds alone define each topic's Members: the topic's Membership Model (a per-topic logistic regression) learns from them against random pool papers, and no rating ever changes it. It embeds only **title + abstract**, so seed titles and abstracts must represent the topic core, and seed quality sets which papers the topic reads for as long as the seeds stay.
+Seeds alone define each topic's Members: the topic's Membership Model (a per-topic logistic regression) learns from them against random pool papers, and no rating ever changes it. The model sees each paper only through the embedding of its **title + abstract**, so seed titles and abstracts must represent the topic core, and seed quality sets which papers the topic reads for as long as the seeds stay.
 
 ## 2. Inputs
 

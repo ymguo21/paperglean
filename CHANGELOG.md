@@ -9,6 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Screening rates on a re-anchored scale. The `ml` profile's calibration line now reads: against papers
+  accepted at top ML venues, 3 is a typical accepted paper, 4 clearly stronger than typical (about the
+  top quarter), 5 among the best few percent, and 1–2 below what such venues accept; the bundled
+  AI4Science profile says the same against its field's top journals. The earlier line made 4 "a solid
+  contribution at a top ML venue", which nearly every paper in a pool of conference papers is, so
+  ratings fell on 3 and 4. This has not been measured with a model yet. Papers screened from now on
+  get lower ratings than before and are not comparable with earlier screenings; a `tau_q` of 3 may now
+  hide typical papers with minor soundness concerns (Quality 2.5), so review it with `paperglean
+  quality-review` after re-screening. If you copied `ai4science.py` into `user/shared/plugins/`, copy
+  it again so both profiles rate on the same scale.
 - The Interest path reads first and selects afterwards. Each topic's papers (its *Members*) are
   decided by its seeds alone: a Membership Model trained on the seeds against random pool papers,
   with no reader feedback; a paper is a Member at probability 0.5 or more. A paper several topics
