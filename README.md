@@ -18,28 +18,38 @@ notes stay on your machine.
 1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
    join the same local pool whenever you ask.
-2. **Find.** Each research topic is defined by its seed papers. A model trained on the seeds alone
-   decides which papers in the pool belong to the topic: its **Members**. Your ratings never move
-   that boundary, so a topic cannot narrow onto one kind of paper as you rate. An **Explore** queue
-   looks beyond your topics: it maps the pool into research clusters, rebuilt weekly, and draws
-   from them, favouring clusters near your topics and those you rate highly.
-3. **Screen.** PaperGlean fetches the full text, reads the introduction and conclusion, and writes
-   a one-line gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to
-   5 with its reasons: originality and significance are each rated 1–5, soundness concerns and a
+2. **Choose and screen, along two paths.** Both paths follow the same three principles,
+   **Interest**, **Diversity** and **Quality**, in a different order.
+   - **Interest path: your topics.** Each topic is defined by its seed papers. A model trained on
+     the seeds alone decides which papers in the pool belong to it: its **Members**. Your ratings
+     never move that boundary, so a topic cannot narrow onto one kind of paper as you rate. This
+     path reads first and selects afterwards: every Member is screened once and waits in its
+     topic's **Reserve**, and each day's cards are the Reserve's highest scores, Diversity ×
+     Quality × Interest. Diversity: every screened paper gets a one-sentence label for the line of
+     work its main claim belongs to, and each card you already had with that label halves the
+     paper's score. Quality: the screening score. Interest: a model of which cards you engage
+     with, which weighs least.
+   - **Explore path: beyond your topics.** The pool is mapped into research clusters, rebuilt
+     weekly, and Explore draws from them papers that belong to no topic. This path selects first
+     and reads only what it picked.
+     Interest: each cluster has an interest value, from how near it lies to your topics and from
+     your ratings of its cards; in each venue the top tenth of the clusters get half of the picks,
+     the next fifth three in ten, and the rest two in ten. Diversity: within a tier, each Explore
+     card a cluster gave in the last two weeks halves its chance of being drawn. Quality: from the
+     chosen cluster comes its newest paper (at conferences, orals before spotlights), and it
+     becomes a card only if its screening clears your quality bar.
+
+   A screening fetches the full text, reads the introduction and conclusion, and writes a one-line
+   gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to 5 with
+   its reasons: originality and significance are each rated 1–5, soundness concerns and a
    presentation that hides the contribution lower the score, and your written quality preferences
-   adjust it. Every Member is screened once and then waits in its topic's **Reserve**.
-4. **Select.** Each day's cards for a topic are taken from its Reserve, one at a time, by three
-   factors multiplied together. **Diversity**: every screened paper gets a one-sentence label for
-   the line of work its main claim belongs to, and each card you already had with that label
-   halves the paper's score. **Quality**: the screening score. **Interest**: a model of which cards
-   you engage with, which weighs least. Papers that hit one of your constraints or fall under your
-   quality bar are never shown. Explore cards are screened as they are picked and must pass the
-   same bar.
-5. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
+   adjust it. On either path, a paper that hits one of your constraints or falls under your
+   quality bar is never shown.
+3. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
    you've read, and click a score to see why a paper was recommended. What you read, rate and mark
-   for deep reading trains Interest; your quality ratings calibrate Quality; your ratings on
-   Explore cards steer which clusters Explore draws from next.
-6. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
+   for deep reading trains Interest; your quality ratings calibrate Quality; your ratings of
+   Explore cards raise or lower their clusters' interest.
+4. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
    and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up
@@ -58,7 +68,7 @@ your approval first. No YAML by hand.
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
 | **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores |
-| **How cards are chosen** | How much Diversity, Quality and Interest each weigh, and how many papers a run reads |
+| **How cards are chosen** | How much Diversity, Quality and Interest each weigh on the Interest path, how many papers a run reads, and how Explore splits its picks between the clusters you have shown interest in and the rest |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
 | **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
