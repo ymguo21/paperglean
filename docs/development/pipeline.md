@@ -1,12 +1,10 @@
 # The daily pipeline
 
-`paperglean daily` (and `paperglean daily --extra`) runs one pass of the feed-to-card pipeline:
-collect new papers, train each topic's Membership Model, screen each Interest slot's unread Members one at a
-time, best pick first by how much of its topic a paper covers that the topic's recent cards do not (the Interest
-loop), pick and screen the Explore candidates, and publish the cards. This page is for contributors who change
-that pass. It lists the stages in order, what each reads and writes, where progress is
-checkpointed, and the statistics a run stores.
-The code lives in two places:
+`paperglean daily` and `paperglean daily --extra` collect new papers, train the Membership Models, update
+the Research Map, then pick and screen papers through a single loop shared by the Interest and Explore paths.
+This page describes each stage, its checkpoints and the statistics it stores.
+
+The main modules are:
 
 | File | Contents |
 |---|---|
@@ -15,8 +13,9 @@ The code lives in two places:
 | `paperglean/pipeline/queues.py` | `open_queues` and `plan_queues`: per-slot counters, card targets and try budgets |
 | `paperglean/membership.py` | Each topic's Membership Model and its Members (`members`, `assign_members`) |
 | `paperglean/read.py` | Each topic's unread Members at its Interest venues, and the age-out of old feed papers |
-| `paperglean/pipeline/coverage.py` | The Interest loop's choice: centring, capped coverage, the prior on quality, Interest tiers |
-| `paperglean/attributes/` | The Quality and Interest modules the Interest loop uses ([attributes.md](attributes.md)) |
+| `paperglean/pipeline/coverage.py` | Centring, capped coverage, pre-read quality and Interest tiers |
+| `paperglean/pipeline/selection.py` | Scoring universes, the shared covered set and the read-only `paper_scores` entry point |
+| `paperglean/attributes/` | The Quality and Interest modules both paths use ([attributes.md](attributes.md)) |
 | `paperglean/select.py` | The round's queues (`quota_queues`) and the Explore candidates |
 
 Stages are plain functions. Each takes the `DailyRun` (database, settings, profile, run date,
@@ -36,11 +35,9 @@ try:
     found = find_members(run, models)
     update_research_map(run)
     attributes = load_attributes(settings)
-    ctx = update_attributes(run, attributes)
+    ctx = update_attributes(run, attributes, found, models)
     plan = plan_round(run)
-    screen_interest(run, attributes, ctx, found, plan)
-    candidates = pick_candidates(run, plan, models=models, found=found)
-    screen_candidates(run, candidates, plan)
+    screen_slots(run, attributes, ctx, plan)
     label_new_clusters(run)
     publish_cards(run)
 except BaseException as exc:
@@ -68,13 +65,11 @@ names.
 | 4 | `train_membership_models` | `papers`, `embeddings`, `screenings` (screening agreement), seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` | Membership Models, or `None` |
 | 5 | `find_members` | `embeddings`, Membership Models, `screenings` (where each screened paper was placed) | Stats: `topics.<id>.members` | Each topic's Members and their probabilities |
 | 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
-| 7 | `update_attributes` | Whatever each attribute reads | Whatever each attribute writes. Stats: `attributes.<name>`, `llm` | The `RunContext` the Interest loop uses |
-| 8 | `plan_round` | `screenings` of the run date | Stats: `queues.<slot>` counters | `QueuePlan` (targets, remaining) |
-| 9 | `screen_interest` | Members, `papers` (venue facts for the prior), `screenings` (the covered sets), `embeddings`, the attributes, plan; full text over HTTP; the LLM | `papers.status` (`aged_out`, `extract_failed`, `screen_failed`, `rejected`), `extractions`, `screenings` (with `selection_json`, method `coverage`). Stats: `topics.<id>`, `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
-| 10 | `pick_candidates` | `papers`, `screenings`, `clusters`, `paper_clusters`, `embeddings`, `feedback`, plan, Membership Models (to sort clusters into core, adjacent and far by interest share, which sets each cluster's prior), Members (left out); each queue ranks its clusters by interest into tiers (`discovery.tier_sizes`, drawn with `discovery.tier_shares`) and, within a tier, discounts clusters by their Explore cards in the last `discovery.recency_days` days, the run date included, and by the run's earlier picks from them (`discovery.recency_discount`); a cluster may give several picks, and a queue with no eligible paper left stays short | `papers.status` (`aged_out` for feed papers past the window) | Explore candidates in screening order |
-| 11 | `screen_candidates` | Explore candidates, plan; full text over HTTP; the LLM | `extractions`, `screenings`, `papers.status` (`extract_failed`, `screen_failed`, `rejected`). Stats: `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
-| 12 | `label_new_clusters` | `clusters` behind today's cards; the LLM | `clusters.label`. Stats: `cluster_labels`, `llm` | — |
-| 13 | `publish_cards` | `screenings` of the run date | `screenings.card_no`, `papers.status` (`carded`); `runs` row finished as `succeeded` | — |
+| 7 | `update_attributes` | Feedback, embeddings, Cluster kinds and Quality scores | `data/interest.json` validation report and Quality calibration. Stats `attributes.<name>`, `llm` | `RunContext` with Members and Membership Models |
+| 8 | `plan_round` | Screenings of the run date | Per-Slot counters under `queues.<slot>` | `QueuePlan` |
+| 9 | `screen_slots` | Members, venue facts, covered Cards, embeddings, attributes and plan. Full text and the Screening provider | Screenings and selection records, extractions and paper statuses. Stats `topics.<id>`, `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
+| 10 | `label_new_clusters` | Clusters behind today's Explore Cards | Cluster labels. Stats `cluster_labels`, `llm` | — |
+| 11 | `publish_cards` | Passed Screenings of the run date | Card numbers and `carded` status. Finishes the run as `succeeded` | — |
 
 ### Members
 
@@ -93,73 +88,77 @@ are not screened again, but they count in the topic's coverage (below).
 
 ### Attributes
 
-`update_attributes` calls each attribute's `update(ctx)` once, Quality then Interest
-([attributes.md](attributes.md)), before the Interest loop: Quality refits the calibration the loop's quality
-floor applies, and Interest retrains the model its tiers rank by. Their statistics go under
-`attributes.<name>`. `attributes.diversity` stays in the statistics as a skipped module with no LLM calls, so
-stored runs keep their shape; Diversity labels are retired.
+`update_attributes` calls Quality and then Interest once per run. Quality refits the calibration applied at
+Screening. Interest computes from feedback on both paths and validates each path separately. The results appear
+under `attributes.<name>` with the report fields described in [Attributes](attributes.md). `attributes.diversity`
+remains a skipped entry with zero LLM usage for readers of stored statistics.
 
-### The Interest loop
+### The pick loop
 
-`screen_interest` ages out feed papers past `arxiv_window_days` (as Explore does), then lists each topic's
-unread Members (`read.unread_members`): embedded, never screened, not a feed paper dated after the run, and at a
-venue where the topic has an Interest quota (an extra round with `--quota` replaces the profile's quotas with its
-one queue). Each Interest slot (`interest.<venue>/<topic_id>`, in the profile's order: topics, then each topic's
-venues) chooses from its topic's unread Members at its venue, with the try budget `plan_queues` gave it.
+`screen_slots` ages out feed papers past `arxiv_window_days`, then opens Interest Slots in profile Topic order
+and each Topic's venue order, followed by Explore Slots in profile venue order. Interest Slots draw from unread
+Members eligible at their venue. Explore Slots draw from embedded papers that have never been screened and
+are outside the Topics' Members and Seeds. Conferences offer oral, spotlight and untiered papers, and journals
+offer all decisions. Daily feeds have Interest Slots only.
 
-The slots take turns, one pick each, until each is done (`QueuePlan.done`), has spent its tries or has no unread
-Member left. A pick scores the slot's unread Members (`paperglean/pipeline/coverage.py`) and takes the best:
+Each Slot takes one pick per round in that order until it fills its target, spends its try budget or exhausts
+its candidate pool.
 
-1. **Centring.** A topic's papers lie close together in the embedding space (the median cosine of two Members is
-   about 0.8), so raw cosine barely tells them apart. The vectors are made unit length, moved by the mean of the
-   topic's Members and Seeds, and made unit length again (`centred`). The kernel K(a, b) is the centred cosine
-   floored at 0.
-2. **Coverage.** The topic's covered set S holds its Interest cards (passed Interest screenings with the topic as
-   `queue_topic`, numbered or not yet) of the last `select.window_days` days up to the run date (every card when
-   0), from every venue: all of a topic's slots share it. A paper that failed or was rejected never joins it. A
-   Member u is covered up to `select.tau` by its nearest card, and a candidate i gains
+1. **Interest tier.** Rank each Slot's papers once by Interest (I) when that path validates. Otherwise rank
+   by its prior. The Interest prior is constant within a Topic, so its unvalidated Slots make untiered picks.
+   Resolve ties with the Slot's seeded shuffle. `select.tier_sizes` sets the high and medium fractions, and the
+   rest fall in low. Apply the per-paper draw-chance adjustment for rounding, then raise high and then medium
+   to `select.min_tier_size` as the pool permits. Small pools can have an empty tier or a minimum that overrides
+   the per-paper draw order. Each pick uses `select.tier_shares`. An empty high passes its draw to medium
+   then low, an empty medium to high then low and an empty low to medium then high. The shuffle and draws
+   use the run date, run id and Slot key as a seed.
+2. **Diversity (d).** The shared covered set S is every passed Screening from either path through the run date
+   during the last `select.window_days` calendar days, plus Cards that pass earlier in the current round.
+   Zero days counts all past Cards. The Interest universe is the Topic's Members at all venues, weighted
+   by their Membership probabilities. Its centring anchor is Members and Seeds. The Explore universe is the
+   embedded papers at the profile's Explore venues that are outside all Topic memberships, including posters
+   and previously screened papers. Explore centres on the full embedded pool and weights each paper equally.
+   A one-venue Explore override also includes its venue in that round's universe.
+   In each space, take unit vectors, subtract the mean of the unit anchor vectors, then normalise again.
+   K is cosine in that space floored at zero. Each universe's tau is `select.tau_percentile` of the
+   nearest-other-paper similarities within it. For large universes, sample 3,000 query rows against the full
+   universe with a fixed seed. Universes of size zero or one use tau zero.
 
    ```
-   gain(i) = sum over Members u of w_u * (min(tau, max over S + {i} of K(., u)) - min(tau, max over S of K(., u)))
+   cover(u | S) = min(tau, max over s in S of K(s, u))
+   gain(i | S) = sum over u of weight(u) * (cover(u | S + {i}) - cover(u | S))
+   d(i) = gain(i | S) / G
    ```
 
-   with w_u the Member's membership probability (`Coverage.gains`). Above `tau` a nearer card adds nothing, so one
-   cluster of similar papers cannot keep winning.
-3. **Prior on quality.** `pre_quality`, 0.6 to 1, is what the venue says about a paper before it is read. A paper
-   with a review rating: 0.6 + 0.4 × (0.7 × the rating's mid-rank percentile in its venue edition + 0.3 × its
-   decision tier: oral 1, spotlight 0.5, poster 0). Decisions without ratings: oral 1, spotlight 0.85, poster
-   0.65. Neither (feeds, journals): 0.8 + 0.1 × the paper date's percentile at its venue. Percentiles rank against
-   every paper of the edition or venue in the pool (`pre_qualities`).
-4. **Score.** `score = gain × pre_quality`. When no candidate gains anything (S covers the topic up to `tau`), the
-   pick is saturated and scores `(1 - max over S of K(i, s)) × pre_quality` instead: the candidate least like every
-   card (`fallback`). Ties go to the higher prior, then the lower paper id.
-5. **Interest tiers.** Only when the Interest module ranks papers within a topic well enough
-   (`Interest.within_topic_auc`, the trained model's `cv_auc_within_topic`, at least `select.min_interest_auc`; a
-   neutral model has none): each slot ranks its unread Members by Interest once and cuts them into high, medium and
-   low tiers (`select.tier_sizes`), each pick draws a tier with `select.tier_shares` (from a `Random` seeded by the
-   run date, run id and slot) and takes the best score in it. A drawn tier with no paper left passes the pick on as
-   Explore's tiers do (`discovery.FALLBACK`). Otherwise picks are untiered.
+   Compute G once per run and universe as the maximum gain over the whole universe given the run's initial S.
+   If every candidate in the drawn tier has zero gain, use novelty, `1 - max over S of K(i, s)`, divided by
+   the tier's maximum novelty. A zero maximum novelty gives zero diversity. `paper_scores` evaluates a list
+   for a run date without network calls or database writes. It uses the same scoring functions as the loop.
+   Novelty normalisation uses the requested embedded papers in each universe when called outside the loop.
+3. **Pre-read quality (q).** Use a rating's mid-rank percentile within its venue edition. Blend it at 70%
+   with 30% decision tier (oral 1, spotlight 0.5, poster 0), or use the full percentile for an untiered
+   paper. With a decision alone, q is 1 for oral, 0.625 for spotlight and 0.125 for poster. With neither
+   signal, q is 0.5. Paper date plays no part.
+4. **Pick score.** Weighted mode scores `(1 − λ) * d + λ * q` using `select.quality_weight` for λ. Weighted
+   and diversity modes break score ties by q. Diversity mode sets λ to zero. Quality mode sets λ to one,
+   places zero-gain papers last, and breaks ties by d. The final tiebreaker is the lower paper id.
+5. **Screening.** The pick leaves the Slot's pool and counts a try. An extraction failure counts
+   `extract_failed`, plus `permanent_extract_failed` when the paper became `extract_failed`. A non-transient
+   Screening error increments `screen_failed` and marks the paper `screen_failed`. A provider outage
+   increments `llm_unavailable` for the Slot and the run. Three consecutive outages stop the run. A
+   completed Screening or non-transient Screening error resets the count. Extraction failures leave the
+   count as it is. The calibrated Quality floor `tau_q` and negative constraints decide whether a
+   Screening passes. Rejected Screenings retain their `passed = 0` and `reject_reason`. Only passes join S,
+   immediately, so subsequent Slots on either path can see the Card.
 
-The pick leaves the slot's pool and counts a try and a `candidates`. It is extracted and screened as on the
-Explore path: a failed extraction counts `extract_failed` (and `permanent_extract_failed` when the paper's status
-became `extract_failed`); a transient screening error (provider outage) counts `llm_unavailable` and leaves the
-paper unread for a later run, and after `MAX_TRANSIENT_FAILURES` (3) outages in a row the run stops; a
-non-transient error counts `screen_failed` and marks the paper `screen_failed`. A screened paper is recorded with
-the Explore path's decision: Quality (calibrated) under the profile's `tau_q`, or a negative-constraint hit, rejects
-it (`rejected` status, counted under `topics.<id>.excluded` as `below_floor` or `negative`); otherwise it is a card
-and joins the covered set at once. Its Screening has `path = 'interest'`, `queue = 'interest.<venue>'`,
-`queue_topic` its topic, `queue_pos` the slot's pick number, `gate_score` its membership probability, and the
-selection record (`method: coverage`, the venue, the slot's unread Members as `pool`, `tier`, `score`,
-`coverage_gain`, `fallback`, `pre_quality`, `interest`, `membership`, the covered set's size as `covered`,
-`nearest_covered` with its title and K, and the nearest seeds and rated cards as `neighbors`).
+Each pick records `selection_json` with `method: coverage`, path, venue, tier, mode, λ, d, q, I and its
+prior and evidence weight, score, gain, G, tau, novelty fallback, S size, the nearest covered Card with its
+similarity and the nearest Seeds and rated Cards. Explore records Cluster id and kind for labelling and hit
+rates. Interest Cards count toward the Membership Slot that picked them and keep the Screening's own Topic
+placement. An Interest Slot still short reports `no_unread`, `ran_out` or `tries_spent`.
 
-Membership decides whose card a paper is: a card counts toward its slot whatever topic the screening placed it
-under (it is never `adjacent`), and that placement decides the paper's topic in later runs (above). A slot still
-short records `missing` and a `reason`: `no_unread` (the topic had no unread Member at its venue), `ran_out` (the
-loop screened every one) or `tries_spent` (the slot used its try budget).
+The database keeps the historical Reserve and Diversity tables. A Reserve paper with a Screening stays screened.
 
-Databases from before the loop keep their `reserve` and `diversity_*` tables, unused. A Reserve paper that was
-read but never shown has a Screening, so the loop does not screen it again.
 ### Opening a run
 
 `open_run` decides what kind of run this is:
@@ -197,10 +196,8 @@ day). Then `plan_queues` sets, per slot:
 | Daily, or `--force` | `quota` | `quota * try_factor - (screened + screen_failed + extract_failed)`, at least 0; 0 when the slot is done |
 | Extra round | `cards + quota` | `quota * try_factor` |
 
-The Interest loop screens up to its slot's remaining tries. `adjacent` (and the adjacent cap of `QueuePlan`)
-belonged to the ranking gate's Interest candidates and stays 0 for the cards the Interest loop takes; Membership,
-not the screening's topic, decides whose card a paper is. `pick_candidates` passes the Explore slots' remaining
-tries to `select_candidates`, which returns at most that many candidates per slot as spares.
+Both paths spend their own Slot's budget. `adjacent` and the adjacent cap of `QueuePlan` come from the
+earlier ranking gate and still apply to historical counts. Current Interest Cards count by Membership.
 
 Two consequences are intended:
 
@@ -211,24 +208,6 @@ Two consequences are intended:
   already filled and that `paperglean daily --extra` adds another round. The CLI configures no
   logging handler, so the warning appears on stderr, and a scheduled run writes it to
   `daily.err.log`. Stdout and the stored statistics are unchanged.
-
-### The Explore candidate loop
-
-`screen_candidates` walks the Explore candidates in order:
-
-1. A candidate whose slot is done (`QueuePlan.done`) is skipped without fetching anything.
-2. `candidates` is counted, and the full text is extracted. A failed extraction counts
-   `extract_failed`, and also `permanent_extract_failed` when the paper's status became
-   `extract_failed` (a retryable failure leaves the paper eligible).
-3. The paper is screened. A screening error adds its LLM usage. A transient error (provider
-   outage) counts `llm_unavailable` and leaves the paper eligible; after
-   `MAX_TRANSIENT_FAILURES` (3) outages in a row the run fails with "The LLM provider failed 3
-   times in a row". Only a screened paper or a non-transient error resets the count. An extraction
-   failure between outages does not, by design: it says nothing about whether the LLM is
-   reachable. A non-transient error counts `screen_failed` and marks the paper `screen_failed`.
-4. A screening is recorded (`screenings`, and `rejected` status for a negative or low-quality
-   paper: Explore keeps its quality gate), the slot counters are refreshed from the day's
-   screenings, and the usage is added.
 
 ## Checkpoints
 
@@ -241,7 +220,7 @@ statistics.
 | Right after the run's row is inserted | — |
 | After each feed, whether it succeeded or failed | — |
 | After the research map update (covers seeds, embeddings, Membership Models and Members) | — |
-| After each failed extraction (Interest loop and Explore) | — |
+| After each failed extraction | — |
 | After each provider outage, before the run stops on the third | — |
 | After each non-transient screening error | the paper's `screen_failed` status |
 | After the attributes' updates | — |
@@ -289,7 +268,7 @@ A `topics` entry, in stored order:
 | `excluded` | Screened papers that did not become cards and why: `below_floor`, `negative` |
 | `cards` | Cards the Interest loop took this run |
 | `empty` | Slots the loop left short: `{slot: {missing, reason}}`, reason `no_unread`, `ran_out` or `tries_spent` |
-| `covered` | The topic's covered set (its cards of the last `select.window_days` days) when the loop started |
+| `covered` | Size of the shared covered set S when the loop started |
 | `tiered` | Whether picks drew Interest tiers |
 | `tiers` | Picks per tier drawn (`high`, `medium`, `low`) |
 | `fallback` | Picks scored by distance to the covered set because nothing gained coverage |
@@ -311,6 +290,7 @@ A `queues` entry, in stored order.
 | `permanent_extract_failed` | Papers whose extraction failed for good, carried over through the day |
 | `quota` | The slot's quota |
 | `adjacent` | Of the day's `cards`, Interest cards of the ranking gate that screening placed under another topic or none; they did not count toward `quota`. Always 0 since the Interest path chooses by Membership. Missing from runs stored before it was added |
+| `llm_unavailable` | Provider outages on this Slot in the current run |
 
 Readers: `review.status_report` (recent runs, `queues`, including `adjacent` when stored, `llm`), `summary.read_summary` and
 `sources.ingest.feed_errors` (`feeds.<id>.error`), `sources.ingest._feed_since` (`feeds.<id>.since`

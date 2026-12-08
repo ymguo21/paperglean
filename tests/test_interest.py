@@ -1,27 +1,18 @@
-"""The Interest attribute: its examples, the neutral state, the trained model, its storage and its wiring."""
+"""The Interest attribute: feedback, nearest Cards, priors and the validation report."""
 
 import json
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
 import pytest
 
-from paperglean.attributes import ConstantInterest, RunContext, load_attributes
+from paperglean.attributes import RunContext, load_attributes
 from paperglean.attributes.interest import (
-    NEUTRAL,
-    Outcome,
-    ReaderInterest,
-    card_outcome,
-    examples,
-    interest_status,
-    load_model,
-    save_model,
-    train_interest,
+    Example, InterestEvidence, InterestModel, Outcome, ReaderInterest, card_outcome, interest_status,
 )
-from paperglean.config import ConfigError, load_settings
-from paperglean.interest_settings import InterestSettings
-from paperglean.models import Bucket, SourceRecord, Status
-from paperglean.review import status_report
+from paperglean.config import load_settings
+from paperglean.models import Bucket, Path, SourceRecord, Status
 from paperglean.store.db import Database, utc_now
 
 TODAY = date(2026, 11, 21)
@@ -115,191 +106,83 @@ def test_card_outcomes(read, interest, deep, outcome):
     assert card_outcome(read=read, interest=interest, deep_marked=deep) == outcome
 
 
-def test_examples_carry_the_weights_of_their_kind():
-    weights = InterestSettings(enabled=True, min_examples=2, positive=2.0, weak_negative=0.25, negative=1.5)
+def test_topic_interest_uses_the_ten_most_similar_cards_from_either_path():
+    pos = [Example(i, Path.EXPLORE, "far", Outcome.POSITIVE, 1.0) for i in range(9)]
+    neg = Example(9, Path.INTEREST, "topic", Outcome.WEAK_NEGATIVE, 0.5)
+    eleventh = Example(10, Path.INTEREST, "topic", Outcome.NEGATIVE, 1.0)
+    evidence = InterestEvidence([*pos, neg, eleventh])
+    score, = evidence.predict(np.array([[0.8] * 9 + [0.7, 0.6]]), Path.INTEREST, "topic")
+    assert score.prior == pytest.approx(1 / 3.5)
+    assert score.evidence_weight == pytest.approx(9 * 0.8**2 + 0.5 * 0.7**2)
+    assert score.value == pytest.approx((2 * score.prior + 9 * 0.8**2) / (2 + score.evidence_weight))
+
+
+def test_explore_uses_two_priors_and_caps_interest_evidence():
+    pos = [Example(i, Path.INTEREST, "topic", Outcome.POSITIVE, 1.0) for i in range(11)]
     cards = [
-        {"paper_id": 1, "topic": "t", "read": True, "interest": 5, "deep_marked": False},
-        {"paper_id": 2, "topic": "t", "read": True, "interest": None, "deep_marked": False},
-        {"paper_id": 3, "topic": "u", "read": True, "interest": 2, "deep_marked": False},
-        {"paper_id": 4, "topic": "u", "read": True, "interest": 3, "deep_marked": False},
-        {"paper_id": 5, "topic": "u", "read": False, "interest": None, "deep_marked": False},
+        Example(11, Path.EXPLORE, "near", Outcome.POSITIVE, 1.0),
+        Example(12, Path.EXPLORE, "near", Outcome.WEAK_NEGATIVE, 0.5),
+        Example(13, Path.EXPLORE, "far", Outcome.NEGATIVE, 1.0),
     ]
-    assert [(item.paper_id, item.outcome, item.weight, item.label) for item in examples(cards, weights)] == [
-        (1, Outcome.POSITIVE, 2.0, 1), (2, Outcome.WEAK_NEGATIVE, 0.25, 0), (3, Outcome.NEGATIVE, 1.5, 0),
-    ]
+    evidence = InterestEvidence([*pos, *cards])
+    similarities = np.array([[1.0] * 11 + [0.5, 0.5, -0.9]])
+    near, = evidence.predict(similarities, Path.EXPLORE, "near")
+    far, = evidence.predict(similarities, Path.EXPLORE, "far")
+    assert near.prior == pytest.approx(3 / 5.5)
+    assert far.prior == pytest.approx(1 / 4)
+    assert near.evidence_weight == far.evidence_weight == pytest.approx(4 + 0.25 + 0.125)
+    assert near.value == pytest.approx((2 * near.prior + 4 + 0.25) / (2 + near.evidence_weight))
+    assert far.value == pytest.approx((2 * far.prior + 4 + 0.25) / (2 + far.evidence_weight))
+    no_sim, = evidence.predict(np.zeros_like(similarities), Path.EXPLORE, "far")
+    assert (no_sim.value, no_sim.evidence_weight) == (no_sim.prior, 0)
 
 
-def test_too_few_examples_leave_interest_neutral(settings):
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        unread = pool.background()
-        for _ in range(4):
-            pool.card(pool.direction(True), deep=True)
-        for _ in range(3):  # one short of min_examples
-            pool.card(pool.direction(False))
-        pool.card(pool.direction(False), interest=3)
-        model = train_interest(db, settings)
-        assert model.neutral and model.report["state"] == "neutral"
-        assert model.report["examples"] == {"positive": 4, "weak_negative": 3, "negative": 0, "without_vector": 0}
-        assert "has 4 and 3" in model.report["reason"] and model.report["cv_auc"] is None
-        assert set(model.scores(db, unread).values()) == {NEUTRAL}
-
-
-def test_a_new_reader_without_cards_or_vectors_is_neutral(settings):
-    with Database(":memory:") as db:
-        model = train_interest(db, settings)
-        assert model.neutral and model.report["topics"] == 0
-        assert model.scores(db, [1, 2]) == {1: NEUTRAL, 2: NEUTRAL}
-
-
-def test_trained_model_prefers_what_the_reader_engaged_with(settings):
+def test_validation_is_per_path_and_requires_enough_examples(settings):
     with Database(":memory:") as db:
         pool = Pool(db, settings)
         pool.background()
         pool.reading()
-        model = train_interest(db, settings)
-        assert model.report["state"] == "trained"
-        assert model.report["examples"] == {"positive": 24, "weak_negative": 12, "negative": 12, "without_vector": 0}
-        assert model.report["topics"] == 2 and model.report["cv_auc"] > 0.9
-        assert model.report["cv_auc_within_topic"] > 0.9
-        liked, disliked = pool.paper(pool.direction(True)), pool.paper(pool.direction(False))
-        scores = model.scores(db, [liked, disliked])
-        assert 0 < scores[disliked] < 0.5 < scores[liked] < 1
-
-
-def test_unread_cards_ratings_of_three_and_explore_cards_teach_nothing(settings):
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
-        ignored = []
-        for _ in range(5):
-            ignored.append(pool.card(pool.direction(False), read=False))
-            ignored.append(pool.card(pool.direction(False), interest=3))
-            ignored.append(pool.card(pool.direction(False), interest=3, deep=True))
-            ignored.append(pool.card(pool.direction(True), path="explore", deep=True))
-        with_them = train_interest(db, settings)
-        # Without those cards; their papers stay in the pool the projection is fitted on.
-        for table in ("feedback", "screenings"):
-            db.conn.execute(f"DELETE FROM {table} WHERE paper_id IN ({', '.join('?' * len(ignored))})", ignored)
-        without = train_interest(db, settings)
-        assert with_them.report["examples"] == without.report["examples"]
-        np.testing.assert_array_equal(with_them.coefficients, without.coefficients)
-
-
-def test_training_is_deterministic(settings):
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
-        first, second = train_interest(db, settings), train_interest(db, settings)
-        np.testing.assert_array_equal(first.coefficients, second.coefficients)
-        assert first.intercept == second.intercept and first.report["cv_auc"] == second.report["cv_auc"]
-
-
-def test_weights_change_the_model(settings, isolated_home):
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
-        default = train_interest(db, settings)
-        (isolated_home / "alice" / "settings.yaml").write_text(
-            f"embedding: {{dimensions: {DIMENSIONS}}}\n"
-            "interest: {min_examples: 4, weights: {weak_negative: 4.0}}\n"
-        )
-        heavier = train_interest(db, load_settings(credentials=False))
-        assert heavier.report["weights"] == {"positive": 1.0, "weak_negative": 4.0, "negative": 1.0}
-        # Read-only cards weigh more, so an average paper looks less likely to be engaged with.
-        middle = pool.paper(pool.direction(True) * 0 + np.eye(DIMENSIONS)[2])
-        assert heavier.scores(db, [middle])[middle] < default.scores(db, [middle])[middle]
-
-
-def test_a_paper_without_a_vector_gets_the_neutral_value(settings):
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
-        pool.card(None, deep=True)  # a card whose paper has no vector is no example either
-        model = train_interest(db, settings)
-        assert model.report["examples"]["without_vector"] == 1
-        bare, vectored = pool.paper(), pool.paper(pool.direction(True))
-        scores = model.scores(db, [bare, vectored])
-        assert scores[bare] == NEUTRAL and scores[vectored] != NEUTRAL
-
-
-def test_membership_is_not_touched(settings, isolated_home):
-    """The model reads no seeds, profile or screening topic, and answers alike for every topic."""
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
-        before = train_interest(db, settings)
-        db.conn.execute("UPDATE screenings SET topic_id = 'elsewhere'")
-        after = train_interest(db, settings)
-        np.testing.assert_array_equal(after.coefficients, before.coefficients)
-        module, papers = ReaderInterest(isolated_home / "interest.json"), pool.background(5)
+        for engaged in (False, True):
+            for _ in range(3):
+                pool.card(pool.direction(engaged), path="explore", interest=5 if engaged else 1)
         ctx = _context(db, settings)
-        module.update(ctx)
-        assert module.values(ctx, "t1", papers) == module.values(ctx, "t2", papers) == module.values(ctx, "x", papers)
-        assert set(module.values(ctx, "t1", papers)) == set(papers)
-        assert sorted(path.name for path in isolated_home.rglob("*") if path.is_file()) == [
-            "interest.json", "settings.yaml",
-        ]
+        model = InterestModel.from_context(ctx)
+        report = model.report(ctx)
+        assert report == model.report(ctx)
+        assert report["cv_auc_within_topic"] > 0.65
+        assert report["explore_cv_auc"] is not None
+        assert report["validated"] is True
+        assert report["explore_validated"] is False
+        assert report["explore_examples"]["negative"] == 3
+        assert report["examples"]["weak_negative"] == 12
+        disabled = replace(settings, interest=replace(settings.interest, enabled=False))
+        assert model.report(_context(db, disabled))["validated"] is False
+        strict = replace(settings, select=replace(settings.select, min_interest_auc=1.0))
+        below = model.report(_context(db, strict))
+        assert below["validated"] is (below["cv_auc_within_topic"] == 1.0)
 
 
-def test_the_stored_model_and_its_report(settings, tmp_path):
-    path = tmp_path / "data" / "interest.json"
-    assert interest_status(path) is None and load_model(path, settings) is None
+def test_scores_and_report_use_feedback_and_old_stored_models_are_ignored(settings, tmp_path):
+    path = tmp_path / "interest.json"
+    path.write_text(json.dumps({"version": 1, "report": {"cv_auc": 1.0}}))
+    assert interest_status(path) is None
     with Database(":memory:") as db:
         pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
-        model = train_interest(db, settings, trained_at="2026-11-21T06:00:00Z")
-        save_model(model, path)
-        loaded = load_model(path, settings)
-        papers = pool.background(5)
-        assert loaded.scores(db, papers) == pytest.approx(model.scores(db, papers))
-        report = interest_status(path)
-        assert report["trained_at"] == "2026-11-21T06:00:00Z" and report["state"] == "trained"
-        assert set(report) >= {"examples", "cv_auc", "cv_auc_within_topic", "min_examples", "weights"}
-        stored = json.loads(path.read_text())
-        stored["embedding_model"] = "another-space"
-        path.write_text(json.dumps(stored))
-        assert load_model(path, settings) is None
-
-
-def test_the_attribute_trains_in_update(settings, isolated_home):
-    with Database(":memory:") as db:
-        pool = Pool(db, settings)
-        pool.background()
-        pool.reading()
+        likes = pool.card(np.eye(DIMENSIONS)[0], topic="t1", deep=True)
+        misses = pool.card(-np.eye(DIMENSIONS)[0], path="explore")
+        neither = pool.card(np.eye(DIMENSIONS)[1], topic="t1", interest=3)
+        unembedded = pool.paper()
         ctx = _context(db, settings)
-        attribute = load_attributes(settings).interest
-        assert isinstance(attribute, ReaderInterest)
-        unread = pool.background(4)
-        assert set(attribute.values(ctx, "t1", unread).values()) == {NEUTRAL}  # nothing trained yet
-        report = attribute.update(ctx)
-        assert json.loads(json.dumps(report))["state"] == "trained"
-        values = attribute.values(ctx, "t1", unread)
-        assert len(set(values.values())) == 4 and all(0 < value < 1 for value in values.values())
-        # A later process reads the stored model.
-        assert load_attributes(settings).interest.values(ctx, "t1", unread) == pytest.approx(values)
-        assert (isolated_home / "alice" / "data" / "interest.json").exists()
-        assert status_report(db, TODAY)["interest"]["examples"] == report["examples"]
-
-
-def test_interest_settings(settings, isolated_home):
-    assert settings.interest == InterestSettings(
-        enabled=True, min_examples=4, positive=1.0, weak_negative=0.5, negative=1.0,
-    )
-    (isolated_home / "alice" / "settings.yaml").write_text("interest: {enabled: false}\n")
-    assert isinstance(load_attributes(load_settings(credentials=False)).interest, ConstantInterest)
-    for text, match in (
-        ("interest: {min_examples: 1}", r"interest\.min_examples"),
-        ("interest: {weights: {positive: 0}}", r"interest\.weights\.positive"),
-        ("interest: {weights: {strong: 1}}", r"interest\.weights contains unknown parameters: strong"),
-        ("interest: {enabled: 1}", r"interest\.enabled"),
-    ):
-        (isolated_home / "alice" / "settings.yaml").write_text(text + "\n")
-        with pytest.raises(ConfigError, match=match):
-            load_settings(credentials=False)
+        reader = ReaderInterest(path)
+        report = reader.update(ctx)
+        assert report["state"] == "prior" and report["explore_state"] == "prior"
+        assert report["examples"]["positive"] == report["explore_examples"]["weak_negative"] == 1
+        assert sum(report["examples"].values()) == 1
+        scores = reader.scores(ctx, "t1", [likes, misses, neither, unembedded])
+        assert scores[likes].value > scores[misses].value
+        assert scores[unembedded].value == scores[unembedded].prior == pytest.approx(2 / 3)
+        assert scores[unembedded].evidence_weight == 0
+        assert reader.within_topic_auc(ctx) is reader.explore_auc(ctx) is None
+        assert "trained_at" not in report
+        assert interest_status(path)["cv_auc_within_topic"] is None
+        assert isinstance(load_attributes(settings).interest, ReaderInterest)

@@ -1,23 +1,18 @@
-"""What an attribute module provides to the Interest path: the interface Quality and Interest implement.
-
-docs/development/attributes.md explains the interface for module authors. In short, each attribute is one object
-with two methods:
-
-- `update(ctx)`: the attribute's work in a daily run (refit a calibration, retrain a model, ...), once per run before
-  the Interest path screens anything. Returns its run statistics as a JSON-ready dict.
-- `values(ctx, topic_id, paper_ids)`: the raw value for papers of a topic.
-
-A module never decides what is shown: the Interest loop (`paperglean/daily.py`, settings `select`) does, so the
-selection can change without touching any attribute.
-"""
+"""Attribute interfaces shared by both paths. See docs/development/attributes.md."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from paperglean.pipeline.coverage import centred
 
 if TYPE_CHECKING:
     from paperglean.config import Settings
+    from paperglean.membership import MembershipModels
     from paperglean.profile import Profile
     from paperglean.store.db import Database
 
@@ -30,6 +25,31 @@ class RunContext:
     settings: "Settings"
     profile: "Profile"
     run_date: date
+    members: dict[str, dict[int, float]] = field(default_factory=dict)
+    models: "MembershipModels | None" = None
+
+    @cached_property
+    def vectors(self) -> dict[int, np.ndarray]:
+        return self.db.embedding_vectors(self.settings.embedding.space, self.settings.embedding.dimensions)
+
+    @cached_property
+    def pool_rows(self) -> dict[int, np.ndarray]:
+        if not self.vectors:
+            return {}
+        vectors = np.stack(list(self.vectors.values()))
+        return dict(zip(self.vectors, centred(vectors, vectors), strict=True))
+
+    @cached_property
+    def clusters(self) -> dict[int, int]:
+        return self.db.paper_clusters()
+
+    @cached_property
+    def cluster_kinds(self) -> dict[int, str]:
+        from paperglean.discovery import cluster_states
+
+        return {cluster_id: state.kind for cluster_id, state in cluster_states(
+            self.db, self.profile, self.models,
+        ).items()}
 
 
 class Attribute:
@@ -56,19 +76,32 @@ class Quality(Attribute):
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
+class InterestScore:
+    value: float
+    prior: float
+    evidence_weight: float
+
+
 class Interest(Attribute):
-    """The raw value is a probability from 0 to 1 that the reader engages with the paper, for any paper with a
-    vector. The Interest loop ranks a slot's unread Members by it to cut them into tiers."""
+    """Interest is the probability from 0 to 1 that the reader engages with a paper."""
 
     name = "interest"
 
-    def values(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        """Each paper's probability; a paper left out counts as the lowest value among the slot's Members."""
+    def values(self, ctx: RunContext, topic_id: str | None, paper_ids: Sequence[int]) -> dict[int, float]:
+        """Each paper's probability, with `topic_id=None` for Explore."""
         raise NotImplementedError
 
+    def scores(self, ctx: RunContext, topic_id: str | None, paper_ids: Sequence[int]) -> dict[int, InterestScore]:
+        values = self.values(ctx, topic_id, paper_ids)
+        return {paper_id: InterestScore(value, 0.5, 0.0) for paper_id, value in values.items()}
+
     def within_topic_auc(self, ctx: RunContext) -> float | None:
-        """How well the values rank papers within one topic (a cross-validated AUC), or None when they rank
-        nothing (a neutral model). Tiers are used only when this reaches `select.min_interest_auc`."""
+        """The validated within-Topic AUC, or None when the path uses its prior."""
+        return None
+
+    def explore_auc(self, ctx: RunContext) -> float | None:
+        """How well Interest ranks Explore Cards within a held-out fold."""
         return None
 
 

@@ -21,7 +21,7 @@ registered section in turn; it knows no section's keys.
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
 | `deep_read` | `paperglean/deep_read_settings.py` | `DeepReadSettings` |
 | `quality` | `paperglean/quality/settings.py` | `QualitySettings` |
-| `select` | `paperglean/select_settings.py` | `SelectSettings` ([the Interest loop](pipeline.md#the-interest-loop)) |
+| `select` | `paperglean/select_settings.py` | `SelectSettings` ([the pick loop](pipeline.md#the-pick-loop)) |
 | `interest` | `paperglean/interest_settings.py` | `InterestSettings` ([attributes.md](attributes.md#interest)) |
 
 `Settings` also carries `pdf` (PDF download limits, fixed in `paperglean/papers/config.py`), `env`
@@ -146,7 +146,7 @@ A key inside a section that no longer has an effect, but whose old value does no
 section's `retired_keys` with its replacement. A user file that still sets it loads, even in a
 section that rejects unknown keys, and `paperglean check` prints `WARN Settings — <file>: <name>.<key>
 no longer has an effect and is ignored; use <replacement> instead`. `discovery.adjacent_share` and
-`discovery.core_share` are retired this way: `discovery.tier_shares` replaced them.
+`discovery.core_share` are retired this way. `select.tier_shares` is the shared replacement.
 
 ## Credentials
 

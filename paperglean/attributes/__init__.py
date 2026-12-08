@@ -1,4 +1,4 @@
-"""The attributes the Interest path uses: Quality and Interest (docs/development/attributes.md).
+"""Quality and Interest attributes for both paths (docs/development/attributes.md).
 
 `load_attributes` is where a module is wired in: each attribute has one line below, and replacing one does not
 touch the other.
@@ -22,5 +22,5 @@ def load_attributes(settings) -> Attributes:
 
     return Attributes(
         quality=ScreenedQuality(),
-        interest=ReaderInterest() if settings.interest.enabled else ConstantInterest(),
+        interest=ReaderInterest(),
     )

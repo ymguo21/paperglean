@@ -115,23 +115,21 @@ class FeedbackQueries(StoreBase):
             query += " AND f.deep_marked_at >= ? AND f.deep_marked_at < ?"
         return [dict(row) for row in self.conn.execute(query + " ORDER BY f.deep_marked_at, s.paper_id", params)]
 
-    def interest_cards(self) -> list[dict[str, Any]]:
-        """Published Interest-path cards with any feedback, for training the Interest model.
+    def interest_feedback(self, *, until: date) -> list[dict[str, Any]]:
+        """Both paths' published Cards with feedback through `until`, by paper id.
 
-        Rows are by paper id and have paper_id, run_date, topic (the topic whose slot showed the card), read,
-        interest (None when unrated) and deep_marked. Cards without feedback, which the reader has not read,
-        are left out.
+        Rows have paper_id, run_date, path, topic (the Slot's Topic), read, interest and deep_marked.
         """
         return [
             {**row, "read": bool(row["read"]), "deep_marked": bool(row["deep_marked"])}
             for row in map(dict, self.conn.execute(
                 """
-                SELECT s.paper_id, s.run_date, s.queue_topic AS topic, f.read, f.interest,
+                SELECT s.paper_id, s.run_date, s.path, s.queue_topic AS topic, f.read, f.interest,
                        f.deep_marked_at IS NOT NULL AS deep_marked
                 FROM feedback f JOIN screenings s USING (paper_id)
-                WHERE s.card_no IS NOT NULL AND s.path = 'interest'
+                WHERE s.card_no IS NOT NULL AND s.run_date <= ?
                 ORDER BY s.paper_id
-                """
+                """, (until.isoformat(),),
             ))
         ]
 

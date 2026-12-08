@@ -11,15 +11,14 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from functools import partial
 from pathlib import Path
 from random import Random
 from typing import Any
 
-import numpy as np
-
 from paperglean.attributes import Attributes, RunContext, load_attributes
+from paperglean.attributes.base import InterestScore
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
 from paperglean.decide import decide
@@ -28,21 +27,20 @@ from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
 from paperglean.membership import (
-    MembershipModels, group_members, membership_probabilities, profile_seed_ids, resolve_profile_seeds, topic_seed_ids,
-    train_membership,
+    MembershipModels, group_members, membership_probabilities, profile_seed_ids, resolve_profile_seeds,
+    topic_probabilities, train_membership,
 )
 from paperglean.models import Candidate, Decision, Paper, Path as QueuePath, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
-from paperglean.pipeline.coverage import (
-    Coverage, Pick, VenueFacts, best, centred, draw_tier, interest_tiers, pre_qualities,
-)
+from paperglean.pipeline.coverage import Diversity, best, draw_tier, interest_tiers
 from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
+from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.pipeline.state import RunStats, TopicStats
 from paperglean.profile import Profile
 from paperglean.read import Members, age_out_feed_papers, interest_quotas, placed_topics, unread_members
 from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.screen.llm import ScreeningError, screen_paper
-from paperglean.select import RoundQuota, select_candidates, slot_key
+from paperglean.select import RoundQuota, explore_candidates, explore_venues, slot_key
 from paperglean.sources import registry
 from paperglean.sources.ingest import PluginFailure, collect_feed
 from paperglean.papers.openreview_auth import OpenReviewAuthError, cached_token
@@ -50,7 +48,6 @@ from paperglean.papers.errors import SourceError
 from paperglean.papers.fulltext import http_client
 from paperglean.papers.resolve import resolve as resolve_seed
 from paperglean.store.db import Database
-from paperglean.venues import venue_id_for
 from paperglean.why import Evidence
 
 _log = logging.getLogger(__name__)
@@ -209,18 +206,18 @@ def find_members(run: DailyRun, models: MembershipModels | None) -> Members:
     A paper several models accept belongs to the topic its Interest screening placed it under, when that topic
     accepts it and has a quota at its venue (`placed_topics`), otherwise to the highest probability.
     """
-    if not run.profile.paths["interest"] or models is None or not models.topics:
+    if models is None or not models.topics:
         found: Members = {}
     else:
         run.accepted = membership_probabilities(run.db, run.settings, models)
         found = group_members(run.accepted, models.topics, placed_topics(run.db, run.profile))
     run.stats.topics = {
         topic.id: TopicStats(members=len(found.get(topic.id, {}))) for topic in run.profile.active_topics
-    } if run.profile.paths["interest"] else {}
+    } if run.profile.paths["interest"] or (run.quota and run.quota.path == QueuePath.INTEREST) else {}
     return found
 
 def update_research_map(run: DailyRun) -> None:
-    """Keep the research map current; Explore falls back to its newest-first order without one."""
+    """Keep the Research Map current for both paths."""
     try:
         run.stats.research_map = ensure_map(run.db, run.settings, run.run_date)
     except (ValueError, MemoryError) as exc:
@@ -230,12 +227,11 @@ def update_research_map(run: DailyRun) -> None:
     run.checkpoint()
 
 
-def update_attributes(run: DailyRun, attributes: Attributes) -> RunContext:
-    """Run each attribute's work for the day (`Attribute.update`) before the Interest loop: Quality refits its
-    calibration, which the loop's quality floor applies, and Interest retrains the model its tiers rank by."""
-    ctx = RunContext(db=run.db, settings=run.settings, profile=run.profile, run_date=run.run_date)
-    if not run.profile.paths["interest"]:
-        return ctx
+def update_attributes(
+    run: DailyRun, attributes: Attributes, found: Members, models: MembershipModels | None,
+) -> RunContext:
+    """Refit the Quality calibration and validate Interest for both paths before making picks."""
+    ctx = RunContext(run.db, run.settings, run.profile, run.run_date, found, models)
     # Diversity labels are gone; their entry stays, as a skipped module with no calls, so stored statistics keep their
     # shape.
     run.stats.attributes = {"diversity": {
@@ -251,143 +247,125 @@ def update_attributes(run: DailyRun, attributes: Attributes) -> RunContext:
 
 
 @dataclass
-class _InterestSlot:
-    """An Interest slot in the loop: its unread Members, their tiers and the tries it has left this round."""
-
-    key: str
-    topic_id: str
+class _Slot:
+    path: QueuePath
     venue: str
+    topic: str | None
     pool: list[int]
-    interest: dict[int, float]
-    tiers: dict[int, str]
-    rng: Random
     tries: int
-    unread: int
+    interest: dict[int, InterestScore] = field(default_factory=dict)
+    tiers: dict[int, str] = field(default_factory=dict)
+    rng: Random = field(default_factory=Random)
     position: int = 0
 
+    @property
+    def queue(self) -> str:
+        return f"{self.path}.{self.venue}"
 
-@dataclass
-class _TopicCoverage:
-    """A topic's coverage (`paperglean/pipeline/coverage.py`) and the centred rows of its Members and cards."""
-
-    coverage: Coverage
-    rows: dict[int, np.ndarray]
+    @property
+    def key(self) -> str:
+        return slot_key(self.queue, self.topic)
 
 
-def _topic_coverage(
-    run: DailyRun, topic_id: str, members: Mapping[int, float], seeds: frozenset[int],
-) -> _TopicCoverage:
-    """Centre the topic's Members (anchored by its Seeds too) and its covering cards, and cover the Members by the
-    cards of the last `select.window_days` days."""
+def _open_slots(
+    run: DailyRun, attributes: Attributes, ctx: RunContext, plan: QueuePlan, diversity: SelectionDiversity,
+) -> list[_Slot]:
+    seeds = profile_seed_ids(run.db, run.profile)
+    age_out_feed_papers(run.db, run.settings, run.run_date, skip=set(seeds) | run.db.screened_paper_ids())
+    unread = unread_members(run.db, run.profile, ctx.members, run.run_date, only=run.quota) if run.stats.topics else {}
     config = run.settings.select
-    after = run.run_date - timedelta(days=config.window_days) if config.window_days else None
-    covering = run.db.covering_cards(topic_id, after=after, until=run.run_date)
-    vectors = run.db.embedding_vectors_for(
-        {*members, *seeds, *covering}, run.settings.embedding.space, run.settings.embedding.dimensions,
-    )
-    member_ids = sorted(paper_id for paper_id in members if paper_id in vectors)
-    anchor_ids = member_ids + sorted(paper_id for paper_id in seeds if paper_id in vectors)
-    ids = sorted({*member_ids, *(paper_id for paper_id in covering if paper_id in vectors)})
-    dimensions = run.settings.embedding.dimensions
-    anchor = np.stack([vectors[paper_id] for paper_id in anchor_ids]) if anchor_ids else np.zeros((0, dimensions))
-    matrix = centred(np.stack([vectors[paper_id] for paper_id in ids]), anchor) if ids else np.zeros((0, dimensions))
-    rows = dict(zip(ids, matrix, strict=True))
-    coverage = Coverage(
-        np.stack([rows[paper_id] for paper_id in member_ids]) if member_ids else np.zeros((0, dimensions)),
-        np.array([members[paper_id] for paper_id in member_ids]), config.tau,
-    )
-    for paper_id in covering:
-        if paper_id in rows:
-            coverage.add(paper_id, rows[paper_id])
-    return _TopicCoverage(coverage, rows)
+    interest_auc = attributes.interest.within_topic_auc(ctx)
+    explore_auc = attributes.interest.explore_auc(ctx)
+    interest_validated = interest_auc is not None and interest_auc >= config.min_interest_auc
+    explore_validated = explore_auc is not None and explore_auc >= config.min_interest_auc
+    slots = []
+    for topic_id, entry in run.stats.topics.items():
+        entries = [(paper, venue) for paper, venue in unread[topic_id] if paper.id in ctx.vectors]
+        entry.unread = entry.eligible = len(entries)
+        entry.tiered = interest_validated
+        entry.covered = diversity.covered_count
+        for venue in interest_quotas(run.profile, topic_id, run.quota):
+            key = slot_key(f"interest.{venue}", topic_id)
+            if key in plan.remaining:
+                pool = sorted(paper.id for paper, at in entries if at == venue)
+                slots.append(_Slot(QueuePath.INTEREST, venue, topic_id, pool, plan.remaining[key]))
+    venues = explore_venues(run.profile, run.quota)
+    if venues:
+        explore = explore_candidates(run.db, venues, excluded=seeds | diversity.membership.keys())
+        for venue in venues:
+            pool = [paper_id for paper_id in explore.get(venue, []) if paper_id in ctx.vectors]
+            slots.append(_Slot(QueuePath.EXPLORE, venue, None, pool, plan.remaining[f"explore.{venue}"]))
+    for slot in slots:
+        slot.rng = Random(f"{run.run_date.isoformat()}/{run.run_id}/{slot.key}")
+        if not slot.tries or not slot.pool:
+            continue
+        slot.interest = attributes.interest.scores(ctx, slot.topic, slot.pool)
+        if slot.path == QueuePath.EXPLORE or interest_validated:
+            validated = interest_validated if slot.path == QueuePath.INTEREST else explore_validated
+            ranking = {
+                paper_id: score.value if validated else score.prior for paper_id, score in slot.interest.items()
+            }
+            slot.tiers = interest_tiers(
+                ranking, config.tier_fractions, config.tier_shares, config.min_tier_size, slot.rng,
+            )
+    return slots
 
 
-def _pre_qualities(db: Database, wanted: set[int]) -> dict[int, float]:
-    pool = [
-        VenueFacts(
-            paper_id=row["id"], venue=venue_id_for(row["bucket"], row["venue"]), year=row["venue_year"],
-            rating=row["rating_mean"], decision=row["decision_type"], paper_date=date.fromisoformat(row["paper_date"]),
-        )
-        for row in db.venue_facts()
-    ]
-    return pre_qualities(pool, wanted)
-
-
-def _coverage_record(
-    slot: _InterestSlot, pick: Pick, tier: str | None, membership: float, pool: int, covered: int,
-    nearest_title: str | None, neighbors: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """What an Interest card's Screening stores about how the loop picked it (`selection_json`)."""
-    return {
-        "method": "coverage",
-        "venue": slot.venue,
-        "pool": pool,
-        "topics": [{"id": slot.topic_id, "score": round(membership, 4), "rank": None}],
-        "tier": tier,
-        "score": round(pick.score, 4),
-        "coverage_gain": round(pick.gain, 4),
-        "fallback": pick.fallback,
-        "pre_quality": round(pick.pre_quality, 4),
-        "interest": round(slot.interest[pick.paper_id], 4),
-        "membership": round(membership, 4),
-        "covered": covered,
-        "nearest_covered": None if pick.nearest is None else {
-            "paper_id": pick.nearest, "title": nearest_title or "", "similarity": round(pick.similarity, 3),
-        },
-        "neighbors": neighbors,
+def _candidate(
+    run: DailyRun, ctx: RunContext, slot: _Slot, paper_id: int, tier: str | None, diversity: Diversity,
+    universe: Universe, covered: int, quality: float, score: float, evidence: Evidence,
+) -> Candidate:
+    if slot.topic is None:
+        topic_scores = topic_probabilities(run.db, run.settings, ctx.models, [paper_id]).get(paper_id, {})
+    else:
+        topic_scores = {slot.topic: ctx.members[slot.topic][paper_id]}
+    best_topic = min(topic_scores, key=lambda topic: (-topic_scores[topic], topic)) if topic_scores else None
+    gate_score = topic_scores.get(best_topic)
+    nearest = None
+    if diversity.nearest is not None:
+        nearest = {
+            "paper_id": diversity.nearest,
+            "title": run.db.paper_titles([diversity.nearest]).get(diversity.nearest, ""),
+            "similarity": round(diversity.similarity, 3),
+        }
+    interest = slot.interest[paper_id]
+    selection = {
+        "method": "coverage", "path": slot.path, "venue": slot.venue, "pool": len(slot.pool), "tier": tier,
+        "topics": [{"id": best_topic, "score": round(gate_score, 4), "rank": None}] if best_topic else [],
+        "mode": run.settings.select.mode, "quality_weight": run.settings.select.quality_share,
+        "score": round(score, 4), "diversity": round(diversity.value, 4), "pre_quality": round(quality, 4),
+        "interest": round(interest.value, 4), "interest_prior": round(interest.prior, 4),
+        "interest_evidence": round(interest.evidence_weight, 4), "coverage_gain": round(diversity.gain, 4),
+        "initial_max_gain": round(universe.initial_max, 4), "tau": round(universe.coverage.tau, 4),
+        "membership": round(gate_score, 4) if slot.topic is not None else None,
+        "fallback": diversity.fallback, "nearest_covered": nearest, "covered": covered,
+        "neighbors": evidence.nearest(paper_id, topic=slot.topic),
     }
+    if slot.path == QueuePath.EXPLORE:
+        cluster_id = ctx.clusters.get(paper_id)
+        selection.update(cluster_id=cluster_id, cluster_kind=ctx.cluster_kinds.get(cluster_id, "far"))
+    return Candidate(
+        paper_id=paper_id, run_date=run.run_date, path=slot.path, queue=slot.queue,
+        queue_topic=slot.topic, queue_pos=slot.position + 1, gate_score=gate_score, topic_scores=topic_scores,
+        gate_model_version=ctx.models.model_version if ctx.models is not None and topic_scores else None,
+        selection=selection,
+    )
 
 
-def screen_interest(run: DailyRun, attributes: Attributes, ctx: RunContext, found: Members, plan: QueuePlan) -> None:
-    """Fill each Interest slot by screening its topic's unread Members one at a time, best pick first.
-
-    The slots take turns, one pick each, in the profile's order (topics, then each topic's venues), until each is
-    done (`QueuePlan.done`), has used its tries or has no unread Member left. A pick draws an Interest tier when the
-    Interest model ranks papers within a topic well enough (`select.min_interest_auc`), then takes the unread Member
-    of the slot (in that tier) with the highest score (`paperglean/pipeline/coverage.py`). It is extracted and
-    screened as on the Explore path; a paper that passes the quality floor and the negative constraints is published
-    as a card and joins the topic's covered set, shared by all of the topic's slots. A provider outage leaves the
-    paper unread (it is not picked again this run); after `MAX_TRANSIENT_FAILURES` outages in a row the run stops.
-    """
-    if not found:
-        return
+def screen_slots(run: DailyRun, attributes: Attributes, ctx: RunContext, plan: QueuePlan) -> None:
+    """Screen one pick per open Slot in profile order, Interest first, then Explore."""
     db, stats, settings, profile = run.db, run.stats, run.settings, run.profile
-    age_out_feed_papers(db, settings, run.run_date, skip=set(profile_seed_ids(db, profile)) | db.screened_paper_ids())
-    unread = unread_members(db, profile, found, run.run_date, only=run.quota)
-    auc = attributes.interest.within_topic_auc(ctx)
-    tiered = auc is not None and auc >= settings.select.min_interest_auc
-    config = settings.select
-    slots: list[_InterestSlot] = []
-    for topic in profile.active_topics:
-        entry = stats.topics[topic.id]
-        entry.unread = entry.eligible = len(unread[topic.id])
-        entry.tiered = tiered
-        after = run.run_date - timedelta(days=config.window_days) if config.window_days else None
-        entry.covered = len(db.covering_cards(topic.id, after=after, until=run.run_date))
-        for venue in interest_quotas(profile, topic.id, run.quota):
-            key = slot_key(f"interest.{venue}", topic.id)
-            if key not in stats.queues:
-                continue
-            pool = sorted(paper.id for paper, at in unread[topic.id] if at == venue)
-            interest = attributes.interest.values(ctx, topic.id, pool) if pool else {}
-            lowest = min(interest.values(), default=0.0)
-            interest = {paper_id: interest.get(paper_id, lowest) for paper_id in pool}
-            slots.append(_InterestSlot(
-                key=key, topic_id=topic.id, venue=venue, pool=pool, interest=interest,
-                tiers=interest_tiers(interest, config.tier_fractions, config.tier_shares) if tiered else {},
-                rng=Random(f"{run.run_date.isoformat()}/{run.run_id}/{key}"), tries=plan.remaining[key],
-                unread=len(pool),
-            ))
-    if not any(slot.pool and slot.tries for slot in slots):
+    extra_venue = run.quota.venue if run.quota and run.quota.path == QueuePath.EXPLORE else None
+    diversity = SelectionDiversity(ctx, extra_venue)
+    slots = _open_slots(run, attributes, ctx, plan, diversity)
+    open_slots = [slot for slot in slots if slot.tries and slot.pool]
+    if not open_slots:
         _record_short_slots(stats, plan, slots)
         return
-    priors = _pre_qualities(db, {paper_id for slot in slots for paper_id in slot.pool})
-    seeds = topic_seed_ids(db, profile)
-    coverages: dict[str, _TopicCoverage] = {}
+    priors = pre_read_quality(ctx, [paper_id for slot in open_slots for paper_id in slot.pool])
     evidence = Evidence(db, profile, settings.embedding.space, settings.embedding.dimensions)
     quality, calibration = quality_settings(settings), load_calibration(db)
     outages = 0
-    open_slots = list(slots)
     with http_client(settings) as http:
         while open_slots:
             for slot in list(open_slots):
@@ -395,37 +373,32 @@ def screen_interest(run: DailyRun, attributes: Attributes, ctx: RunContext, foun
                 if plan.done(slot.key, entry) or not slot.tries or not slot.pool:
                     open_slots.remove(slot)
                     continue
-                topic_entry = stats.topics[slot.topic_id]
-                if slot.topic_id not in coverages:
-                    coverages[slot.topic_id] = _topic_coverage(
-                        run, slot.topic_id, found[slot.topic_id], seeds[slot.topic_id],
-                    )
-                state = coverages[slot.topic_id]
-                # A Member without a vector in the configured space cannot be scored; it waits for its embedding.
-                slot.pool = [paper_id for paper_id in slot.pool if paper_id in state.rows]
-                if not slot.pool:
-                    continue
-                tier = None
-                if slot.tiers:
-                    tier = draw_tier(slot.rng, config.tier_shares, {slot.tiers[paper_id] for paper_id in slot.pool})
-                candidates = [paper_id for paper_id in slot.pool if tier is None or slot.tiers[paper_id] == tier]
-                pick = best(
-                    candidates, np.stack([state.rows[paper_id] for paper_id in candidates]),
-                    [priors[paper_id] for paper_id in candidates], state.coverage,
+                topic_entry = stats.topics.get(slot.topic)
+                present = {slot.tiers[paper_id] for paper_id in slot.pool} if slot.tiers else ()
+                tier = draw_tier(slot.rng, settings.select.tier_shares, present)
+                ids = [paper_id for paper_id in slot.pool if tier is None or slot.tiers[paper_id] == tier]
+                universe = diversity.universe(slot.topic)
+                scores = universe.scores(ids)
+                chosen, score = best(ids, scores, [priors[paper_id] for paper_id in ids], settings.select)
+                paper_id = ids[chosen]
+                candidate = _candidate(
+                    run, ctx, slot, paper_id, tier, scores[chosen], universe, diversity.covered_count,
+                    priors[paper_id], score, evidence,
                 )
-                pool_size = len(slot.pool)
-                slot.pool.remove(pick.paper_id)
+                slot.pool.remove(paper_id)
                 slot.tries -= 1
                 slot.position += 1
                 entry.candidates += 1
-                if tier is not None:
-                    topic_entry.tiers[tier] = topic_entry.tiers.get(tier, 0) + 1
-                topic_entry.fallback += pick.fallback
-                extraction = extract_paper(db, http, settings, pick.paper_id)
-                paper = db.get_paper(pick.paper_id)
+                if topic_entry is not None:
+                    if tier is not None:
+                        topic_entry.tiers[tier] = topic_entry.tiers.get(tier, 0) + 1
+                    topic_entry.fallback += scores[chosen].fallback
+                extraction = extract_paper(db, http, settings, paper_id)
+                paper = db.get_paper(paper_id)
                 if extraction is None:
                     entry.extract_failed += 1
-                    topic_entry.extract_failed += 1
+                    if topic_entry is not None:
+                        topic_entry.extract_failed += 1
                     if paper is not None and paper.status == Status.EXTRACT_FAILED:
                         entry.permanent_extract_failed += 1
                     run.checkpoint()
@@ -437,6 +410,7 @@ def screen_interest(run: DailyRun, attributes: Attributes, ctx: RunContext, foun
                     stats.count_usage(exc)
                     if exc.transient:
                         outages += 1
+                        entry.llm_unavailable += 1
                         stats.count_outage()
                         run.checkpoint()
                         if outages >= MAX_TRANSIENT_FAILURES:
@@ -447,50 +421,42 @@ def screen_interest(run: DailyRun, attributes: Attributes, ctx: RunContext, foun
                         continue
                     outages = 0
                     entry.screen_failed += 1
-                    topic_entry.screen_failed += 1
+                    if topic_entry is not None:
+                        topic_entry.screen_failed += 1
                     with db.transaction():
-                        db.set_status(paper.id, Status.SCREEN_FAILED, str(exc))
+                        db.set_status(paper_id, Status.SCREEN_FAILED, str(exc))
                         run.checkpoint()
                     continue
                 outages = 0
-                membership = found[slot.topic_id][pick.paper_id]
-                nearest_title = db.paper_titles([pick.nearest]).get(pick.nearest) if pick.nearest is not None else None
-                candidate = Candidate(
-                    paper_id=paper.id, run_date=run.run_date, path=QueuePath.INTEREST, queue=f"interest.{slot.venue}",
-                    queue_topic=slot.topic_id, queue_pos=slot.position, gate_score=membership,
-                    topic_scores={slot.topic_id: membership}, gate_model_version=None,
-                    selection=_coverage_record(
-                        slot, pick, tier, membership, pool_size, len(state.coverage.covered), nearest_title,
-                        evidence.nearest(paper.id, topic=slot.topic_id),
-                    ),
-                )
                 with db.transaction():
                     stats.count_usage(screening)
                     decision = _record_screening(db, candidate, screening, profile.tau_q, quality, calibration)
-                    topic_entry.read += 1
-                    if decision.passed:
-                        topic_entry.cards += 1
-                        state.coverage.add(paper.id, state.rows[paper.id])
-                    else:
-                        reason = _EXCLUDED.get(decision.reject_reason, decision.reject_reason)
-                        topic_entry.excluded[reason] = topic_entry.excluded.get(reason, 0) + 1
+                    if topic_entry is not None:
+                        topic_entry.read += 1
+                        topic_entry.cards += decision.passed
+                        if not decision.passed:
+                            reason = _EXCLUDED.get(decision.reject_reason, decision.reject_reason)
+                            topic_entry.excluded[reason] = topic_entry.excluded.get(reason, 0) + 1
                     _refresh_screening_counts(db, stats)
                     run.checkpoint()
+                if decision.passed:
+                    diversity.add(paper_id)
     _record_short_slots(stats, plan, slots)
     run.checkpoint()
 
 
-def _record_short_slots(stats: RunStats, plan: QueuePlan, slots: list[_InterestSlot]) -> None:
-    """Record, per topic, each slot the loop left short of its target and why."""
+def _record_short_slots(stats: RunStats, plan: QueuePlan, slots: list[_Slot]) -> None:
+    """Record remaining Interest Slot deficits and their reasons under the Topic."""
     for slot in slots:
         entry = stats.queues[slot.key]
-        if plan.done(slot.key, entry):
+        if slot.topic is None or plan.done(slot.key, entry):
             continue
-        reason = NO_UNREAD if not slot.unread else RAN_OUT if not slot.pool else TRIES_SPENT
-        stats.topics[slot.topic_id].empty[slot.key] = {
+        reason = TRIES_SPENT
+        if not slot.pool:
+            reason = RAN_OUT if slot.position else NO_UNREAD
+        stats.topics[slot.topic].empty[slot.key] = {
             "missing": plan.targets[slot.key] - entry.on_topic, "reason": reason,
         }
-
 
 def plan_round(run: DailyRun) -> QueuePlan:
     """Count today's screenings per slot, then set each slot's card target and try budget.
@@ -504,72 +470,6 @@ def plan_round(run: DailyRun) -> QueuePlan:
     if run.force and queues and all(plan.done(slot, entry) for slot, entry in queues.items()):
         _log.warning(FILLED_NOTICE)
     return plan
-
-
-def pick_candidates(
-    run: DailyRun, plan: QueuePlan, *, models: MembershipModels | None = None, found: Members | None = None,
-) -> list[Candidate]:
-    """Fill each Explore slot's queue with up to its try budget of candidates, in screening order."""
-    member_ids = frozenset(paper_id for papers in (found or {}).values() for paper_id in papers)
-    return select_candidates(
-        run.db, run.settings, run.profile, run.run_date, remaining=plan.remaining, only=run.quota, models=models,
-        members=member_ids,
-    )
-
-
-def screen_candidates(run: DailyRun, candidates: list[Candidate], plan: QueuePlan) -> None:
-    """Extract and screen Explore candidates in order, skipping those whose slot is done (`QueuePlan.done`).
-
-    Candidates are spares, so full text is fetched only while a slot still needs cards. Every outcome is
-    checkpointed. A provider outage leaves the paper eligible; after `MAX_TRANSIENT_FAILURES` outages in a
-    row the run stops so a later run can retry.
-    """
-    db, stats = run.db, run.stats
-    outages = 0
-    quality, calibration = quality_settings(run.settings), load_calibration(db)
-    with http_client(run.settings) as http:
-        for candidate in candidates:
-            slot = slot_key(candidate.queue, candidate.queue_topic)
-            entry = stats.queues[slot]
-            if plan.done(slot, entry):
-                continue
-            entry.candidates += 1
-            extraction = extract_paper(db, http, run.settings, candidate.paper_id)
-            paper = db.get_paper(candidate.paper_id)
-            if extraction is None:
-                entry.extract_failed += 1
-                if paper is not None and paper.status == Status.EXTRACT_FAILED:
-                    entry.permanent_extract_failed += 1
-                run.checkpoint()
-                continue
-            entry.extracted += 1
-            try:
-                screening = screen_paper(paper, extraction, run.profile, run.settings)
-            except ScreeningError as exc:
-                stats.count_usage(exc)
-                if exc.transient:
-                    # Leave the paper eligible; a provider outage is not a verdict on it.
-                    outages += 1
-                    stats.count_outage()
-                    run.checkpoint()
-                    if outages >= MAX_TRANSIENT_FAILURES:
-                        raise RuntimeError(
-                            f"The LLM provider failed {outages} times in a row ({exc}); stopped so a later "
-                            "run can retry. Run `paperglean check` to test the endpoint."
-                        ) from None
-                    continue
-                outages = 0
-                entry.screen_failed += 1
-                with db.transaction():
-                    db.set_status(paper.id, Status.SCREEN_FAILED, str(exc))
-                    run.checkpoint()
-                continue
-            outages = 0
-            with db.transaction():
-                stats.count_usage(screening)
-                _record_screening(db, candidate, screening, run.profile.tau_q, quality, calibration)
-                _refresh_screening_counts(db, stats)
-                run.checkpoint()
 
 
 def label_new_clusters(run: DailyRun) -> None:
@@ -603,11 +503,9 @@ def _run(
         found = find_members(run, models)
         update_research_map(run)
         attributes = load_attributes(settings)
-        ctx = update_attributes(run, attributes)
+        ctx = update_attributes(run, attributes, found, models)
         plan = plan_round(run)
-        screen_interest(run, attributes, ctx, found, plan)
-        candidates = pick_candidates(run, plan, models=models, found=found)
-        screen_candidates(run, candidates, plan)
+        screen_slots(run, attributes, ctx, plan)
         label_new_clusters(run)
         publish_cards(run)
     except BaseException as exc:

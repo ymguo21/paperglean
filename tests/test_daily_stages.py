@@ -5,14 +5,15 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from paperglean.attributes import ConstantInterest, RunContext, load_attributes
 from paperglean.config import load_settings
-from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, screen_candidates
-from paperglean.models import Bucket, Candidate, Extraction, ExtractionMethod, Screening, SourceRecord, Status
-from paperglean.models import Path as QueuePath
+from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, screen_slots
+from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
-from paperglean.pipeline.state import QueueStats, RunStats
+from paperglean.pipeline.state import QueueStats, RunStats, TopicStats
 from paperglean.profile import load_profile
 from paperglean.screen.llm import ScreeningError
 from paperglean.store.db import Database
@@ -39,18 +40,6 @@ def inputs(monkeypatch):
 def _record(title):
     return SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=DAY,
                         url="https://example.test/paper", bucket=Bucket.ARXIV, source="fixture", source_id=title)
-
-
-def _candidates(db, titles):
-    candidates = []
-    for position, title in enumerate(titles, 1):
-        paper_id = db.upsert_paper(_record(title))
-        db.set_status(paper_id, Status.EMBEDDED)
-        candidates.append(Candidate(
-            paper_id=paper_id, run_date=DAY, path=QueuePath.EXPLORE, queue=EXPLORE, queue_topic=None,
-            queue_pos=position, gate_score=0.5, topic_scores={"t_icl": 0.5}, gate_model_version=None,
-        ))
-    return candidates
 
 
 def _stored(db, run: DailyRun) -> dict:
@@ -135,7 +124,7 @@ def test_run_stats_keep_the_stored_key_order():
     ]
     assert list(stats.to_json()["queues"][SLOT]) == [
         "candidates", "extracted", "extract_failed", "screened", "screen_failed", "rejected_negative",
-        "rejected_low_quality", "cards", "permanent_extract_failed", "quota", "adjacent",
+        "rejected_low_quality", "cards", "permanent_extract_failed", "quota", "adjacent", "llm_unavailable",
     ]
     stats.research_map = {"status": "too_small"}
     assert stats.to_json()["discovery"] == {"map": {"status": "too_small"}}
@@ -229,8 +218,9 @@ def test_a_previous_run_without_usable_queue_counters_carries_nothing_over(input
 
 
 def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacent_cap=2):
-    """Run `screen_candidates` over Explore papers named `titles`; `outcomes` maps a title to its screening result."""
+    """Run the shared loop with an Explore Slot and synthetic Screening outcomes."""
     settings, profile = inputs
+    settings = replace(settings, select=replace(settings.select, min_tier_size=len(titles)))
     profile = replace(profile, paths={"interest": False, "explore": True},
                       quotas={"interest": {}, "explore": {"jmlr": 2}})
     extracted = []
@@ -255,10 +245,15 @@ def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacen
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     run = open_run(db, settings, profile, DAY, force=False, extra=False)
-    candidates = _candidates(db, titles)
+    for title in titles:
+        paper_id = db.upsert_paper(replace(_record(title), bucket=Bucket.JOURNAL, venue="JMLR"))
+        db.save_embedding(paper_id, settings.embedding.space, np.ones(settings.embedding.dimensions))
+        db.set_status(paper_id, Status.EMBEDDED)
+    attributes = replace(load_attributes(settings), interest=ConstantInterest())
+    ctx = RunContext(db, settings, profile, DAY)
     plan = QueuePlan(targets={EXPLORE: target}, remaining={EXPLORE: len(titles)},
                      adjacent_caps={EXPLORE: adjacent_cap})
-    return run, extracted, lambda plan=plan: screen_candidates(run, candidates, plan)
+    return run, extracted, lambda: screen_slots(run, attributes, ctx, plan)
 
 
 def test_candidate_loop_counts_each_outcome_and_skips_full_slots(inputs, monkeypatch):
@@ -293,9 +288,50 @@ def test_candidate_loop_stops_after_three_outages_in_a_row(inputs, monkeypatch):
         entry = run.stats.queues[EXPLORE]
         assert "Never" not in extracted
         assert run.stats.llm_unavailable == 5
+        assert entry.llm_unavailable == 5
         assert (entry.screen_failed, entry.screened, entry.extract_failed) == (0, 1, 1)
         assert all(db.find_paper_by_title(f"Down {n}").status == Status.EMBEDDED for n in range(1, 6))
         assert _stored(db, run)["llm_unavailable"] == 5
+
+
+def test_slots_round_robin_and_share_only_passed_cards(inputs, monkeypatch):
+    settings, profile = inputs
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
+    profile = replace(profile, paths={"interest": True, "explore": True},
+                      quotas={"interest": {"arxiv": 3}, "explore": {"jmlr": 1}})
+    order = []
+
+    def screen(paper, *_):
+        order.append(paper.title)
+        output = {**OUTPUT, "negative_hits": ["outside scope"]} if paper.title == "Reject" else OUTPUT
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
+
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, pid: Extraction(
+        paper_id=pid, method=ExtractionMethod.HTML,
+    ))
+    with Database(":memory:") as db:
+        ids = {}
+        for title in ("Interest 1", "Interest 2", "Interest 3", "Reject", "Explore 1", "Explore spare"):
+            record = _record(title)
+            if not title.startswith("Interest"):
+                record = replace(record, bucket=Bucket.JOURNAL, venue="JMLR")
+            paper_id = ids[title] = db.upsert_paper(record)
+            db.set_status(paper_id, Status.EMBEDDED)
+            db.save_embedding(paper_id, settings.embedding.space, np.array([1.0, 0.0]))
+        members = {ids[title]: 0.8 for title in ids if title.startswith("Interest")}
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+        run.stats.topics["t_icl"] = TopicStats(members=len(members))
+        attrs = replace(load_attributes(settings), interest=ConstantInterest())
+        screen_slots(run, attrs, RunContext(db, settings, profile, DAY, {"t_icl": members}), plan_round(run))
+
+        assert order == ["Interest 1", "Reject", "Interest 2", "Explore 1", "Interest 3"]
+        records = {row["paper_id"]: row for row in db.conn.execute(
+            "SELECT paper_id, passed, reject_reason, selection_json FROM screenings"
+        )}
+        assert (records[ids["Reject"]]["passed"], records[ids["Reject"]]["reject_reason"]) == (0, "negative")
+        covered = {title: json.loads(records[ids[title]]["selection_json"])["covered"] for title in order}
+        assert covered == {"Interest 1": 0, "Reject": 1, "Interest 2": 1, "Explore 1": 2, "Interest 3": 3}
 
 
 def _placed(topic_id):

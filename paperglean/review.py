@@ -184,10 +184,10 @@ def status_report(
     db: Database, today: date, gate_dir: Path | None = None, *,
     profile: Profile | None = None, interest_path: Path | None = None, settings: Settings | None = None,
 ) -> dict:
-    """Recent runs, the pool, queues and usage, and the Interest model's report (None before its first training).
+    """Recent runs, the pool, queues and usage, and the latest Interest validation report.
 
     With `settings` and `profile` it also counts each topic's unread Members and covering cards (`topics`) and says
-    whether the Interest loop draws Interest tiers (`interest_tiers`).
+    whether each path ranks its tiers by Interest (`interest_tiers`).
     """
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
     interest_path = user_paths().interest_model if interest_path is None else interest_path
@@ -254,25 +254,29 @@ def status_report(
 
 
 def _tier_status(settings: Settings | None, report: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Whether the next run's Interest loop draws Interest tiers: only once the Interest model ranks papers within a
-    topic at `select.min_interest_auc` or better. None without settings."""
+    """The last validation for both paths at the current AUC threshold."""
     if settings is None:
         return None
     gate = settings.select.min_interest_auc
-    auc = report.get("cv_auc_within_topic") if report and report.get("state") == "trained" else None
+    auc = report.get("cv_auc_within_topic") if report else None
+    explore_auc = report.get("explore_cv_auc") if report else None
+    enabled = settings.interest.enabled and report is not None and report["state"] == "ready"
+    explore_enabled = settings.interest.enabled and report is not None and report["explore_state"] == "ready"
     if not settings.interest.enabled:
-        note = "interest.enabled is false, so the Interest model is neutral and there are no tiers."
+        note = "Interest ranking is disabled. Interest Slots are untiered and Explore Slots rank by their priors."
     elif report is None:
-        note = "No Interest model has been trained yet, so there are no tiers."
-    elif auc is None:
-        note = "The Interest model is neutral (too few rated cards), so there are no tiers."
+        note = "Interest validation will run with the next daily round."
+    elif auc is None or not enabled:
+        note = "Interest Slots use untiered picks while there are too few feedback Cards for validation."
     elif auc < gate:
         note = f"The Interest model's within-topic AUC {auc:.3f} is under {gate:g}, so there are no tiers."
     else:
         note = f"The Interest model's within-topic AUC {auc:.3f} reaches {gate:g}: each pick draws an Interest tier."
     return {
-        "enabled": auc is not None and settings.interest.enabled and auc >= gate,
+        "enabled": enabled and auc is not None and auc >= gate,
         "within_topic_auc": auc, "min_interest_auc": gate, "note": note,
+        "explore_enabled": explore_enabled and explore_auc is not None and explore_auc >= gate,
+        "explore_auc": explore_auc,
     }
 
 
@@ -291,10 +295,11 @@ def _topic_status(
     after = None
     if settings is not None and settings.select.window_days:
         after = today - timedelta(days=settings.select.window_days)
+    covered = len(db.covering_cards(after=after, until=today)) if settings is not None else None
     return {
         topic_id: {
             "members": members.get(topic_id), "unread": (unread or {}).get(topic_id),
-            "covered": len(db.covering_cards(topic_id, after=after, until=today)) if settings is not None else None,
+            "covered": covered,
             "last_run": {key: last[topic_id].get(key) for key in ("read", "cards", "empty", "tiered")}
             if topic_id in last else None,
         }

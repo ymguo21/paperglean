@@ -51,12 +51,17 @@ def test_load_attributes_names_each_module():
 def test_select_settings(isolated_home):
     settings = load_settings(credentials=False)
     select = settings.select
-    assert (select.tau, select.window_days, select.min_interest_auc) == (0.55, 30, 0.65)
-    assert select.tier_sizes == (0.2, 0.3) and select.tier_shares == (0.4, 0.35, 0.25)
-    assert select.tier_fractions == pytest.approx((0.2, 0.3, 0.5))
+    assert (select.tau_percentile, select.window_days, select.min_interest_auc) == (90, 14, 0.65)
+    assert select.tier_sizes == (0.1, 0.2) and select.tier_shares == (0.5, 0.3, 0.2)
+    assert select.tier_fractions == pytest.approx((0.1, 0.2, 0.7))
+    assert (select.mode, select.quality_weight, select.min_tier_size) == ("weighted", 0.5, 5)
     for text, match in (
-        ("select: {tau: 0}", r"select\.tau"),
-        ("select: {tau: 1.5}", r"select\.tau must be above 0 and at most 1"),
+        ("select: {mode: random}", r"select\.mode"),
+        ("select: {quality_weight: 1.1}", r"select\.quality_weight"),
+        ("select: {min_tier_size: -1}", r"select\.min_tier_size"),
+        ("select: {tier_shares: {high: 0.6}}", r"must add up to 1"),
+        ("select: {tau_percentile: -1}", r"select\.tau"),
+        ("select: {tau_percentile: 101}", r"select\.tau_percentile must be between 0 and 100"),
         ("select: {window_days: -1}", r"select\.window_days"),
         ("select: {min_interest_auc: 2}", r"select\.min_interest_auc must be between 0 and 1"),
         ("select: {tier_shares: {high: 0.1, medium: 0.3, low: 0.6}}", r"higher tier a higher chance"),

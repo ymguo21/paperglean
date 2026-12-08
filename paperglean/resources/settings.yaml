@@ -24,8 +24,8 @@ gate:
 
 # Interest: how likely you are to engage with a paper, learned from the cards you read (one model per reader).
 interest:
-  enabled: true                    # false: every paper gets the same Interest
-  min_examples: 10                 # engaged and not-engaged cards each needed; with fewer, Interest is neutral
+  enabled: true                    # false: select by Interest priors
+  min_examples: 10                 # engaged and not-engaged Cards each needed to rank by Interest on a path
   weights:
     positive: 1.0                  # rated 4-5 for Interest, or deep-marked without an Interest rating
     weak_negative: 0.5             # marked read with neither
@@ -34,21 +34,6 @@ interest:
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
-  # Each Explore queue ranks the clusters it can draw from by interest (how likely you are to engage with a card
-  # from them) and cuts them into tiers by rank. A cluster in a higher tier must stay more likely to be drawn:
-  # each tier's share divided by its size has to fall from high to low.
-  tier_sizes:
-    high: 0.1                      # top 10% of the queue's clusters
-    medium: 0.2                    # the next 20%; the rest are low
-  tier_shares:                     # chance that a pick draws each tier (add up to 1); an empty tier passes it on
-    high: 0.5
-    medium: 0.3
-    low: 0.2
-  recency_discount: 0.5            # within a tier, a cluster's weight halves for each Explore card it gave in the
-  recency_days: 14                 # last 14 days (today included) and each pick from it earlier in the run; a
-                                   # cluster may give several cards a day. recency_discount 1 turns this off
-  passed_over_weight: 0            # off; 0.5 makes an Explore card you marked read without rating or deep-marking
-                                   # it count as half a miss for its cluster (only if you mark what you like)
 
 # Changing provider, model, dimensions or a vector option re-embeds the pool on the next run
 # (docs/embedding-providers.md). Keys and endpoints go in .env: EMBED_API_KEY, EMBED_BASE_URL.
@@ -107,16 +92,16 @@ quality:
 # by a prior on its quality from its venue (review ratings and decision). It is screened at once; a paper that
 # passes becomes a card, one that fails costs a try (try_factor tries per card of quota).
 select:
-  tau: 0.55                        # how near (centred cosine) a card must be to cover a Member fully; nearer adds nothing
-  window_days: 30                  # a topic's cards of the last 30 days count as covering it (0: every card)
-  # Once your Interest model ranks papers within a topic well enough (min_interest_auc), each slot ranks its
-  # unread Members by Interest and cuts them into tiers; each pick draws a tier, then takes the best-covering
-  # Member in it. A tier's share divided by its size has to fall from high to low.
+  window_days: 14                  # recent Cards of either path count as covering the pool (0: every Card)
+  tau_percentile: 90               # percentile of nearest-neighbour similarity within each universe
   tier_sizes:
-    high: 0.2                      # top 20% of the slot's unread Members by Interest
-    medium: 0.3                    # the next 30%; the rest are low
-  tier_shares:                     # chance that a pick draws each tier (add up to 1); an empty tier passes it on
-    high: 0.4
-    medium: 0.35
-    low: 0.25
-  min_interest_auc: 0.65           # the Interest model's within-topic AUC needed for tiers; below it, no tiers
+    high: 0.1                      # top 10% of a Slot by Interest
+    medium: 0.2                    # the next 20%; the rest are low
+  tier_shares:                     # chance a pick draws each tier; an empty tier passes it on
+    high: 0.5
+    medium: 0.3
+    low: 0.2
+  min_tier_size: 5                 # give high, then medium, at least this many candidates when available
+  min_interest_auc: 0.65           # minimum AUC for each path to rank by Interest instead of its prior
+  mode: weighted                   # weighted, diversity, or quality
+  quality_weight: 0.5              # pre-read quality share in weighted mode

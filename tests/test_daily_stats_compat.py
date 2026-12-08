@@ -3,8 +3,8 @@
 A fixture holds every write to the `runs` table (so each checkpoint, in order), the statistics each call
 returned, the final screenings and paper statuses, and the pipeline's log lines. The fixtures were recorded
 from the daily run before it was split into stages, again when the Interest path began to read its Members
-first and select cards from the Reserve, and again when it began to screen Members one at a time by coverage
-(adding topic keys only). Re-record them only for an intended change to the stored
+first and select cards from the Reserve, when it began to screen Members one at a time by coverage,
+and when both paths began to share that loop. Re-record them only for an intended change to the stored
 statistics, with `PAPERGLEAN_RECORD_DAILY_FIXTURES=1 uv run python -m pytest tests/test_daily_stats_compat.py`,
 and review the fixture diff.
 """

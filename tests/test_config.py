@@ -121,9 +121,9 @@ def test_removed_arxiv_setting_is_ignored():
     [
         ("gate", "C", 0),
         ("gate", "n_background", -1),
-        ("discovery", "recency_discount", 2),
-        ("discovery", "recency_days", -1),
-        ("discovery", "tier_shares", 0.4),
+        ("discovery", "papers_per_cluster", 9),
+        ("discovery", "rebuild_days", -1),
+        ("select", "tier_shares", 0.4),
         ("deep_read", "explain_skill", "two words"),
         ("deep_read", "archive_skill", ""),
     ],

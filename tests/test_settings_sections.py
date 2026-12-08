@@ -163,10 +163,7 @@ def test_check_warns_about_ignored_settings(monkeypatch, capsys):
     ]
 
 
-RETIRED_SHARES = (
-    "no longer has an effect and is ignored; use discovery.tier_shares (high, medium and low tiers of clusters "
-    "ranked by interest) instead"
-)
+RETIRED_SHARES = "no longer has an effect and is ignored; use select.tier_shares instead"
 
 
 def test_retired_discovery_shares_still_load_and_name_their_replacement(monkeypatch, capsys):
@@ -175,7 +172,7 @@ def test_retired_discovery_shares_still_load_and_name_their_replacement(monkeypa
     settings = load_settings(credentials=False)
     assert settings.discovery.rebuild_days == 3
     assert not hasattr(settings.discovery, "adjacent_share") and not hasattr(settings.discovery, "core_share")
-    assert settings.discovery.tier_shares == (0.5, 0.3, 0.2)
+    assert settings.select.tier_shares == (0.5, 0.3, 0.2)
     assert settings.warnings == (f"discovery.adjacent_share {RETIRED_SHARES}", f"discovery.core_share {RETIRED_SHARES}")
     # A key that never existed is still rejected.
     _user_settings("discovery:\n  adjacent_shares: 0.9\n")

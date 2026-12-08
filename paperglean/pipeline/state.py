@@ -45,6 +45,7 @@ class QueueStats:
     rejected_low_quality: int = 0
     cards: int = 0
     permanent_extract_failed: int = 0
+    llm_unavailable: int = 0
     adjacent: int = 0
 
     @property
@@ -63,7 +64,10 @@ class QueueStats:
         return entry
 
     def to_json(self) -> dict[str, int]:
-        return {**{key: getattr(self, key) for key in QUEUE_COUNTERS}, "quota": self.quota, "adjacent": self.adjacent}
+        return {
+            **{key: getattr(self, key) for key in QUEUE_COUNTERS},
+            "quota": self.quota, "adjacent": self.adjacent, "llm_unavailable": self.llm_unavailable,
+        }
 
 
 @dataclass
