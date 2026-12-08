@@ -102,26 +102,21 @@ quality:
     prior_weight: 10               # your scores move Quality by about n / (n + 10) of how far they differ from it
     deep_read_weight: 2            # a deep-read score counts as this many Quality ratings on cards
 
-# How Select scores each paper of a topic's Reserve: Diversity factor x Quality factor x Interest factor
-# (docs/development/attributes.md). Diversity weighs most, then Quality, then Interest.
+# How the Interest path picks which unread Member of a topic to screen next (docs/development/pipeline.md). Each
+# pick goes to the Member that best covers the part of the topic the topic's recent cards leave uncovered, weighed
+# by a prior on its quality from its venue (review ratings and decision). It is screened at once; a paper that
+# passes becomes a card, one that fails costs a try (try_factor tries per card of quota).
 select:
-  diversity_step: 0.5              # each card you already had with a paper's Diversity label halves its score
-  quality_range: [0.5, 1.0]        # Quality 1 to 5 maps linearly onto this range
-  interest_range: [0.9, 1.0]       # Interest (a probability, 0 to 1) maps linearly onto this range
-
-# The read stage screens every Member once, slot by slot (newest first within a slot), and puts each in a Reserve.
-# max_per_run is how many it reads per run, over all topics (one LLM call each); the rest wait for the next run.
-# A smaller number fills the Reserves more slowly, and Diversity is less accurate until a topic is fully read.
-# `paperglean status` shows the unread Members and how many runs reading them takes (`reading`).
-read:
-  max_per_run: 50                  # Members screened per run, over all topics
-
-# Diversity labels: each screened paper of a topic gets one sentence stating the insight of its main claim, and a
-# topic's cards are spread over its labels. Labels are assigned against the topic's stored table, never redone.
-diversity:
-  enabled: true                    # false: no labelling calls, and every paper counts as unlabelled
-  batch_size: 24                   # papers per call that assigns new papers against the table
-  first_table_size: 100            # a topic's first table: one call over its newest papers, up to this many
-  upkeep_days: 7                   # merge labels that state the same insight this often (0: never)
-  audit_days: 7                    # relabel a sample against the table this often, to measure consistency (0: never)
-  audit_sample: 10                 # labelled papers per audit
+  tau: 0.55                        # how near (centred cosine) a card must be to cover a Member fully; nearer adds nothing
+  window_days: 30                  # a topic's cards of the last 30 days count as covering it (0: every card)
+  # Once your Interest model ranks papers within a topic well enough (min_interest_auc), each slot ranks its
+  # unread Members by Interest and cuts them into tiers; each pick draws a tier, then takes the best-covering
+  # Member in it. A tier's share divided by its size has to fall from high to low.
+  tier_sizes:
+    high: 0.2                      # top 20% of the slot's unread Members by Interest
+    medium: 0.3                    # the next 30%; the rest are low
+  tier_shares:                     # chance that a pick draws each tier (add up to 1); an empty tier passes it on
+    high: 0.4
+    medium: 0.35
+    low: 0.25
+  min_interest_auc: 0.65           # the Interest model's within-topic AUC needed for tiers; below it, no tiers

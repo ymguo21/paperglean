@@ -21,9 +21,8 @@ registered section in turn; it knows no section's keys.
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
 | `deep_read` | `paperglean/deep_read_settings.py` | `DeepReadSettings` |
 | `quality` | `paperglean/quality/settings.py` | `QualitySettings` |
-| `select`, `read` | `paperglean/select_settings.py` | `SelectSettings`, `ReadSettings` ([attributes.md](attributes.md)) |
+| `select` | `paperglean/select_settings.py` | `SelectSettings` ([the Interest loop](pipeline.md#the-interest-loop)) |
 | `interest` | `paperglean/interest_settings.py` | `InterestSettings` ([attributes.md](attributes.md#interest)) |
-| `diversity` | `paperglean/diversity_settings.py` | `DiversitySettings` |
 
 `Settings` also carries `pdf` (PDF download limits, fixed in `paperglean/papers/config.py`), `env`
 (credentials from `user/shared/.env`) and `warnings` (keys that were ignored).

@@ -70,6 +70,12 @@ class PaperQueries(StoreBase):
         ).fetchone()
         return row["id"] if row else None
 
+    def venue_facts(self) -> list[dict[str, Any]]:
+        """For every paper: id, bucket, venue, venue_year, rating_mean, decision_type and paper_date, by id."""
+        return [dict(row) for row in self.conn.execute(
+            "SELECT id, bucket, venue, venue_year, rating_mean, decision_type, paper_date FROM papers ORDER BY id",
+        )]
+
     def iter_papers(self, *, status: Status | None = None) -> Iterator[Paper]:
         if status is None:
             rows = self.conn.execute("SELECT * FROM papers ORDER BY id")

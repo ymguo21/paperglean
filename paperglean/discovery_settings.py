@@ -32,27 +32,33 @@ def _fraction(value, name: str) -> float:
     return fraction
 
 
-def _load(raw: dict) -> DiscoverySettings:
-    sizes_raw = mapping(raw.get("tier_sizes"), "discovery.tier_sizes")
-    high, medium = (_fraction(sizes_raw.get(tier), f"discovery.tier_sizes.{tier}") for tier in TIERS[:2])
+def tiers(raw: dict, section: str) -> tuple[tuple[float, float], tuple[float, float, float]]:
+    """`<section>.tier_sizes` (high and medium; low is the rest) and `<section>.tier_shares`, validated."""
+    sizes_raw = mapping(raw.get("tier_sizes"), f"{section}.tier_sizes")
+    high, medium = (_fraction(sizes_raw.get(tier), f"{section}.tier_sizes.{tier}") for tier in TIERS[:2])
     if high == 0 or medium == 0 or high + medium >= 1:
         raise ConfigError(
-            "discovery.tier_sizes.high and .medium must be above 0 and add up to less than 1 (the rest are low)"
+            f"{section}.tier_sizes.high and .medium must be above 0 and add up to less than 1 (the rest are low)"
         )
-    shares_raw = mapping(raw.get("tier_shares"), "discovery.tier_shares")
-    shares = tuple(_fraction(shares_raw.get(tier), f"discovery.tier_shares.{tier}") for tier in TIERS)
+    shares_raw = mapping(raw.get("tier_shares"), f"{section}.tier_shares")
+    shares = tuple(_fraction(shares_raw.get(tier), f"{section}.tier_shares.{tier}") for tier in TIERS)
     if abs(sum(shares) - 1) > 1e-6:
-        raise ConfigError(f"discovery.tier_shares must add up to 1, not {sum(shares):g}")
-    # A cluster's chance in a tier is the tier's share over the tier's size, and the sizes are fixed fractions of
-    # the clusters, so the chance falls from tier to tier for any number of clusters exactly when these ratios do.
+        raise ConfigError(f"{section}.tier_shares must add up to 1, not {sum(shares):g}")
+    # A paper's (or cluster's) chance in a tier is the tier's share over the tier's size, and the sizes are fixed
+    # fractions, so the chance falls from tier to tier for any count exactly when these ratios do.
     fractions = (high, medium, 1 - high - medium)
     chances = [share / fraction for share, fraction in zip(shares, fractions, strict=True)]
     if not chances[0] > chances[1] > chances[2]:
         raise ConfigError(
-            "discovery.tier_shares must give a cluster in a higher tier a higher chance: each tier's share divided "
+            f"{section}.tier_shares must give a member of a higher tier a higher chance: each tier's share divided "
             "by its size (tier_sizes; low is the rest) must fall from high to medium to low, but it is "
             + " / ".join(f"{chance:.3g}" for chance in chances)
         )
+    return (high, medium), shares
+
+
+def _load(raw: dict) -> DiscoverySettings:
+    (high, medium), shares = tiers(raw, "discovery")
     discount = number(raw.get("recency_discount"), "discovery.recency_discount", allow_zero=True)
     if discount > 1:
         raise ConfigError("discovery.recency_discount must be between 0 and 1")

@@ -357,7 +357,7 @@ def test_load_attributes_uses_the_quality_module(isolated_home):
         ref = _screen(db, scored, _rated(4, 4), card=True)
         _screen(db, unscored, _rated(5, 4, soundness="minor_concerns"))
         write_feedback(db, ref, quality=2)
-        ctx = RunContext(db=db, settings=settings, profile=None, run_date=DAY, reserve={"t_icl": [unscored]})
+        ctx = RunContext(db=db, settings=settings, profile=None, run_date=DAY)
         before = attributes.quality.values(ctx, "t_icl", [unscored, scored, 999])
         assert before == {unscored: 4.0, scored: 4.0}
         statistics = attributes.quality.update(ctx)
@@ -527,8 +527,9 @@ class _Embeddings:
         return np.array([[-1.0, 0.0] if text.startswith("Background") else [1.0, 0.0] for text in texts])
 
 
-def test_a_daily_run_selects_by_the_quality_module_and_refits_its_calibration(monkeypatch, tmp_path):
-    """Through `load_attributes`, Select uses the composed Quality, then the calibration the next round refits."""
+def test_a_daily_run_floors_the_quality_module_and_refits_its_calibration(monkeypatch, tmp_path):
+    """Through `load_attributes`, the Interest loop floors the composed Quality by the calibration each round
+    refits."""
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
@@ -559,7 +560,8 @@ def test_a_daily_run_selects_by_the_quality_module_and_refits_its_calibration(mo
         assert stats["attributes"]["quality"]["method"] == "linear_shrinkage"
         assert stats["attributes"]["quality"]["card_scores"] == 0
         card, = read_cards(db, profile, DAY)["cards"]
-        assert card["title"] == "Paper strong" and card["why"]["select"]["quality"] == 4.5
+        # Identical papers: the loop takes the lowest paper id first.
+        assert card["title"] == "Paper strong" and card["why"]["method"] == "coverage"
         assert card["quality"] == 4.5 and card["quality_scores"]["originality"] == 5
 
         # The reader thinks much less of it: the next round's calibration lowers every composed value.
@@ -569,6 +571,10 @@ def test_a_daily_run_selects_by_the_quality_module_and_refits_its_calibration(mo
         calibration = load_calibration(db)
         cards = read_cards(db, profile, DAY)["cards"]
         assert [item["title"] for item in cards] == ["Paper strong", "Paper middle"]
-        assert cards[1]["why"]["select"]["quality"] == round(calibration.apply(3.0), 3) < 3.0
-        # The weak paper falls under the floor once calibrated, and is never selected.
+        assert profile.tau_q <= calibration.apply(3.0) < 3.0
+        # The weak paper falls under the floor once calibrated: screened, but not a card.
         assert calibration.apply(1.5) < profile.tau_q
+        last = run_daily(db, settings, profile, _Embeddings(), DAY, extra=True, gate_dir=tmp_path / "gate")
+        assert last["topics"]["t_icl"]["excluded"] == {"below_floor": 1} and last["topics"]["t_icl"]["cards"] == 0
+        assert last["topics"]["t_icl"]["empty"] == {"interest.arxiv/t_icl": {"missing": 1, "reason": "ran_out"}}
+        assert len(read_cards(db, profile, DAY)["cards"]) == 2

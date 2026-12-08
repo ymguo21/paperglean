@@ -546,7 +546,44 @@ function whyPanel(card) {
     return detail;
   };
 
-  if (why.method === "select" && why.topics.length) {
+  if (why.method === "coverage" && why.topics.length) {
+    const [member] = why.topics;
+    const picked = why.coverage;
+    const topic = row("Topic", node("strong", "", member.name));
+    const membership = node("span", "why-muted", ` · Member at ${member.score.toFixed(2)}`);
+    membership.title = "Probability from the topic's Membership Model, trained on its seeds; 0.5 or more is a Member";
+    topic.append(membership);
+    const unread = `${why.pool} unread ${card.venue} Member${why.pool === 1 ? "" : "s"}`;
+    const score = row("Picked", picked.tier
+      ? node("strong", "", `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} interest tier`)
+      : `Best of ${unread}`);
+    if (picked.tier) score.append(` · best of ${unread}`);
+    if (picked.tier) {
+      score.title = "Your Interest model ranks the topic's unread Members well enough to split them into high, "
+        + "medium and low tiers; each pick draws a tier and takes the best-scoring Member in it";
+    }
+    const parts = node("span", "why-muted", picked.fallback
+      ? ` · score ${picked.score.toFixed(2)} = distance ${(1 - (picked.nearest_covered?.similarity ?? 0)).toFixed(2)}`
+        + ` × prior ${picked.pre_quality.toFixed(2)}`
+      : ` · score ${picked.score.toFixed(2)} = coverage gain ${picked.coverage_gain.toFixed(2)}`
+        + ` × prior ${picked.pre_quality.toFixed(2)}`);
+    parts.title = (picked.fallback
+      ? "Your recent cards already cover this topic, so the pick is the Member least like any of them. "
+      : "Coverage gain: how much of the topic, weighted by membership, this paper covers that your recent cards "
+        + "in it do not. ")
+      + "Prior: what the venue says before reading (rating and decision, or recency), from 0.6 to 1";
+    score.append(parts);
+    const nearest = picked.nearest_covered;
+    const covered = row("Nearest card", nearest
+      ? node("span", "why-title", nearest.title)
+      : "No recent card in this topic yet");
+    if (nearest) {
+      const similarity = node("span", "why-sim", nearest.similarity.toFixed(2));
+      similarity.title = "Similarity to the nearest of the topic's recent cards, measured within the topic (0: unrelated)";
+      covered.append(" ", similarity, node("span", "why-muted",
+        ` · of ${picked.covered} recent card${picked.covered === 1 ? "" : "s"} in this topic`));
+    }
+  } else if (why.method === "select" && why.topics.length) {
     const [member] = why.topics;
     const topic = row("Topic", node("strong", "", member.name));
     const membership = node("span", "why-muted", ` · Member at ${member.score.toFixed(2)}`);

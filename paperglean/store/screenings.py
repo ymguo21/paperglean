@@ -46,14 +46,17 @@ class ScreeningQueries(StoreBase):
         """A day's screenings per queue and topic.
 
         Each row has queue, queue_topic, screened, cards, rejected_negative, rejected_low_quality and adjacent: the
-        passed Interest screenings whose topic is not the queue's (another topic or none), 0 for Explore.
+        passed Interest screenings whose topic is not the queue's (another topic or none), 0 for Explore. Membership
+        decides for the cards the Interest loop (`coverage`) or Select (`select`) took, so they are never adjacent.
         """
         return [dict(row) for row in self.conn.execute(
             """
             SELECT queue, queue_topic, COUNT(*) AS screened, SUM(passed) AS cards,
                    SUM(reject_reason IS 'negative') AS rejected_negative,
                    SUM(reject_reason IS 'low_quality') AS rejected_low_quality,
-                   SUM(path = 'interest' AND passed = 1 AND topic_id IS NOT queue_topic) AS adjacent
+                   SUM(path = 'interest' AND passed = 1 AND topic_id IS NOT queue_topic
+                       AND COALESCE(json_extract(selection_json, '$.method'), '') NOT IN ('coverage', 'select'))
+                       AS adjacent
             FROM screenings WHERE run_date = ? GROUP BY queue, queue_topic
             """, (run_date.isoformat(),),
         )]
@@ -69,6 +72,25 @@ class ScreeningQueries(StoreBase):
 
     def screened_paper_ids(self) -> set[int]:
         return {row[0] for row in self.conn.execute("SELECT paper_id FROM screenings")}
+
+    def interest_placements(self) -> dict[int, tuple[str | None, str]]:
+        """Paper id: (the topic its Screening placed it under, its queue) for every Interest-path screening."""
+        return {
+            row["paper_id"]: (row["topic_id"], row["queue"]) for row in self.conn.execute(
+                "SELECT paper_id, topic_id, queue FROM screenings WHERE path = 'interest'",
+            )
+        }
+
+    def covering_cards(self, topic_id: str, *, after: date | None, until: date) -> list[int]:
+        """Paper ids of the topic's Interest cards (passed screenings of its slots, numbered or not yet) dated after
+        `after` (any date when None) and up to `until`, oldest first."""
+        query = """SELECT paper_id FROM screenings
+                   WHERE path = 'interest' AND passed = 1 AND queue_topic = ? AND run_date <= ?"""
+        params: tuple = (topic_id, until.isoformat())
+        if after is not None:
+            query += " AND run_date > ?"
+            params += (after.isoformat(),)
+        return [row[0] for row in self.conn.execute(query + " ORDER BY run_date, paper_id", params)]
 
     def next_card_number(self, run_date: date) -> int:
         return self.conn.execute(

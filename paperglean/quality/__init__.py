@@ -6,7 +6,7 @@
 - `paper_qualities` gives each screened paper its Quality: the composed value through the stored calibration;
 - `record_deep_read_score` stores the score a deep read ended with, which weighs more in the calibration.
 
-`ScreenedQuality` is the attribute Select uses (`paperglean.attributes.load_attributes`).
+`ScreenedQuality` is the Quality attribute of a daily run (`paperglean.attributes.load_attributes`).
 """
 
 import json
