@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!--
-  Source of docs/how-it-works.png, the README figure: the reading loop, with a small demonstration
-  of each path. A fixed 1440x720 canvas. The loop and connectors are drawn by the script at the end
-  from the measured boxes, so they stay aligned when text changes.
+  Source of docs/how-it-works.png, the README figure: the reading loop with two path sources
+  feeding one shared light picker (Interest, Diversity, Quality), followed along the upper arc
+  by blind screening and the quality gate, with shared recent-card memory and rating feedback.
+  A fixed 1440x720 canvas. The loop and connectors are drawn by the script at the end from the
+  measured boxes, so they stay aligned when text changes.
   To update the PNG: serve this file over http://127.0.0.1 (for example
   `python3 -m http.server --directory docs`), print it to PDF from Chromium (the @page rule makes
   one 1440x720 page), and rasterize that page at 2880x1440, for example with PyMuPDF at zoom
@@ -54,7 +56,7 @@
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
   .title-group h1 { font-size: 25px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.15; color: #0b1324; }
-  .title-group p { margin-top: 3px; font-size: 13.5px; font-weight: 450; color: #475569; }
+  .title-group p { margin-top: 3px; font-size: 14px; font-weight: 500; color: #334155; }
   .top-pill {
     display: flex; align-items: center; height: 36px; padding: 0 16px; gap: 14px;
     background: rgba(255, 255, 255, 0.94); border: 1px solid #e2e8f0; border-radius: 999px;
@@ -65,15 +67,15 @@
   .top-pill-divider { width: 1px; height: 14px; background: #e2e8f0; }
 
   /* Stage headers */
-  .stage-header { position: absolute; display: flex; align-items: center; gap: 8px; z-index: 10; }
+  .stage-header { position: absolute; top: 95px; display: flex; align-items: center; gap: 8px; z-index: 10; }
   .stage-num {
     display: inline-flex; align-items: center; justify-content: center; height: 21px; padding: 0 7px;
     border-radius: 6px; background: #eef4ff; border: 1px solid #d7e5ff; color: #2563eb;
     font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
   }
-  .stage-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.085em; color: #475569; text-transform: uppercase; }
+  .stage-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.085em; color: #475569; text-transform: uppercase; white-space: nowrap; }
 
-  /* Cards */
+  /* Base cards */
   .card {
     position: absolute; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px rgba(15, 23, 42, 0.055);
@@ -83,59 +85,143 @@
   .card-left { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 18px; }
   .icon-box { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .icon-slate { background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; }
-  .icon-blue { background: #eff6ff; border: 1px solid #dbeafe; color: #2563eb; }
-  .icon-violet { background: #f5f3ff; border: 1px solid #e9d5ff; color: #7c3aed; }
-  .icon-green { background: #effcf3; border: 1px solid #c6f0d4; color: #15803d; }
   .card-title { font-size: 16px; font-weight: 700; color: #0f172a; letter-spacing: -0.015em; line-height: 1.25; }
   .card-sub { margin-top: 6px; font-size: 12.5px; font-weight: 450; color: #334155; line-height: 1.45; }
   .mini-chip {
     display: inline-flex; align-items: center; gap: 5px; margin-top: 12px; padding: 5px 10px; border-radius: 999px;
     background: #eff5ff; border: 1px solid #d8e6fd; color: #284b8c; font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap;
   }
-  .mini-chip.slate { background: #f6f8fb; border-color: #e2e8f0; color: #475569; }
 
-  /* Choose: the two paths */
+  /* 01 Collect */
+  .card-collect { left: 34px; top: 120px; width: 98px; height: 446px; padding: 16px 12px; justify-content: space-between; }
+  .collect-title { font-size: 14px; font-weight: 750; letter-spacing: -0.015em; line-height: 1.25; color: #0b1324; }
+  .doc-grid { display: grid; grid-template-columns: repeat(4, 12px); gap: 5px 5.3px; }
+  .doc-grid i { display: block; width: 12px; height: 15px; border-radius: 2.5px; background: #dbe4f0; border: 1px solid #c9d5e6; }
+  .src-list { display: flex; flex-direction: column; gap: 7px; width: 100%; }
+  .src { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 550; color: #1e293b; white-space: nowrap; }
+
+  /* 02 Choose: top side-by-side sources -> bottom light 3-panel shared picker */
   .choose-panel {
-    position: absolute; z-index: 10; border-radius: 18px; padding: 10px;
-    background: #eef3fa; border: 1px solid #dce5f2;
+    position: absolute; left: 144px; top: 120px; width: 504px; height: 446px; z-index: 10;
+    border-radius: 18px; padding: 10px; background: #eef3fa; border: 1px solid #dce5f2;
     box-shadow: 0 2px 4px rgba(15, 23, 42, 0.04), 0 12px 30px rgba(15, 23, 42, 0.07);
-    display: flex; flex-direction: column; gap: 9px;
+    display: flex; flex-direction: column; gap: 0;
   }
-  .path {
-    position: relative; flex: 1; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
-    padding: 14px 15px 13px 15px; display: flex; flex-direction: column; justify-content: space-between;
-    overflow: hidden;
+  .sources-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; height: 170px; }
+  .src-card {
+    position: relative; border: 1px solid #e2e8f0; border-radius: 13px; overflow: hidden;
+    padding: 10px 10px 9px 13px; display: flex; flex-direction: column; justify-content: space-between;
   }
-  .path::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3.5px; }
-  .path-interest::before { background: #2563eb; }
-  .path-explore::before { background: #7c3aed; }
-  .path-interest { background: linear-gradient(180deg, #ffffff 55%, #f6f9ff 100%); }
-  .path-explore { background: linear-gradient(180deg, #ffffff 55%, #faf7ff 100%); }
-  .path-head { display: flex; align-items: center; gap: 11px; }
-  .path-name { font-size: 16px; font-weight: 750; letter-spacing: -0.015em; color: #0b1324; line-height: 1.15; }
-  .path-tag { margin-top: 2px; font-size: 12.5px; font-weight: 650; line-height: 1.2; }
-  .path-interest .path-tag { color: #1d4ed8; }
-  .path-explore .path-tag { color: #6d28d9; }
-  .path-line { font-size: 12.5px; color: #334155; line-height: 1.4; font-weight: 450; }
-  .path-foot { display: flex; align-items: center; justify-content: space-between; }
-  .verb {
-    display: inline-flex; align-items: center; gap: 6px; height: 25px; padding: 0 11px; border-radius: 999px;
-    font-size: 12px; font-weight: 650; white-space: nowrap;
-  }
-  .verb-blue { background: #eff6ff; border: 1px solid #cfe0fd; color: #1d4ed8; }
-  .verb-violet { background: #f5f3ff; border: 1px solid #e4d7fd; color: #6d28d9; }
+  .src-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+  .src-card.p-int { background: linear-gradient(180deg, #ffffff 42%, #f5f8ff 100%); }
+  .src-card.p-exp { background: linear-gradient(180deg, #ffffff 42%, #faf7ff 100%); }
+  .src-card.p-int::before { background: #2563eb; }
+  .src-card.p-exp::before { background: #7c3aed; }
+  .eyebrow { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .eyebrow .ic { width: 20px; height: 20px; border-radius: 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .p-int .eyebrow .ic { background: #eff6ff; border: 1px solid #dbeafe; color: #2563eb; }
+  .p-exp .eyebrow .ic { background: #f5f3ff; border: 1px solid #e9d5ff; color: #7c3aed; }
+  .eyebrow b { font-size: 13px; font-weight: 750; letter-spacing: -0.01em; }
+  .p-int .eyebrow b { color: #1d4ed8; }
+  .p-exp .eyebrow b { color: #6d28d9; }
+  .eyebrow span { font-size: 10.8px; font-weight: 550; color: #64748b; }
+  .src-svg { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid #e3e9f3; }
+  .p-int .src-svg { background: #fbfcff; }
+  .p-exp .src-svg { background: #fdfcff; }
+  .src-cap { font-size: 11.4px; font-weight: 550; line-height: 1.22; color: #1e293b; text-align: center; white-space: nowrap; }
 
-  .principles {
-    flex: 0 0 auto; border-radius: 12px; background: #0f1b33; color: #fff; padding: 9px 12px 10px;
-    display: flex; flex-direction: column; align-items: center; gap: 5px;
-    box-shadow: 0 4px 12px rgba(15, 27, 51, 0.22);
+  .join-gap { height: 26px; display: flex; align-items: center; justify-content: center; }
+  .turns-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 10px; border-radius: 999px;
+    background: #ffffff; border: 1px solid #cbd5e1; color: #334155; font-size: 10.5px; font-weight: 650;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05); z-index: 25; white-space: nowrap;
   }
-  .principles-label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #9fb3d1; }
-  .principles-row { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
-  .principles-row .sep { width: 4px; height: 4px; border-radius: 50%; background: #5d7397; }
+  .turns-pill i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 
-  /* Sample card */
+  /* Bottom light 3-panel shared mechanism */
+  .picker {
+    position: relative; flex: 1; border-radius: 13px; overflow: hidden;
+    padding: 13px 12px 11px;
+    background: linear-gradient(180deg, #ffffff 50%, #f7f9ff 100%);
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 6px 18px rgba(15, 23, 42, 0.05);
+    display: flex; flex-direction: column; justify-content: flex-start; gap: 9px;
+  }
+  .picker::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3.5px;
+    background: linear-gradient(90deg, #2563eb 0%, #7c3aed 100%);
+  }
+  .picker-head { display: flex; align-items: center; justify-content: center; }
+  .picker-eyebrow { font-size: 9.8px; font-weight: 750; letter-spacing: 0.1em; text-transform: uppercase; color: #475569; text-align: center; }
+  .demo3 { flex: 1; display: grid; grid-template-columns: 1fr 12px 1fr 12px 1fr; align-items: start; }
+  .demo3 figure { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .step-tag { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 12.6px; font-weight: 750; color: #0b1324; letter-spacing: -0.01em; white-space: nowrap; }
+  .demo3 svg { display: block; width: 100%; height: auto; border-radius: 8px; background: #fbfcff; border: 1px solid #e3e9f3; }
+  .demo3 figcaption { font-size: 11.8px; font-weight: 550; line-height: 1.24; color: #1e293b; text-align: center; white-space: nowrap; letter-spacing: -0.005em; }
+  .step-arrow-lt::before { content: ""; display: block; width: 6px; height: 6px; margin: 64px 0 0 1px; border-top: 1.9px solid #94a3b8; border-right: 1.9px solid #94a3b8; transform: rotate(45deg); }
+
+  /* 03 Screen on the top of the ring */
+  .station {
+    position: absolute; z-index: 12; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 22px rgba(15, 23, 42, 0.06);
+    display: flex; flex-direction: column; gap: 2px; padding: 8px 13px 8px 12px;
+  }
+  .st-top { display: flex; align-items: center; gap: 7px; }
+  .station .st-title { font-size: 14px; font-weight: 750; letter-spacing: -0.012em; color: #0b1324; line-height: 1.15; white-space: nowrap; }
+  .station .st-sub { font-size: 11.2px; font-weight: 500; color: #334155; margin-top: 2px; white-space: nowrap; }
+  .station .st-blind { font-size: 10.5px; font-weight: 600; color: #2563eb; white-space: nowrap; }
+
+  /* Quality gate checkpoint sitting ON the upper-right arc of the ring */
+  .gate-pill {
+    position: absolute; z-index: 25; height: 32px; padding: 0 4px 0 12px; border-radius: 999px; gap: 8px;
+    background: #ffffff; border: 1.4px solid #86efac;
+    box-shadow: 0 3px 12px rgba(22, 163, 74, 0.14);
+    display: inline-flex; align-items: center; white-space: nowrap;
+  }
+  .gate-pill-label { font-size: 12px; font-weight: 750; color: #14532d; letter-spacing: -0.01em; }
+  .gate-pill-ic {
+    width: 24px; height: 24px; border-radius: 50%; background: #eefbf3; border: 1px solid #86efac;
+    color: #15803d; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+
+  /* Quiet fail branch note at the gate */
+  .aside-note {
+    position: absolute; z-index: 12; width: 174px; border-radius: 11px; padding: 7px 10px;
+    background: #f8fafc; border: 1.1px dashed #cbd5e1;
+    display: flex; align-items: flex-start; gap: 7px;
+  }
+  .aside-ic {
+    width: 17px; height: 17px; margin-top: 1px; border-radius: 50%; background: #f1f5f9; border: 1px solid #cbd5e1;
+    color: #64748b; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .aside-title { font-size: 11.2px; font-weight: 700; color: #475569; line-height: 1.2; }
+  .aside-sub { font-size: 10.2px; font-weight: 500; color: #64748b; line-height: 1.26; margin-top: 2px; }
+
+  /* Shared memory return pill */
+  .mem-pill {
+    position: absolute; height: 25px; padding: 0 10px 0 8px; border-radius: 999px; gap: 6px;
+    background: #ffffff; border: 1px solid #cbd5e1; color: #1e293b; font-size: 11px; font-weight: 650;
+    display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06); z-index: 25;
+  }
+
+  /* It learns, on the ring */
+  .learn-label {
+    position: absolute; z-index: 25; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px;
+    background: #ffffff; border: 1px solid #9ae6b4; border-radius: 999px; box-shadow: 0 2px 8px rgba(22, 163, 74, 0.1);
+    font-size: 10.2px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #15803d;
+  }
+  .fb-pill {
+    position: absolute; height: 26px; padding: 0 12px; border-radius: 999px; gap: 7px;
+    background: #eafbf0; border: 1px solid #9ae6b4; color: #166534; font-size: 11.8px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(22, 163, 74, 0.08); z-index: 25;
+  }
+
+  /* 04 Read & rate */
+  .stack { position: absolute; z-index: 9; border-radius: 18px; background: #f3f6fb; border: 1px solid #dfe7f2; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05); }
   .card-read-outer {
+    left: 914px; top: 120px; width: 300px; height: 446px;
     border-radius: 18px; padding: 12px; background: #eef3fa; border: 1px solid #dce5f2;
     box-shadow: 0 2px 4px rgba(15, 23, 42, 0.04), 0 12px 30px rgba(15, 23, 42, 0.08);
   }
@@ -149,12 +235,11 @@
   .tag { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
   .tag-path { background: #eff6ff; border: 1px solid #d5e6ff; color: #1d4ed8; }
   .tag-topic { background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; }
-  .tag-full { margin-left: auto; background: #f6f8fb; border: 1px solid #e2e8f0; color: #475569; }
-  .paper-title { margin-top: 9px; font-size: 15.5px; font-weight: 750; color: #0b1324; line-height: 1.25; letter-spacing: -0.015em; }
+  .paper-title { margin-top: 12px; font-size: 15px; font-weight: 750; color: #0b1324; line-height: 1.25; letter-spacing: -0.015em; }
   .ext-arrow { display: inline-block; font-size: 13px; font-weight: 500; color: #64748b; margin-left: 3px; }
-  .paper-gist { margin-top: 9px; padding-left: 9px; border-left: 2.5px solid #2563eb; font-size: 12px; font-weight: 500; color: #1e293b; line-height: 1.38; }
-  .paper-rows { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; }
-  .paper-row { display: grid; grid-template-columns: 82px 1fr; align-items: baseline; column-gap: 6px; }
+  .paper-gist { margin-top: 12px; padding-left: 9px; border-left: 2.5px solid #2563eb; font-size: 12px; font-weight: 500; color: #1e293b; line-height: 1.38; }
+  .paper-rows { margin-top: 14px; display: flex; flex-direction: column; gap: 9px; }
+  .paper-row { display: grid; grid-template-columns: 80px 1fr; align-items: baseline; column-gap: 6px; }
   .row-key { font-size: 9px; font-weight: 700; letter-spacing: 0.05em; color: #64748b; text-transform: uppercase; }
   .row-val { font-size: 11.5px; font-weight: 500; color: #1e293b; line-height: 1.33; }
   .paper-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -169,13 +254,9 @@
   .rbox { width: 29px; height: 25px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #334155; font-size: 12.2px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
   .rbox-active { background: #16a34a; border-color: #15803d; color: #fff; box-shadow: 0 2px 6px rgba(22, 163, 74, 0.3); }
 
-  /* Feedback */
-  .fb-pill {
-    position: absolute; height: 27px; padding: 0 13px; border-radius: 999px; gap: 7px;
-    background: #eafbf0; border: 1px solid #9ae6b4; color: #166534; font-size: 12px; font-weight: 600;
-    display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
-    box-shadow: 0 2px 6px rgba(22, 163, 74, 0.08); z-index: 25;
-  }
+  /* 05 Deep-read & keep */
+  .card-deepread { left: 1240px; top: 120px; width: 166px; height: 208px; padding: 16px 12px; }
+  .card-archive  { left: 1240px; top: 358px; width: 166px; height: 208px; padding: 16px 12px; }
 
   /* Make it yours */
   .speech-bubble {
@@ -190,114 +271,20 @@
   .bottom-band {
     position: absolute; left: 34px; right: 34px; top: 636px; height: 62px; border-radius: 15px;
     background: linear-gradient(180deg, #f1f6fe 0%, #e9f1fc 100%); border: 1px solid #d3e1f4;
-    box-shadow: 0 3px 14px rgba(15, 23, 42, 0.045); padding: 0 18px;
-    display: flex; align-items: center; justify-content: space-between; z-index: 10;
+    box-shadow: 0 3px 14px rgba(15, 23, 42, 0.045); padding: 0 15px;
+    display: flex; align-items: center; justify-content: space-between; gap: 13px; z-index: 10;
   }
-  .bottom-left { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+  .bottom-left { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .agent-badge { width: 34px; height: 34px; border-radius: 10px; background: #fff; border: 1px solid #d5e2f2; display: flex; align-items: center; justify-content: center; color: #334155; }
-  .bottom-title { font-size: 18px; font-weight: 800; color: #0b1324; letter-spacing: -0.02em; white-space: nowrap; }
-  .chips-row { display: flex; align-items: center; gap: 12px; }
-  .config-chip {
-    height: 35px; padding: 0 15px; border-radius: 999px; background: #fff; border: 1px solid #d7e2f0;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); display: inline-flex; align-items: center; gap: 7px;
-    font-size: 13px; font-weight: 600; color: #0f172a; white-space: nowrap;
+  .bottom-title { font-size: 17.5px; font-weight: 800; color: #0b1324; letter-spacing: -0.02em; white-space: nowrap; }
+  .chips-row { display: flex; align-items: center; justify-content: space-between; gap: 7px; flex: 1; min-width: 0; }
+  .prompt-chip {
+    height: 33px; padding: 0 11px; border-radius: 12px 12px 12px 4px; background: #ffffff;
+    border: 1px solid #d3e1f4; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.045);
+    display: inline-flex; align-items: center;
+    font-size: 11.7px; font-weight: 560; color: #1e293b; white-space: nowrap;
   }
-  .config-chip svg { color: #334155; flex-shrink: 0; }
-  /* Layout */
-  .stage-header { top: 95px; }
-  .title-group p { font-size: 14px; color: #334155; font-weight: 500; }
-
-  /* 01 Collect: narrow */
-  .card-collect { left: 34px; top: 120px; width: 98px; height: 446px; padding: 16px 12px; justify-content: space-between; }
-  .collect-title { font-size: 14px; font-weight: 750; letter-spacing: -0.015em; line-height: 1.25; color: #0b1324; }
-  .doc-grid { display: grid; grid-template-columns: repeat(4, 12px); gap: 5px 5.3px; }
-  .doc-grid i { display: block; width: 12px; height: 15px; border-radius: 2.5px; background: #dbe4f0; border: 1px solid #c9d5e6; }
-  .src-list { display: flex; flex-direction: column; gap: 7px; width: 100%; }
-  .src { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 550; color: #1e293b; white-space: nowrap; }
-  .src svg { color: #64748b; flex-shrink: 0; }
-
-  /* 02 Choose: the hero */
-  .choose-panel { left: 144px; top: 120px; width: 522px; height: 446px; padding: 10px; gap: 10px; }
-  .path2 {
-    position: relative; flex: 1; border: 1px solid #e2e8f0; border-radius: 13px; overflow: hidden;
-    padding: 12px 14px 12px 17px; display: flex; flex-direction: column; gap: 4px;
-  }
-  .path2::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
-  .path2.p-int { background: linear-gradient(180deg, #ffffff 40%, #f5f8ff 100%); }
-  .path2.p-exp { background: linear-gradient(180deg, #ffffff 40%, #faf7ff 100%); }
-  .path2.p-int::before { background: #2563eb; }
-  .path2.p-exp::before { background: #7c3aed; }
-  .eyebrow { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
-  .eyebrow .ic { width: 22px; height: 22px; border-radius: 7px; display: flex; align-items: center; justify-content: center; }
-  .p-int .eyebrow .ic { background: #eff6ff; border: 1px solid #dbeafe; color: #2563eb; }
-  .p-exp .eyebrow .ic { background: #f5f3ff; border: 1px solid #e9d5ff; color: #7c3aed; }
-  .eyebrow b { font-size: 13.5px; font-weight: 750; letter-spacing: -0.005em; }
-  .p-int .eyebrow b { color: #1d4ed8; }
-  .p-exp .eyebrow b { color: #6d28d9; }
-  .eyebrow span { font-size: 12px; font-weight: 550; color: #64748b; }
-  .headline { font-size: 18px; font-weight: 800; letter-spacing: -0.022em; line-height: 1.2; color: #0b1324; white-space: nowrap; }
-  .p-body { flex: 1; display: flex; align-items: center; gap: 14px; padding-top: 2px; }
-  .illus { flex-shrink: 0; display: block; }
-  .pts { list-style: none; display: flex; flex-direction: column; gap: 10px; }
-  .pts li { display: grid; grid-template-columns: 12px 1fr; column-gap: 7px; align-items: start; font-size: 12px; font-weight: 500; line-height: 1.32; color: #1e293b; }
-  .pts li svg { margin-top: 2px; }
-
-  .demo { margin-top: 5px; display: grid; grid-template-columns: 1fr 14px 1fr 14px 1fr; align-items: start; }
-  .demo figure { margin: 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-  .demo svg { display: block; width: 100%; height: auto; border-radius: 9px; border: 1px solid #e3e9f3; }
-  .p-int .demo svg { background: #fbfcff; }
-  .p-exp .demo svg { background: #fdfcff; }
-  .demo figcaption { font-size: 13px; font-weight: 550; line-height: 1.2; color: #1e293b; text-align: center; white-space: nowrap; letter-spacing: -0.005em; }
-  .step-arrow::before { content: ""; display: block; width: 7px; height: 7px; margin: 40px 0 0 2px; border-top: 2px solid #94a3b8; border-right: 2px solid #94a3b8; transform: rotate(45deg); }
-  .demo .topic { fill: #eef3ff; stroke: #8fb0f3; stroke-width: 1.2; stroke-dasharray: 3.5 3; }
-  .demo .topic.on { fill: #e3ecff; }
-  .demo .out circle { fill: #e2e8f0; stroke: #cbd5e1; stroke-width: 0.8; }
-  .demo .seed rect { fill: #1e3a8a; stroke: #ffffff; stroke-width: 1.4; }
-  .demo .page rect { fill: #ffffff; stroke: #2563eb; stroke-width: 1.1; }
-  .demo .page path { stroke: #93b4f5; stroke-width: 1; stroke-linecap: round; }
-  .demo .mini rect { fill: #ffffff; stroke: #bcd0f5; }
-  .demo .mini path { stroke: #cbd5e1; stroke-width: 1.6; stroke-linecap: round; }
-  .demo .pick circle { fill: #7c3aed; stroke: rgba(124, 58, 237, 0.22); stroke-width: 6; paint-order: stroke fill; }
-
-  /* 03 Screen, on the loop */
-  .station {
-    position: absolute; z-index: 10; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 22px rgba(15, 23, 42, 0.06);
-    display: flex; align-items: center; gap: 11px; padding: 0 18px 0 12px;
-  }
-  .station .st-title { font-size: 14.5px; font-weight: 750; letter-spacing: -0.012em; color: #0b1324; line-height: 1.2; white-space: nowrap; }
-  .station .st-sub { font-size: 12px; font-weight: 450; color: #475569; margin-top: 2px; white-space: nowrap; }
-
-  /* Hub: what both paths share */
-  .hub {
-    position: absolute; z-index: 10; border-radius: 16px; padding: 13px 13px 14px;
-    background: linear-gradient(160deg, #13213d 0%, #0d1830 100%); color: #fff;
-    box-shadow: 0 10px 28px rgba(13, 24, 48, 0.25); display: flex; flex-direction: column; gap: 10px;
-  }
-  .hub-label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; color: #9fb3d1; text-align: center; }
-  .hub-row { display: flex; align-items: flex-start; gap: 9px; }
-  .hub-ic { width: 24px; height: 24px; margin-top: 2px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: #c7d6ee; flex-shrink: 0; }
-  .hub-name { font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
-  .hub-gloss { font-size: 11.5px; font-weight: 450; color: #b4c3da; line-height: 1.3; margin-top: 1px; }
-
-  .learn-label {
-    position: absolute; z-index: 25; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 13px;
-    background: #ffffff; border: 1px solid #9ae6b4; border-radius: 999px; box-shadow: 0 2px 8px rgba(22, 163, 74, 0.1);
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #15803d;
-  }
-
-  /* 04 Read & rate */
-  .stack { position: absolute; z-index: 9; border-radius: 18px; background: #f3f6fb; border: 1px solid #dfe7f2; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05); }
-  .card-read-outer { left: 914px; top: 120px; width: 300px; height: 446px; }
-  .paper-title { font-size: 15px; margin-top: 12px; }
-  .paper-gist { font-size: 12px; margin-top: 12px; }
-  .paper-rows { margin-top: 14px; gap: 9px; }
-  .paper-row { grid-template-columns: 80px 1fr; }
-  .row-val { font-size: 11.5px; }
-
-  /* 05 Deep-read & keep */
-  .card-deepread { left: 1240px; top: 120px; width: 166px; height: 208px; padding: 16px 12px; }
-  .card-archive  { left: 1240px; top: 358px; width: 166px; height: 208px; padding: 16px 12px; }
+  .prompt-chip .q { color: #3b6ef6; font-weight: 700; }
 </style>
 <style>@page{size:1440px 720px;margin:0}html,body{margin:0!important}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}</style>
 </head>
@@ -348,127 +335,203 @@
 
   <!-- 02 Choose -->
   <div class="choose-panel" id="choose">
-    <div class="path2 p-int" id="path-interest">
-      <div class="eyebrow">
-        <span class="ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/></svg></span>
-        <b>Interest</b><span>inside your Topics</span>
+    <div class="sources-row">
+      <div class="src-card p-int" id="src-interest">
+        <div class="eyebrow">
+          <span class="ic"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/></svg></span>
+          <b>Interest</b><span>inside your Topics</span>
+        </div>
+        <svg class="src-svg" viewBox="0 0 180 76" fill="none">
+          <path d="M 38 38 C 38 17, 68 10, 92 11 C 122 12, 145 23, 144 40 C 143 57, 118 66, 88 65 C 58 64, 38 56, 38 38 Z" fill="#eef3ff" stroke="#8fb0f3" stroke-width="1.25" stroke-dasharray="3.8 2.8"/>
+          <g fill="#e2e8f0" stroke="#cbd5e1" stroke-width="0.85">
+            <circle cx="14" cy="14" r="3"/><circle cx="16" cy="63" r="3"/><circle cx="165" cy="14" r="3"/><circle cx="166" cy="63" r="3"/><circle cx="56" cy="6" r="2.8"/><circle cx="94" cy="71" r="2.8"/>
+          </g>
+          <g fill="#93b4f5" stroke="#ffffff" stroke-width="0.8">
+            <circle cx="66" cy="30" r="3.4"/><circle cx="84" cy="23" r="3.4"/><circle cx="111" cy="26" r="3.4"/>
+            <circle cx="72" cy="48" r="3.4"/><circle cx="94" cy="39" r="3.4"/><circle cx="121" cy="44" r="3.4"/>
+            <circle cx="101" cy="55" r="3.4"/><circle cx="57" cy="45" r="3.4"/><circle cx="127" cy="30" r="3.4"/>
+          </g>
+          <g fill="#1e3a8a" stroke="#ffffff" stroke-width="1.4">
+            <rect x="33.5" y="33.5" width="9" height="9" rx="1.6" transform="rotate(45 38 38)"/>
+            <rect x="87.5" y="6.5" width="9" height="9" rx="1.6" transform="rotate(45 92 11)"/>
+            <rect x="138" y="40.5" width="9" height="9" rx="1.6" transform="rotate(45 142.5 45)"/>
+          </g>
+        </svg>
+        <div class="src-cap">Seed papers mark out each Topic</div>
       </div>
-      <div class="headline">Nothing in your Topics slips past</div>
-      <div class="demo">
+
+      <div class="src-card p-exp" id="src-explore">
+        <div class="eyebrow">
+          <span class="ic"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" fill="currentColor" opacity="0.25"/></svg></span>
+          <b>Explore</b><span>beyond your Topics</span>
+        </div>
+        <svg class="src-svg" viewBox="0 0 180 76" fill="none">
+          <circle cx="20" cy="38" r="10.5" fill="#e8f0ff" stroke="#8fb0f3" stroke-width="1.15" stroke-dasharray="3 2.3"/>
+          <circle cx="17" cy="36" r="2" fill="#7fa4ef"/><circle cx="23" cy="41" r="2" fill="#7fa4ef"/>
+          <g><circle cx="65" cy="19" r="14" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="57" cy="21" r="2.5" fill="#a78bfa"/><circle cx="67" cy="12" r="2.5" fill="#c4b5fd"/><circle cx="73" cy="24" r="2.5" fill="#a78bfa"/><circle cx="62" cy="27" r="2.5" fill="#c4b5fd"/></g>
+          <g><circle cx="65" cy="57" r="13" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="59" cy="54" r="2.5" fill="#c4b5fd"/><circle cx="71" cy="53" r="2.5" fill="#a78bfa"/><circle cx="66" cy="63" r="2.5" fill="#c4b5fd"/></g>
+          <g><circle cx="114" cy="38" r="14" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="106" cy="41" r="2.5" fill="#c4b5fd"/><circle cx="115" cy="30" r="2.5" fill="#a78bfa"/><circle cx="122" cy="40" r="2.5" fill="#a78bfa"/><circle cx="113" cy="47" r="2.5" fill="#c4b5fd"/></g>
+          <g><circle cx="155" cy="17" r="12" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="149" cy="14" r="2.5" fill="#a78bfa"/><circle cx="160" cy="20" r="2.5" fill="#c4b5fd"/><circle cx="149" cy="21" r="2.5" fill="#c4b5fd"/></g>
+          <g><circle cx="155" cy="59" r="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2.5 2"/><circle cx="149" cy="55" r="2.5" fill="#cbd5e1"/><circle cx="160" cy="56" r="2.5" fill="#cbd5e1"/><circle cx="153" cy="65" r="2.5" fill="#cbd5e1"/></g>
+        </svg>
+        <div class="src-cap">Orals, spotlights &amp; journals in clusters</div>
+      </div>
+    </div>
+
+    <div class="join-gap">
+      <span class="turns-pill" id="turns-pill">
+        <i style="background:#2563eb;"></i><i style="background:#7c3aed;"></i>
+        Take turns · one paper at a time
+      </span>
+    </div>
+
+    <!-- Bottom: light shared 3-panel picking mechanism -->
+    <div class="picker" id="picker">
+      <div class="picker-head">
+        <span class="picker-eyebrow">Both paths pick the same way</span>
+      </div>
+      <div class="demo3">
+        <!-- Panel 1: Interest (nested top-anchored windows over one ranked list) -->
         <figure>
-          <svg viewBox="0 0 124 76" fill="none">
-            <path class="topic" d="M 22 38 C 22 18, 45 11, 64 12 C 86 13, 102 24, 101 40 C 100 57, 82 65, 60 64 C 38 63, 22 55, 22 38 Z"/>
-            <g class="out"><circle cx="8" cy="12" r="3"/><circle cx="10" cy="64" r="3"/><circle cx="114" cy="12" r="3"/><circle cx="115" cy="64" r="3"/><circle cx="36" cy="6" r="3"/><circle cx="62" cy="71" r="3"/></g>
-            <g class="out"><circle cx="42" cy="30" r="3"/><circle cx="55" cy="23" r="3"/><circle cx="76" cy="25" r="3"/><circle cx="48" cy="47" r="3"/><circle cx="64" cy="38" r="3"/><circle cx="83" cy="43" r="3"/><circle cx="70" cy="54" r="3"/><circle cx="36" cy="44" r="3"/><circle cx="88" cy="30" r="3"/></g>
-            <g class="seed"><rect x="17.5" y="33.5" width="9" height="9" rx="1.6" transform="rotate(45 22 38)"/><rect x="59.5" y="7.5" width="9" height="9" rx="1.6" transform="rotate(45 64 12)"/><rect x="95.5" y="41.5" width="9" height="9" rx="1.6" transform="rotate(45 100 46)"/></g>
-          </svg>
-          <figcaption>Seed papers mark<br/>out a Topic</figcaption>
-        </figure>
-        <span class="step-arrow"></span>
-        <figure>
-          <svg viewBox="0 0 124 76" fill="none">
-            <path class="topic on" d="M 22 38 C 22 18, 45 11, 64 12 C 86 13, 102 24, 101 40 C 100 57, 82 65, 60 64 C 38 63, 22 55, 22 38 Z"/>
-            <g class="out"><circle cx="8" cy="12" r="3"/><circle cx="10" cy="64" r="3"/><circle cx="114" cy="12" r="3"/><circle cx="115" cy="64" r="3"/><circle cx="36" cy="6" r="3"/><circle cx="62" cy="71" r="3"/></g>
-            <g class="page">
-              <g transform="translate(42 30)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(55 23)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(76 25)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(48 47)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(64 38)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(83 43)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(70 54)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(36 44)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
-              <g transform="translate(88 30)"><rect x="-4" y="-5" width="8" height="10" rx="1.4"/><path d="M-2 -1.5h4M-2 1.5h3"/></g>
+          <div class="step-tag">Interest</div>
+          <svg viewBox="0 0 132 94" fill="none">
+            <!-- Nested top-anchored window highlights framing the ranked list -->
+            <rect x="9" y="7" width="49" height="80" rx="5.5" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+            <rect x="12" y="10" width="43" height="50.5" rx="4.5" fill="#f1f6ff" stroke="#d8e7ff" stroke-width="1"/>
+            <rect x="15" y="13" width="37" height="23" rx="3.5" fill="#e5efff" stroke="#93c5fd" stroke-width="1"/>
+
+            <!-- One ranked list of 6 paper marks ordered by taste (top = strongest blue) -->
+            <g>
+              <!-- Rows 1-2: top window (in all three windows) -->
+              <rect x="19" y="16.5" width="29" height="6" rx="2.5" fill="#2563eb"/>
+              <rect x="19" y="26.5" width="25" height="6" rx="2.5" fill="#3b82f6"/>
+              <!-- Rows 3-4: medium window -->
+              <rect x="19" y="39.5" width="27" height="5.5" rx="2.3" fill="#60a5fa"/>
+              <rect x="19" y="49.5" width="23" height="5.5" rx="2.3" fill="#93b4f5"/>
+              <!-- Rows 5-6: everyone -->
+              <rect x="19" y="64" width="25" height="5.2" rx="2.2" fill="#cbd5e1"/>
+              <rect x="19" y="74" width="21" height="5.2" rx="2.2" fill="#dce5f2"/>
             </g>
-            <g class="seed"><rect x="17.5" y="33.5" width="9" height="9" rx="1.6" transform="rotate(45 22 38)"/><rect x="59.5" y="7.5" width="9" height="9" rx="1.6" transform="rotate(45 64 12)"/><rect x="95.5" y="41.5" width="9" height="9" rx="1.6" transform="rotate(45 100 46)"/></g>
+
+            <!-- Subtle top alignment guideline showing all three brackets start at the top -->
+            <path d="M 60 11 H 116" stroke="#dbe4f0" stroke-width="0.9" stroke-dasharray="2 2"/>
+
+            <!-- Bracket 1 (short, bold): top window, drawn most often -->
+            <path d="M 66 11 H 72 Q 75 11 75 14 V 33 Q 75 36 72 36 H 66" stroke="#2563eb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+            <!-- Bracket 2 (medium): reaches further down, includes top -->
+            <path d="M 88 11 H 94 Q 97 11 97 14 V 57.5 Q 97 60.5 94 60.5 H 88" stroke="#60a5fa" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+
+            <!-- Bracket 3 (full, light): spans the whole list -->
+            <path d="M 109 11 H 115 Q 118 11 118 14 V 84 Q 118 87 115 87 H 109" stroke="#94a3b8" stroke-width="1.25" stroke-dasharray="3 2.2" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <figcaption>Every paper in it<br/>is read in full</figcaption>
+          <figcaption>Mostly your top picks,<br/>sometimes everyone</figcaption>
         </figure>
-        <span class="step-arrow"></span>
+        <span class="step-arrow-lt"></span>
+        <!-- Panel 2: Diversity (shared recent cards, light background) -->
         <figure>
-          <svg viewBox="0 0 124 76" fill="none">
-            <g id="f3" transform="translate(-10 0)">
-              <g><rect x="30" y="6" width="14" height="14" rx="3" fill="#fff" stroke="#bcd0f5"/><circle cx="37" cy="13" r="3.9" fill="#7fa4ef"/></g>
-              <g><rect x="48" y="6" width="14" height="14" rx="3" fill="#fff" stroke="#bcd0f5"/><rect x="51.4" y="9.4" width="7.2" height="7.2" rx="1.3" fill="#7fa4ef"/></g>
-              <g opacity="0.45"><rect x="66" y="6" width="14" height="14" rx="3" fill="#fff" stroke="#bcd0f5"/><circle cx="73" cy="13" r="3.9" fill="#7fa4ef"/></g>
-              <g><rect x="84" y="6" width="14" height="14" rx="3" fill="#fff" stroke="#bcd0f5"/><path d="M91 8.8 L95.4 16.6 L86.6 16.6 Z" fill="#7fa4ef"/></g>
-              <g opacity="0.45"><rect x="102" y="6" width="14" height="14" rx="3" fill="#fff" stroke="#bcd0f5"/><polygon points="112.64,15.10 109.00,17.20 105.36,15.10 105.36,10.90 109.00,8.80 112.64,10.90" fill="#7fa4ef"/></g>
-              <path d="M63 3.5 L83 22.5" stroke="#e11d48" stroke-width="1.7" stroke-linecap="round" opacity="0.8"/>
-              <path d="M73 25 L73 33" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/><path d="M70 30.5 L73 33.5 L76 30.5" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <g><rect x="33" y="38" width="24" height="33" rx="3.5" fill="#fff" stroke="#bcd0f5"/><circle cx="45" cy="47" r="3.9" fill="#2563eb"/><path d="M38 57h14M38 62.5h9" stroke="#cbd5e1" stroke-width="1.6" stroke-linecap="round"/></g>
-              <g><rect x="62" y="38" width="24" height="33" rx="3.5" fill="#fff" stroke="#bcd0f5"/><rect x="70.4" y="43.4" width="7.2" height="7.2" rx="1.3" fill="#2563eb"/><path d="M67 57h14M67 62.5h9" stroke="#cbd5e1" stroke-width="1.6" stroke-linecap="round"/></g>
-              <g><rect x="91" y="38" width="24" height="33" rx="3.5" fill="#fff" stroke="#bcd0f5"/><path d="M103 42.8 L107.4 50.6 L98.6 50.6 Z" fill="#2563eb"/><path d="M96 57h14M96 62.5h9" stroke="#cbd5e1" stroke-width="1.6" stroke-linecap="round"/></g>
+          <div class="step-tag">Diversity</div>
+          <svg viewBox="0 0 132 94" fill="none">
+            <circle cx="37" cy="41" r="25" fill="rgba(37, 99, 235, 0.09)" stroke="rgba(59, 130, 246, 0.30)" stroke-width="1"/>
+            <circle cx="71" cy="63" r="21" fill="rgba(124, 58, 237, 0.09)" stroke="rgba(139, 92, 246, 0.30)" stroke-width="1"/>
+            <g fill="#cbd5e1" opacity="0.65"><circle cx="24" cy="27" r="2.6"/><circle cx="48" cy="26" r="2.6"/><circle cx="58" cy="59" r="2.6"/><circle cx="81" cy="71" r="2.6"/></g>
+            <!-- Recent Interest card -->
+            <g transform="translate(31.5 33.5)">
+              <rect width="11" height="15" rx="2.1" fill="#ffffff" stroke="#8fb0f3" stroke-width="1.05"/>
+              <rect x="1.2" y="1.6" width="2.2" height="11.8" rx="0.8" fill="#2563eb"/>
+              <path d="M5 5.3h4M5 8.8h2.8" stroke="#94a3b8" stroke-width="1.15" stroke-linecap="round"/>
+            </g>
+            <!-- Recent Explore card -->
+            <g transform="translate(65.5 55.5)">
+              <rect width="11" height="15" rx="2.1" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.05"/>
+              <rect x="1.2" y="1.6" width="2.2" height="11.8" rx="0.8" fill="#7c3aed"/>
+              <path d="M5 5.3h4M5 8.8h2.8" stroke="#94a3b8" stroke-width="1.15" stroke-linecap="round"/>
+            </g>
+            <!-- Uncovered gap -->
+            <g fill="#cbd5e1" stroke="#94a3b8" stroke-width="0.7"><circle cx="93" cy="23" r="2.8"/><circle cx="115" cy="45" r="2.8"/></g>
+            <circle cx="104" cy="33" r="9" fill="rgba(37, 99, 235, 0.18)"/>
+            <circle cx="104" cy="33" r="4.6" fill="#2563eb" stroke="#ffffff" stroke-width="1.1"/>
+          </svg>
+          <figcaption>Fill ground recent<br/>cards leave open</figcaption>
+        </figure>
+        <span class="step-arrow-lt"></span>
+        <!-- Panel 3: Quality (balanced with strong work, light background) -->
+        <figure>
+          <div class="step-tag">Quality</div>
+          <svg viewBox="0 0 132 94" fill="none">
+            <!-- Top picked candidate: open gap + strong work (star) -->
+            <rect x="8" y="10" width="116" height="22" rx="4.5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.25"/>
+            <rect x="10" y="12.4" width="2.8" height="17.2" rx="1.2" fill="#2563eb"/>
+            <path d="M18.5 18.2h56" stroke="#1e3a8a" stroke-width="2" stroke-linecap="round"/>
+            <path d="M18.5 24.2h36" stroke="#93b4f5" stroke-width="1.6" stroke-linecap="round"/>
+            <path transform="translate(105.5 15.2)" d="M5.5 0.4 L7.1 3.8 L10.8 4.3 L8.1 6.9 L8.8 10.6 L5.5 8.7 L2.2 10.6 L2.9 6.9 L0.2 4.3 L3.9 3.8 Z" fill="#2563eb"/>
+            <!-- Second candidate -->
+            <rect x="8" y="37" width="116" height="20" rx="4.2" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+            <rect x="10" y="39.2" width="2.5" height="15.6" rx="1.1" fill="#bfdbfe"/>
+            <path d="M18.5 44.5h48" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M18.5 50h30" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round"/>
+            <path transform="translate(106.2 41.8)" d="M4.8 0.4 L6.2 3.3 L9.4 3.8 L7 6 L7.6 9.2 L4.8 7.6 L2 9.2 L2.6 6 L0.2 3.8 L3.4 3.3 Z" fill="#93b4f5"/>
+            <!-- Third candidate -->
+            <g opacity="0.58">
+              <rect x="8" y="62" width="116" height="20" rx="4.2" fill="#ffffff" stroke="#dce5f2" stroke-width="1"/>
+              <rect x="10" y="64.2" width="2.5" height="15.6" rx="1.1" fill="#e2e8f0"/>
+              <path d="M18.5 69.5h42" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M18.5 75h24" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round"/>
             </g>
           </svg>
-          <figcaption>No line repeated,<br/>then the best few</figcaption>
-        </figure>
-      </div>
-    </div>
-
-    <div class="path2 p-exp" id="path-explore">
-      <div class="eyebrow">
-        <span class="ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" fill="currentColor" opacity="0.25"/></svg></span>
-        <b>Explore</b><span>beyond your Topics</span>
-      </div>
-      <div class="headline">Finds work you'd never search for</div>
-      <div class="demo">
-        <figure>
-          <svg viewBox="0 0 124 76" fill="none">
-            <circle cx="13" cy="38" r="9" fill="#e8f0ff" stroke="#8fb0f3" stroke-width="1.1" stroke-dasharray="3 2.4"/><circle cx="11" cy="36" r="1.9" fill="#7fa4ef"/><circle cx="16" cy="40" r="1.9" fill="#7fa4ef"/><g><circle cx="44" cy="19" r="13" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="37" cy="21" r="2.3" fill="#c4b5fd"/><circle cx="46" cy="12" r="2.3" fill="#c4b5fd"/><circle cx="52" cy="24" r="2.3" fill="#c4b5fd"/><circle cx="42" cy="27" r="2.3" fill="#c4b5fd"/></g><g><circle cx="44" cy="58" r="12" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="38" cy="55" r="2.3" fill="#c4b5fd"/><circle cx="49" cy="54" r="2.3" fill="#c4b5fd"/><circle cx="45" cy="64" r="2.3" fill="#c4b5fd"/></g><g><circle cx="78" cy="38" r="13" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="71" cy="41" r="2.3" fill="#c4b5fd"/><circle cx="79" cy="30" r="2.3" fill="#c4b5fd"/><circle cx="86" cy="40" r="2.3" fill="#c4b5fd"/><circle cx="77" cy="47" r="2.3" fill="#c4b5fd"/></g><g><circle cx="106" cy="15" r="11" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="101" cy="12" r="2.3" fill="#c4b5fd"/><circle cx="110" cy="19" r="2.3" fill="#c4b5fd"/><circle cx="100" cy="19" r="2.3" fill="#c4b5fd"/></g><g><circle cx="106" cy="61" r="11" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="101" cy="57" r="2.3" fill="#c4b5fd"/><circle cx="111" cy="58" r="2.3" fill="#c4b5fd"/><circle cx="104" cy="67" r="2.3" fill="#c4b5fd"/></g>
-          </svg>
-          <figcaption>The pool, mapped into<br/>research clusters</figcaption>
-        </figure>
-        <span class="step-arrow"></span>
-        <figure>
-          <svg viewBox="0 0 124 76" fill="none">
-            <circle cx="13" cy="38" r="9" fill="#e8f0ff" stroke="#8fb0f3" stroke-width="1.1" stroke-dasharray="3 2.4"/><circle cx="11" cy="36" r="1.9" fill="#7fa4ef"/><circle cx="16" cy="40" r="1.9" fill="#7fa4ef"/><g><circle cx="44" cy="19" r="13" fill="#e6dcff" stroke="#b9a2f8" stroke-width="1"/><circle cx="37" cy="21" r="2.3" fill="#c4b5fd"/><circle cx="46" cy="12" r="2.3" fill="#c4b5fd"/><circle cx="52" cy="24" r="2.3" fill="#c4b5fd"/><circle cx="42" cy="27" r="2.3" fill="#c4b5fd"/></g><path transform="translate(52 4)" d="M0 1.6C0-.4 2.6-1.2 3.5.6 4.4-1.2 7-.4 7 1.6 7 3.6 3.5 5.8 3.5 5.8S0 3.6 0 1.6Z" fill="#7c3aed"/><g><circle cx="44" cy="58" r="12" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="38" cy="55" r="2.3" fill="#c4b5fd"/><circle cx="49" cy="54" r="2.3" fill="#c4b5fd"/><circle cx="45" cy="64" r="2.3" fill="#c4b5fd"/></g><g><circle cx="78" cy="38" r="13" fill="#e6dcff" stroke="#b9a2f8" stroke-width="1"/><circle cx="71" cy="41" r="2.3" fill="#c4b5fd"/><circle cx="79" cy="30" r="2.3" fill="#c4b5fd"/><circle cx="86" cy="40" r="2.3" fill="#c4b5fd"/><circle cx="77" cy="47" r="2.3" fill="#c4b5fd"/></g><path transform="translate(86 23)" d="M0 1.6C0-.4 2.6-1.2 3.5.6 4.4-1.2 7-.4 7 1.6 7 3.6 3.5 5.8 3.5 5.8S0 3.6 0 1.6Z" fill="#7c3aed"/><g><circle cx="106" cy="15" r="11" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="101" cy="12" r="2.3" fill="#c4b5fd"/><circle cx="110" cy="19" r="2.3" fill="#c4b5fd"/><circle cx="100" cy="19" r="2.3" fill="#c4b5fd"/></g><g><circle cx="106" cy="61" r="11" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2.4 2"/><circle cx="101" cy="57" r="2.3" fill="#cbd5e1"/><circle cx="111" cy="58" r="2.3" fill="#cbd5e1"/><circle cx="104" cy="67" r="2.3" fill="#cbd5e1"/></g>
-            <g class="pick"><circle cx="40" cy="16" r="4"/><circle cx="49" cy="22" r="4"/><circle cx="74" cy="34" r="4"/><circle cx="83" cy="42" r="4"/><circle cx="108" cy="62" r="4"/></g>
-          </svg>
-          <figcaption>More from liked ones,<br/>some never tried</figcaption>
-        </figure>
-        <span class="step-arrow"></span>
-        <figure>
-          <svg viewBox="0 0 124 76" fill="none">
-            <circle cx="13" cy="38" r="9" fill="#e8f0ff" stroke="#8fb0f3" stroke-width="1.1" stroke-dasharray="3 2.4"/><circle cx="11" cy="36" r="1.9" fill="#7fa4ef"/><circle cx="16" cy="40" r="1.9" fill="#7fa4ef"/><g opacity="0.38"><circle cx="44" cy="19" r="13" fill="#e6dcff" stroke="#b9a2f8" stroke-width="1"/><circle cx="37" cy="21" r="2.3" fill="#c4b5fd"/><circle cx="46" cy="12" r="2.3" fill="#c4b5fd"/><circle cx="52" cy="24" r="2.3" fill="#c4b5fd"/><circle cx="42" cy="27" r="2.3" fill="#c4b5fd"/></g><g transform="translate(55 8)"><circle r="5.6" fill="#fff" stroke="#64748b" stroke-width="1.2"/><path d="M0 -3V0L2.2 1.4" stroke="#64748b" stroke-width="1.2" stroke-linecap="round" fill="none"/></g><g><circle cx="44" cy="58" r="12" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="38" cy="55" r="2.3" fill="#c4b5fd"/><circle cx="49" cy="54" r="2.3" fill="#c4b5fd"/><circle cx="45" cy="64" r="2.3" fill="#c4b5fd"/></g><g><circle cx="78" cy="38" r="13" fill="#e6dcff" stroke="#b9a2f8" stroke-width="1"/><circle cx="71" cy="41" r="2.3" fill="#c4b5fd"/><circle cx="79" cy="30" r="2.3" fill="#c4b5fd"/><circle cx="86" cy="40" r="2.3" fill="#c4b5fd"/><circle cx="77" cy="47" r="2.3" fill="#c4b5fd"/></g><path transform="translate(86 23)" d="M0 1.6C0-.4 2.6-1.2 3.5.6 4.4-1.2 7-.4 7 1.6 7 3.6 3.5 5.8 3.5 5.8S0 3.6 0 1.6Z" fill="#7c3aed"/><g><circle cx="106" cy="15" r="11" fill="#f2eeff" stroke="#ddd3fb" stroke-width="1"/><circle cx="101" cy="12" r="2.3" fill="#c4b5fd"/><circle cx="110" cy="19" r="2.3" fill="#c4b5fd"/><circle cx="100" cy="19" r="2.3" fill="#c4b5fd"/></g><g><circle cx="106" cy="61" r="11" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2.4 2"/><circle cx="101" cy="57" r="2.3" fill="#cbd5e1"/><circle cx="111" cy="58" r="2.3" fill="#cbd5e1"/><circle cx="104" cy="67" r="2.3" fill="#cbd5e1"/></g>
-            <g class="pick"><circle cx="74" cy="34" r="4"/><circle cx="83" cy="42" r="4"/><circle cx="42" cy="58" r="4"/><circle cx="108" cy="62" r="4"/><circle cx="104" cy="14" r="4"/></g>
-          </svg>
-          <figcaption>Less from ones<br/>shown recently</figcaption>
+          <figcaption>Balanced with<br/>strong work</figcaption>
         </figure>
       </div>
     </div>
   </div>
 
-  <!-- 03 Screen, on the loop -->
-  <div class="station" id="screen" style="top: 100px; height: 58px;">
-    <span class="stage-num">03</span>
-    <div><div class="st-title">Screen</div><div class="st-sub">Reads the full text</div></div>
+  <!-- 03 Screen on the top crest of the ring -->
+  <div class="station" id="screen" style="top: 90px;">
+    <div class="st-top">
+      <span class="stage-num">03</span>
+      <span class="st-title">Screen</span>
+    </div>
+    <div class="st-sub">Abstract, outline, intro &amp; conclusion</div>
+    <div class="st-blind">Blind to authors &amp; venue</div>
   </div>
 
-  <!-- What both paths share -->
-  <div class="hub" id="hub" style="width: 224px;">
-    <div class="hub-label">Both paths weigh</div>
-    <div class="hub-row">
-      <span class="hub-ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/></svg></span>
-      <div><div class="hub-name">Interest</div><div class="hub-gloss">What you care about</div></div>
-    </div>
-    <div class="hub-row">
-      <span class="hub-ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="3.2"/><rect x="13.5" y="3.8" width="6.5" height="6.5" rx="1.2"/><path d="M12 14l4 6.5H8z"/></svg></span>
-      <div><div class="hub-name">Diversity</div><div class="hub-gloss">Not one more of a line<br/>you've already seen</div></div>
-    </div>
-    <div class="hub-row">
-      <span class="hub-ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></span>
-      <div><div class="hub-name">Quality</div><div class="hub-gloss">Strong work above your bar</div></div>
+  <!-- Quality gate checkpoint sitting ON the upper-right arc of the ring -->
+  <div class="gate-pill" id="gate-pill">
+    <span class="gate-pill-label">Quality gate</span>
+    <span class="gate-pill-ic" id="gate-node">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+    </span>
+  </div>
+
+  <!-- Compact quiet note for papers that fail the gate -->
+  <div class="aside-note" id="aside-note">
+    <span class="aside-ic"><svg width="9.5" height="9.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
+    <div>
+      <div class="aside-title">Set aside, never shown</div>
+      <div class="aside-sub">Under your bar or on the never-show list</div>
     </div>
   </div>
 
-  <!-- It learns, on the loop -->
+  <!-- Shared memory return pill -->
+  <div class="mem-pill" id="mem-pill">
+    <svg width="16" height="14" viewBox="0 0 18 15" fill="none">
+      <rect x="0.6" y="2" width="10" height="12" rx="1.8" fill="#ffffff" stroke="#8fb0f3" stroke-width="1"/>
+      <rect x="1.7" y="3.2" width="2" height="9.6" rx="0.8" fill="#2563eb"/>
+      <rect x="7.4" y="0.8" width="10" height="12" rx="1.8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1"/>
+      <rect x="8.5" y="2" width="2" height="9.6" rx="0.8" fill="#7c3aed"/>
+      <path d="M11.8 5.2h3.4M11.8 8h2.4" stroke="#94a3b8" stroke-width="1.1" stroke-linecap="round"/>
+    </svg>
+    Shared recent cards
+  </div>
+
+  <!-- It learns, on the ring -->
   <div class="learn-label" id="learn-label">
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
     It learns</div>
   <div class="fb-pill" id="fb-interest">Every rating shapes what you see next</div>
   <div class="fb-pill" id="fb-quality">Quality ratings sharpen your bar</div>
 
-  <!-- 04 Read & rate: today's few cards -->
+  <!-- 04 Read & rate -->
   <div class="stack" style="left: 940px; top: 150px; width: 248px; height: 438px;"></div>
   <div class="stack" style="left: 927px; top: 135px; width: 274px; height: 442px;"></div>
   <div class="card card-read-outer" id="read">
@@ -536,13 +599,12 @@
       <div class="bottom-title">Make it yours</div>
     </div>
     <div class="chips-row">
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="#ffffff"/><circle cx="15" cy="12" r="2" fill="#ffffff"/><circle cx="10" cy="18" r="2" fill="#ffffff"/></svg>Topics &amp; seeds</div>
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>How many cards</div>
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4l5 5L8 21H3v-5L15 4z"/><line x1="12" y1="7" x2="17" y2="12"/></svg>Quality bar</div>
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/><line x1="7" y1="16.5" x2="11" y2="16.5"/></svg>Field rubric</div>
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9.5h17"/><path d="M3.5 14.5h17"/><path d="M12 3a13 13 0 0 1 0 18"/><path d="M12 3a13 13 0 0 0 0 18"/></svg>Sources &amp; feeds</div>
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>LLM &amp; embeddings</div>
-      <div class="config-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H19v18H7.5A2.5 2.5 0 0 0 5 22V4.5z"/><path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19"/></svg>Deep-read skills</div>
+      <div class="prompt-chip"><span class="q">&ldquo;</span>Add a topic on model merging<span class="q">&rdquo;</span></div>
+      <div class="prompt-chip"><span class="q">&ldquo;</span>Never show me pure benchmark papers<span class="q">&rdquo;</span></div>
+      <div class="prompt-chip"><span class="q">&ldquo;</span>Put diversity first<span class="q">&rdquo;</span></div>
+      <div class="prompt-chip"><span class="q">&ldquo;</span>Raise my quality bar<span class="q">&rdquo;</span></div>
+      <div class="prompt-chip"><span class="q">&ldquo;</span>Three ICLR cards a day<span class="q">&rdquo;</span></div>
+      <div class="prompt-chip"><span class="q">&ldquo;</span>Write my cards in Chinese<span class="q">&rdquo;</span></div>
     </div>
   </section>
 
@@ -555,7 +617,7 @@
     const r = document.getElementById(id).getBoundingClientRect();
     return { l: r.left, t: r.top, r: r.right, b: r.bottom, cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2, w: r.width, h: r.height };
   };
-  const COLORS = { gray: '#8596ab', blue: '#3b68c8', green: '#15803d' };
+  const COLORS = { gray: '#8596ab', blue: '#2563eb', violet: '#7c3aed', green: '#15803d', muted: '#94a3b8' };
   function defs(svg) {
     const d = document.createElementNS(NS, 'defs');
     d.innerHTML = Object.entries(COLORS).map(([k, c]) =>
@@ -571,13 +633,12 @@
     p.setAttribute('stroke-width', opts.width || (kind === 'gray' ? 1.75 : 1.9));
     p.setAttribute('stroke-linecap', 'round');
     p.setAttribute('stroke-linejoin', 'round');
-    if (kind === 'green') p.setAttribute('stroke-dasharray', '5.5 4');
+    if (kind === 'green' && opts.dash === undefined) p.setAttribute('stroke-dasharray', '5.5 4');
     if (opts.dash) p.setAttribute('stroke-dasharray', opts.dash);
     if (opts.arrow !== false) p.setAttribute('marker-end', `url(#arrow-${kind})`);
     svg.appendChild(p);
     return p;
   }
-  // Orthogonal polyline with rounded corners.
   function orth(pts, rad = 10) {
     let d = `M ${pts[0][0]} ${pts[0][1]}`;
     for (let i = 1; i < pts.length - 1; i++) {
@@ -591,11 +652,6 @@
     const last = pts[pts.length - 1];
     return d + ` L ${last[0]} ${last[1]}`;
   }
-  // Horizontal S-curve that ends with a short straight run, so the arrowhead is level.
-  function scurve(x1, y1, x2, y2, tail = 8) {
-    const xe = x2 - tail, mx = (x1 + xe) / 2;
-    return `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${xe} ${y2} L ${x2} ${y2}`;
-  }
   function placePill(id, cx, cy) {
     const el = document.getElementById(id);
     el.style.left = (cx - el.offsetWidth / 2) + 'px';
@@ -605,7 +661,6 @@
     const go = () => { fn(); document.documentElement.dataset.ready = '1'; };
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(go);
   }
-  // Many papers in: a grid of documents that fades downwards.
   (() => {
     const g = document.getElementById('docs');
     for (let r = 0; r < 13; r++) for (let c = 0; c < 4; c++) {
@@ -619,29 +674,68 @@
     const loop = document.getElementById('loop'), svg = document.getElementById('wires');
     defs(loop); defs(svg);
     const collect = R('collect'), choose = R('choose'), read = R('read');
+    const srcInt = R('src-interest'), srcExp = R('src-explore'), picker = R('picker');
     const deepBtn = R('btn-deep'), deep = R('deep'), archive = R('archive');
 
-    // The loop: an ellipse through Choose, Screen, the card and It learns.
     const cx = (choose.r + read.l) / 2, cy = (choose.t + choose.b) / 2;
-    const rx = (read.l - choose.r) / 2 + 30, ry = 204;
-    const center = (id, x, y) => { const el = document.getElementById(id); el.style.left = (x - el.offsetWidth / 2) + 'px'; if (y !== undefined) el.style.top = (y - el.offsetHeight / 2) + 'px'; };
-    center('screen', cx);
-    center('hub', cx, cy);
-    placePill('fb-interest', cx, cy + ry + 31);
-    placePill('fb-quality', cx, cy + ry + 62);
-    const ll = document.getElementById('learn-label');
-    ll.style.left = (cx - ll.offsetWidth / 2) + 'px';
-    ll.style.top = (cy + ry - ll.offsetHeight / 2) + 'px';
-    const screen = R('screen');
+    const rx = (read.l - choose.r) / 2 + 12, ry = 205;
 
+    // Position 03 Screen cleanly on the top crest of the ring
+    const screenEl = document.getElementById('screen');
+    screenEl.style.left = (cx - screenEl.offsetWidth / 2) + 'px';
+
+    // Point on the upper-right arc of the ring where the Quality gate checkpoint sits
+    const tGate = -0.74; // upper-right quadrant, right after Screen with clear post-gate green arc into Read & rate
+    const gx = cx + rx * Math.cos(tGate);
+    const gy = cy + ry * Math.sin(tGate);
+
+    // Place gate-pill so its circular shield badge sits centered right on (gx, gy) on the ring!
+    const gatePillEl = document.getElementById('gate-pill');
+    const gateNodeEl = document.getElementById('gate-node');
+    const nodeOffsetFromRight = gatePillEl.offsetWidth - (gateNodeEl.offsetLeft + gateNodeEl.offsetWidth / 2);
+    const pillRight = Math.min(read.l - 10, gx + nodeOffsetFromRight);
+    gatePillEl.style.left = (pillRight - gatePillEl.offsetWidth) + 'px';
+    gatePillEl.style.top = (gy - gatePillEl.offsetHeight / 2) + 'px';
+
+    // Quiet fail-branch note inside the ring below the gate
+    placePill('aside-note', cx - 6, 294);
+
+    // Shared memory return wire right under the fail note, feeding directly into the light picker
+    const memY = 392;
+    placePill('mem-pill', cx, memY);
+
+    // It learns + rating feedback pills at bottom of the ring
+    placePill('learn-label', cx, cy + ry);
+    placePill('fb-interest', cx, cy + ry + 30);
+    placePill('fb-quality', cx, cy + ry + 60);
+
+    const screen = R('screen'), gatePill = R('gate-pill'), gateNode = R('gate-node'), aside = R('aside-note');
+
+    // Converging arrows from top sources -> bottom shared light picker
+    path(svg, `M ${srcInt.cx} ${srcInt.b} L ${srcInt.cx} ${picker.t - 2}`, 'blue', { width: 1.8 });
+    path(svg, `M ${srcExp.cx} ${srcExp.b} L ${srcExp.cx} ${picker.t - 2}`, 'violet', { width: 1.8 });
+
+    // Soft circular ring halo
     const soft = document.createElementNS(NS, 'ellipse');
     Object.entries({ cx, cy, rx, ry, fill: 'none', stroke: 'rgba(37,99,235,0.07)', 'stroke-width': 26 }).forEach(([k, v]) => soft.setAttribute(k, v));
     loop.appendChild(soft);
-    path(loop, `M ${cx - rx} ${cy} A ${rx} ${ry} 0 0 1 ${cx + rx} ${cy}`, 'gray', { arrow: false, width: 2 });
+
+    // Upper ring arc: gray from Choose through Screen up to the Quality gate checkpoint
+    path(loop, `M ${cx - rx} ${cy} A ${rx} ${ry} 0 0 1 ${gx} ${gy}`, 'gray', { arrow: false, width: 2.1 });
+    // Upper ring arc AFTER the Quality gate: turns solid green into Read & rate (passed -> card!)
+    path(loop, `M ${gx} ${gy} A ${rx} ${ry} 0 0 1 ${cx + rx} ${cy}`, 'green', { arrow: false, width: 2.3, dash: '' });
+    // Lower ring arc: green dashed from Read & rate through It learns back to Choose
     path(loop, `M ${cx + rx} ${cy} A ${rx} ${ry} 0 0 1 ${cx - rx} ${cy}`, 'green', { arrow: false, width: 2 });
 
-    // Direction chevrons in the middle of each visible stretch of the loop.
-    const boxes = [choose, screen, read, R('fb-interest'), R('learn-label')].map(b => ({ ...b, l: b.l - 4, r: b.r + 4, t: b.t - 4, b: b.b + 4 }));
+    // Short, quiet dashed drop branch from the Quality gate to Set aside (no crossing of any label or arc)
+    const dropX = Math.min(gatePill.cx + 14, aside.r - 16);
+    path(svg, `M ${dropX} ${gatePill.b} Q ${dropX} ${(gatePill.b + aside.t) / 2 + 5} ${aside.cx + 16} ${aside.t - 2}`, 'muted', { width: 1.5, dash: '3.5 3' });
+
+    // Shared memory return wire: Read & rate -> Choose (Diversity)
+    path(svg, `M ${read.l} ${memY} L ${choose.r + 3} ${memY}`, 'gray', { width: 1.65, dash: '4.5 3.5' });
+
+    // Direction chevrons in the middle of each visible stretch of the ring
+    const boxes = [choose, screen, gatePill, read, R('fb-interest'), R('learn-label')].map(b => ({ ...b, l: b.l - 4, r: b.r + 4, t: b.t - 4, b: b.b + 4 }));
     const hidden = (x, y) => boxes.some(b => x > b.l && x < b.r && y > b.t && y < b.b);
     const N = 1440, runs = []; let cur = null;
     for (let k = 0; k <= N; k++) {
@@ -650,14 +744,18 @@
       if (!hidden(x, y)) { if (!cur) { cur = []; runs.push(cur); } cur.push(t); } else cur = null;
     }
     for (const run of runs) {
-      if (run.length < 12) continue;
+      if (run.length < 8) continue;
       const t = run[Math.floor(run.length / 2)];
       const x = cx + rx * Math.cos(t), y = cy + ry * Math.sin(t);
       const ang = Math.atan2(ry * Math.cos(t), -rx * Math.sin(t)) * 180 / Math.PI;
+      // Normalize angle t to [-PI, PI] to color the post-gate upper-right stretch green
+      const tn = Math.atan2(Math.sin(t), Math.cos(t));
+      const isPostGate = tn > tGate && tn < 0;
+      const col = (Math.sin(t) >= 0 || isPostGate) ? COLORS.green : COLORS.gray;
       const c = document.createElementNS(NS, 'path');
       c.setAttribute('d', 'M -4 -5.5 L 3.5 0 L -4 5.5');
       c.setAttribute('transform', `translate(${x} ${y}) rotate(${ang})`);
-      c.setAttribute('stroke', Math.sin(t) < 0 ? COLORS.gray : COLORS.green);
+      c.setAttribute('stroke', col);
       c.setAttribute('stroke-width', 2.2); c.setAttribute('fill', 'none');
       c.setAttribute('stroke-linecap', 'round'); c.setAttribute('stroke-linejoin', 'round');
       loop.appendChild(c);
