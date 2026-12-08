@@ -21,7 +21,7 @@ registered section in turn; it knows no section's keys.
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
 | `deep_read` | `paperglean/deep_read_settings.py` | `DeepReadSettings` |
 | `quality` | `paperglean/quality/settings.py` | `QualitySettings` |
-| `select` | `paperglean/select_settings.py` | `SelectSettings` ([the Interest loop](pipeline.md#the-interest-loop)) |
+| `select` | `paperglean/select_settings.py` | `SelectSettings` ([the pick loop](pipeline.md#the-pick-loop)) |
 | `interest` | `paperglean/interest_settings.py` | `InterestSettings` ([attributes.md](attributes.md#interest)) |
 
 `Settings` also carries `pdf` (PDF download limits, fixed in `paperglean/papers/config.py`), `env`
@@ -33,6 +33,22 @@ The machinery is in `paperglean/settings/`: `registry.py` defines `Section` and 
 `paperglean.settings`. `paperglean/profile.py` validates `profile.yaml` with the same validators;
 the profile is a separate file and is not made of sections.
 
+## Nested Interest tiers
+
+| Setting | Default | Effect |
+|---|---|---|
+| `select.tier_reach.high` | `0.1` | Fraction at the top of the Slot in the high window, rounded up |
+| `select.tier_reach.medium` | `0.3` | Cumulative fraction at the top in the medium window, rounded up. Requires `0 < high < medium < 1` |
+| `select.tier_draws.high` | `0.5` | Probability of drawing the high window |
+| `select.tier_draws.medium` | `0.2` | Probability of drawing the medium window |
+| `select.tier_draws.low` | `0.3` | Probability of drawing the full Slot. All three probabilities must be nonnegative and sum to 1 |
+| `select.tier_step` | `5` | Minimum size of high and minimum number of additional papers in medium, capped by the Slot size. Accepts nonnegative integers |
+
+Existing `select.tier_sizes`, `select.tier_shares` and `select.min_tier_size` are retired. The
+warnings point to `select.tier_reach`, `select.tier_draws` and `select.tier_step` respectively.
+`discovery.tier_sizes` and `discovery.tier_shares` also point to the new keys. The old band sizes
+are ignored. Medium reach now includes high.
+
 ## How a section is declared
 
 ```python
@@ -41,38 +57,18 @@ the profile is a separate file and is not made of sections.
 class DiscoverySettings:
     papers_per_cluster: int
     rebuild_days: int
-    tier_sizes: tuple[float, float]
-    tier_shares: tuple[float, float, float]
-    recency_discount: float
-    recency_days: int
-    passed_over_weight: float
 
 
 def _load(raw: dict) -> DiscoverySettings:
-    sizes_raw = mapping(raw.get("tier_sizes"), "discovery.tier_sizes")
-    ...  # each tier size and share is checked, and the shares must keep a higher tier likelier
-    discount = number(raw.get("recency_discount"), "discovery.recency_discount", allow_zero=True)
-    if discount > 1:
-        raise ConfigError("discovery.recency_discount must be between 0 and 1")
-    ...
     return DiscoverySettings(
         papers_per_cluster=integer(raw.get("papers_per_cluster"), "discovery.papers_per_cluster", 10),
         rebuild_days=integer(raw.get("rebuild_days"), "discovery.rebuild_days", 1),
-        tier_sizes=(high, medium),
-        tier_shares=shares,
-        recency_discount=discount,
-        recency_days=integer(raw.get("recency_days"), "discovery.recency_days", 0),
-        passed_over_weight=passed_over,
     )
 
 
 register(Section(
-    "discovery", _load,
-    keys=(
-        "papers_per_cluster", "rebuild_days", "tier_sizes.high", "tier_sizes.medium", "tier_shares.high",
-        "tier_shares.medium", "tier_shares.low", "recency_discount", "recency_days", "passed_over_weight",
-    ),
-    retired_keys={"adjacent_share": _TIER_SHARES, "core_share": _TIER_SHARES},
+    "discovery", _load, keys=("papers_per_cluster", "rebuild_days"),
+    retired_keys={"adjacent_share": "select.tier_draws", "core_share": "select.tier_draws"},
 ))
 ```
 
@@ -93,7 +89,7 @@ value the code reads (a frozen dataclass for a mapping). The other fields are do
   value and those credentials (an empty mapping when credentials are not loaded), such as applying
   `EMBED_MODEL` or `LLM_MODEL`.
 
-Names in error messages are the names users write (`discovery.recency_discount`). Agents and
+Names in error messages are the names users write (`discovery.rebuild_days`). Agents and
 playbooks quote these messages, so keep existing ones unchanged.
 
 Sections check venue ids, embedding providers, LLM backends, rubrics and fetchers against their
@@ -146,7 +142,7 @@ A key inside a section that no longer has an effect, but whose old value does no
 section's `retired_keys` with its replacement. A user file that still sets it loads, even in a
 section that rejects unknown keys, and `paperglean check` prints `WARN Settings — <file>: <name>.<key>
 no longer has an effect and is ignored; use <replacement> instead`. `discovery.adjacent_share` and
-`discovery.core_share` are retired this way: `discovery.tier_shares` replaced them.
+`discovery.core_share` are retired this way. `select.tier_draws` is the shared replacement.
 
 ## Credentials
 

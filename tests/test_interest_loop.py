@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
 from random import Random
 
@@ -17,7 +18,8 @@ from paperglean.discovery import TIERS
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.models import Path as QueuePath
 from paperglean.pipeline.coverage import (
-    Coverage, VenueFacts, best, centred, draw_tier, interest_tiers, pre_qualities, pre_quality,
+    Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, interest_ranks,
+    pre_qualities, pre_quality, tier_candidates, tier_windows,
 )
 from paperglean.profile import load_profile
 from paperglean.quality import ScreenedQuality
@@ -60,71 +62,108 @@ def test_the_gain_is_capped_weighted_by_membership_and_spent_once_covered():
     assert similarity == pytest.approx([1.0, 0.0]) and list(index) == [0, 0]
 
 
-def test_best_multiplies_the_gain_by_the_prior_and_falls_back_to_distance():
-    members = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
-    coverage = Coverage(members, np.ones(3), tau=0.55)
+def test_diversity_uses_initial_max_then_normalises_novelty():
     rows = np.array([[1.0, 0.0], [0.0, 1.0]])
-    pick = best([10, 11], rows, [1.0, 0.6], coverage)
-    # 1.1 * 0.6 = 0.66 beats 0.55 * 1.0.
-    assert (pick.paper_id, pick.fallback, pick.nearest) == (11, False, None)
-    assert (pick.gain, pick.score, pick.pre_quality) == pytest.approx((1.1, 0.66, 0.6))
+    coverage = Coverage(rows[[0, 1, 1]], np.ones(3), tau=0.55)
+    initial = float(coverage.gains(coverage.universe).max())
+    assert initial == pytest.approx(1.1)
+    assert [score.value for score in diversity_scores(rows, coverage, initial)] == pytest.approx([0.5, 1.0])
     coverage.add(11, rows[1])
+    assert [score.value for score in diversity_scores(rows, coverage, initial)] == pytest.approx([0.5, 0.0])
     coverage.add(10, rows[0])
-    # Nothing gains: the score is 1 - K with the nearest card, times the prior.
-    near_both = np.array([[0.6, 0.8], [1.0, 0.0]])
-    pick = best([1, 2], near_both, [1.0, 1.0], coverage)
-    assert pick.fallback and pick.paper_id == 1 and pick.nearest == 11
-    assert (pick.similarity, pick.score) == pytest.approx((0.8, 0.2))
-    # Ties go to the higher prior, then the lower paper id.
-    tie = Coverage(np.zeros((0, 2)), np.zeros(0), tau=0.55)
-    assert best([5, 4, 6], rows[[0, 0, 0]], [0.8, 0.8, 0.9], tie).paper_id == 6
-    assert best([5, 4], rows[[0, 0]], [0.8, 0.8], tie).paper_id == 4
+    scores = diversity_scores(np.array([[0.6, 0.8], [0.8, 0.6], [1.0, 0.0]]), coverage, initial)
+    assert [score.value for score in scores] == pytest.approx([1, 1, 0])
+    assert [score.nearest for score in scores] == [11, 10, 10]
+    assert all(score.fallback and score.gain == 0 for score in scores)
 
 
-def test_the_prior_on_quality():
-    assert pre_quality(rating_percentile=1.0, decision="oral", recency=0) == pytest.approx(1.0)
-    assert pre_quality(rating_percentile=0.0, decision="poster", recency=0) == pytest.approx(0.6)
-    assert pre_quality(rating_percentile=0.5, decision="spotlight", recency=0) == pytest.approx(
-        0.6 + 0.4 * (0.7 * 0.5 + 0.3 * 0.5))
-    # A rating without a known decision tier: the percentile alone.
-    assert pre_quality(rating_percentile=0.5, decision=None, recency=0) == pytest.approx(0.8)
-    assert [pre_quality(rating_percentile=None, decision=kind, recency=1) for kind in ("oral", "spotlight", "poster")] \
-        == [1.0, 0.85, 0.65]
-    assert pre_quality(rating_percentile=None, decision=None, recency=0.0) == pytest.approx(0.8)
-    assert pre_quality(rating_percentile=None, decision=None, recency=1.0) == pytest.approx(0.9)
+def test_tau_is_the_percentile_of_nearest_other_papers():
+    rows = np.array([[1.0, 0.0], [0.8, 0.6], [-1.0, 0.0]])
+    assert coverage_tau(rows, 90) == pytest.approx(0.8)
+    assert coverage_tau(rows, 25) == pytest.approx(0.4)
+    assert coverage_tau(rows[:1], 90) == 0.0
 
 
-def test_priors_rank_ratings_within_an_edition_and_dates_within_a_venue():
+def test_pick_modes_and_ties():
+    config = load_settings(credentials=False).select
+    ids = [3, 2, 1]
+    scores = [Diversity(d, gain, False, None, 0) for d, gain in ((1.0, 3.0), (0.8, 2.4), (0.0, 0.0))]
+    quality = [0.2, 0.9, 1.0]
+    assert best(ids, scores, quality, config) == pytest.approx((1, 0.85))
+    assert best(ids, scores, quality, replace(config, mode="diversity")) == (0, 1.0)
+    assert best(ids, scores, quality, replace(config, mode="quality")) == (1, 0.9)
+    assert best(ids[:2], [scores[0]] * 2, quality[:2], replace(config, mode="diversity")) == (1, 1.0)
+    assert best(ids[:2], [scores[0]] * 2, [0.2, 0.2], config) == (1, 0.6)
+    assert best(ids[:2], scores[:2], [0.9, 0.9], replace(config, mode="quality")) == (0, 0.9)
+
+
+def test_pre_read_quality():
+    assert pre_quality(rating_percentile=1.0, decision="oral") == pytest.approx(1.0)
+    assert pre_quality(rating_percentile=0.0, decision="poster") == 0.0
+    assert pre_quality(rating_percentile=0.5, decision="spotlight") == pytest.approx(0.5)
+    assert pre_quality(rating_percentile=0.5, decision=None) == 0.5
+    assert [pre_quality(rating_percentile=None, decision=kind) for kind in ("oral", "spotlight", "poster", None)] == [
+        1.0, 0.625, 0.125, 0.5,
+    ]
+
+
+def test_pre_read_quality_ranks_ratings_within_an_edition_and_averages_ties():
     pool = [
-        VenueFacts(paper_id=1, venue="iclr", year=2026, rating=8.0, decision="oral", paper_date=DAY),
-        VenueFacts(paper_id=2, venue="iclr", year=2026, rating=4.0, decision="poster", paper_date=DAY),
-        VenueFacts(paper_id=3, venue="iclr", year=2025, rating=4.0, decision="poster", paper_date=DAY),
-        VenueFacts(paper_id=4, venue="arxiv", year=None, rating=None, decision=None, paper_date=DAY),
-        VenueFacts(paper_id=5, venue="arxiv", year=None, rating=None, decision=None,
-                   paper_date=DAY - timedelta(days=5)),
+        VenueFacts(1, "iclr", 2026, 8.0, "oral"),
+        VenueFacts(2, "iclr", 2026, 4.0, "poster"),
+        VenueFacts(3, "iclr", 2026, 4.0, "poster"),
+        VenueFacts(4, "iclr", 2025, 4.0, "poster"),
+        VenueFacts(5, "arxiv", None, None, None),
     ]
     priors = pre_qualities(pool, {1, 2, 3, 4, 5})
-    # Within ICLR 2026: mid-rank percentiles 0.75 and 0.25; ICLR 2025 has one paper, at 0.5.
-    assert priors[1] == pytest.approx(0.6 + 0.4 * (0.7 * 0.75 + 0.3))
-    assert priors[2] == pytest.approx(0.6 + 0.4 * 0.7 * 0.25)
-    assert priors[3] == pytest.approx(0.6 + 0.4 * 0.7 * 0.5)
-    assert priors[4] == pytest.approx(0.875) and priors[5] == pytest.approx(0.825)
-    assert all(0.6 <= value <= 1 for value in priors.values())
-    assert set(pre_qualities(pool, {4})) == {4}
+    assert priors == pytest.approx({1: 0.7 * 2.5 / 3 + 0.3, 2: 0.7 / 3, 3: 0.7 / 3, 4: 0.35, 5: 0.5})
+    assert pre_qualities(pool, {2}) == {2: priors[2]}
 
 
-def test_interest_tiers_and_their_draws():
+def test_interest_ranks_and_tier_draws():
     interest = {paper_id: paper_id / 10 for paper_id in range(1, 11)}
-    tiers = interest_tiers(interest, (0.2, 0.3, 0.5), (0.4, 0.35, 0.25))
-    assert [paper_id for paper_id, tier in tiers.items() if tier == "high"] == [10, 9]
-    assert sorted(paper_id for paper_id, tier in tiers.items() if tier == "medium") == [6, 7, 8]
-    assert sorted(paper_id for paper_id, tier in tiers.items() if tier == "low") == [1, 2, 3, 4, 5]
+    assert list(interest_ranks(interest, Random(0))) == list(range(10, 0, -1))
+    tied = dict.fromkeys(range(20), 0.5)
+    assert interest_ranks(tied, Random(1)) == interest_ranks(tied, Random(1))
+    assert interest_ranks(tied, Random(1)) != interest_ranks(tied, Random(2))
     rng = Random(0)
-    draws = [draw_tier(rng, (0.4, 0.35, 0.25), set(TIERS)) for _ in range(4000)]
-    assert [draws.count(tier) / 4000 for tier in TIERS] == pytest.approx([0.4, 0.35, 0.25], abs=0.03)
-    # A drawn tier with no paper left passes the pick on; with no tier at all there is nothing to draw.
-    assert {draw_tier(rng, (0.4, 0.35, 0.25), {"low"}) for _ in range(50)} == {"low"}
-    assert draw_tier(rng, (0.4, 0.35, 0.25), set()) is None
+    draws = [draw_tier(rng, (0.5, 0.2, 0.3)) for _ in range(4000)]
+    assert [draws.count(tier) / 4000 for tier in TIERS] == pytest.approx([0.5, 0.2, 0.3], abs=0.03)
+
+
+@pytest.mark.parametrize(("count", "windows"), [
+    (0, (0, 0, 0)), (1, (1, 1, 1)), (4, (4, 4, 4)), (5, (5, 5, 5)),
+    (8, (5, 8, 8)), (12, (5, 10, 12)), (25, (5, 10, 25)), (50, (5, 15, 50)), (100, (10, 30, 100)),
+])
+def test_nested_tier_window_sizes(count, windows):
+    config = load_settings(credentials=False).select
+    assert tier_windows(count, config.tier_reach, config.tier_step) == dict(zip(TIERS, windows, strict=True))
+
+
+def test_tier_reach_keeps_exact_products_at_their_integer_ceiling():
+    assert tier_windows(100, (0.07, 0.14), 0) == {"high": 7, "medium": 14, "low": 100}
+
+
+def test_higher_rank_never_has_lower_eligibility():
+    config = load_settings(credentials=False).select
+    for count in range(1, 61):
+        windows = tier_windows(count, config.tier_reach, config.tier_step)
+        eligibility = [
+            sum(share / windows[tier] for tier, share in zip(TIERS, config.tier_draws, strict=True) if rank < windows[tier])
+            for rank in range(count)
+        ]
+        assert all(higher >= lower > 0 for higher, lower in pairwise(eligibility))
+        assert sum(eligibility) == pytest.approx(1)
+
+
+def test_an_exhausted_tier_widens_to_the_first_available_window():
+    ranks = {paper_id: paper_id for paper_id in range(12)}
+    windows = tier_windows(12, (0.1, 0.3), 5)
+    assert tier_candidates([4, 8, 11], ranks, windows, "high") == ([4], 1)
+    assert tier_candidates([8, 11], ranks, windows, "high") == ([8], 0)
+    assert tier_candidates([11], ranks, windows, "high") == ([11], 0)
+    assert tier_candidates([11], ranks, windows, "medium") == ([11], 0)
+    assert tier_candidates([4, 8, 11], ranks, windows, "low") == ([4, 8, 11], 3)
 
 
 # Unread Members
@@ -285,7 +324,7 @@ def test_the_loop_covers_both_clusters_before_repeating_one(loop, tmp_path):
     coverage = second["coverage"]
     assert coverage["covered"] == 1 and coverage["tier"] is None and not coverage["fallback"]
     assert coverage["nearest_covered"] == {"title": "A 0", "similarity": 0.0}
-    assert coverage["score"] == pytest.approx(coverage["coverage_gain"] * coverage["pre_quality"], abs=1e-3)
+    assert coverage["score"] == pytest.approx((coverage["diversity"] + coverage["pre_quality"]) / 2, abs=1e-4)
     assert coverage["interest"] == 0.5 and 0.5 <= coverage["membership"] <= 1
 
 
@@ -378,9 +417,16 @@ def test_picks_draw_interest_tiers_only_above_the_auc_gate(loop, tmp_path, monke
     assert topic["tiered"] is tiered and len(cards) == 4
     assert sum(topic["tiers"].values()) == (4 if tiered else 0)
     assert all((card["why"]["coverage"]["tier"] in TIERS) is tiered for card in cards)
-    if tiered:
-        # Each pick comes from the tier it drew, cut once over the slot's unread Members ranked by Interest.
-        tiers = interest_tiers({paper_id: paper_id / 1000 for paper_id in ids}, settings.select.tier_fractions,
-                               settings.select.tier_shares)
-        assert all(card["why"]["coverage"]["tier"] == tiers[card["paper_id"]] for card in cards)
-        assert sum(topic["tiers"].values()) == len(cards)
+    ranks = {paper_id: rank for rank, paper_id in enumerate(reversed(ids))}
+    windows = tier_windows(len(ids), settings.select.tier_reach, settings.select.tier_step)
+    by_title = {card["title"]: card for card in cards}
+    for title in screened:
+        card = by_title[title]
+        coverage = card["why"]["coverage"]
+        if tiered:
+            candidates, drawn_size = tier_candidates(ids, ranks, windows, coverage["tier"])
+            assert card["paper_id"] in candidates
+            assert coverage["tier_size"] == drawn_size
+        else:
+            assert coverage["tier_size"] is None
+        ids.remove(card["paper_id"])

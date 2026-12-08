@@ -86,9 +86,13 @@ class Evidence:
 
 def _coverage(selection: Mapping[str, Any]) -> dict[str, Any]:
     nearest = selection.get("nearest_covered")
+    fields = (
+        "tier", "tier_size", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered",
+        "path", "venue", "mode", "quality_weight", "diversity", "interest_prior", "interest_evidence",
+        "initial_max_gain", "tau", "cluster_id", "cluster_kind",
+    )
     return {
-        key: selection[key]
-        for key in ("tier", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered")
+        key: selection[key] for key in fields if key in selection
     } | {"nearest_covered": {"title": nearest["title"], "similarity": nearest["similarity"]} if nearest else None}
 
 
@@ -170,7 +174,7 @@ class WhyReader:
             # for other methods.
             "select": {key: selection[key] for key in ("score", "factors", "quality", "interest")}
             if selection["method"] == "select" else None,
-            # How the Interest loop picked the card: coverage gain (or distance, on fallback) times the prior on quality.
+            # The shared pick score, or the original Interest coverage score for older Cards.
             "coverage": _coverage(selection) if selection["method"] == "coverage" else None,
             "screening": {
                 "topic_id": screened_topic,

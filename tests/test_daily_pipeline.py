@@ -15,7 +15,8 @@ from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
 from paperglean import daily
 from paperglean.daily import FILLED_NOTICE, run_daily
-from paperglean.attributes.interest import load_model as load_interest_model
+from paperglean.attributes import RunContext
+from paperglean.attributes.interest import InterestModel, interest_status
 from paperglean.feedback import write_feedback
 from paperglean.membership import explore_auc, membership_status
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
@@ -387,11 +388,10 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         extra_stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
         assert set(extra_stats["queues"]) == slots
         assert all(item["cards"] == 2 for item in extra_stats["queues"].values())
-        # Nothing is screened twice: the extra round screens one more unread Member per slot, and each topic's covered
-        # set starts with the daily run's card.
+        # Nothing is screened twice. The extra round starts with all three Cards from the daily round.
         assert {entry["read"] for entry in extra_stats["topics"].values()} == {1}
         assert {entry["unread"] for entry in extra_stats["topics"].values()} == {2}
-        assert {entry["covered"] for entry in extra_stats["topics"].values()} == {1}
+        assert {entry["covered"] for entry in extra_stats["topics"].values()} == {3}
         assert [tuple(row) for row in db.conn.execute("""
             SELECT queue_topic, COUNT(*) FROM screenings WHERE path = 'interest' AND card_no IS NOT NULL
             GROUP BY queue_topic ORDER BY queue_topic
@@ -409,14 +409,13 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert [run["job"] for run in status["recent_runs"]] == ["extra", "daily"]
         queues = status["queues_last_7_days"][DAY.isoformat()]
         assert queues == {slot: {"cards": 1, "quota": 1, "adjacent": 0, "filled": True} for slot in slots}
-        assert status["topics"]["t_second"]["covered"] == 2 and status["topics"]["t_second"]["unread"] == 1
+        assert status["topics"]["t_second"]["covered"] == 6 and status["topics"]["t_second"]["unread"] == 1
         assert status["topics"]["t_second"]["last_run"] == {"read": 1, "cards": 1, "empty": {}, "tiered": False}
         assert status["interest_tiers"]["enabled"] is False
         interest_cards = [card for card in cards if card["path"] == "interest"]
         assert not any(card["why"]["screening"]["adjacent"] for card in cards)
         assert all(card["why"]["method"] == "coverage" for card in interest_cards)
-        # The extra round's cards were picked against the daily run's card of the same topic.
-        assert sorted(card["why"]["coverage"]["covered"] for card in interest_cards) == [0, 0, 1, 1]
+        assert sorted(card["why"]["coverage"]["covered"] for card in interest_cards) == [0, 1, 3, 4]
         assert all(card["diversity"] is None for card in cards)
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
 
@@ -462,11 +461,12 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
             "t_icl": 4, "t_second": 2,
         }
         assert {topic_id: entry["covered"] for topic_id, entry in status["topics"].items()} == {
-            "t_icl": 1, "t_second": 1,
+            "t_icl": 2, "t_second": 2,
         }
         assert status["interest_tiers"] == {
             "enabled": False, "within_topic_auc": None, "min_interest_auc": settings.select.min_interest_auc,
-            "note": "The Interest model is neutral (too few rated cards), so there are no tiers.",
+            "note": "Interest Slots use untiered picks while there are too few feedback Cards for validation.",
+            "explore_enabled": False, "explore_auc": None,
         }
         assert status_report(db, DAY, gate_dir, profile=profile)["interest_tiers"] is None
         # Past the feed window the next run would age every unread Member out first, and the cards leave the window.
@@ -482,9 +482,8 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
             "t_icl": 4, "t_second": 2,
         }
 
-def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monkeypatch, tmp_path):
-    """The daily run uses the Interest module `load_attributes` wires in: it trains once enough cards are read, and
-    each card the Interest loop picks afterwards records the probability it ranked by."""
+def test_daily_run_validates_interest_and_records_its_probability(inputs, monkeypatch, tmp_path):
+    """Each run validates Interest and records its scores in the Cards."""
     settings, profile = inputs
     settings = replace(settings, interest=replace(settings.interest, min_examples=2))
     profile = replace(profile, quotas={"interest": {"arxiv": 4}, "explore": {}})
@@ -512,7 +511,7 @@ def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monk
         papers = {number: db.upsert_paper(_record(f"Paper {number}")) for number in range(9)}
         _background(db)
         first = run_daily(db, settings, profile, Spread(), DAY, gate_dir=gate_dir)
-        assert first["attributes"]["interest"]["state"] == "neutral"
+        assert first["attributes"]["interest"]["state"] == "prior"
         cards = read_cards(db, profile, DAY)["cards"]
         assert len(cards) == 4 and {card["why"]["coverage"]["interest"] for card in cards} == {0.5}
         assert first["topics"]["t_icl"]["tiered"] is False and first["topics"]["t_icl"]["tiers"] == {}
@@ -526,13 +525,14 @@ def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monk
 
         second = run_daily(db, settings, profile, Spread(), DAY + timedelta(days=1), gate_dir=gate_dir)
         report = second["attributes"]["interest"]
-        assert report["state"] == "trained" and report["examples"]["positive"] == 2
+        assert report["state"] == "ready" and report["examples"]["positive"] == 2
         assert report["examples"]["weak_negative"] == 2 and "trained_at" not in report
-        model = load_interest_model(user_paths().interest_model, settings)
+        assert interest_status(user_paths().interest_model)["cv_auc_within_topic"] == report["cv_auc_within_topic"]
+        model = InterestModel.from_context(RunContext(db, settings, profile, DAY + timedelta(days=1)))
         new_cards = read_cards(db, profile, DAY + timedelta(days=1))["cards"]
         assert new_cards
         used = {card["paper_id"]: card["why"]["coverage"]["interest"] for card in new_cards}
-        assert used == pytest.approx(model.scores(db, list(used)), abs=1e-4)  # cards round to 4 decimals
+        assert used == pytest.approx({pid: value.value for pid, value in model.scores(list(used), "t_icl").items()}, abs=1e-4)  # cards round to 4 decimals
         assert len(set(used.values())) == len(used) and 0.5 not in used.values()
         # Picks draw Interest tiers only when the model ranks papers within a topic well enough.
         tiered = report["cv_auc_within_topic"] >= settings.select.min_interest_auc
@@ -681,7 +681,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
     with Database(":memory:") as db:
         db.upsert_paper(_record("arXiv paper"))
         for number in range(2):
-            db.upsert_paper(_record(f"Journal {number}", Bucket.JOURNAL, venue="JMLR"))
+            db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
         for extra in (False, True):
             stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=extra, gate_dir=gate_dir)
             assert set(stats["queues"]) == {"explore.jmlr"}
@@ -697,7 +697,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
             assert {row["topic_id"] for row in membership_status(gate_dir)} == {topic.id}
             assert all(row["gate_topic_id"] == topic.id for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
         else:
-            assert all(card["interest"] is None for card in cards["cards"])
+            assert all(card["interest"] == 2.3 for card in cards["cards"])
             assert not (gate_dir / "models").exists()
             assert all(row["gate_topic_id"] is None for row in db.conn.execute("SELECT gate_topic_id FROM screenings"))
 

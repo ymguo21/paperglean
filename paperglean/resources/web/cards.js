@@ -546,7 +546,28 @@ function whyPanel(card) {
     return detail;
   };
 
-  if (why.method === "coverage" && why.topics.length) {
+  if (why.method === "coverage" && why.coverage.mode) {
+    const picked = why.coverage;
+    if (picked.path === "interest" && why.topics.length) {
+      const [member] = why.topics;
+      const topic = row("Topic", node("strong", "", member.name));
+      topic.append(node("span", "why-muted", ` · Member at ${member.score.toFixed(2)}`));
+    } else if (picked.cluster_kind) {
+      row("Cluster kind", picked.cluster_kind);
+    }
+    const size = picked.tier_size == null ? "" : picked.tier_size === 0 ? " (widened)" : ` (${picked.tier_size} available)`;
+    const tier = picked.tier ? `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} Interest tier${size} · ` : "";
+    const score = row("Picked", `${tier}${picked.mode} score ${picked.score.toFixed(2)}`);
+    score.append(node("span", "why-muted",
+      ` · ${picked.fallback ? "Novelty" : "Diversity"} ${picked.diversity.toFixed(2)}`
+      + ` · Pre-read quality ${picked.pre_quality.toFixed(2)} · Interest ${picked.interest.toFixed(2)}`));
+    const nearest = picked.nearest_covered;
+    const covered = row("Nearest card", nearest ? node("span", "why-title", nearest.title) : "No recent Card with an embedding");
+    if (nearest) {
+      covered.append(" ", node("span", "why-sim", nearest.similarity.toFixed(2)),
+        node("span", "why-muted", ` · of ${picked.covered} recent Card${picked.covered === 1 ? "" : "s"}`));
+    }
+  } else if (why.method === "coverage" && why.topics.length) {
     const [member] = why.topics;
     const picked = why.coverage;
     const topic = row("Topic", node("strong", "", member.name));

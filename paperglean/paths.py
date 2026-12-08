@@ -71,7 +71,7 @@ class UserPaths:
 
     @property
     def interest_model(self) -> Path:
-        """The reader's Interest model and its report, which each training replaces."""
+        """The Interest validation report, refreshed each run."""
         return self.data_dir / "interest.json"
 
     @property

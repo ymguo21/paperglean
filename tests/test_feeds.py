@@ -274,9 +274,9 @@ def test_a_paper_in_two_feeds_keeps_its_first_feed_and_every_identifier(arxiv_fi
 
 
 def test_plugin_feed_papers_age_out_like_arxiv_papers(inputs):
-    from paperglean.select import select_candidates
+    from paperglean.read import age_out_feed_papers
 
-    settings, profile = inputs
+    settings, _ = inputs
     with plugin_scope():
         _register_preprints([])
         with Database(":memory:") as db:
@@ -284,7 +284,7 @@ def test_plugin_feed_papers_age_out_like_arxiv_papers(inputs):
             arxiv_old = db.upsert_paper(_paper("Old arXiv paper", day=DAY - timedelta(days=30)))
             for paper_id in (old, arxiv_old):
                 db.set_status(paper_id, Status.EMBEDDED)
-            select_candidates(db, settings, profile, DAY)
+            age_out_feed_papers(db, settings, DAY, skip=set())
             assert db.get_paper(old).status == db.get_paper(arxiv_old).status == Status.AGED_OUT
             assert db.get_paper(old).status_detail == "outside the Preprints window"
             assert db.get_paper(arxiv_old).status_detail == "outside the arXiv window"
