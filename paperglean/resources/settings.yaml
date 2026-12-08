@@ -34,7 +34,8 @@ interest:
 discovery:
   papers_per_cluster: 150          # average research-map cluster size
   rebuild_days: 7                  # rebuild the map weekly, or sooner when the pool grows by 20%
-  adjacent_share: 0.7              # share of Explore picks from clusters near your topics
+  adjacent_share: 0.7              # share of Explore picks from clusters near your topics (core and adjacent)
+  core_share: 0.5                  # of those near picks, the share from core clusters (the rest from adjacent)
   passed_over_weight: 0            # off; 0.5 makes an Explore card you marked read without rating or deep-marking
                                    # it count as half a miss for its cluster (only if you mark what you like)
 

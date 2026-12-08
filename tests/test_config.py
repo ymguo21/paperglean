@@ -122,6 +122,8 @@ def test_removed_arxiv_setting_is_ignored():
         ("gate", "C", 0),
         ("gate", "n_background", -1),
         ("discovery", "adjacent_share", 2),
+        ("discovery", "core_share", 1.5),
+        ("discovery", "core_share", -0.1),
         ("deep_read", "explain_skill", "two words"),
         ("deep_read", "archive_skill", ""),
     ],

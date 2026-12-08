@@ -585,8 +585,8 @@ function whyPanel(card) {
     // unless discovery.passed_over_weight was on when the card was picked.
     const share = cluster.interest_share;
     const far = share == null ? "outside your topics' areas" : "far from your topics";
-    // A core cluster (map_kind, null on cards picked before Explore drew core clusters) is drawn as adjacent;
-    // its Members are Interest cards, so an Explore card from it is one of its other papers.
+    // A core cluster (map_kind, null on cards picked before Explore drew core clusters) is recorded with the near
+    // draw, kind adjacent; its Members are Interest cards, so an Explore card from it is one of its other papers.
     const core = cluster.map_kind === "core";
     const place = node("span", "why-muted", ` · ${core
       ? (cluster.near_topics.length ? `core to ${cluster.near_topics.join(", ")}` : "core to your topics")

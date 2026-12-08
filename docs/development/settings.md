@@ -43,6 +43,7 @@ class DiscoverySettings:
     papers_per_cluster: int
     rebuild_days: int
     adjacent_share: float
+    core_share: float
     passed_over_weight: float
 
 
@@ -50,6 +51,9 @@ def _load(raw: dict) -> DiscoverySettings:
     share = number(raw.get("adjacent_share"), "discovery.adjacent_share", allow_zero=True)
     if share > 1:
         raise ConfigError("discovery.adjacent_share must be between 0 and 1")
+    core_share = number(raw.get("core_share"), "discovery.core_share", allow_zero=True)
+    if core_share > 1:
+        raise ConfigError("discovery.core_share must be between 0 and 1")
     passed_over = number(raw.get("passed_over_weight"), "discovery.passed_over_weight", allow_zero=True)
     if passed_over > 1:
         raise ConfigError("discovery.passed_over_weight must be between 0 and 1")
@@ -57,12 +61,14 @@ def _load(raw: dict) -> DiscoverySettings:
         papers_per_cluster=integer(raw.get("papers_per_cluster"), "discovery.papers_per_cluster", 10),
         rebuild_days=integer(raw.get("rebuild_days"), "discovery.rebuild_days", 1),
         adjacent_share=share,
+        core_share=core_share,
         passed_over_weight=passed_over,
     )
 
 
 register(Section(
-    "discovery", _load, keys=("papers_per_cluster", "rebuild_days", "adjacent_share", "passed_over_weight"),
+    "discovery", _load,
+    keys=("papers_per_cluster", "rebuild_days", "adjacent_share", "core_share", "passed_over_weight"),
 ))
 ```
 
