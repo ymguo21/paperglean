@@ -2,7 +2,9 @@
 
 With this profile enabled, the model may screen a paper as `ai4science` when the scientific object and its
 evidence chain are central, and scores it against journal-level scientific value instead of ML-venue novelty.
-Screenings made before PaperGlean moved AI4Science out of core used exactly this text.
+Its contribution types and soundness check are the ones core used before AI4Science became a plugin; its
+calibration line was re-anchored together with the `ml` profile's, so a copy made before that rates on the
+older, more generous scale: copy this file again to keep the two profiles comparable.
 
 Enable it:
 
@@ -23,8 +25,10 @@ register_profile(ContributionProfile(
     id="ai4science",
     rubric="ml",
     choice="the scientific object and its evidence chain are central.",
-    calibration="Calibrate so score 4 = strong work, close to a top journal. Weigh scientific question importance "
-                "and scientific value at least as much as model novelty.",
+    calibration="Calibrate against papers in the field's top journals: 3 = a typical paper there; 4 = clearly "
+                "stronger than typical, about the top quarter; 5 = among the best few percent; 1–2 = below what such "
+                "journals publish. Weigh scientific question importance and scientific value at least as much as "
+                "model novelty.",
     soundness=(
         ("discovery, mechanism, or causality claimed from prediction, attribution, or correlation alone, or "
          "scientific generalization claimed from random splits or in-silico tests alone."),

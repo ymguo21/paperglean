@@ -70,8 +70,8 @@ class ContributionType:
 class ContributionProfile:
     """A field's contribution types and calibration, offered to the model as a value of the `profile` output field.
 
-    `choice` tells the model when to pick this profile; `calibration` opens the profile's guidance (what score 4
-    means); `types` are the classifications it allows; `soundness` adds visible-issue checks for this profile.
+    `choice` tells the model when to pick this profile; `calibration` opens the profile's guidance (where the ratings sit
+    for this field, at least what a rating of 4 means); `types` are the classifications it allows; `soundness` adds visible-issue checks for this profile.
     `id` is stored with every screening, so it is permanent.
     """
 

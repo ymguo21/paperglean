@@ -52,7 +52,7 @@ Screen one research paper: summarize it, assign it to the researcher's topics, a
 Guides the `originality` and `significance` ratings. Where the guidance says high, medium, or low, high means 4 or 5, medium means 3, and low means 1 or 2.
 
 ## ml
-Calibrate so score 4 = solid contribution at a top ML venue.
+Calibrate against papers accepted at top ML venues: 3 = a typical accepted paper; 4 = clearly stronger than typical, about the top quarter of accepted papers; 5 = among the best few percent; 1–2 = below what such venues accept.
 - **Theory:** formal result, bound, impossibility claim, or proof technique.
   - `originality` high: new lens, proof technique, or substantive learning result; minor bound variants are low.
   - `significance` high: helps explain real learning phenomena; elegant but artificial or conceptually thin results are low.
@@ -65,7 +65,7 @@ Calibrate so score 4 = solid contribution at a top ML venue.
   - `significance` high only with durable, broad downstream value, or if it reveals why methods work or fail.
 
 ## ai4science
-Calibrate so score 4 = strong work, close to a top journal. Weigh scientific question importance and scientific value at least as much as model novelty.
+Calibrate against papers in the field's top journals: 3 = a typical paper there; 4 = clearly stronger than typical, about the top quarter; 5 = among the best few percent; 1–2 = below what such journals publish. Weigh scientific question importance and scientific value at least as much as model novelty.
 - **Computational method:** reusable way to model, predict, generate, simulate, optimize, or interpret scientific systems.
   - `originality` and `significance` high when a meaningful scientific target meets a principled ML contribution.
   - Architecture changes without stronger scientific value are at most medium on both.

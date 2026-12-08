@@ -5,7 +5,9 @@ from paperglean.screen.rubrics import ContributionProfile, ContributionType
 ML_PROFILE = ContributionProfile(
     id="ml",
     choice="general method, theorem, empirical finding, or reusable ML artifact.",
-    calibration="Calibrate so score 4 = solid contribution at a top ML venue.",
+    calibration=("Calibrate against papers accepted at top ML venues: 3 = a typical accepted paper; 4 = clearly "
+                 "stronger than typical, about the top quarter of accepted papers; 5 = among the best few percent; "
+                 "1–2 = below what such venues accept."),
     types=(
         ContributionType("Theory", "formal result, bound, impossibility claim, or proof technique.", (
             ("`originality` high: new lens, proof technique, or substantive learning result; minor bound variants "
