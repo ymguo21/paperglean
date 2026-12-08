@@ -172,10 +172,11 @@ class ResearchMapQueries(StoreBase):
             )
         }
 
-    def cluster_ratings(self) -> dict[int, tuple[int, int, int]]:
+    def cluster_ratings(self, *, path: str | None = None) -> dict[int, tuple[int, int, int]]:
         """(engaged, disliked, passed over) published cards by cluster, for clusters with any of them.
 
         Engaged and disliked follow `ENGAGED` and `DISLIKED`; passed over are cards marked read that are neither.
+        With `path` (`interest` or `explore`), only the cards of that reading path count.
         """
         return {
             row["cluster_id"]: (row["liked"], row["disliked"], row["passed_over"])
@@ -188,9 +189,10 @@ class ResearchMapQueries(StoreBase):
                 FROM feedback f
                 JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
                 JOIN paper_clusters pc ON pc.paper_id = f.paper_id
+                WHERE ? IS NULL OR s.path = ?
                 GROUP BY pc.cluster_id
                 HAVING liked + disliked + passed_over > 0
-                """
+                """, (path, path),
             )
         }
 
