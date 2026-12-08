@@ -30,11 +30,12 @@ ratings and notes stay on your machine.
    - **Quality.** Before reading anything, PaperGlean leans toward papers with high reviewer
      ratings and toward orals and spotlights. You decide whether diversity or quality comes first,
      or how to balance the two.
-3. **Screen.** PaperGlean fetches the pick's full text, reads the introduction and conclusion, and
-   writes a one-line gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score
-   from 1 to 5 with its reasons, judged against your own quality preferences. A paper under your
-   quality bar is never shown. One that passes becomes a card at once, so the next pick already
-   takes it into account.
+3. **Screen.** PaperGlean fetches the paper and reads its abstract, outline, introduction and
+   conclusion, without seeing its authors, venue or reviews. It writes a one-line gist, a
+   **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to 5 with its reasons,
+   judged against your own quality preferences. A paper under your quality bar, or one that touches
+   something you never want to see, is never shown. One that passes becomes a card at once, so the
+   next pick already takes it into account.
 4. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
    you've read, and click a score to see why a paper was recommended. Every rating shapes what
    you see next and sharpens your quality bar.
