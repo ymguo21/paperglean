@@ -222,14 +222,14 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
         first = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
         second = run_daily(db, settings, profile, Embeddings(), DAY, force=True, gate_dir=gate_dir)
 
-    # The read stage tries both Members; a forced run tries again only the one whose failure was not permanent.
+    # The Interest loop tries both Members; a forced run tries again only the one whose failure was not permanent.
     assert len(selections) == 3
     assert selections[2] == selections[1] != selections[0]
     assert (first["topics"]["t_icl"]["extract_failed"], second["topics"]["t_icl"]["extract_failed"]) == (2, 1)
     assert first["topics"]["t_icl"]["unread"] == 2 and second["topics"]["t_icl"]["unread"] == 1
     for stats in (first, second):
         assert stats["topics"]["t_icl"]["read"] == stats["queues"]["interest.arxiv/t_icl"]["cards"] == 0
-        assert stats["topics"]["t_icl"]["empty"] == {"interest.arxiv/t_icl": {"missing": 2, "reason": "reserve_empty"}}
+        assert stats["topics"]["t_icl"]["empty"] == {"interest.arxiv/t_icl": {"missing": 2, "reason": "ran_out"}}
 
 
 def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, monkeypatch, tmp_path):
@@ -324,15 +324,15 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
             "SELECT passed, reject_reason, card_no FROM screenings WHERE paper_id = ?", (low.id,)
         ).fetchone()
         cards = read_cards(db, profile, DAY)["cards"]
-        reserve = [entry["paper_id"] for entry in db.reserve_rows("t_icl")]
 
-    # No quality gate when reading: the paper under the floor stays in the Reserve, and Select never takes it.
+    # Identical papers: the loop takes the lowest paper id first. The paper under the floor is rejected and the
+    # loop screens one more to fill the slot.
     topic = stats["topics"]["t_icl"]
     assert (topic["read"], topic["reserve"], topic["eligible"], topic["excluded"], topic["cards"]) == (
-        3, 3, 2, {"below_floor": 1}, 2,
+        3, 0, 3, {"below_floor": 1}, 2,
     )
-    assert tuple(row) == (0, None, None)
-    assert low.status == Status.EMBEDDED and reserve == [low.id]
+    assert tuple(row) == (0, "low_quality", None)
+    assert low.status == Status.REJECTED
     assert [card["ref"] for card in cards] == [f"{DAY}/1", f"{DAY}/2"]
     assert low.id not in {card["paper_id"] for card in cards}
 
@@ -375,11 +375,11 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
             db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
         _background(db)
         daily_stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
-        # The read stage screens every Member once; Select takes one card per slot; Explore screens one paper.
+        # The Interest loop screens one Member per slot, as every paper passes; Explore screens one paper.
         assert len(read_cards(db, profile, DAY)["cards"]) == 3
-        assert len(extracted) == 6 + 1
+        assert len(extracted) == 2 + 1
         assert {topic_id: entry["read"] for topic_id, entry in daily_stats["topics"].items()} == {
-            "t_icl": 3, "t_second": 3,
+            "t_icl": 1, "t_second": 1,
         }
         assert set(daily_stats["queues"]) == slots
         assert all(item["cards"] == item["quota"] == 1 for item in daily_stats["queues"].values())
@@ -387,9 +387,11 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         extra_stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
         assert set(extra_stats["queues"]) == slots
         assert all(item["cards"] == 2 for item in extra_stats["queues"].values())
-        # Nothing is read twice: the extra round selects from what the Reserve still holds.
-        assert {entry["read"] for entry in extra_stats["topics"].values()} == {0}
-        assert {entry["reserve"] for entry in extra_stats["topics"].values()} == {2}
+        # Nothing is screened twice: the extra round screens one more unread Member per slot, and each topic's covered
+        # set starts with the daily run's card.
+        assert {entry["read"] for entry in extra_stats["topics"].values()} == {1}
+        assert {entry["unread"] for entry in extra_stats["topics"].values()} == {2}
+        assert {entry["covered"] for entry in extra_stats["topics"].values()} == {1}
         assert [tuple(row) for row in db.conn.execute("""
             SELECT queue_topic, COUNT(*) FROM screenings WHERE path = 'interest' AND card_no IS NOT NULL
             GROUP BY queue_topic ORDER BY queue_topic
@@ -398,30 +400,32 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert [card["ref"] for card in cards] == [f"{DAY}/{number}" for number in range(1, 7)]
         assert cards[0]["feedback"]["read"] is True
         assert cards[0]["feedback"]["interest"] == 5
-        assert len(set(screened)) == len(extracted) == 8
+        assert len(set(screened)) == len(extracted) == 6
         jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
         assert jobs == ["daily", "extra"]
         assert run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir) is None
-        status = status_report(db, DAY, gate_dir, profile=profile)
+        status = status_report(db, DAY, gate_dir, profile=profile, settings=settings)
         assert status["paths"] == profile.paths
         assert [run["job"] for run in status["recent_runs"]] == ["extra", "daily"]
         queues = status["queues_last_7_days"][DAY.isoformat()]
         assert queues == {slot: {"cards": 1, "quota": 1, "adjacent": 0, "filled": True} for slot in slots}
-        assert status["topics"]["t_second"]["reserve"] == 1
-        assert status["topics"]["t_second"]["last_run"] == {"read": 0, "cards": 1, "empty": {}}
+        assert status["topics"]["t_second"]["covered"] == 2 and status["topics"]["t_second"]["unread"] == 1
+        assert status["topics"]["t_second"]["last_run"] == {"read": 1, "cards": 1, "empty": {}, "tiered": False}
+        assert status["interest_tiers"]["enabled"] is False
         interest_cards = [card for card in cards if card["path"] == "interest"]
         assert not any(card["why"]["screening"]["adjacent"] for card in cards)
-        assert all(card["why"]["method"] == "select" and card["why"]["select"]["quality"] == 4 for card in interest_cards)
+        assert all(card["why"]["method"] == "coverage" for card in interest_cards)
+        # The extra round's cards were picked against the daily run's card of the same topic.
+        assert sorted(card["why"]["coverage"]["covered"] for card in interest_cards) == [0, 0, 1, 1]
         assert all(card["diversity"] is None for card in cards)
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
 
 
 
 def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch, tmp_path):
-    """`status` counts each topic's unread Members as the next run's read stage does, and how many runs reading them
-    all takes at `read.max_per_run`; it trains, embeds and screens nothing."""
+    """`status` counts each topic's unread Members as the next run's Interest loop does; it trains, embeds and
+    screens nothing."""
     settings, profile = inputs
-    settings = replace(settings, read=replace(settings.read, max_per_run=2))
     topic, = profile.active_topics
     profile = replace(profile, topics=(topic, replace(_second_topic(topic), quota={"arxiv": 1})),
                       quotas={"interest": {"arxiv": 1}, "explore": {}})
@@ -437,7 +441,7 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
     with Database(tmp_path / "db.sqlite") as db:
         before = status_report(db, DAY, gate_dir, profile=profile, settings=settings)
         # No Membership Model yet: nothing to count.
-        assert before["reading"] is None and before["topics"]["t_icl"]["unread"] is None
+        assert before["topics"]["t_icl"]["unread"] is None and before["topics"]["t_icl"]["covered"] == 0
         for number in range(5):
             db.upsert_paper(_record(f"Paper {number}"))
         for number in range(3):
@@ -453,22 +457,22 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
         for name in names:
             monkeypatch.setattr(daily, name, no_calls)
         status = status_report(db, DAY, gate_dir, profile=profile, settings=settings)
-        # The run read one Member per slot: 4 + 2 are left, 2 a run.
+        # The run screened one Member per slot: 4 + 2 are left.
         assert {topic_id: entry["unread"] for topic_id, entry in status["topics"].items()} == {
             "t_icl": 4, "t_second": 2,
         }
-        assert status["reading"] == {
-            "max_per_run": 2, "unread": 6, "runs_to_read_all": 3,
-            "note": "Runs to read every unread Member at read.max_per_run, assuming no new Members arrive.",
+        assert {topic_id: entry["covered"] for topic_id, entry in status["topics"].items()} == {
+            "t_icl": 1, "t_second": 1,
         }
-        assert status_report(db, DAY, gate_dir, profile=profile)["reading"] is None
-        stopped = replace(settings, read=replace(settings.read, max_per_run=0))
-        assert status_report(db, DAY, gate_dir, profile=profile, settings=stopped)["reading"]["runs_to_read_all"] is None
-        # Past the feed window the next run would age every unread Member out first.
-        late = DAY + timedelta(days=settings.arxiv_window_days + 1)
-        assert status_report(db, late, gate_dir, profile=profile, settings=settings)["reading"] == {
-            "max_per_run": 2, "unread": 0, "runs_to_read_all": 0, "note": "No Member is waiting to be read.",
+        assert status["interest_tiers"] == {
+            "enabled": False, "within_topic_auc": None, "min_interest_auc": settings.select.min_interest_auc,
+            "note": "The Interest model is neutral (too few rated cards), so there are no tiers.",
         }
+        assert status_report(db, DAY, gate_dir, profile=profile)["interest_tiers"] is None
+        # Past the feed window the next run would age every unread Member out first, and the cards leave the window.
+        late = DAY + timedelta(days=max(settings.arxiv_window_days, settings.select.window_days) + 1)
+        late_topics = status_report(db, late, gate_dir, profile=profile, settings=settings)["topics"]
+        assert {(entry["unread"], entry["covered"]) for entry in late_topics.values()} == {(0, 0)}
         # The next run finds exactly what status counted.
         for name, value in kept.items():
             monkeypatch.setattr(daily, name, value)
@@ -480,7 +484,7 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
 
 def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monkeypatch, tmp_path):
     """The daily run uses the Interest module `load_attributes` wires in: it trains once enough cards are read, and
-    each card selected afterwards records the probability Select used."""
+    each card the Interest loop picks afterwards records the probability it ranked by."""
     settings, profile = inputs
     settings = replace(settings, interest=replace(settings.interest, min_examples=2))
     profile = replace(profile, quotas={"interest": {"arxiv": 4}, "explore": {}})
@@ -510,7 +514,8 @@ def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monk
         first = run_daily(db, settings, profile, Spread(), DAY, gate_dir=gate_dir)
         assert first["attributes"]["interest"]["state"] == "neutral"
         cards = read_cards(db, profile, DAY)["cards"]
-        assert len(cards) == 4 and {card["why"]["select"]["interest"] for card in cards} == {0.5}
+        assert len(cards) == 4 and {card["why"]["coverage"]["interest"] for card in cards} == {0.5}
+        assert first["topics"]["t_icl"]["tiered"] is False and first["topics"]["t_icl"]["tiers"] == {}
         # The reader engages with the two cards highest on the second axis and only reads the other two.
         number = {paper_id: n for n, paper_id in papers.items()}
         ranked = sorted(cards, key=lambda card: -number[card["paper_id"]])
@@ -526,11 +531,14 @@ def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monk
         model = load_interest_model(user_paths().interest_model, settings)
         new_cards = read_cards(db, profile, DAY + timedelta(days=1))["cards"]
         assert new_cards
-        used = {card["paper_id"]: card["why"]["select"]["interest"] for card in new_cards}
+        used = {card["paper_id"]: card["why"]["coverage"]["interest"] for card in new_cards}
         assert used == pytest.approx(model.scores(db, list(used)), abs=1e-4)  # cards round to 4 decimals
         assert len(set(used.values())) == len(used) and 0.5 not in used.values()
-        # The highest paper on the axis the reader engaged along comes first.
-        assert new_cards[0]["paper_id"] == max(used, key=used.get)
+        # Picks draw Interest tiers only when the model ranks papers within a topic well enough.
+        tiered = report["cv_auc_within_topic"] >= settings.select.min_interest_auc
+        assert second["topics"]["t_icl"]["tiered"] is tiered
+        assert sum(second["topics"]["t_icl"]["tiers"].values()) == (second["topics"]["t_icl"]["read"] if tiered else 0)
+        assert all((card["why"]["coverage"]["tier"] is not None) is tiered for card in new_cards)
 
 
 def test_status_counts_only_on_topic_cards_toward_a_quota_and_reads_older_runs(tmp_path):
@@ -588,8 +596,9 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
         stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
         assert set(stats["queues"]) == {"interest.jmlr/t_second"}
         assert stats["queues"]["interest.jmlr/t_second"]["cards"] == 2
-        # The round reads only its queue's Members: t_second's journal papers, which the profile's quotas skip.
-        assert (stats["topics"]["t_second"]["read"], stats["topics"]["t_icl"]["read"]) == (3, 0)
+        # The round screens only its queue's Members: t_second's journal papers, which the profile's quotas skip.
+        assert (stats["topics"]["t_second"]["read"], stats["topics"]["t_icl"]["read"]) == (2, 0)
+        assert stats["topics"]["t_second"]["unread"] == 3
         explore = RoundQuota(PathKind.EXPLORE, "jmlr", 1)
         stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=explore)
         assert set(stats["queues"]) == {"explore.jmlr"}

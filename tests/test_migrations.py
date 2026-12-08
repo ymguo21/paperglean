@@ -496,5 +496,6 @@ def test_version_2_gains_the_empty_reserve_without_a_backup(tmp_path):
         conn.execute("INSERT INTO runs (job, started_at, status) VALUES ('daily', '2026-11-21', 'succeeded')")
     with Database(path) as db:
         assert db.schema_version == DATABASE.latest
-        assert db.reserve_rows() == [] and db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+        assert db.conn.execute("SELECT COUNT(*) FROM reserve").fetchone()[0] == 0
+        assert db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
     assert not list(tmp_path.glob("*.bak"))

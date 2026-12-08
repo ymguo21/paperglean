@@ -22,11 +22,13 @@ versioning. Every normal open runs `migrate()` (`paperglean/store/migrations/eng
 Step 1 of the user database adopts unversioned files. It compares each table with the frozen
 version 1 schema (`baseline_v1.sql`), rebuilds the tables that differ, and creates any missing
 tables and indexes. Never edit `baseline_v1.sql`. Step 2 clears cluster labels written in Chinese,
-from when labels followed `output_language`, so they are named again in English. Step 3 adds the Reserve (`reserve`), empty: the read stage fills it. Step 4
+from when labels followed `output_language`, so they are named again in English. Step 3 adds the Reserve (`reserve`), empty: the read stage of that time filled it. Step 4
 (`QUALITY_VERSION`) adds `deep_read_scores`, the score each deep read ended with, and
 `quality_calibration`, the one-row calibration each daily run refits (`paperglean/quality/`). Step 5
 (`DIVERSITY_VERSION`) adds the tables of each topic's Diversity labels (`diversity_labels`, `diversity_papers`,
-`diversity_checks`).
+`diversity_checks`). The Interest loop retired the Reserve and Diversity labels: no code reads or writes these
+four tables any more, but they stay in the schema, with whatever rows a database holds, so no migration rewrites
+or drops user data and an older checkout can still open the file.
 
 ## Add a migration
 
@@ -124,11 +126,10 @@ schema, so every query reads as `db.<method>()`:
 | `store/papers.py` | `PaperQueries` | `papers`: deduplication, the lifecycle (`set_status`), titles and pool counts |
 | `store/embeddings.py` | `EmbeddingQueries` | `embeddings`, including every join other areas need on stored vectors |
 | `store/extractions.py` | `ExtractionQueries` | `extractions` |
-| `store/screenings.py` | `ScreeningQueries` | `screenings`: recorded screenings, per-slot counts, card numbers, card rows, screening reports |
+| `store/screenings.py` | `ScreeningQueries` | `screenings`: recorded screenings, per-slot counts, card numbers, card rows, screening reports, each topic's covering cards |
 | `store/feedback.py` | `FeedbackQueries` | `feedback`: card references, ratings, read and deep-read marks |
 | `store/runs.py` | `RunQueries` | `runs`: run bookkeeping, daily-run checkpoints and the progress feeds record in their stats |
 | `store/research_map.py` | `ResearchMapQueries` | `research_map`, `clusters`, `paper_clusters` |
-| `store/reserve.py` | `ReserveQueries` | `reserve`: each topic's screened Members, and the Interest cards Select takes from it |
 | `store/embedding_cache.py` | `EmbeddingCache` | the shared cache file, opened with `open_embedding_cache()` |
 
 A query that joins several tables goes in the module of the table it is about: the rows it

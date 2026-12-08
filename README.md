@@ -21,8 +21,10 @@ notes stay on your machine.
 2. **Choose, along two paths.** PaperGlean picks by three principles: **Interest**, **Diversity**
    and **Quality**.
    - **Interest: your topics.** Each topic is defined by its seed papers, and your ratings never
-     narrow it. Every paper that belongs to a topic is read, and the day's cards are the best of
-     them: likely to interest you, strong work, and not one more of a line you have already seen.
+     narrow it. Each day PaperGlean screens the topic's papers one at a time, each time the one that
+     best covers what your recent cards leave out, leaning toward strong venues and, once it knows
+     your taste well enough, toward papers likely to interest you, so you do not get one more of a
+     line you have already seen.
    - **Explore: beyond your topics.** The rest of the pool is mapped into research clusters.
      Explore samples them, leaning toward the clusters you have shown interest in while still
      trying new ones, and drawing less from those it showed you recently.
@@ -55,7 +57,7 @@ your approval first. No YAML by hand.
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
 | **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores |
-| **How cards are chosen** | How much Diversity, Quality and Interest each weigh on the Interest path, how many papers a run reads, and how Explore splits its picks between the clusters you have shown interest in and the rest |
+| **How cards are chosen** | How widely the Interest path spreads a topic's cards, how much your Interest steers it, how many papers a slot may try, and how Explore splits its picks between the clusters you have shown interest in and the rest |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
 | **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
@@ -119,12 +121,12 @@ You operate PaperGlean by talking to your coding agent. It follows the
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
 | **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note, and as a Notion page once you set one up, under one of your profile's topics. |
-| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra`, which reads any unread Members, selects more cards from each topic's Reserve, screens fresh Explore picks and appends the new cards to today's page. The daily schedule is unaffected. |
+| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra`, which screens more of each topic's papers for new cards, screens fresh Explore picks and appends the new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
 | **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares Quality with your own scores, shows the calibration fitted from them, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
-| **See what a topic holds** | *"Why did my model merging topic get no cards today?"* / *"Show this topic's Diversity labels."* | Reports each topic's Members, its Reserve, what the latest run read and selected, and why a slot stayed empty; lists a topic's Diversity labels with their papers and cards. |
+| **See what a topic holds** | *"Why did my model merging topic get no cards today?"* | Reports each topic's Members, how many are still unread, its recent cards, what the latest run screened and published, and why a slot stayed empty. |
 | **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and selection settings, and applies the edits you confirm. |
 
 ### Deep reading and archiving

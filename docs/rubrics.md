@@ -190,8 +190,8 @@ not changed; write it relative to the papers its field's pool holds, for the sam
 
 ## How Quality is composed
 
-Quality is a number from 1 to 5 that Select multiplies into every Interest card's score and that the
-quality bar `tau_q` applies to. `paperglean/quality/compose.py` computes it from the screening's
+Quality is a number from 1 to 5 that the quality bar `tau_q` applies to on both paths: a screened paper
+under it (after calibration) is not a card. `paperglean/quality/compose.py` computes it from the screening's
 fields, with weights and points in the `quality` section of `settings.yaml`:
 
 | Step | Default |

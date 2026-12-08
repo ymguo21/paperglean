@@ -68,13 +68,16 @@ class QueueStats:
 
 @dataclass
 class TopicStats:
-    """One active topic's Interest path in a run: its Members, the read stage, its Reserve and Select.
+    """One active topic's Interest path in a run: its Members and the Interest loop.
 
-    `unread` counts the Members the read stage could screen when it started; `read` those it screened into the
-    Reserve, `extract_failed` and `screen_failed` those it could not. `reserve` is the topic's Reserve after the read
-    stage (unshown screened Members, current Members only), `eligible` the part Select may take, `excluded` why the
-    rest may not (`below_floor`, `negative`, `no_quality`), `cards` the cards Select took this run and `empty` the
-    slots it left short, each with `missing` and its `reason` (`reserve_empty`, `all_excluded` or `ran_out`).
+    `unread` counts the Members the loop could screen when it started (`eligible` repeats it); `read` those it
+    screened, `extract_failed` and `screen_failed` those it could not. `excluded` counts the screened papers that did
+    not become cards and why (`below_floor`: Quality under the profile's floor; `negative`: a negative-constraint
+    hit), `cards` those that did (including adjacent ones), and `empty` the slots the loop left short, each with
+    `missing` and its `reason` (`no_unread`, `ran_out` or `tries_spent`). `covered` is the size of the topic's
+    covered set when the loop started, `tiered` whether picks drew Interest tiers, `tiers` the picks per tier and
+    `fallback` the picks scored by distance to the covered set because nothing gained coverage. `reserve` is always 0:
+    the Reserve is gone, and the key stays for readers of stored statistics.
     """
 
     members: int = 0
@@ -87,12 +90,17 @@ class TopicStats:
     excluded: dict[str, int] = field(default_factory=dict)
     cards: int = 0
     empty: dict[str, dict[str, Any]] = field(default_factory=dict)
+    covered: int = 0
+    tiered: bool = False
+    tiers: dict[str, int] = field(default_factory=dict)
+    fallback: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return {
             "members": self.members, "unread": self.unread, "read": self.read, "extract_failed": self.extract_failed,
             "screen_failed": self.screen_failed, "reserve": self.reserve, "eligible": self.eligible,
-            "excluded": self.excluded, "cards": self.cards, "empty": self.empty,
+            "excluded": self.excluded, "cards": self.cards, "empty": self.empty, "covered": self.covered,
+            "tiered": self.tiered, "tiers": self.tiers, "fallback": self.fallback,
         }
 
 

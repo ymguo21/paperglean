@@ -1,47 +1,51 @@
-"""The `select` and `read` settings sections: how Select weighs the three attributes, and how much the read stage
-screens per run (docs/development/attributes.md)."""
+"""The `select` settings section: how the Interest path chooses which unread Member to screen next
+(docs/development/pipeline.md#the-interest-loop)."""
 
 from dataclasses import dataclass
-from typing import Any
 
+from paperglean.discovery_settings import TIERS, tiers
 from paperglean.settings import ConfigError, Section, integer, number, register
 
 
 @dataclass(frozen=True, kw_only=True)
 class SelectSettings:
-    diversity_step: float  # each card already shown with a paper's Diversity label multiplies its score by this
-    quality_range: tuple[float, float]  # Quality 1 to 5 maps linearly onto this range
-    interest_range: tuple[float, float]  # Interest (a probability, 0 to 1) maps linearly onto this range
+    tau: float  # cap on how well one card covers a Member (centred cosine); above it, nearer cards add nothing
+    window_days: int  # a topic's cards of the last this many days count as covering it; 0 counts every card
+    # Of a slot's unread Members ranked by Interest, the fractions in the high and medium tiers; the rest are low.
+    tier_sizes: tuple[float, float]
+    tier_shares: tuple[float, float, float]  # chance that a pick draws the high, medium and low tier
+    min_interest_auc: float  # the Interest model's within-topic AUC at which tiers start; below it, no tiers
 
-
-@dataclass(frozen=True, kw_only=True)
-class ReadSettings:
-    max_per_run: int  # unread Members screened per run, over all topics
-
-
-def _range(value: Any, name: str) -> tuple[float, float]:
-    if not isinstance(value, list) or len(value) != 2:
-        raise ConfigError(f"{name} must be a list of two numbers [low, high]")
-    low, high = (number(item, name) for item in value)
-    if low > high or high > 1:
-        raise ConfigError(f"{name} must satisfy 0 < low <= high <= 1")
-    return low, high
+    @property
+    def tier_fractions(self) -> tuple[float, float, float]:
+        high, medium = self.tier_sizes
+        return high, medium, 1 - high - medium
 
 
 def _select(raw: dict) -> SelectSettings:
-    step = number(raw.get("diversity_step"), "select.diversity_step")
-    if step > 1:
-        raise ConfigError("select.diversity_step must be between 0 and 1")
+    tau = number(raw.get("tau"), "select.tau")
+    if tau > 1:
+        raise ConfigError("select.tau must be above 0 and at most 1")
+    auc = number(raw.get("min_interest_auc"), "select.min_interest_auc", allow_zero=True)
+    if auc > 1:
+        raise ConfigError("select.min_interest_auc must be between 0 and 1")
+    sizes, shares = tiers(raw, "select")
     return SelectSettings(
-        diversity_step=step,
-        quality_range=_range(raw.get("quality_range"), "select.quality_range"),
-        interest_range=_range(raw.get("interest_range"), "select.interest_range"),
+        tau=tau,
+        window_days=integer(raw.get("window_days"), "select.window_days", 0),
+        tier_sizes=sizes,
+        tier_shares=shares,
+        min_interest_auc=auc,
     )
 
 
-def _read(raw: dict) -> ReadSettings:
-    return ReadSettings(max_per_run=integer(raw.get("max_per_run"), "read.max_per_run", 0))
+_COVERAGE = "select.tau, select.window_days and select.tier_shares (the Interest path now picks by coverage)"
 
-
-register(Section("select", _select, keys=("diversity_step", "quality_range", "interest_range")))
-register(Section("read", _read, keys=("max_per_run",)))
+register(Section(
+    "select", _select,
+    keys=(
+        "tau", "window_days", *(f"tier_sizes.{tier}" for tier in TIERS[:2]),
+        *(f"tier_shares.{tier}" for tier in TIERS), "min_interest_auc",
+    ),
+    retired_keys=dict.fromkeys(("diversity_step", "quality_range", "interest_range"), _COVERAGE),
+))

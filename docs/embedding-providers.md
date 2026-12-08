@@ -130,7 +130,7 @@ never mix. When you change the label or the size:
    old settings, and which labels are stored.
 2. Each daily run logs the same warning (in `user/<user_id>/data/logs/daily.err.log` for scheduled runs) and
    re-embeds those papers as the provider's limits allow. A large pool can take more than one run; meanwhile the Membership Models train, and
-   the research map is rebuilt, from the papers already re-embedded, and the read stage and Explore
+   the research map is rebuilt, from the papers already re-embedded, and the Interest loop and Explore
    see only those papers.
 3. The research map is rebuilt from scratch under the new label: cluster ids and labels are not
    carried over from the old map, so cluster names are regenerated and Explore hit rates start

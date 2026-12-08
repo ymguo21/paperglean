@@ -1,0 +1,386 @@
+"""The Interest loop: unread Members, coverage and its prior on quality, Interest tiers, and the loop in a daily run."""
+
+import json
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from random import Random
+
+import numpy as np
+import pytest
+
+from paperglean import daily
+from paperglean.attributes import Attributes, ConstantInterest, Interest
+from paperglean.cards import read_cards
+from paperglean.config import load_settings
+from paperglean.discovery import TIERS
+from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
+from paperglean.models import Path as QueuePath
+from paperglean.pipeline.coverage import (
+    Coverage, VenueFacts, best, centred, draw_tier, interest_tiers, pre_qualities, pre_quality,
+)
+from paperglean.profile import load_profile
+from paperglean.quality import ScreenedQuality
+from paperglean.read import unread_members
+from paperglean.screen.llm import ScreeningError
+from paperglean.select import RoundQuota
+from paperglean.store.db import Database
+
+DAY = date(2026, 11, 21)
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+TOPIC = "t_icl"
+
+
+# Coverage, the prior on quality and tiers (pure functions)
+
+
+def test_centring_separates_papers_that_raw_cosine_cannot():
+    members = np.array([[1.0, 0.1, 0.0], [1.0, -0.1, 0.0], [1.0, 0.0, 0.1]])
+    raw = members / np.linalg.norm(members, axis=1, keepdims=True)
+    assert (raw @ raw.T).min() > 0.98
+    rows = centred(members, members)
+    assert np.allclose(np.linalg.norm(rows, axis=1), 1)
+    assert rows[0] @ rows[1] == pytest.approx(-0.8)
+    # A row at the mean becomes zero: it covers nothing and nothing covers it.
+    assert not centred(members[:1] * 3, members[[0, 0]]).any()
+
+
+def test_the_gain_is_capped_weighted_by_membership_and_spent_once_covered():
+    members = np.array([[1.0, 0.0], [0.8, 0.6], [0.0, 1.0]])
+    coverage = Coverage(members, np.array([1.0, 0.5, 1.0]), tau=0.55)
+    candidates = np.array([[1.0, 0.0], [0.0, 1.0]])
+    # Each candidate covers itself up to tau, its neighbour at 0.8 up to tau too (weight 0.5), the far one not at all.
+    assert coverage.gains(candidates) == pytest.approx([0.55 + 0.5 * 0.55, 0.5 * 0.55 + 0.55])
+    coverage.add(7, np.array([1.0, 0.0]))
+    assert coverage.covered == [7]
+    # The first candidate gains nothing more; the second still covers the third Member.
+    assert coverage.gains(candidates) == pytest.approx([0.0, 0.55])
+    similarity, index = coverage.nearest(candidates)
+    assert similarity == pytest.approx([1.0, 0.0]) and list(index) == [0, 0]
+
+
+def test_best_multiplies_the_gain_by_the_prior_and_falls_back_to_distance():
+    members = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    coverage = Coverage(members, np.ones(3), tau=0.55)
+    rows = np.array([[1.0, 0.0], [0.0, 1.0]])
+    pick = best([10, 11], rows, [1.0, 0.6], coverage)
+    # 1.1 * 0.6 = 0.66 beats 0.55 * 1.0.
+    assert (pick.paper_id, pick.fallback, pick.nearest) == (11, False, None)
+    assert (pick.gain, pick.score, pick.pre_quality) == pytest.approx((1.1, 0.66, 0.6))
+    coverage.add(11, rows[1])
+    coverage.add(10, rows[0])
+    # Nothing gains: the score is 1 - K with the nearest card, times the prior.
+    near_both = np.array([[0.6, 0.8], [1.0, 0.0]])
+    pick = best([1, 2], near_both, [1.0, 1.0], coverage)
+    assert pick.fallback and pick.paper_id == 1 and pick.nearest == 11
+    assert (pick.similarity, pick.score) == pytest.approx((0.8, 0.2))
+    # Ties go to the higher prior, then the lower paper id.
+    tie = Coverage(np.zeros((0, 2)), np.zeros(0), tau=0.55)
+    assert best([5, 4, 6], rows[[0, 0, 0]], [0.8, 0.8, 0.9], tie).paper_id == 6
+    assert best([5, 4], rows[[0, 0]], [0.8, 0.8], tie).paper_id == 4
+
+
+def test_the_prior_on_quality():
+    assert pre_quality(rating_percentile=1.0, decision="oral", recency=0) == pytest.approx(1.0)
+    assert pre_quality(rating_percentile=0.0, decision="poster", recency=0) == pytest.approx(0.6)
+    assert pre_quality(rating_percentile=0.5, decision="spotlight", recency=0) == pytest.approx(
+        0.6 + 0.4 * (0.7 * 0.5 + 0.3 * 0.5))
+    # A rating without a known decision tier: the percentile alone.
+    assert pre_quality(rating_percentile=0.5, decision=None, recency=0) == pytest.approx(0.8)
+    assert [pre_quality(rating_percentile=None, decision=kind, recency=1) for kind in ("oral", "spotlight", "poster")] \
+        == [1.0, 0.85, 0.65]
+    assert pre_quality(rating_percentile=None, decision=None, recency=0.0) == pytest.approx(0.8)
+    assert pre_quality(rating_percentile=None, decision=None, recency=1.0) == pytest.approx(0.9)
+
+
+def test_priors_rank_ratings_within_an_edition_and_dates_within_a_venue():
+    pool = [
+        VenueFacts(paper_id=1, venue="iclr", year=2026, rating=8.0, decision="oral", paper_date=DAY),
+        VenueFacts(paper_id=2, venue="iclr", year=2026, rating=4.0, decision="poster", paper_date=DAY),
+        VenueFacts(paper_id=3, venue="iclr", year=2025, rating=4.0, decision="poster", paper_date=DAY),
+        VenueFacts(paper_id=4, venue="arxiv", year=None, rating=None, decision=None, paper_date=DAY),
+        VenueFacts(paper_id=5, venue="arxiv", year=None, rating=None, decision=None,
+                   paper_date=DAY - timedelta(days=5)),
+    ]
+    priors = pre_qualities(pool, {1, 2, 3, 4, 5})
+    # Within ICLR 2026: mid-rank percentiles 0.75 and 0.25; ICLR 2025 has one paper, at 0.5.
+    assert priors[1] == pytest.approx(0.6 + 0.4 * (0.7 * 0.75 + 0.3))
+    assert priors[2] == pytest.approx(0.6 + 0.4 * 0.7 * 0.25)
+    assert priors[3] == pytest.approx(0.6 + 0.4 * 0.7 * 0.5)
+    assert priors[4] == pytest.approx(0.875) and priors[5] == pytest.approx(0.825)
+    assert all(0.6 <= value <= 1 for value in priors.values())
+    assert set(pre_qualities(pool, {4})) == {4}
+
+
+def test_interest_tiers_and_their_draws():
+    interest = {paper_id: paper_id / 10 for paper_id in range(1, 11)}
+    tiers = interest_tiers(interest, (0.2, 0.3, 0.5), (0.4, 0.35, 0.25))
+    assert [paper_id for paper_id, tier in tiers.items() if tier == "high"] == [10, 9]
+    assert sorted(paper_id for paper_id, tier in tiers.items() if tier == "medium") == [6, 7, 8]
+    assert sorted(paper_id for paper_id, tier in tiers.items() if tier == "low") == [1, 2, 3, 4, 5]
+    rng = Random(0)
+    draws = [draw_tier(rng, (0.4, 0.35, 0.25), set(TIERS)) for _ in range(4000)]
+    assert [draws.count(tier) / 4000 for tier in TIERS] == pytest.approx([0.4, 0.35, 0.25], abs=0.03)
+    # A drawn tier with no paper left passes the pick on; with no tier at all there is nothing to draw.
+    assert {draw_tier(rng, (0.4, 0.35, 0.25), {"low"}) for _ in range(50)} == {"low"}
+    assert draw_tier(rng, (0.4, 0.35, 0.25), set()) is None
+
+
+# Unread Members
+
+
+def _paper(db, title, *, bucket=Bucket.ARXIV, venue=None, day=DAY):
+    paper_id = db.upsert_paper(SourceRecord(
+        title=title, abstract="A", authors=(), paper_date=day, url="https://example.test/p", bucket=bucket,
+        source="fixture", source_id=title, venue=venue,
+    ))
+    db.set_status(paper_id, Status.EMBEDDED)
+    return paper_id
+
+
+def test_unread_members_are_never_screened_members_at_quota_venues():
+    settings = load_settings(credentials=False)
+    loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    profile = replace(loaded, topics=(loaded.active_topics[0],), quotas={"interest": {"arxiv": 2, "jmlr": 1},
+                                                                          "explore": {}})
+    with Database(":memory:") as db:
+        newest = _paper(db, "Newest", day=DAY)
+        older = _paper(db, "Older", day=DAY - timedelta(days=2))
+        journal = _paper(db, "Journal", bucket=Bucket.JOURNAL, venue="JMLR", day=DAY - timedelta(days=30))
+        no_slot = _paper(db, "No slot", bucket=Bucket.CONFERENCE, venue="ICLR")
+        future = _paper(db, "Tomorrow", day=DAY + timedelta(days=1))
+        screened = _paper(db, "Already screened")
+        db.insert_screening(
+            paper_id=screened, run_date=DAY, path="interest", queue="interest.arxiv", queue_topic=TOPIC, queue_pos=1,
+            gate_score=0.8, gate_topic_id=TOPIC, llm_model="m", profile_hash="h", output=OUTPUT, quality=4,
+            score_capped=False, topic_id=TOPIC, suggested_topic=None, passed=True, reject_reason=None, tokens_in=0,
+            tokens_cached=0, tokens_out=0, selection=None,
+        )
+        failed = _paper(db, "Failed")
+        db.set_status(failed, Status.SCREEN_FAILED, "Invalid JSON")
+        members = {TOPIC: dict.fromkeys([newest, older, journal, no_slot, future, screened, failed], 0.9)}
+        unread = unread_members(db, profile, members, DAY)
+        assert sorted(paper.id for paper, _ in unread[TOPIC]) == sorted([newest, older, journal])
+        assert dict((paper.id, venue) for paper, venue in unread[TOPIC])[journal] == "jmlr"
+        # An extra round's one queue reads only its venue and topic, even one the profile's quotas leave out.
+        only = unread_members(db, profile, members, DAY, only=RoundQuota(QueuePath.INTEREST, "iclr", 1, TOPIC))
+        assert [paper.id for paper, _ in only[TOPIC]] == [no_slot]
+        assert unread_members(db, profile, members, DAY, only=RoundQuota(QueuePath.EXPLORE, "jmlr", 1)) == {TOPIC: []}
+
+
+def test_a_screened_paper_belongs_to_the_topic_its_screening_placed_it_in():
+    from paperglean.membership import choose_topic, group_members
+
+    accepted = {1: {"t_a": 0.9, "t_b": 0.6}, 2: {"t_a": 0.9, "t_b": 0.6}, 3: {"t_a": 0.7}, 4: {"t_b": 0.55, "t_a": 0.55}}
+    # Unread papers: the highest probability (ties to the topic id that sorts first).
+    assert group_members(accepted, ["t_a", "t_b"]) == {"t_a": {1: 0.9, 2: 0.9, 3: 0.7, 4: 0.55}, "t_b": {}}
+    # Screened papers: the Screening's topic when it accepts the paper, else as before.
+    grouped = group_members(accepted, ["t_a", "t_b"], {1: "t_b", 3: "t_b", 4: None})
+    assert grouped == {"t_a": {2: 0.9, 3: 0.7, 4: 0.55}, "t_b": {1: 0.6}}
+    assert choose_topic({"t_a": 0.9}, "t_none") == "t_a"
+
+
+# The loop in a daily run
+
+
+class Clusters:
+    """Seeds at [1, 0, 0]; "A ..." papers at [1, 0.5, 0] and "B ..." at [1, -0.5, 0], two clusters of Members of
+    t_icl that raw cosine barely tells apart; "Background ..." at [-1, 0, 0], outside every topic."""
+
+    def embed(self, texts):
+        def vector(text):
+            if text.startswith("Background"):
+                return [-1.0, 0.0, 0.0]
+            if text.startswith("A "):
+                return [1.0, 0.5, 0.0]
+            if text.startswith("B "):
+                return [1.0, -0.5, 0.0]
+            return [1.0, 0.0, 0.0]
+
+        return np.array([vector(text) for text in texts])
+
+
+class Ranked(Interest):
+    """An Interest model that ranks papers by id (higher is better) with a chosen within-topic AUC."""
+
+    def __init__(self, auc):
+        self.auc = auc
+
+    def values(self, ctx, topic_id, paper_ids):
+        return {paper_id: paper_id / 1000 for paper_id in paper_ids}
+
+    def within_topic_auc(self, ctx):
+        return self.auc
+
+
+@pytest.fixture
+def loop(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "offline-model")
+    settings = load_settings()
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=3))
+    loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    profile = replace(loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
+                      quotas={"interest": {"arxiv": 2}, "explore": {}})
+
+    def resolve(ref, **_kwargs):
+        kind, _, title = ref.partition(":")
+        return SourceRecord(title=title.strip(), abstract="Abstract", authors=(), paper_date=DAY - timedelta(days=400),
+                            url="https://example.test/seed", bucket=Bucket.ARXIV, source="fixture",
+                            source_id=title.strip(), arxiv_id=title.strip() if kind == "arxiv" else None)
+
+    screened = []
+    verdicts = {}
+
+    def screen(paper, _extraction, active, _settings):
+        screened.append(paper.title)
+        verdict = verdicts.get(paper.title)
+        if isinstance(verdict, Exception):
+            raise verdict
+        score = 1 if verdict == "low" else 4
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash,
+                         output={**OUTPUT, "quality": {**OUTPUT["quality"], "score": score}})
+
+    monkeypatch.setattr("paperglean.daily.resolve_seed", resolve)
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, paper_id: Extraction(
+        paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="End"))
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    return settings, profile, screened, verdicts
+
+
+def _pool(db, arxiv=(), jmlr=()):
+    for title in arxiv:
+        db.upsert_paper(SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=DAY,
+                                     url="https://example.test/p", bucket=Bucket.ARXIV, source="fixture",
+                                     source_id=title))
+    for title in jmlr:
+        db.upsert_paper(SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=DAY - timedelta(days=3),
+                                     url="https://example.test/p", bucket=Bucket.JOURNAL, source="fixture",
+                                     source_id=title, venue="JMLR"))
+    for number in range(20):
+        db.upsert_paper(SourceRecord(title=f"Background {number}", abstract="Abstract", authors=(), paper_date=DAY,
+                                     url="https://example.test/p", bucket=Bucket.CONFERENCE, source="fixture",
+                                     source_id=f"Background {number}", venue="Unlisted venue"))
+
+
+def _interest_cards(db, profile, day=DAY):
+    return [card for card in read_cards(db, profile, day)["cards"] if card["path"] == "interest"]
+
+
+def test_the_loop_covers_both_clusters_before_repeating_one(loop, tmp_path):
+    settings, profile, screened, _ = loop
+    with Database(tmp_path / "db.sqlite") as db:
+        _pool(db, arxiv=[f"A {n}" for n in range(5)] + ["B 0", "B 1"])
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+        cards = _interest_cards(db, profile)
+    # The bigger cluster first, then the other, though it has fewer and later papers; two calls for two cards.
+    assert screened == ["A 0", "B 0"]
+    assert sorted(card["title"] for card in cards) == ["A 0", "B 0"]
+    topic = stats["topics"][TOPIC]
+    assert (topic["unread"], topic["read"], topic["cards"], topic["covered"], topic["fallback"]) == (7, 2, 2, 0, 0)
+    assert topic["tiered"] is False and topic["tiers"] == {} and topic["reserve"] == 0
+    second = next(card["why"] for card in cards if card["title"] == "B 0")
+    assert second["method"] == "coverage" and second["pool"] == 6
+    coverage = second["coverage"]
+    assert coverage["covered"] == 1 and coverage["tier"] is None and not coverage["fallback"]
+    assert coverage["nearest_covered"] == {"title": "A 0", "similarity": 0.0}
+    assert coverage["score"] == pytest.approx(coverage["coverage_gain"] * coverage["pre_quality"], abs=1e-3)
+    assert coverage["interest"] == 0.5 and 0.5 <= coverage["membership"] <= 1
+
+
+def test_the_covered_set_is_shared_across_venues_and_days(loop, tmp_path):
+    settings, profile, screened, _ = loop
+    profile = replace(profile, quotas={"interest": {"arxiv": 1, "jmlr": 1}, "explore": {}})
+    with Database(tmp_path / "db.sqlite") as db:
+        _pool(db, arxiv=["A 0", "A 1", "A 2", "B 0"], jmlr=["A 3", "B 1"])
+        daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+        # The arXiv slot picks first and covers cluster A, so the JMLR slot turns to cluster B.
+        assert screened == ["A 0", "B 1"]
+        # The next day both slots start from the covered set, which already holds both clusters: nothing gains.
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY + timedelta(days=1), gate_dir=tmp_path / "gate")
+        assert stats["topics"][TOPIC]["covered"] == 2 and stats["topics"][TOPIC]["fallback"] == 2
+        later = _interest_cards(db, profile, DAY + timedelta(days=1))
+        assert all(card["why"]["coverage"]["fallback"] for card in later)
+        # Outside the window the old cards no longer cover the topic.
+        far = DAY + timedelta(days=settings.select.window_days + 2)
+        db.upsert_paper(SourceRecord(title="A 9", abstract="Abstract", authors=(), paper_date=far,
+                                     url="https://example.test/p", bucket=Bucket.ARXIV, source="fixture",
+                                     source_id="A 9"))
+        stats = daily.run_daily(db, settings, profile, Clusters(), far, gate_dir=tmp_path / "gate")
+        assert stats["topics"][TOPIC]["covered"] == 0 and stats["topics"][TOPIC]["fallback"] == 0
+
+
+def test_rejected_and_failed_papers_do_not_join_the_covered_set(loop, tmp_path):
+    settings, profile, screened, verdicts = loop
+    verdicts.update({"A 0": "low", "A 1": ScreeningError("Invalid JSON")})
+    with Database(tmp_path / "db.sqlite") as db:
+        _pool(db, arxiv=[f"A {n}" for n in range(4)] + ["B 0"])
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+        cards = _interest_cards(db, profile)
+        assert db.find_paper_by_title("A 0").status == Status.REJECTED
+        assert db.find_paper_by_title("A 1").status == Status.SCREEN_FAILED
+    # Cluster A stays uncovered until a paper of it becomes a card; then B.
+    assert screened == ["A 0", "A 1", "A 2", "B 0"]
+    topic = stats["topics"][TOPIC]
+    assert (topic["read"], topic["screen_failed"], topic["excluded"], topic["cards"]) == (3, 1, {"below_floor": 1}, 2)
+    assert {card["title"]: card["why"]["coverage"]["covered"] for card in cards} == {"A 2": 0, "B 0": 1}
+    assert stats["queues"]["interest.arxiv/t_icl"]["candidates"] == 4
+
+
+def test_the_loop_stops_at_its_try_budget(loop, tmp_path):
+    settings, profile, screened, verdicts = loop
+    settings = replace(settings, try_factor=1)
+    verdicts.update({"A 0": "low", "A 1": "low"})
+    with Database(tmp_path / "db.sqlite") as db:
+        _pool(db, arxiv=["A 0", "A 1", "B 0"])
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+    assert screened == ["A 0", "A 1"]
+    assert stats["topics"][TOPIC]["empty"] == {"interest.arxiv/t_icl": {"missing": 2, "reason": "tries_spent"}}
+
+
+def test_a_provider_outage_leaves_the_paper_unread_and_three_in_a_row_stop_the_run(loop, tmp_path):
+    settings, profile, screened, verdicts = loop
+    outage = ScreeningError("503", transient=True)
+    verdicts.update({"A 0": outage})
+    with Database(tmp_path / "db.sqlite") as db:
+        _pool(db, arxiv=["A 0", "A 1", "B 0"])
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+        # One outage: the paper stays unread and the loop goes on.
+        assert screened == ["A 0", "A 1", "B 0"] and stats["llm_unavailable"] == 1
+        assert db.find_paper_by_title("A 0").status == Status.EMBEDDED
+        verdicts.update({"A 0": outage, "A 2": outage, "A 3": outage})
+        for title in ("A 2", "A 3"):
+            db.upsert_paper(SourceRecord(title=title, abstract="Abstract", authors=(), paper_date=DAY,
+                                         url="https://example.test/p", bucket=Bucket.ARXIV, source="fixture",
+                                         source_id=title))
+        with pytest.raises(RuntimeError, match="failed 3 times in a row"):
+            daily.run_daily(db, settings, profile, Clusters(), DAY + timedelta(days=1), gate_dir=tmp_path / "gate")
+        row = db.conn.execute("SELECT status, stats_json FROM runs ORDER BY id DESC").fetchone()
+        assert row["status"] == "failed" and json.loads(row["stats_json"])["llm_unavailable"] == 3
+        assert {db.find_paper_by_title(title).status for title in ("A 0", "A 2", "A 3")} == {Status.EMBEDDED}
+
+
+@pytest.mark.parametrize(("auc", "tiered"), [(0.9, True), (0.6, False), (None, False)])
+def test_picks_draw_interest_tiers_only_above_the_auc_gate(loop, tmp_path, monkeypatch, auc, tiered):
+    settings, profile, screened, _ = loop
+    profile = replace(profile, quotas={"interest": {"arxiv": 4}, "explore": {}})
+    interest = Ranked(auc) if auc is not None else ConstantInterest()
+    monkeypatch.setattr("paperglean.daily.load_attributes",
+                        lambda _settings: Attributes(quality=ScreenedQuality(), interest=interest))
+    with Database(tmp_path / "db.sqlite") as db:
+        titles = [f"A {n}" for n in range(6)] + [f"B {n}" for n in range(4)]
+        _pool(db, arxiv=titles)
+        ids = [db.find_paper_by_title(title).id for title in titles]
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+        cards = _interest_cards(db, profile)
+    topic = stats["topics"][TOPIC]
+    assert topic["tiered"] is tiered and len(cards) == 4
+    assert sum(topic["tiers"].values()) == (4 if tiered else 0)
+    assert all((card["why"]["coverage"]["tier"] in TIERS) is tiered for card in cards)
+    if tiered:
+        # Each pick comes from the tier it drew, cut once over the slot's unread Members ranked by Interest.
+        tiers = interest_tiers({paper_id: paper_id / 1000 for paper_id in ids}, settings.select.tier_fractions,
+                               settings.select.tier_shares)
+        assert all(card["why"]["coverage"]["tier"] == tiers[card["paper_id"]] for card in cards)
+        assert sum(topic["tiers"].values()) == len(cards)

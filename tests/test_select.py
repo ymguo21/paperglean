@@ -91,7 +91,7 @@ def test_explore_queues_apply_quota_ordering_and_deduplication():
         _selection_fixture(other)
         candidates = select_candidates(db, settings, profile, TODAY, models=_models())
 
-        # The Interest path picks no candidates: it reads its Members and selects from the Reserve.
+        # The Interest path picks no candidates: its Interest loop screens Members one at a time.
         assert {candidate.path for candidate in candidates} == {Path.EXPLORE}
         assert _queue_titles(db, candidates, "explore.jmlr") == ["Newer journal", "Older journal"]
         conferences = _queue_titles(db, candidates, "explore.iclr")
