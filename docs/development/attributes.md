@@ -63,7 +63,8 @@ pairs across its entire path within each fold. To rank a Slot by I, its path nee
 `interest.min_examples` examples in each outcome class and an AUC at
 `select.min_interest_auc` or higher. Until then the Topic prior yields untiered Interest picks
 and the Cluster-group prior ranks Explore Slots. `interest.enabled: false` uses the priors
-regardless of validation.
+regardless of validation. A tiered Slot uses its ranking to build nested windows. High and
+medium start at the top of the ranking, and low includes the whole Slot.
 
 `user/<user_id>/data/interest.json` stores a versioned validation report, refreshed each run.
 The regression format from earlier runs is ignored. `paperglean status` exposes the report as

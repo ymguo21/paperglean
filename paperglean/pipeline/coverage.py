@@ -4,7 +4,7 @@ import math
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import pairwise
+from decimal import Decimal
 from random import Random
 
 import numpy as np
@@ -16,7 +16,6 @@ from paperglean.select_settings import TIERS, SelectSettings
 EPSILON = 1e-9
 TAU_SAMPLE = 3000
 KERNEL_ENTRIES = 4_000_000
-FALLBACK = {"high": ("high", "medium", "low"), "medium": ("medium", "high", "low"), "low": ("low", "medium", "high")}
 RATED_TIER = {DecisionType.ORAL: 1.0, DecisionType.SPOTLIGHT: 0.5, DecisionType.POSTER: 0.0}
 DECISION_PRIOR = {DecisionType.ORAL: 1.0, DecisionType.SPOTLIGHT: 0.625, DecisionType.POSTER: 0.125}
 
@@ -188,59 +187,33 @@ def pre_qualities(pool: Sequence[VenueFacts], wanted: Collection[int]) -> dict[i
     return result
 
 
-def tier_chances(sizes: Sequence[int], shares: Sequence[float]) -> tuple[float | None, ...]:
-    """Each tier's per-paper chance, including shares passed on by empty tiers."""
-    present = {tier for tier, size in zip(TIERS, sizes, strict=True) if size}
-    totals = dict.fromkeys(TIERS, 0.0)
-    for tier, share in zip(TIERS, shares, strict=True):
-        target = next((other for other in FALLBACK[tier] if other in present), None)
-        if target is not None:
-            totals[target] += share
-    return tuple(totals[tier] / size if size else None for tier, size in zip(TIERS, sizes, strict=True))
+def tier_windows(count: int, reach: Sequence[float], step: int) -> dict[str, int]:
+    """Each tier's exclusive upper rank in the original Slot ranking."""
+    # Round the configured decimal fractions up without adding a paper to an exact integer.
+    high_reach, medium_reach = (math.ceil(Decimal(str(fraction)) * count) for fraction in reach)
+    high = min(count, max(high_reach, step))
+    medium = min(count, max(medium_reach, high + step))
+    return {"high": high, "medium": medium, "low": count}
 
 
-def tier_sizes(count: int, fractions: Sequence[float], shares: Sequence[float], minimum: int = 0) -> tuple[int, int, int]:
-    """Round the fractions, fix inversions from rounding, and fill the high and medium minimum in order."""
-    if not count:
-        return 0, 0, 0
-    high = max(1, math.floor(fractions[0] * count + 0.5 + EPSILON))
-    upper = math.floor(sum(fractions[:2]) * count + 0.5 + EPSILON)
-    upper = max(high, upper)
-    sizes = [high, upper - high, count - upper]
-    while True:
-        chances = tier_chances(sizes, shares)
-        present = [index for index, size in enumerate(sizes) if size]
-        wrong = next((above for above, below in pairwise(present) if chances[above] <= chances[below]), None)
-        if wrong is None:
-            break
-        sizes[wrong] -= 1
-        sizes[wrong + 1] += 1
-    high = max(sizes[0], min(minimum, count))
-    medium = min(count - high, max(sizes[1], minimum))
-    return high, medium, count - high - medium
-
-
-def interest_tiers(
-    interest: Mapping[int, float], fractions: Sequence[float], shares: Sequence[float], minimum: int, rng: Random,
-) -> dict[int, str]:
-    """Assign papers to tiers once per Slot, breaking Interest ties by a seeded draw."""
+def interest_ranks(interest: Mapping[int, float], rng: Random) -> dict[int, int]:
+    """Rank the Slot once, breaking Interest ties with its seeded shuffle."""
     ranked = sorted(interest)
     rng.shuffle(ranked)
     ranked.sort(key=interest.__getitem__, reverse=True)
-    tiers, start = {}, 0
-    for tier, size in zip(TIERS, tier_sizes(len(ranked), fractions, shares, minimum), strict=True):
-        tiers.update(dict.fromkeys(ranked[start:start + size], tier))
-        start += size
-    return tiers
+    return {paper_id: rank for rank, paper_id in enumerate(ranked)}
 
 
-def draw_tier(rng: Random, shares: Sequence[float], present: Collection[str]) -> str | None:
-    if not present:
-        return None
-    draw, total, drawn = rng.random(), 0.0, TIERS[-1]
-    for tier, share in zip(TIERS, shares, strict=True):
-        total += share
-        if draw < total:
-            drawn = tier
-            break
-    return next(tier for tier in FALLBACK[drawn] if tier in present)
+def draw_tier(rng: Random, draws: Sequence[float]) -> str:
+    return rng.choices(TIERS, weights=draws)[0]
+
+
+def tier_candidates(
+    pool: Sequence[int], ranks: Mapping[int, int], windows: Mapping[str, int], drawn: str,
+) -> tuple[list[int], int]:
+    """Remaining papers in the first available window and the drawn window's remaining size."""
+    for tier in TIERS[TIERS.index(drawn):]:
+        candidates = [paper_id for paper_id in pool if ranks[paper_id] < windows[tier]]
+        if candidates:
+            return candidates, len(candidates) if tier == drawn else 0
+    return [], 0

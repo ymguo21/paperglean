@@ -18,8 +18,8 @@ from paperglean.discovery import TIERS
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.models import Path as QueuePath
 from paperglean.pipeline.coverage import (
-    Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, interest_tiers,
-    pre_qualities, pre_quality, tier_chances, tier_sizes,
+    Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, interest_ranks,
+    pre_qualities, pre_quality, tier_candidates, tier_windows,
 )
 from paperglean.profile import load_profile
 from paperglean.quality import ScreenedQuality
@@ -120,33 +120,50 @@ def test_pre_read_quality_ranks_ratings_within_an_edition_and_averages_ties():
     assert pre_qualities(pool, {2}) == {2: priors[2]}
 
 
-def test_interest_tiers_and_their_draws():
+def test_interest_ranks_and_tier_draws():
     interest = {paper_id: paper_id / 10 for paper_id in range(1, 11)}
-    tiers = interest_tiers(interest, (0.2, 0.3, 0.5), (0.4, 0.35, 0.25), 0, Random(0))
-    assert [paper_id for paper_id, tier in tiers.items() if tier == "high"] == [10, 9]
-    assert sorted(paper_id for paper_id, tier in tiers.items() if tier == "medium") == [6, 7, 8]
-    assert sorted(paper_id for paper_id, tier in tiers.items() if tier == "low") == [1, 2, 3, 4, 5]
-    rng = Random(0)
-    draws = [draw_tier(rng, (0.4, 0.35, 0.25), set(TIERS)) for _ in range(4000)]
-    assert [draws.count(tier) / 4000 for tier in TIERS] == pytest.approx([0.4, 0.35, 0.25], abs=0.03)
-    # A drawn tier with no paper left passes the pick on; with no tier at all there is nothing to draw.
-    assert {draw_tier(rng, (0.4, 0.35, 0.25), {"low"}) for _ in range(50)} == {"low"}
-    assert draw_tier(rng, (0.4, 0.35, 0.25), set()) is None
-
-
-def test_minimum_populates_high_and_medium_in_order():
-    fractions, shares = (0.1, 0.2, 0.7), (0.5, 0.3, 0.2)
-    assert tier_sizes(3, fractions, shares, 5) == (3, 0, 0)
-    assert tier_sizes(8, fractions, shares, 5) == (5, 3, 0)
-    assert tier_sizes(15, fractions, shares, 5) == (5, 5, 5)
-    assert tier_sizes(100, fractions, shares, 5) == (10, 20, 70)
-    for count in range(1, 101):
-        chances = [chance for chance in tier_chances(tier_sizes(count, fractions, shares), shares) if chance is not None]
-        assert all(higher > lower for higher, lower in pairwise(chances))
+    assert list(interest_ranks(interest, Random(0))) == list(range(10, 0, -1))
     tied = dict.fromkeys(range(20), 0.5)
-    a = interest_tiers(tied, fractions, shares, 5, Random(1))
-    assert a == interest_tiers(tied, fractions, shares, 5, Random(1))
-    assert a != interest_tiers(tied, fractions, shares, 5, Random(2))
+    assert interest_ranks(tied, Random(1)) == interest_ranks(tied, Random(1))
+    assert interest_ranks(tied, Random(1)) != interest_ranks(tied, Random(2))
+    rng = Random(0)
+    draws = [draw_tier(rng, (0.5, 0.2, 0.3)) for _ in range(4000)]
+    assert [draws.count(tier) / 4000 for tier in TIERS] == pytest.approx([0.5, 0.2, 0.3], abs=0.03)
+
+
+@pytest.mark.parametrize(("count", "windows"), [
+    (0, (0, 0, 0)), (1, (1, 1, 1)), (4, (4, 4, 4)), (5, (5, 5, 5)),
+    (8, (5, 8, 8)), (12, (5, 10, 12)), (25, (5, 10, 25)), (50, (5, 15, 50)), (100, (10, 30, 100)),
+])
+def test_nested_tier_window_sizes(count, windows):
+    config = load_settings(credentials=False).select
+    assert tier_windows(count, config.tier_reach, config.tier_step) == dict(zip(TIERS, windows, strict=True))
+
+
+def test_tier_reach_keeps_exact_products_at_their_integer_ceiling():
+    assert tier_windows(100, (0.07, 0.14), 0) == {"high": 7, "medium": 14, "low": 100}
+
+
+def test_higher_rank_never_has_lower_eligibility():
+    config = load_settings(credentials=False).select
+    for count in range(1, 61):
+        windows = tier_windows(count, config.tier_reach, config.tier_step)
+        eligibility = [
+            sum(share / windows[tier] for tier, share in zip(TIERS, config.tier_draws, strict=True) if rank < windows[tier])
+            for rank in range(count)
+        ]
+        assert all(higher >= lower > 0 for higher, lower in pairwise(eligibility))
+        assert sum(eligibility) == pytest.approx(1)
+
+
+def test_an_exhausted_tier_widens_to_the_first_available_window():
+    ranks = {paper_id: paper_id for paper_id in range(12)}
+    windows = tier_windows(12, (0.1, 0.3), 5)
+    assert tier_candidates([4, 8, 11], ranks, windows, "high") == ([4], 1)
+    assert tier_candidates([8, 11], ranks, windows, "high") == ([8], 0)
+    assert tier_candidates([11], ranks, windows, "high") == ([11], 0)
+    assert tier_candidates([11], ranks, windows, "medium") == ([11], 0)
+    assert tier_candidates([4, 8, 11], ranks, windows, "low") == ([4, 8, 11], 3)
 
 
 # Unread Members
@@ -400,9 +417,16 @@ def test_picks_draw_interest_tiers_only_above_the_auc_gate(loop, tmp_path, monke
     assert topic["tiered"] is tiered and len(cards) == 4
     assert sum(topic["tiers"].values()) == (4 if tiered else 0)
     assert all((card["why"]["coverage"]["tier"] in TIERS) is tiered for card in cards)
-    if tiered:
-        # Each pick comes from the tier it drew, cut once over the slot's unread Members ranked by Interest.
-        tiers = interest_tiers({paper_id: paper_id / 1000 for paper_id in ids}, settings.select.tier_fractions,
-                               settings.select.tier_shares, settings.select.min_tier_size, Random(0))
-        assert all(card["why"]["coverage"]["tier"] == tiers[card["paper_id"]] for card in cards)
-        assert sum(topic["tiers"].values()) == len(cards)
+    ranks = {paper_id: rank for rank, paper_id in enumerate(reversed(ids))}
+    windows = tier_windows(len(ids), settings.select.tier_reach, settings.select.tier_step)
+    by_title = {card["title"]: card for card in cards}
+    for title in screened:
+        card = by_title[title]
+        coverage = card["why"]["coverage"]
+        if tiered:
+            candidates, drawn_size = tier_candidates(ids, ranks, windows, coverage["tier"])
+            assert card["paper_id"] in candidates
+            assert coverage["tier_size"] == drawn_size
+        else:
+            assert coverage["tier_size"] is None
+        ids.remove(card["paper_id"])

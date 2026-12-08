@@ -32,7 +32,7 @@ from paperglean.membership import (
 )
 from paperglean.models import Candidate, Decision, Paper, Path as QueuePath, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
-from paperglean.pipeline.coverage import Diversity, best, draw_tier, interest_tiers
+from paperglean.pipeline.coverage import Diversity, best, draw_tier, interest_ranks, tier_candidates, tier_windows
 from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
 from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.pipeline.state import RunStats, TopicStats
@@ -254,7 +254,8 @@ class _Slot:
     pool: list[int]
     tries: int
     interest: dict[int, InterestScore] = field(default_factory=dict)
-    tiers: dict[int, str] = field(default_factory=dict)
+    ranks: dict[int, int] = field(default_factory=dict)
+    windows: dict[str, int] = field(default_factory=dict)
     rng: Random = field(default_factory=Random)
     position: int = 0
 
@@ -305,15 +306,14 @@ def _open_slots(
             ranking = {
                 paper_id: score.value if validated else score.prior for paper_id, score in slot.interest.items()
             }
-            slot.tiers = interest_tiers(
-                ranking, config.tier_fractions, config.tier_shares, config.min_tier_size, slot.rng,
-            )
+            slot.ranks = interest_ranks(ranking, slot.rng)
+            slot.windows = tier_windows(len(slot.pool), config.tier_reach, config.tier_step)
     return slots
 
 
 def _candidate(
-    run: DailyRun, ctx: RunContext, slot: _Slot, paper_id: int, tier: str | None, diversity: Diversity,
-    universe: Universe, covered: int, quality: float, score: float, evidence: Evidence,
+    run: DailyRun, ctx: RunContext, slot: _Slot, paper_id: int, tier: str | None, tier_size: int | None,
+    diversity: Diversity, universe: Universe, covered: int, quality: float, score: float, evidence: Evidence,
 ) -> Candidate:
     if slot.topic is None:
         topic_scores = topic_probabilities(run.db, run.settings, ctx.models, [paper_id]).get(paper_id, {})
@@ -331,6 +331,7 @@ def _candidate(
     interest = slot.interest[paper_id]
     selection = {
         "method": "coverage", "path": slot.path, "venue": slot.venue, "pool": len(slot.pool), "tier": tier,
+        "tier_size": tier_size,
         "topics": [{"id": best_topic, "score": round(gate_score, 4), "rank": None}] if best_topic else [],
         "mode": run.settings.select.mode, "quality_weight": run.settings.select.quality_share,
         "score": round(score, 4), "diversity": round(diversity.value, 4), "pre_quality": round(quality, 4),
@@ -374,15 +375,16 @@ def screen_slots(run: DailyRun, attributes: Attributes, ctx: RunContext, plan: Q
                     open_slots.remove(slot)
                     continue
                 topic_entry = stats.topics.get(slot.topic)
-                present = {slot.tiers[paper_id] for paper_id in slot.pool} if slot.tiers else ()
-                tier = draw_tier(slot.rng, settings.select.tier_shares, present)
-                ids = [paper_id for paper_id in slot.pool if tier is None or slot.tiers[paper_id] == tier]
+                tier, tier_size, ids = None, None, slot.pool
+                if slot.ranks:
+                    tier = draw_tier(slot.rng, settings.select.tier_draws)
+                    ids, tier_size = tier_candidates(slot.pool, slot.ranks, slot.windows, tier)
                 universe = diversity.universe(slot.topic)
                 scores = universe.scores(ids)
                 chosen, score = best(ids, scores, [priors[paper_id] for paper_id in ids], settings.select)
                 paper_id = ids[chosen]
                 candidate = _candidate(
-                    run, ctx, slot, paper_id, tier, scores[chosen], universe, diversity.covered_count,
+                    run, ctx, slot, paper_id, tier, tier_size, scores[chosen], universe, diversity.covered_count,
                     priors[paper_id], score, evidence,
                 )
                 slot.pool.remove(paper_id)

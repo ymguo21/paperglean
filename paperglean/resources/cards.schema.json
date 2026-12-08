@@ -80,6 +80,7 @@
           ],
           "properties": {
             "tier": {"enum": ["high", "medium", "low", null]},
+            "tier_size": {"type": ["integer", "null"], "minimum": 0},
             "score": {"type": "number", "minimum": 0},
             "coverage_gain": {"type": "number", "minimum": 0},
             "fallback": {"type": "boolean"},

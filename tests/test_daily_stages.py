@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from paperglean.attributes import ConstantInterest, RunContext, load_attributes
+from paperglean.attributes.base import InterestScore
 from paperglean.config import load_settings
 from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, screen_slots
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
@@ -220,7 +221,7 @@ def test_a_previous_run_without_usable_queue_counters_carries_nothing_over(input
 def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacent_cap=2):
     """Run the shared loop with an Explore Slot and synthetic Screening outcomes."""
     settings, profile = inputs
-    settings = replace(settings, select=replace(settings.select, min_tier_size=len(titles)))
+    settings = replace(settings, select=replace(settings.select, tier_step=len(titles)))
     profile = replace(profile, paths={"interest": False, "explore": True},
                       quotas={"interest": {}, "explore": {"jmlr": 2}})
     extracted = []
@@ -332,6 +333,49 @@ def test_slots_round_robin_and_share_only_passed_cards(inputs, monkeypatch):
         assert (records[ids["Reject"]]["passed"], records[ids["Reject"]]["reject_reason"]) == (0, "negative")
         covered = {title: json.loads(records[ids[title]]["selection_json"])["covered"] for title in order}
         assert covered == {"Interest 1": 0, "Reject": 1, "Interest 2": 1, "Explore 1": 2, "Interest 3": 3}
+
+
+def test_unvalidated_explore_uses_the_prior_and_records_the_drawn_window(inputs, monkeypatch):
+    settings, profile = inputs
+    settings = replace(settings, select=replace(settings.select, tier_draws=(1.0, 0.0, 0.0)))
+    profile = replace(profile, paths={"interest": False, "explore": True},
+                      quotas={"interest": {}, "explore": {"jmlr": 12}})
+    screened = []
+
+    class OpposingScores(ConstantInterest):
+        def scores(self, ctx, topic_id, paper_ids):
+            return {
+                paper_id: InterestScore(0.9, 0.3, 1.0) if paper_id <= 2 else InterestScore(0.1, 0.7, 1.0)
+                for paper_id in paper_ids
+            }
+
+    def screen(paper, *_):
+        screened.append(paper.id)
+        return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=OUTPUT)
+
+    monkeypatch.setattr("paperglean.daily.screen_paper", screen)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, pid: Extraction(
+        paper_id=pid, method=ExtractionMethod.HTML,
+    ))
+    with Database(":memory:") as db:
+        ids = []
+        for index in range(12):
+            paper_id = db.upsert_paper(replace(_record(f"Paper {index}"), bucket=Bucket.JOURNAL, venue="JMLR"))
+            ids.append(paper_id)
+            db.set_status(paper_id, Status.EMBEDDED)
+            db.save_embedding(paper_id, settings.embedding.space, np.ones(settings.embedding.dimensions))
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+        attrs = replace(load_attributes(settings), interest=OpposingScores())
+        screen_slots(run, attrs, RunContext(db, settings, profile, DAY), plan_round(run))
+
+        # All ten higher-prior papers are screened before the two lower-prior papers with higher raw scores.
+        assert set(screened[:10]) == set(ids[2:])
+        assert screened[-2:] == ids[:2]
+        records = [json.loads(row["selection_json"]) for row in db.conn.execute(
+            "SELECT selection_json FROM screenings ORDER BY queue_pos"
+        )]
+        assert [item["tier"] for item in records] == ["high"] * 12
+        assert [item["tier_size"] for item in records] == [5, 4, 3, 2, 1] + [0] * 7
 
 
 def _placed(topic_id):

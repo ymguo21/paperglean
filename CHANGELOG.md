@@ -23,7 +23,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   passed Card immediately covers similar papers for both paths. Selection balances diversity and
   pre-read quality by default, with `select.mode` and `select.quality_weight` controlling the balance.
   The shared coverage window defaults to 14 days. `select.tau_percentile` replaces the fixed `select.tau`.
-  Tier settings now apply to both paths, with `select.min_tier_size` for small Slots.
+  Interest tiers use nested windows from the top of each Slot's ranking. Low opens the full Slot,
+  and an exhausted window widens. Set their reach, draw probabilities and minimum spacing with
+  `select.tier_reach`, `select.tier_draws` and `select.tier_step`. The disjoint `tier_sizes`,
+  `tier_shares` and `min_tier_size` settings load with retirement warnings.
 - One Interest model estimates engagement from similar Cards on either path, with separate validation
   for Interest and Explore. Read-only feedback counts as a weak negative on both. `data/interest.json`
   now stores the validation report, and `paperglean status` shows both AUCs and ranking gates.

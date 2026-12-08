@@ -123,7 +123,7 @@ def test_removed_arxiv_setting_is_ignored():
         ("gate", "n_background", -1),
         ("discovery", "papers_per_cluster", 9),
         ("discovery", "rebuild_days", -1),
-        ("select", "tier_shares", 0.4),
+        ("select", "tier_draws", 0.4),
         ("deep_read", "explain_skill", "two words"),
         ("deep_read", "archive_skill", ""),
     ],

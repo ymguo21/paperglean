@@ -21,8 +21,8 @@ def _load(raw: dict) -> DiscoverySettings:
 register(Section(
     "discovery", _load, keys=("papers_per_cluster", "rebuild_days"),
     retired_keys={
-        **dict.fromkeys(("adjacent_share", "core_share", "tier_shares"), "select.tier_shares"),
-        "tier_sizes": "select.tier_sizes",
+        **dict.fromkeys(("adjacent_share", "core_share", "tier_shares"), "select.tier_draws"),
+        "tier_sizes": "select.tier_reach",
         "recency_days": "select.window_days",
         "recency_discount": "select.mode and select.quality_weight",
         "passed_over_weight": "interest.weights.weak_negative",

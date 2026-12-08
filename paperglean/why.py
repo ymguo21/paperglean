@@ -87,7 +87,7 @@ class Evidence:
 def _coverage(selection: Mapping[str, Any]) -> dict[str, Any]:
     nearest = selection.get("nearest_covered")
     fields = (
-        "tier", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered",
+        "tier", "tier_size", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered",
         "path", "venue", "mode", "quality_weight", "diversity", "interest_prior", "interest_evidence",
         "initial_max_gain", "tau", "cluster_id", "cluster_kind",
     )

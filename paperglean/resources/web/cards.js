@@ -555,7 +555,8 @@ function whyPanel(card) {
     } else if (picked.cluster_kind) {
       row("Cluster kind", picked.cluster_kind);
     }
-    const tier = picked.tier ? `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} Interest tier · ` : "";
+    const size = picked.tier_size == null ? "" : picked.tier_size === 0 ? " (widened)" : ` (${picked.tier_size} available)`;
+    const tier = picked.tier ? `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} Interest tier${size} · ` : "";
     const score = row("Picked", `${tier}${picked.mode} score ${picked.score.toFixed(2)}`);
     score.append(node("span", "why-muted",
       ` · ${picked.fallback ? "Novelty" : "Diversity"} ${picked.diversity.toFixed(2)}`

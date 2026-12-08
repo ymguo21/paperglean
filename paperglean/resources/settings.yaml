@@ -94,14 +94,14 @@ quality:
 select:
   window_days: 14                  # recent Cards of either path count as covering the pool (0: every Card)
   tau_percentile: 90               # percentile of nearest-neighbour similarity within each universe
-  tier_sizes:
-    high: 0.1                      # top 10% of a Slot by Interest
-    medium: 0.2                    # the next 20%; the rest are low
-  tier_shares:                     # chance a pick draws each tier; an empty tier passes it on
-    high: 0.5
+  tier_reach:                      # each window starts at the top of the ranking; low includes the whole Slot
+    high: 0.1
     medium: 0.3
-    low: 0.2
-  min_tier_size: 5                 # give high, then medium, at least this many candidates when available
+  tier_draws:                      # chance a pick draws each tier; an exhausted window widens
+    high: 0.5
+    medium: 0.2
+    low: 0.3
+  tier_step: 5                     # floor for high and minimum extra reach of medium, capped by Slot size
   min_interest_auc: 0.65           # minimum AUC for each path to rank by Interest instead of its prior
   mode: weighted                   # weighted, diversity, or quality
   quality_weight: 0.5              # pre-read quality share in weighted mode

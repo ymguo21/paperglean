@@ -106,11 +106,15 @@ its candidate pool.
 
 1. **Interest tier.** Rank each Slot's papers once by Interest (I) when that path validates. Otherwise rank
    by its prior. The Interest prior is constant within a Topic, so its unvalidated Slots make untiered picks.
-   Resolve ties with the Slot's seeded shuffle. `select.tier_sizes` sets the high and medium fractions, and the
-   rest fall in low. Apply the per-paper draw-chance adjustment for rounding, then raise high and then medium
-   to `select.min_tier_size` as the pool permits. Small pools can have an empty tier or a minimum that overrides
-   the per-paper draw order. Each pick uses `select.tier_shares`. An empty high passes its draw to medium
-   then low, an empty medium to high then low and an empty low to medium then high. The shuffle and draws
+   Resolve ties with the Slot's seeded shuffle. Each tier starts at the top of the ranking and contains
+   the tiers above it. For an opening pool of `n` papers, high includes `ceil(tier_reach.high * n)` with
+   a floor of `tier_step`. Medium includes `ceil(tier_reach.medium * n)` with a floor of high's size plus
+   `tier_step`. Both sizes are capped at `n`, and low includes all `n`. With the defaults, a 12-paper Slot
+   has windows of 5, 10 and 12 papers.
+   Each pick draws high, medium or low with `select.tier_draws` (50%, 20%, 30%). It considers the
+   remaining papers in the drawn window. An exhausted high widens to medium and then low, and an
+   exhausted medium widens to low. The original ranks and window boundaries stay fixed for the Slot.
+   A higher-ranked paper belongs to every window containing a lower-ranked paper. The shuffle and draws
    use the run date, run id and Slot key as a seed.
 2. **Diversity (d).** The shared covered set S is every passed Screening from either path through the run date
    during the last `select.window_days` calendar days, plus Cards that pass earlier in the current round.
@@ -131,8 +135,8 @@ its candidate pool.
    ```
 
    Compute G once per run and universe as the maximum gain over the whole universe given the run's initial S.
-   If every candidate in the drawn tier has zero gain, use novelty, `1 - max over S of K(i, s)`, divided by
-   the tier's maximum novelty. A zero maximum novelty gives zero diversity. `paper_scores` evaluates a list
+   If every candidate in the selected window has zero gain, use novelty, `1 - max over S of K(i, s)`, divided by
+   the window's maximum novelty. A zero maximum novelty gives zero diversity. `paper_scores` evaluates a list
    for a run date without network calls or database writes. It uses the same scoring functions as the loop.
    Novelty normalisation uses the requested embedded papers in each universe when called outside the loop.
 3. **Pre-read quality (q).** Use a rating's mid-rank percentile within its venue edition. Blend it at 70%
@@ -151,9 +155,11 @@ its candidate pool.
    Screening passes. Rejected Screenings retain their `passed = 0` and `reject_reason`. Only passes join S,
    immediately, so subsequent Slots on either path can see the Card.
 
-Each pick records `selection_json` with `method: coverage`, path, venue, tier, mode, λ, d, q, I and its
+Each pick records `selection_json` with `method: coverage`, path, venue, drawn tier, mode, λ, d, q, I and its
 prior and evidence weight, score, gain, G, tau, novelty fallback, S size, the nearest covered Card with its
-similarity and the nearest Seeds and rated Cards. Explore records Cluster id and kind for labelling and hit
+similarity and the nearest Seeds and rated Cards. `tier_size` counts the papers still in the drawn window
+at pick time. It is zero when the window widened and null for an untiered pick.
+Explore records Cluster id and kind for labelling and hit
 rates. Interest Cards count toward the Membership Slot that picked them and keep the Screening's own Topic
 placement. An Interest Slot still short reports `no_unread`, `ran_out` or `tries_spent`.
 
@@ -270,7 +276,7 @@ A `topics` entry, in stored order:
 | `empty` | Slots the loop left short: `{slot: {missing, reason}}`, reason `no_unread`, `ran_out` or `tries_spent` |
 | `covered` | Size of the shared covered set S when the loop started |
 | `tiered` | Whether picks drew Interest tiers |
-| `tiers` | Picks per tier drawn (`high`, `medium`, `low`) |
+| `tiers` | Draws of each tier (`high`, `medium`, `low`), including draws that widened |
 | `fallback` | Picks scored by distance to the covered set because nothing gained coverage |
 
 Runs stored before the Interest loop have no `covered`, `tiered`, `tiers` or `fallback`; their `reserve`,

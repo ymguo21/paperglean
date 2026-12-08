@@ -52,24 +52,46 @@ def test_select_settings(isolated_home):
     settings = load_settings(credentials=False)
     select = settings.select
     assert (select.tau_percentile, select.window_days, select.min_interest_auc) == (90, 14, 0.65)
-    assert select.tier_sizes == (0.1, 0.2) and select.tier_shares == (0.5, 0.3, 0.2)
-    assert select.tier_fractions == pytest.approx((0.1, 0.2, 0.7))
-    assert (select.mode, select.quality_weight, select.min_tier_size) == ("weighted", 0.5, 5)
+    assert select.tier_reach == (0.1, 0.3) and select.tier_draws == (0.5, 0.2, 0.3)
+    assert (select.mode, select.quality_weight, select.tier_step) == ("weighted", 0.5, 5)
     for text, match in (
         ("select: {mode: random}", r"select\.mode"),
         ("select: {quality_weight: 1.1}", r"select\.quality_weight"),
-        ("select: {min_tier_size: -1}", r"select\.min_tier_size"),
-        ("select: {tier_shares: {high: 0.6}}", r"must add up to 1"),
+        ("select: {tier_step: -1}", r"select\.tier_step"),
+        ("select: {tier_step: 0.5}", r"select\.tier_step"),
+        ("select: {tier_draws: {high: 0.6}}", r"select\.tier_draws must add up to 1"),
+        ("select: {tier_draws: {high: -0.1}}", r"select\.tier_draws\.high"),
         ("select: {tau_percentile: -1}", r"select\.tau"),
         ("select: {tau_percentile: 101}", r"select\.tau_percentile must be between 0 and 100"),
         ("select: {window_days: -1}", r"select\.window_days"),
         ("select: {min_interest_auc: 2}", r"select\.min_interest_auc must be between 0 and 1"),
-        ("select: {tier_shares: {high: 0.1, medium: 0.3, low: 0.6}}", r"higher tier a higher chance"),
-        ("select: {tier_sizes: {high: 0.6, medium: 0.6}}", r"select\.tier_sizes"),
+        ("select: {tier_reach: {high: 0.3, medium: 0.3}}", r"select\.tier_reach must satisfy"),
+        ("select: {tier_reach: {high: 0, medium: 0.5}}", r"select\.tier_reach must satisfy"),
+        ("select: {tier_reach: {high: 0.8, medium: 0.5}}", r"select\.tier_reach must satisfy"),
+        ("select: {tier_reach: {medium: 1}}", r"select\.tier_reach must satisfy"),
     ):
         (isolated_home / "alice" / "settings.yaml").write_text(text + "\n")
         with pytest.raises(ConfigError, match=match):
             load_settings(credentials=False)
+    (isolated_home / "alice" / "settings.yaml").write_text(
+        "select: {tier_step: 0, tier_draws: {high: 0, medium: 0, low: 1}}\n"
+    )
+    select = load_settings(credentials=False).select
+    assert select.tier_step == 0 and select.tier_draws == (0, 0, 1)
+
+
+def test_disjoint_tier_settings_are_retired(isolated_home):
+    (isolated_home / "alice" / "settings.yaml").write_text(
+        "select: {tier_sizes: {high: 0.25}, tier_shares: {high: 1, medium: 0, low: 0}, min_tier_size: 2}\n"
+    )
+    settings = load_settings(credentials=False)
+    assert settings.select.tier_reach == (0.1, 0.3)
+    assert settings.select.tier_draws == (0.5, 0.2, 0.3)
+    assert settings.select.tier_step == 5
+    assert set(settings.warnings) == {
+        f"select.{old} no longer has an effect and is ignored; use select.{new} instead"
+        for old, new in (("tier_sizes", "tier_reach"), ("tier_shares", "tier_draws"), ("min_tier_size", "tier_step"))
+    }
 
 
 def test_retired_select_keys_and_sections_still_load_with_a_warning(isolated_home):
