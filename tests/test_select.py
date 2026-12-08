@@ -5,175 +5,102 @@ from datetime import date, timedelta
 import numpy as np
 import pytest
 
+from paperglean.attributes import RunContext
 from paperglean.config import load_settings
-from paperglean.membership import MembershipModels, _TopicModel
+from paperglean.membership import profile_seed_ids
 from paperglean.models import Bucket, DecisionType, Path, SourceRecord, Status
+from paperglean.pipeline.selection import SelectionDiversity, paper_scores
 from paperglean.profile import load_profile
-from paperglean.select import RoundQuota, round_quota, select_candidates
+from paperglean.read import age_out_feed_papers
+from paperglean.select import RoundQuota, explore_candidates, explore_venues, round_quota
 from paperglean.store.db import Database
 
 TODAY = date(2026, 11, 21)
-VERSION = "2026-11-21T03:00:00Z"
 
 
-def _record(title, bucket, age, *, venue=None, year=None, tier=None):
-    defaults = {Bucket.JOURNAL: "JMLR", Bucket.CONFERENCE: "ICLR"}
+def _record(title, bucket, age, *, year=None, tier=None):
+    venues = {Bucket.JOURNAL: "JMLR", Bucket.CONFERENCE: "ICLR"}
     return SourceRecord(
         title=title, abstract="Abstract", authors=(), paper_date=TODAY - timedelta(days=age),
         bucket=bucket, source=bucket.value, source_id=title, url="https://example.org/paper",
-        venue=venue if venue is not None else defaults.get(bucket), venue_year=year, decision_type=tier,
+        venue=venues.get(bucket), venue_year=year, decision_type=tier,
     )
 
 
-class _Added(int):
-    @property
-    def paper_id(self):
-        return int(self)
-
-
-def _add(db, title, bucket, age, score, *, year=None, tier=None):
-    """An embedded paper whose vector a `_models()` topic scores at `score`."""
+def _add(db, settings, title, bucket, age, *, year=None, tier=None):
     paper_id = db.upsert_paper(_record(title, bucket, age, year=year, tier=tier))
-    logit = float(np.log(score / (1 - score))) if 0 < score < 1 else (9.0 if score >= 1 else -9.0)
-    db.save_embedding(paper_id, load_settings().embedding.space, np.array([logit, 0.0], dtype=np.float32))
+    db.save_embedding(paper_id, settings.embedding.space, np.array([1.0, 0.0], dtype=np.float32))
     db.set_status(paper_id, Status.EMBEDDED)
-    return _Added(paper_id)
+    return paper_id
 
 
-def _settings(**changes):
+def test_explore_eligibility_excludes_members_seeds_and_screenings():
     settings = load_settings()
-    return replace(settings, embedding=replace(settings.embedding, dimensions=2), **changes)
-
-
-def _models():
-    return MembershipModels(
-        model_version=VERSION, embedding_model=load_settings().embedding.space,
-        topics={"t_icl": _TopicModel(np.array([1.0, 0.0]), 0.0)},
-    )
-
-
-def _queue_titles(db, candidates, queue):
-    return [db.get_paper(candidate.paper_id).title for candidate in candidates if candidate.queue == queue]
-
-
-def _selection_fixture(db):
-    return [
-        _add(db, "Recent arXiv third", Bucket.ARXIV, 1, 0.2),
-        _add(db, "Recent arXiv first", Bucket.ARXIV, 0, 0.8),
-        _add(db, "Recent arXiv second", Bucket.ARXIV, 7, 0.6),
-        _add(db, "Expired arXiv high score", Bucket.ARXIV, 8, 1.0),
-        _add(db, "Future arXiv high score", Bucket.ARXIV, -1, 1.0),
-        _add(db, "High-score older journal", Bucket.JOURNAL, 40, 0.8),
-        _add(db, "High-score oldest journal", Bucket.JOURNAL, 90, 0.9),
-        _add(db, "Newer journal", Bucket.JOURNAL, 2, 0.1),
-        _add(db, "Older journal", Bucket.JOURNAL, 3, 0.4),
-        _add(db, "Oldest journal", Bucket.JOURNAL, 4, 0.7),
-        _add(db, "Interest poster", Bucket.CONFERENCE, 30, 0.95, year=2026, tier=DecisionType.POSTER),
-        _add(db, "Interest oral", Bucket.CONFERENCE, 30, 0.9, year=2026, tier=DecisionType.ORAL),
-        _add(db, "Explore oral", Bucket.CONFERENCE, 30, 0.1, year=2026, tier=DecisionType.ORAL),
-        _add(db, "Explore untiered", Bucket.CONFERENCE, 30, 0.2, year=2026, tier=DecisionType.UNTIERED),
-        _add(db, "Explore spotlight", Bucket.CONFERENCE, 30, 0.4, year=2026, tier=DecisionType.SPOTLIGHT),
-        _add(db, "Explore second spotlight", Bucket.CONFERENCE, 30, 0.4, year=2026, tier=DecisionType.SPOTLIGHT),
-        _add(db, "Explore older oral", Bucket.CONFERENCE, 300, 0.5, year=2025, tier=DecisionType.ORAL),
-        _add(db, "Explore older spotlight", Bucket.CONFERENCE, 300, 0.1, year=2025, tier=DecisionType.SPOTLIGHT),
-        _add(db, "Excluded poster", Bucket.CONFERENCE, 30, 0.7, year=2026, tier=DecisionType.POSTER),
-    ]
-
-
-def test_explore_queues_apply_quota_ordering_and_deduplication():
-    settings = _settings(try_factor=2)
-    profile = replace(
-        load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate),
-        quotas={"interest": {"arxiv": 1, "jmlr": 1, "iclr": 1}, "explore": {"jmlr": 1, "iclr": 3}},
-    )
-    with Database(":memory:") as db, Database(":memory:") as other:
-        _selection_fixture(db)
-        _selection_fixture(other)
-        candidates = select_candidates(db, settings, profile, TODAY, models=_models())
-
-        # The Interest path picks no candidates: its Interest loop screens Members one at a time.
-        assert {candidate.path for candidate in candidates} == {Path.EXPLORE}
-        assert _queue_titles(db, candidates, "explore.jmlr") == ["Newer journal", "Older journal"]
-        conferences = _queue_titles(db, candidates, "explore.iclr")
-        assert set(conferences[:3]) == {"Interest oral", "Explore oral", "Explore untiered"}
-        assert set(conferences[3:5]) == {"Explore spotlight", "Explore second spotlight"}
-        assert conferences[5:] == ["Explore older oral"]
-        assert len({candidate.paper_id for candidate in candidates}) == len(candidates) == 8
-        assert select_candidates(other, settings, profile, TODAY, models=_models()) == candidates
-        for queue in ("explore.iclr", "explore.jmlr"):
-            positions = [candidate.queue_pos for candidate in candidates if candidate.queue == queue]
-            assert positions == list(range(1, len(positions) + 1))
-        # Each candidate carries its topics' membership probabilities.
-        assert all(candidate.topic_scores.keys() == {"t_icl"} for candidate in candidates)
-        assert all(candidate.gate_score == candidate.topic_scores["t_icl"] for candidate in candidates)
-        assert all(candidate.gate_model_version == VERSION for candidate in candidates)
-        newer = candidates[[c.queue for c in candidates].index("explore.jmlr")]
-        assert newer.gate_score == pytest.approx(0.1, abs=1e-3)
-        # Members belong to the Interest path, and rejected papers are not eligible again.
-        db.set_status(candidates[0].paper_id, Status.REJECTED)
-        again = select_candidates(db, settings, profile, TODAY, members=frozenset({newer.paper_id}))
-        assert not {candidates[0].paper_id, newer.paper_id} & {candidate.paper_id for candidate in again}
-
-
-@pytest.mark.parametrize("scored", [False, True])
-def test_explore_only_keeps_eligible_papers_and_optional_scores(scored):
-    settings = _settings()
     profile = load_profile("tests/fixtures/gate/profile.yaml", settings.gate)
-    profile = replace(
-        profile, paths={"interest": False, "explore": True},
-        topics=profile.topics if scored else (),
-    )
     with Database(":memory:") as db:
-        seed = _add(db, "Beta seed 1", Bucket.JOURNAL, 0, 0.7)
-        journal = _add(db, "Eligible journal", Bucket.JOURNAL, 1, 0.4)
-        screened = _add(db, "Screened journal", Bucket.JOURNAL, 2, 0.5)
+        _add(db, settings, "Beta seed 1", Bucket.JOURNAL, 0)
+        screened = _add(db, settings, "Screened journal", Bucket.JOURNAL, 4)
+        member = _add(db, settings, "Member oral", Bucket.CONFERENCE, 4, tier=DecisionType.ORAL)
+        journal = _add(db, settings, "Eligible journal", Bucket.JOURNAL, 30)
+        oral = _add(db, settings, "Older oral", Bucket.CONFERENCE, 300, tier=DecisionType.ORAL)
+        spotlight = _add(db, settings, "Spotlight", Bucket.CONFERENCE, 30, tier=DecisionType.SPOTLIGHT)
+        untiered = _add(db, settings, "Untiered", Bucket.CONFERENCE, 30, tier=DecisionType.UNTIERED)
+        _add(db, settings, "Poster", Bucket.CONFERENCE, 1, tier=DecisionType.POSTER)
+        _add(db, settings, "Preprint", Bucket.ARXIV, 0)
         db.upsert_paper(_record("Ingested journal", Bucket.JOURNAL, 3))
-        mismatched = db.upsert_paper(
-            _record("ICLR listed as a journal", Bucket.JOURNAL, 0, venue="ICLR",
-                    year=2026, tier=DecisionType.ORAL),
-            seed_only=True,
-        )
-        db.set_status(mismatched, Status.EMBEDDED)
-        profile = replace(profile, quotas={**profile.quotas, "explore": {"iclr": 1, "jmlr": 1}})
         db.conn.execute("""
             INSERT INTO screenings (paper_id, run_date, path, queue, queue_topic, llm_model, profile_hash,
                                     output_json, quality, passed)
             VALUES (?, ?, 'explore', 'explore.jmlr', NULL, 'model', 'hash', '{}', 4, 1)
-        """, (screened.paper_id, TODAY.isoformat()))
-        candidates = select_candidates(db, settings, profile, TODAY, models=_models() if scored else None)
+        """, (screened, TODAY.isoformat()))
 
-        assert all(candidate.queue == "explore.jmlr" and candidate.queue_topic is None for candidate in candidates)
-        # A resolved seed is excluded only while its topic is in the profile.
-        assert [candidate.paper_id for candidate in candidates] == (
-            [journal.paper_id] if scored else [seed.paper_id, journal.paper_id]
-        )
-        assert candidates[-1].gate_score == (pytest.approx(0.4, abs=1e-3) if scored else None)
-        assert candidates[-1].topic_scores == ({"t_icl": pytest.approx(0.4, abs=1e-3)} if scored else {})
-        assert candidates[-1].gate_model_version == (VERSION if scored else None)
+        pools = explore_candidates(db, {"iclr", "jmlr"}, excluded={member} | profile_seed_ids(db, profile))
+        assert pools == {"jmlr": [journal], "iclr": [oral, spotlight, untiered]}
 
 
 def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
-    settings = _settings()
-    profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
-    profile = replace(profile, paths={"interest": False, "explore": True}, topics=())
+    settings = load_settings()
     with Database(":memory:") as db:
-        expired = _add(db, "Eventually a conference paper", Bucket.ARXIV, 8, 0.5)
-        boundary = _add(db, "Boundary arXiv date", Bucket.ARXIV, 7, 0.5)
-        journal = _add(db, "Journal archive", Bucket.JOURNAL, 100, 0.5)
-        db.save_embedding(expired.paper_id, "other-model", np.array([0, 1]))
+        expired = _add(db, settings, "Eventually a conference paper", Bucket.ARXIV, 8)
+        boundary = _add(db, settings, "Boundary arXiv date", Bucket.ARXIV, 7)
+        age_out_feed_papers(db, settings, TODAY, skip=set())
+        assert db.get_paper(boundary).status == Status.EMBEDDED
+        assert db.get_paper(expired).status == Status.AGED_OUT
+        published = _record("Eventually a conference paper", Bucket.CONFERENCE, 8,
+                            year=2026, tier=DecisionType.ORAL)
+        assert db.upsert_paper(published) == expired
+        assert db.get_paper(expired).status == Status.EMBEDDED
+        assert explore_candidates(db, {"iclr"}, excluded=set()) == {"iclr": [expired]}
 
-        candidates = select_candidates(db, settings, profile, TODAY)
-        assert [candidate.paper_id for candidate in candidates] == [journal.paper_id]
-        assert db.get_paper(boundary.paper_id).status == Status.EMBEDDED
-        assert db.get_paper(expired.paper_id).status == Status.AGED_OUT
-        published = _record(
-            "Eventually a conference paper", Bucket.CONFERENCE, 8,
-            year=2026, tier=DecisionType.ORAL,
-        )
-        assert db.upsert_paper(published) == expired.paper_id
-        assert db.get_paper(expired.paper_id).status == Status.EMBEDDED
-        candidates = select_candidates(db, settings, profile, TODAY)
-        assert _queue_titles(db, candidates, "explore.iclr") == ["Eventually a conference paper"]
+
+def test_paper_scores_include_read_members_and_posters_in_their_universes():
+    settings = load_settings(credentials=False)
+    settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
+    profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    profile = replace(profile, quotas={"interest": {"arxiv": 1}, "explore": {"iclr": 1}})
+    with Database(":memory:") as db:
+        member = _add(db, settings, "Member", Bucket.JOURNAL, 1)
+        poster = _add(db, settings, "Poster", Bucket.CONFERENCE, 8, tier=DecisionType.POSTER)
+        earlier_card = _add(db, settings, "Earlier oral", Bucket.CONFERENCE, 8, tier=DecisionType.ORAL)
+        boundary_card = _add(db, settings, "Boundary oral", Bucket.CONFERENCE, 35, tier=DecisionType.ORAL)
+        for paper_id, age in ((earlier_card, 13), (boundary_card, 14), (member, -1)):
+            db.insert_screening(
+                paper_id=paper_id, run_date=TODAY - timedelta(days=age), path="explore", queue="explore.iclr",
+                queue_topic=None, queue_pos=1, gate_score=None, gate_topic_id=None, llm_model="m", profile_hash="h",
+                output={}, quality=4, score_capped=False, topic_id=None, suggested_topic=None, passed=True,
+                reject_reason=None, tokens_in=0, tokens_cached=0, tokens_out=0, selection=None,
+            )
+        topic = profile.active_topics[0].id
+        ctx = RunContext(db, settings, profile, TODAY, {topic: {member: 0.9}})
+        geometry = SelectionDiversity(ctx)
+        assert len(geometry.universe(topic).coverage.universe) == 1
+        assert len(geometry.universe(None).coverage.universe) == 3
+        assert geometry.initial == [earlier_card]
+        scores = paper_scores(ctx, [member, poster])
+        assert scores[member].interest.prior == 0.5
+        assert scores[poster].interest.prior == pytest.approx(1 / 3)
+        assert scores[poster].pre_quality == 0.125
+        assert scores[member].diversity.nearest == scores[poster].diversity.nearest == earlier_card
 
 
 def test_round_quota_reads_one_queue_and_rejects_the_rest():
@@ -194,17 +121,11 @@ def test_round_quota_reads_one_queue_and_rejects_the_rest():
             round_quota(value, topic_id, profile)
 
 
-def test_round_quota_replaces_the_profile_queues():
-    settings = _settings(try_factor=1)
-    profile = replace(
-        load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate),
-        paths={"interest": True, "explore": False},
-        quotas={"interest": {"arxiv": 1, "jmlr": 1}, "explore": {}},
-    )
-    with Database(":memory:") as db:
-        _selection_fixture(db)
-        # An Interest round picks no candidates; an Explore round runs even when the profile's Explore path is off.
-        assert select_candidates(db, settings, profile, TODAY, only=RoundQuota(Path.INTEREST, "jmlr", 2)) == []
-        explore = select_candidates(db, settings, profile, TODAY, only=RoundQuota(Path.EXPLORE, "jmlr", 1))
-        assert [(candidate.queue, candidate.path) for candidate in explore] == [("explore.jmlr", Path.EXPLORE)]
-        assert _queue_titles(db, explore, "explore.jmlr") == ["Newer journal"]
+def test_explore_venues_respect_profile_order_and_override():
+    settings = load_settings()
+    profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    profile = replace(profile, paths={"interest": False, "explore": True},
+                      quotas={"interest": {}, "explore": {"jmlr": 1, "iclr": 3}})
+    assert list(explore_venues(profile)) == ["jmlr", "iclr"]
+    assert explore_venues(profile, RoundQuota(Path.INTEREST, "jmlr", 2)) == {}
+    assert explore_venues(profile, RoundQuota(Path.EXPLORE, "neurips", 2)) == {"neurips": 2}

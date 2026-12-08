@@ -20,7 +20,8 @@ from paperglean.membership import (
 from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.profile import load_profile
 from paperglean.review import status_report
-from paperglean.select import select_candidates
+from paperglean.select import explore_candidates
+from paperglean.membership import profile_seed_ids
 from paperglean.sources.ingest import ingest_list
 from paperglean.paths import user_paths
 from paperglean.store.db import Database, utc_now
@@ -238,10 +239,8 @@ def test_resolved_journal_seeds_are_never_members_or_candidates(tmp_path):
         assert membership_status(tmp_path)[0]["seeds_ok"] == 5
         assert not {seed_id, inactive_id} & set(members(db, settings, models)["t_beta"])
         explore_only = replace(profile, paths={**profile.paths, "interest": False})
-        candidates = select_candidates(db, settings, explore_only, TODAY, models=models)
-        assert [(candidate.paper_id, candidate.queue) for candidate in candidates] == [(actual, "explore.jmlr")]
-        assert candidates[0].topic_scores.keys() == {"t_beta"}
-        assert candidates[0].gate_score == candidates[0].topic_scores["t_beta"]
+        candidates = explore_candidates(db, {"jmlr"}, excluded=profile_seed_ids(db, explore_only))
+        assert candidates == {"jmlr": [actual]}
         assert ingest_list(db)[0]["papers"] == 1
         assert status_report(db, TODAY, tmp_path, profile=profile)["pool"] == {"journal": 1}
         assert db.upsert_paper(seed) == seed_id

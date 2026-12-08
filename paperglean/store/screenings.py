@@ -81,12 +81,10 @@ class ScreeningQueries(StoreBase):
             )
         }
 
-    def covering_cards(self, topic_id: str, *, after: date | None, until: date) -> list[int]:
-        """Paper ids of the topic's Interest cards (passed screenings of its slots, numbered or not yet) dated after
-        `after` (any date when None) and up to `until`, oldest first."""
-        query = """SELECT paper_id FROM screenings
-                   WHERE path = 'interest' AND passed = 1 AND queue_topic = ? AND run_date <= ?"""
-        params: tuple = (topic_id, until.isoformat())
+    def covering_cards(self, *, after: date | None, until: date) -> list[int]:
+        """Passed Screenings of either path, dated after `after` and through `until`, oldest first."""
+        query = "SELECT paper_id FROM screenings WHERE passed = 1 AND run_date <= ?"
+        params: tuple = (until.isoformat(),)
         if after is not None:
             query += " AND run_date > ?"
             params += (after.isoformat(),)
@@ -211,8 +209,10 @@ class ScreeningQueries(StoreBase):
                 f"""
                 SELECT COALESCE(json_extract(s.selection_json, '$.method'), 'random') AS method,
                        json_extract(s.selection_json, '$.cluster.kind') AS kind,
-                       json_extract(s.selection_json, '$.cluster.map_kind') AS map_kind,
-                       json_extract(s.selection_json, '$.cluster.tier') AS tier,
+                       COALESCE(json_extract(s.selection_json, '$.cluster.map_kind'),
+                                json_extract(s.selection_json, '$.cluster_kind')) AS map_kind,
+                       COALESCE(json_extract(s.selection_json, '$.cluster.tier'),
+                                json_extract(s.selection_json, '$.tier')) AS tier,
                        CASE WHEN {ENGAGED} THEN 1 ELSE 0 END AS engaged
                 FROM screenings s JOIN feedback f USING (paper_id)
                 WHERE s.path = 'explore' AND s.card_no IS NOT NULL
@@ -222,13 +222,13 @@ class ScreeningQueries(StoreBase):
         ]
 
     def card_cluster_ids(self, run_date: date) -> list[int]:
-        """Distinct Explore clusters recorded in a day's passed screenings."""
+        """Distinct Explore Clusters recorded in a day's passed Screenings."""
         return [
             row[0] for row in self.conn.execute(
                 """
-                SELECT DISTINCT json_extract(selection_json, '$.cluster.id') FROM screenings
-                WHERE run_date = ? AND passed = 1
-                AND json_extract(selection_json, '$.cluster.id') IS NOT NULL
+                SELECT DISTINCT COALESCE(json_extract(selection_json, '$.cluster_id'),
+                                         json_extract(selection_json, '$.cluster.id')) AS cluster_id
+                FROM screenings WHERE run_date = ? AND passed = 1 AND path = 'explore' AND cluster_id IS NOT NULL
                 """, (run_date.isoformat(),),
             )
         ]

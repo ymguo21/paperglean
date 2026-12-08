@@ -207,11 +207,10 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         from paperglean.discovery import discovery_report
         from paperglean.membership import explore_auc, membership_status
 
-        passed_over = settings.discovery.passed_over_weight > 0
         _print_json({
             "topics": membership_status(paths.gate_dir),
-            "explore_feedback": explore_auc(db, passed_over=passed_over),
-            "discovery": discovery_report(db, passed_over=passed_over),
+            "explore_feedback": explore_auc(db, passed_over=True),
+            "discovery": discovery_report(db, passed_over=True),
         })
         return 0
 

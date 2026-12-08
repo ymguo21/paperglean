@@ -51,8 +51,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
         selection = json.loads(row["selection_json"]) if row["selection_json"] else {}
         method = selection.get("method")
-        # Cards the Interest loop (or Select before it) took carry the Interest attribute's probability; older cards
-        # the ranking gate's score.
+        # Coverage and Select record Interest. Earlier Cards expose the gate score.
         interest = selection.get("interest") if method in ("coverage", "select") else row["gate_score"]
         # Only cards Select took from the Reserve have a Diversity label.
         diversity = selection.get("diversity") if method == "select" else None

@@ -9,8 +9,8 @@ WEIGHT_KEYS = ("positive", "weak_negative", "negative")
 
 @dataclass(frozen=True, kw_only=True)
 class InterestSettings:
-    enabled: bool  # false: every paper gets the same Interest, as with too few examples
-    min_examples: int  # engaged and not-engaged cards each needed to train; with fewer, Interest stays neutral
+    enabled: bool  # false selects with the Interest priors
+    min_examples: int  # engaged and not-engaged Cards each needed for a path to rank by Interest
     positive: float  # a card rated 4-5 for Interest, or deep-marked without an Interest rating
     weak_negative: float  # a card marked read with neither an Interest rating nor a deep mark
     negative: float  # a card rated 1-2 for Interest
