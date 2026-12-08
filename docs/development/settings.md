@@ -37,38 +37,43 @@ the profile is a separate file and is not made of sections.
 ## How a section is declared
 
 ```python
-# paperglean/discovery_settings.py
+# paperglean/discovery_settings.py (shortened)
 @dataclass(frozen=True, kw_only=True)
 class DiscoverySettings:
     papers_per_cluster: int
     rebuild_days: int
-    adjacent_share: float
-    core_share: float
+    tier_sizes: tuple[float, float]
+    tier_shares: tuple[float, float, float]
+    recency_discount: float
+    recency_days: int
     passed_over_weight: float
 
 
 def _load(raw: dict) -> DiscoverySettings:
-    share = number(raw.get("adjacent_share"), "discovery.adjacent_share", allow_zero=True)
-    if share > 1:
-        raise ConfigError("discovery.adjacent_share must be between 0 and 1")
-    core_share = number(raw.get("core_share"), "discovery.core_share", allow_zero=True)
-    if core_share > 1:
-        raise ConfigError("discovery.core_share must be between 0 and 1")
-    passed_over = number(raw.get("passed_over_weight"), "discovery.passed_over_weight", allow_zero=True)
-    if passed_over > 1:
-        raise ConfigError("discovery.passed_over_weight must be between 0 and 1")
+    sizes_raw = mapping(raw.get("tier_sizes"), "discovery.tier_sizes")
+    ...  # each tier size and share is checked, and the shares must keep a higher tier likelier
+    discount = number(raw.get("recency_discount"), "discovery.recency_discount", allow_zero=True)
+    if discount > 1:
+        raise ConfigError("discovery.recency_discount must be between 0 and 1")
+    ...
     return DiscoverySettings(
         papers_per_cluster=integer(raw.get("papers_per_cluster"), "discovery.papers_per_cluster", 10),
         rebuild_days=integer(raw.get("rebuild_days"), "discovery.rebuild_days", 1),
-        adjacent_share=share,
-        core_share=core_share,
+        tier_sizes=(high, medium),
+        tier_shares=shares,
+        recency_discount=discount,
+        recency_days=integer(raw.get("recency_days"), "discovery.recency_days", 0),
         passed_over_weight=passed_over,
     )
 
 
 register(Section(
     "discovery", _load,
-    keys=("papers_per_cluster", "rebuild_days", "adjacent_share", "core_share", "passed_over_weight"),
+    keys=(
+        "papers_per_cluster", "rebuild_days", "tier_sizes.high", "tier_sizes.medium", "tier_shares.high",
+        "tier_shares.medium", "tier_shares.low", "recency_discount", "recency_days", "passed_over_weight",
+    ),
+    retired_keys={"adjacent_share": _TIER_SHARES, "core_share": _TIER_SHARES},
 ))
 ```
 
@@ -82,12 +87,14 @@ value the code reads (a frozen dataclass for a mapping). The other fields are do
   and validated by the loader.
 - `unknown`: what happens to a key outside `keys` (below), and `hint`, text appended to that message.
 - `optional`: keys in `keys` that have no default in the bundled file.
+- `retired_keys`: top-level keys of the section that no longer have an effect, each mapped to the setting
+  that replaced it (below).
 - `missing`: the value the loader receives when the key is absent from both files.
 - `env` and `finish`: the `.env` variables the section reads, and a step that receives the loaded
   value and those credentials (an empty mapping when credentials are not loaded), such as applying
   `EMBED_MODEL` or `LLM_MODEL`.
 
-Names in error messages are the names users write (`discovery.adjacent_share`). Agents and
+Names in error messages are the names users write (`discovery.recency_discount`). Agents and
 playbooks quote these messages, so keep existing ones unchanged.
 
 Sections check venue ids, embedding providers, LLM backends, rubrics and fetchers against their
@@ -135,6 +142,12 @@ setting and is ignored (known keys in <name>: ...)`. Unknown top-level keys are 
 with such keys must keep loading; every other mapping section rejects. Choose `reject` for a new
 section. A removed top-level key whose users must act is retired with `retire(key, message)`,
 which fails to load a user file that still has it (`journals` is the one retired key).
+
+A key inside a section that no longer has an effect, but whose old value does no harm, goes in the
+section's `retired_keys` with its replacement. A user file that still sets it loads, even in a
+section that rejects unknown keys, and `paperglean check` prints `WARN Settings — <file>: <name>.<key>
+no longer has an effect and is ignored; use <replacement> instead`. `discovery.adjacent_share` and
+`discovery.core_share` are retired this way: `discovery.tier_shares` replaced them.
 
 ## Credentials
 

@@ -131,10 +131,13 @@ class WhyReader:
                 "id": cluster["id"], "label": label, "keywords": cluster.get("keywords") or keywords,
                 "kind": cluster["kind"], "liked": cluster["liked"], "disliked": cluster["disliked"],
                 "near_topics": [self.names.get(topic, topic) for topic in cluster["near_topics"]],
-                # Selections recorded before gate-scored kinds and passed-over counts, or before Explore drew core
-                # clusters (`map_kind`), lack these: None.
+                # Selections recorded before gate-scored kinds and passed-over counts, before Explore drew core
+                # clusters (`map_kind`), or before interest tiers (`tier` to `recent_days`), lack these: None.
                 "interest_share": cluster.get("interest_share"), "passed_over": cluster.get("passed_over"),
-                "map_kind": cluster.get("map_kind"),
+                "map_kind": cluster.get("map_kind"), "tier": cluster.get("tier"), "interest": cluster.get("interest"),
+                "recent_cards": cluster.get("recent_cards"), "recent_days": cluster.get("recent_days"),
+                # Picks this run made from the cluster before this one; None before clusters could repeat in a day.
+                "run_picks": cluster.get("run_picks"),
             }
         screened_topic = row["topic_id"] if row["topic_id"] in self.active else None
         queue_topic = row["queue_topic"] if row["path"] == "interest" else None
