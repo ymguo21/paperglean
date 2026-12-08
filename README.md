@@ -6,10 +6,10 @@
 them past the abstract, and hands the best to your coding agent for a deep read.**
 
 Keeping up with a field is a second job. Keyword alerts can't tell your topic from its neighbours,
-abstracts oversell, recommenders won't say why they picked a paper, and reading one properly means
-juggling PDFs, chats and notes. PaperGlean turns that into one loop that runs on its own every
-morning and that you shape just by talking to your coding agent. Your paper pool, ratings and
-notes stay on your machine.
+abstracts oversell, recommenders keep serving more of the same without saying why, and reading one
+paper properly means juggling PDFs, chats and notes. PaperGlean turns that into one loop that runs
+on its own every morning and that you shape just by talking to your coding agent. Your paper pool,
+ratings and notes stay on your machine.
 
 ## One loop, end to end
 
@@ -18,20 +18,24 @@ notes stay on your machine.
 1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
    join the same local pool whenever you ask.
-2. **Choose, along two paths.** PaperGlean picks by three principles: **Interest**, **Diversity**
-   and **Quality**.
-   - **Interest: your topics.** Each topic is defined by its seed papers, and your ratings never
-     narrow it. Each day PaperGlean screens the topic's papers one at a time, each time the one that
-     best covers what your recent cards leave out, leaning toward strong venues and, once it knows
-     your taste well enough, toward papers likely to interest you, so you do not get one more of a
-     line you have already seen.
-   - **Explore: beyond your topics.** The rest of the pool is mapped into research clusters.
-     Explore samples them, leaning toward the clusters you have shown interest in while still
-     trying new ones, and drawing less from those it showed you recently.
-3. **Screen.** PaperGlean fetches the full text, reads the introduction and conclusion, and writes
-   a one-line gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to
-   5 with its reasons, judged against your own quality preferences. A paper under your quality bar
-   is never shown.
+2. **Choose, along two paths.** The **Interest path** stays inside your topics, each marked out by
+   its seed papers. The **Explore path** looks beyond them, at accepted conference and journal
+   papers outside your topics, mapped into research clusters. Both paths pick one paper at a time,
+   by the same three principles:
+   - **Interest.** Your ratings on either path teach PaperGlean what you enjoy. It leans toward
+     papers like the ones you rated highly while keeping room for the rest, and it checks its
+     predictions against your own ratings before relying on them. Ratings never shrink a topic.
+   - **Diversity.** Each pick is the paper that best covers what your recent cards, from either
+     path, leave out, so you don't get one more of a line you have just seen.
+   - **Quality.** Before reading anything, PaperGlean leans toward papers with high reviewer
+     ratings and toward orals and spotlights. You decide whether diversity or quality comes first,
+     or how to balance the two.
+3. **Screen.** PaperGlean fetches the paper and reads its abstract, outline, introduction and
+   conclusion, without seeing its authors, venue or reviews. It writes a one-line gist, a
+   **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to 5 with its reasons,
+   judged against your own quality preferences. A paper under your quality bar, or one that touches
+   something you never want to see, is never shown. One that passes becomes a card at once, so the
+   next pick already takes it into account.
 4. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
    you've read, and click a score to see why a paper was recommended. Every rating shapes what
    you see next and sharpens your quality bar.
@@ -57,7 +61,7 @@ your approval first. No YAML by hand.
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
 | **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores |
-| **How cards are chosen** | How widely the Interest path spreads a topic's cards, how much your Interest steers it, how many papers a slot may try, and how Explore splits its picks between the clusters you have shown interest in and the rest |
+| **How cards are chosen** | Diversity first, quality first or a balance of the two, for both paths at once; how strongly your Interest steers the picks; how long a card counts as recent; how many papers a slot may try |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
 | **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
@@ -121,7 +125,7 @@ You operate PaperGlean by talking to your coding agent. It follows the
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
 | **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note, and as a Notion page once you set one up, under one of your profile's topics. |
-| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra`, which screens more of each topic's papers for new cards, screens fresh Explore picks and appends the new cards to today's page. The daily schedule is unaffected. |
+| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra`, which picks and screens more papers on both paths and appends the new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
 | **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
@@ -185,8 +189,8 @@ the local files.
 
 - `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
   including the web port, seed proposals, `archive/` for deep-read notes, an
-  optional `notion.json` for Notion archiving, and `data/` for the database, Membership Model
-  reports, the Interest model, and logs.
+  optional `notion.json` for Notion archiving, and `data/` for the database, the Membership Model
+  and Interest reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, shared pacing locks for paper sources, and
   `plugins/` for your own plugins.
