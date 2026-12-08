@@ -23,17 +23,16 @@ Subclass one of the three bases in `paperglean/attributes/base.py` and implement
 | `Quality` | `values(ctx, topic_id, paper_ids) -> {paper_id: float}` | 1 to 5, for every paper with a Screening. A paper left out is never selected |
 | `Interest` | `values(ctx, topic_id, paper_ids) -> {paper_id: float}` | A probability, 0 to 1, for any paper with a vector, read or not. Do not rescale it. A paper left out counts as the lowest value of the topic's Reserve |
 
-Every attribute also has, with neutral defaults in the base class:
+Every attribute also has, with a neutral default in the base class:
 
 - `update(ctx) -> dict`: the module's work in a daily run (label new papers, refit a calibration, train a model).
   The run calls it once, after the read stage and before Select, for Diversity, Quality and Interest in that
   order. The dict it returns is stored in the run's statistics under `attributes.<name>`; LLM usage goes under its
   key `llm` as `{calls, tokens_in, tokens_cached, tokens_out}` and is added to the run's totals. Storage and
   migrations are the module's own.
-- `estimate(ctx, topic_id, paper_ids) -> {paper_id: float}`: the raw value expected *before* a paper is read. The
-  read stage passes the estimates to `read_order` (`paperglean/pipeline/reading.py`). Full mode, the only mode
-  built, ignores them; a later budget mode will order reading by the same product as Select. Return `{}` when the
-  module cannot estimate: the default.
+
+No attribute orders reading: the read stage reads every Member, slot by slot and newest first
+(`paperglean/pipeline/reading.py`), and before a paper is read it has no label and no Quality.
 
 `ctx` is a `RunContext`: the database, settings, profile, run date, and for a daily run each active topic's
 Reserve (`ctx.reserve[topic_id]`, paper ids) and published cards (`ctx.cards[topic_id]`, oldest first). Outside a
@@ -50,7 +49,7 @@ hit or with Quality under the profile's floor (`tau_q`), whatever the attributes
 |---|---|---|
 | Diversity | `NoLabels`: no paper has a label | n = 0 for every paper |
 | Quality | `ScreeningScore`: the score stored with the paper's Screening | as before the refactor |
-| Interest | `ConstantInterest`: 0.5 for every paper, also as its estimate | every paper gets the middle of the Interest range, so the order does not change |
+| Interest | `ConstantInterest`: 0.5 for every paper | every paper gets the middle of the Interest range, so the order does not change |
 
 `load_attributes` uses `ScreenedQuality` (`paperglean/quality/`) for Quality: the screening's sub-scores
 composed in code, through the calibration its `update` refits from the reader's quality scores
@@ -60,7 +59,7 @@ composed in code, through the calibration its `update` refits from the reader's 
 
 `ReaderInterest` (`paperglean/attributes/interest.py`) replaces `ConstantInterest` while `interest.enabled` is true,
 the default. Its `update` trains one logistic regression per reader on the reader's Interest-path cards and stores it
-in `user/<user_id>/data/interest.json`, replacing the previous one; `values` and `estimate` both return its
+in `user/<user_id>/data/interest.json`, replacing the previous one; `values` returns its
 probability for any paper with a vector, and 0.5 for a paper without one.
 
 | Card | Example | Weight (`interest.weights`) |

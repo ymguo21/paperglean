@@ -109,9 +109,12 @@ select:
   quality_range: [0.5, 1.0]        # Quality 1 to 5 maps linearly onto this range
   interest_range: [0.9, 1.0]       # Interest (a probability, 0 to 1) maps linearly onto this range
 
-# The read stage screens unread Members slot by slot (newest first within a slot) and puts every one in a Reserve.
+# The read stage screens every Member once, slot by slot (newest first within a slot), and puts each in a Reserve.
+# max_per_run is how many it reads per run, over all topics (one LLM call each); the rest wait for the next run.
+# A smaller number fills the Reserves more slowly, and Diversity is less accurate until a topic is fully read.
+# `paperglean status` shows the unread Members and how many runs reading them takes (`reading`).
 read:
-  max_per_run: 40                  # screenings per run over all topics (one LLM call each)
+  max_per_run: 50                  # Members screened per run, over all topics
 
 # Diversity labels: each screened paper of a topic gets one sentence stating the insight of its main claim, and a
 # topic's cards are spread over its labels. Labels are assigned against the topic's stored table, never redone.

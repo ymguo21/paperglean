@@ -1,6 +1,7 @@
 """Calculate quality calibration and operational diagnostics."""
 
 import json
+import math
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ from paperglean.diversity import diversity_status
 from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
+from paperglean.read import unread_counts
 from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.sources.ingest import feed_errors, ingest_list
 from paperglean.store.db import Database
@@ -182,9 +184,12 @@ def _queue_fill(item: dict) -> dict:
 
 def status_report(
     db: Database, today: date, gate_dir: Path | None = None, *,
-    profile: Profile | None = None, interest_path: Path | None = None,
+    profile: Profile | None = None, interest_path: Path | None = None, settings: Settings | None = None,
 ) -> dict:
-    """Recent runs, the pool, queues and usage, and the Interest model's report (None before its first training)."""
+    """Recent runs, the pool, queues and usage, and the Interest model's report (None before its first training).
+
+    With `settings` and `profile` it also counts the unread Members (`reading`, and `unread` per topic).
+    """
     gate_dir = user_paths().gate_dir if gate_dir is None else gate_dir
     interest_path = user_paths().interest_model if interest_path is None else interest_path
     cutoff = (today - timedelta(days=6)).isoformat()
@@ -228,6 +233,9 @@ def status_report(
     capped = db.count_capped_screenings(cutoff, today.isoformat())
     seeds = profile_seed_ids(db, profile) if profile is not None else frozenset()
     reserved = db.reserve_paper_ids()
+    unread = (
+        unread_counts(db, settings, profile, gate_dir, today) if settings is not None and profile is not None else None
+    )
     pool = Counter(
         bucket for paper_id, bucket in db.embedded_paper_buckets() if paper_id not in seeds and paper_id not in reserved
     )
@@ -241,16 +249,36 @@ def status_report(
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
         "diversity_labels": diversity_status(db, profile) if profile is not None else None,
-        "topics": _topic_status(db, gate_dir, profile, last_topics or {}),
+        "topics": _topic_status(db, gate_dir, profile, last_topics or {}, unread),
+        "reading": _reading_status(settings, unread),
         "interest": interest_status(interest_path),
     }
 
 
+def _reading_status(settings: Settings | None, unread: dict[str, int] | None) -> dict[str, Any] | None:
+    """How far the topics are from fully read: their unread Members and the runs it takes to read them all at
+    `read.max_per_run`, which all topics share. None when the Members cannot be counted (`unread_counts`)."""
+    if settings is None or unread is None:
+        return None
+    per_run = settings.read.max_per_run
+    total = sum(unread.values())
+    if not total:
+        return {"max_per_run": per_run, "unread": 0, "runs_to_read_all": 0, "note": "No Member is waiting to be read."}
+    if not per_run:
+        return {"max_per_run": 0, "unread": total, "runs_to_read_all": None,
+                "note": "read.max_per_run is 0, so no Member is read."}
+    return {
+        "max_per_run": per_run, "unread": total, "runs_to_read_all": math.ceil(total / per_run),
+        "note": "Runs to read every unread Member at read.max_per_run, assuming no new Members arrive.",
+    }
+
+
 def _topic_status(
-    db: Database, gate_dir: Path, profile: Profile | None, last: dict[str, Any],
+    db: Database, gate_dir: Path, profile: Profile | None, last: dict[str, Any], unread: dict[str, int] | None,
 ) -> dict[str, dict[str, Any]]:
-    """Each topic's Interest path: its Members (when its Membership Model was trained), its Reserve now, and what the
-    latest run that recorded topics read and selected, with the slots it left empty and why."""
+    """Each topic's Interest path: its Members (when its Membership Model was trained), how many of them are still
+    unread (None when they cannot be counted, `unread_counts`), its Reserve now, and what the latest run that recorded
+    topics read and selected, with the slots it left empty and why."""
     members = {row["topic_id"]: row["members"] for row in membership_status(gate_dir)}
     reserve = db.reserve_sizes()
     topic_ids = [topic.id for topic in profile.active_topics] if profile is not None else sorted(
@@ -258,7 +286,8 @@ def _topic_status(
     )
     return {
         topic_id: {
-            "members": members.get(topic_id), "reserve": reserve.get(topic_id, 0),
+            "members": members.get(topic_id), "unread": (unread or {}).get(topic_id),
+            "reserve": reserve.get(topic_id, 0),
             "last_run": {key: last[topic_id].get(key) for key in ("read", "cards", "empty")}
             if topic_id in last else None,
         }

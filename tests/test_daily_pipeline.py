@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 from paperglean.cards import read_cards
 from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
+from paperglean import daily
 from paperglean.daily import FILLED_NOTICE, run_daily
 from paperglean.attributes.interest import load_model as load_interest_model
 from paperglean.feedback import write_feedback
@@ -414,6 +415,68 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
         assert all(card["diversity"] is None for card in cards)
         assert read_summary(db, profile, gate_dir)["pool"]["last_run"]["job"] == "extra"
 
+
+
+def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch, tmp_path):
+    """`status` counts each topic's unread Members as the next run's read stage does, and how many runs reading them
+    all takes at `read.max_per_run`; it trains, embeds and screens nothing."""
+    settings, profile = inputs
+    settings = replace(settings, read=replace(settings.read, max_per_run=2))
+    topic, = profile.active_topics
+    profile = replace(profile, topics=(topic, replace(_second_topic(topic), quota={"arxiv": 1})),
+                      quotas={"interest": {"arxiv": 1}, "explore": {}})
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id: Extraction(
+        paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="Conclusion",
+    ))
+    monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, *_: Screening(
+        paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output,
+    ))
+    gate_dir = tmp_path / "gate"
+    with Database(tmp_path / "db.sqlite") as db:
+        before = status_report(db, DAY, gate_dir, profile=profile, settings=settings)
+        # No Membership Model yet: nothing to count.
+        assert before["reading"] is None and before["topics"]["t_icl"]["unread"] is None
+        for number in range(5):
+            db.upsert_paper(_record(f"Paper {number}"))
+        for number in range(3):
+            db.upsert_paper(_record(f"Second paper {number}"))
+        _background(db)
+        run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
+
+        def no_calls(*_args, **_kwargs):
+            pytest.fail("status must not train, fetch or screen")
+
+        names = ("train_membership", "extract_paper", "screen_paper")
+        kept = {name: getattr(daily, name) for name in names}
+        for name in names:
+            monkeypatch.setattr(daily, name, no_calls)
+        status = status_report(db, DAY, gate_dir, profile=profile, settings=settings)
+        # The run read one Member per slot: 4 + 2 are left, 2 a run.
+        assert {topic_id: entry["unread"] for topic_id, entry in status["topics"].items()} == {
+            "t_icl": 4, "t_second": 2,
+        }
+        assert status["reading"] == {
+            "max_per_run": 2, "unread": 6, "runs_to_read_all": 3,
+            "note": "Runs to read every unread Member at read.max_per_run, assuming no new Members arrive.",
+        }
+        assert status_report(db, DAY, gate_dir, profile=profile)["reading"] is None
+        stopped = replace(settings, read=replace(settings.read, max_per_run=0))
+        assert status_report(db, DAY, gate_dir, profile=profile, settings=stopped)["reading"]["runs_to_read_all"] is None
+        # Past the feed window the next run would age every unread Member out first.
+        late = DAY + timedelta(days=settings.arxiv_window_days + 1)
+        assert status_report(db, late, gate_dir, profile=profile, settings=settings)["reading"] == {
+            "max_per_run": 2, "unread": 0, "runs_to_read_all": 0, "note": "No Member is waiting to be read.",
+        }
+        # The next run finds exactly what status counted.
+        for name, value in kept.items():
+            monkeypatch.setattr(daily, name, value)
+        monkeypatch.setattr(daily, "extract_paper", lambda *_: None)
+        following = run_daily(db, settings, profile, Embeddings(), DAY + timedelta(days=1), gate_dir=gate_dir)
+        assert {topic_id: entry["unread"] for topic_id, entry in following["topics"].items()} == {
+            "t_icl": 4, "t_second": 2,
+        }
 
 def test_daily_run_trains_interest_and_selects_with_its_probability(inputs, monkeypatch, tmp_path):
     """The daily run uses the Interest module `load_attributes` wires in: it trains once enough cards are read, and

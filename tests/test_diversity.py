@@ -385,7 +385,6 @@ def test_the_attribute_labels_the_reserve_and_cards_of_the_run_context(db, llm, 
     assert diversity.shown(ctx, "t_alpha") == {first.id: 2}
     # Outside a daily run the cards come from the database.
     assert diversity.shown(replace(ctx, cards={}), "t_alpha") == {first.id: 2}
-    assert diversity.estimate(ctx, "t_alpha", cards) == {}
 
 
 def test_without_an_llm_the_run_is_skipped(db, profile, monkeypatch):

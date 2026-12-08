@@ -276,5 +276,7 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
     elif command == "status":
         from paperglean.review import status_report
 
-        _print_json(status_report(db, today, paths.gate_dir, profile=profile, interest_path=paths.interest_model))
+        _print_json(status_report(
+            db, today, paths.gate_dir, profile=profile, interest_path=paths.interest_model, settings=settings,
+        ))
     return 0

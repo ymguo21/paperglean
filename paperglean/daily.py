@@ -33,7 +33,9 @@ from paperglean.paths import shared_paths, user_paths
 from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
 from paperglean.pipeline.state import RunStats, TopicStats
 from paperglean.profile import Profile
-from paperglean.read import Members, age_out_feed_papers, read_slots, reading_list, unread_members
+from paperglean.read import (
+    Members, age_out_feed_papers, placed_topic, placed_topics, read_slots, reading_list, unread_members,
+)
 from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import RoundQuota, select_candidates, slot_key
@@ -222,31 +224,18 @@ def train_membership_models(
     return train_membership(run.db, run.settings, run.profile, client, seed_resolver, gate_dir, prepared=seeds)
 
 
-def _placed_topic(profile: Profile, topic_id: str | None, venue: str) -> str | None:
-    """The topic a Screening placed a paper under, when it may decide the paper's topic: an active topic with an
-    Interest quota at the paper's venue (any other could never show it). None otherwise."""
-    active = {topic.id: topic for topic in profile.active_topics}
-    if topic_id not in active or profile.topic_quota(active[topic_id]).get(venue, 0) <= 0:
-        return None
-    return topic_id
-
-
 def find_members(run: DailyRun, models: MembershipModels | None) -> Members:
     """Each active topic's Members, and the papers each topic's model accepts (`run.accepted`).
 
     A paper several models accept belongs to the topic its Screening placed it under, when that topic accepts it and
-    has a quota at its venue (`_placed_topic`), otherwise to the highest probability. Unshown Reserve rows follow their
+    has a quota at its venue (`placed_topic`), otherwise to the highest probability. Unshown Reserve rows follow their
     paper to the topic it is a Member of now.
     """
     if not run.profile.paths["interest"] or models is None or not models.topics:
         found: Members = {}
     else:
         run.accepted = membership_probabilities(run.db, run.settings, models)
-        preferred = {
-            paper_id: topic_id for paper_id, (placed, venue) in run.db.reserve_placements().items()
-            if (topic_id := _placed_topic(run.profile, placed, venue)) is not None
-        }
-        found = group_members(run.accepted, models.topics, preferred)
+        found = group_members(run.accepted, models.topics, placed_topics(run.db, run.profile))
     current = {paper_id: (topic_id, p) for topic_id, papers in found.items() for paper_id, p in papers.items()}
     with run.db.transaction():
         run.db.rehome_reserve(current)
@@ -267,7 +256,7 @@ def update_research_map(run: DailyRun) -> None:
     run.checkpoint()
 
 
-def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
+def read_members(run: DailyRun, found: Members) -> None:
     """Screen unread Members slot by slot (`read_order`), up to `read.max_per_run`, and put each in the Reserve of
     the topic it belongs to (its Screening may move it to another topic that accepts it, `find_members`).
 
@@ -284,9 +273,8 @@ def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
     unread = unread_members(db, run.profile, found, run.run_date, only=run.quota)
     for topic_id, entries in unread.items():
         stats.topics[topic_id].unread = len(entries)
-    ctx = RunContext(db=db, settings=run.settings, profile=run.profile, run_date=run.run_date)
     slots = read_slots(db, run.profile, only=run.quota)
-    chosen = reading_list(ctx, attributes, unread, run.settings.read.max_per_run, slots)
+    chosen = reading_list(unread, run.settings.read.max_per_run, slots)
     outages = 0
     with http_client(run.settings) as http:
         for position, item in enumerate(chosen, start=1):
@@ -320,7 +308,7 @@ def read_members(run: DailyRun, found: Members, attributes: Attributes) -> None:
             outages = 0
             # The Screening read the full text: it decides the paper's topic among those that accept it.
             accepted = run.accepted.get(paper.id) or {item.topic_id: found[item.topic_id][paper.id]}
-            placed = _placed_topic(run.profile, screening.output["topic"]["topic_id"], item.venue)
+            placed = placed_topic(run.profile, screening.output["topic"]["topic_id"], item.venue)
             topic_id = choose_topic(accepted, placed if placed is not None else item.topic_id)
             if topic_id != item.topic_id:
                 del found[item.topic_id][paper.id]
@@ -496,7 +484,7 @@ def _run(
         found = find_members(run, models)
         update_research_map(run)
         attributes = load_attributes(settings)
-        read_members(run, found, attributes)
+        read_members(run, found)
         ctx = update_attributes(run, attributes)
         plan = plan_round(run)
         select_cards(run, attributes, ctx, found, plan)

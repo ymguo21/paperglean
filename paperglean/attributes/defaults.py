@@ -29,7 +29,3 @@ class ScreeningScore(Quality):
 class ConstantInterest(Interest):
     def values(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
         return dict.fromkeys(paper_ids, NEUTRAL_INTEREST)
-
-    def estimate(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        # Interest needs only the paper's vector, so it is known before reading.
-        return self.values(ctx, topic_id, paper_ids)

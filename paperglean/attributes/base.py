@@ -1,14 +1,12 @@
 """What an attribute module provides to Select: the interface Diversity, Quality and Interest implement.
 
 docs/development/attributes.md explains the interface for module authors. In short, each attribute is one object
-with three methods:
+with two methods:
 
 - `update(ctx)`: the attribute's work in a daily run (label new papers, refit a model, ...), once per run after the
   read stage and before Select. Returns its run statistics as a JSON-ready dict.
 - the raw value Select needs for papers of a topic: `labels` and `shown` for Diversity, `values` for Quality and
   Interest.
-- `estimate(ctx, topic_id, paper_ids)`: the raw value before a paper is read, for the reading order. Optional: the
-  neutral default knows nothing and returns `{}`.
 
 A module never maps its raw value onto a weight: Select does that (`paperglean/pipeline/scoring.py`, settings
 `select`), so the combination can change without touching any attribute.
@@ -63,17 +61,12 @@ class Attribute:
         """
         return {}
 
-    def estimate(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        """The raw value expected for papers not read yet, for the reading order; papers left out are unknown."""
-        return {}
-
 
 class Diversity(Attribute):
     """The raw value is n, the number of cards the reader has had in this topic with the paper's label.
 
     Select computes n itself as `shown(...)[label.id]` plus the cards it selects with that label in the run, so the
-    module provides the label of each paper and the count per label. An unlabelled paper has n = 0. `estimate`
-    returns an expected n.
+    module provides the label of each paper and the count per label. An unlabelled paper has n = 0.
     """
 
     name = "diversity"
