@@ -585,7 +585,17 @@ function whyPanel(card) {
     // unless discovery.passed_over_weight was on when the card was picked.
     const share = cluster.interest_share;
     const far = share == null ? "outside your topics' areas" : "far from your topics";
-    detail.append(node("span", "why-muted", ` · ${cluster.kind === "adjacent" ? near : far}`));
+    // A core cluster (map_kind, null on cards picked before Explore drew core clusters) is drawn as adjacent;
+    // its Members are Interest cards, so an Explore card from it is one of its other papers.
+    const core = cluster.map_kind === "core";
+    const place = node("span", "why-muted", ` · ${core
+      ? (cluster.near_topics.length ? `core to ${cluster.near_topics.join(", ")}` : "core to your topics")
+      : cluster.kind === "adjacent" ? near : far}`);
+    if (core) {
+      place.title = "At least 20% of this cluster's papers fit your topics. While the Interest path is on, its "
+        + "Members come as Interest cards and Explore shows its other papers";
+    }
+    detail.append(place);
     if (share != null) {
       const fits = node("span", "why-muted", ` · ${Math.round(share * 100)}% of its papers fit your topics`);
       fits.title = "Share of the cluster's papers that a topic gate scores at 0.5 or more";
@@ -593,10 +603,12 @@ function whyPanel(card) {
     }
     if (cluster.label && cluster.keywords.length) detail.append(node("span", "why-keywords", cluster.keywords.join(" · ")));
     const passed = cluster.passed_over ?? 0;
+    // While the Interest path is on, a core cluster counts only its Explore cards.
+    const cards = core ? "Explore cards" : "cards";
     const history = row("History", cluster.liked || cluster.disliked || passed
-      ? `Earlier cards from this cluster: ${cluster.liked} liked, ${cluster.disliked} rated 1–2`
+      ? `Earlier ${cards} from this cluster: ${cluster.liked} liked, ${cluster.disliked} rated 1–2`
         + (passed ? `, ${passed} read and passed over` : "")
-      : "No feedback on cards from this cluster yet");
+      : `No feedback on ${cards} from this cluster yet`);
     history.title = "Liked: rated 4–5, or marked for deep reading without a rating. "
       + "Feedback on nearby Explore clusters in the same area also counts a little, at most as much as four cards";
   } else {

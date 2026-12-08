@@ -30,7 +30,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   examples or `explicit_auc`. `try_factor` applies to Explore slots only. Interest cards no longer
   count as *adjacent*: membership, not the screening's topic, decides whose card a paper is.
 - Explore excludes the topics' Members and asks the Membership Models which research-map clusters
-  the topics cover; its picking, screening and quality gate are unchanged. An Explore card's topic fit
+  the topics cover; its screening and quality gate are unchanged. It no longer skips the core
+  clusters (20% or more of their papers fit a topic): it draws their non-Member papers as it draws an
+  adjacent cluster's. Before, a paper in a core cluster that no topic accepted was read by neither
+  path. While the Interest path is on, a core cluster's posterior and its share of its area's count
+  only its Explore cards. An Explore card's `why.cluster.map_kind` says whether its cluster is core,
+  adjacent or far (null on older cards), and the card page says when it came from a core cluster. An Explore card's topic fit
   (`interest` on the card, the gate AUC in `gate-status`) is now the best membership probability.
 - Cards that Select took carry `why.method: select`, their score and factors (`why.select`) and
   their Diversity label with how many cards with it came before (`diversity`).
@@ -114,8 +119,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `why.screening.adjacent`, `queue_topic_id` and `queue_topic`; `runs.stats_json` records `adjacent`
   per queue slot, and `paperglean status` counts a slot as filled only by its on-topic cards.
 - Explore sorts research-map clusters by how many of their papers your trained topic gates score at
-  0.5 or more: clusters at 20% or more stay with Interest, clusters with at least the map-wide share
-  are adjacent, and the rest are far. Without trained gates the earlier rule (clusters holding seeds,
+  0.5 or more: clusters at 20% or more are core, clusters with at least the map-wide share are
+  adjacent, and the rest are far. Without trained gates the earlier rule (clusters holding seeds,
   and their areas) still applies. Explore cards show that share.
 - Explore learns from deep marks (as likes), and feedback on one cluster also reaches the other
   Explore clusters in its area, at half weight and never for more than four cards' worth. An opt-in

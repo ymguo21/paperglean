@@ -28,10 +28,12 @@ from paperglean.discovery import (
     label_clusters,
 )
 from paperglean.feedback import write_feedback
-from paperglean.membership import MembershipModels, _TopicModel, load_models
+from paperglean.membership import MembershipModels, _TopicModel, load_models, profile_seed_ids
+from paperglean.membership import members as membership_members
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.paths import RESOURCES
 from paperglean.profile import load_profile
+from paperglean.select import select_candidates
 from paperglean.store.db import Database, encode_vector
 from paperglean.why import Evidence
 
@@ -309,14 +311,15 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
             _card(db, paper_id, card_no=next(numbers), run_date=DAY - timedelta(days=1), **feedback)
 
         # Core cluster 1: two liked (one by a deep mark alone), one disliked though deep-marked, two passed over.
+        # One liked card is an Explore card, the others Interest cards.
         card(members[1][0], interest=5)
-        card(members[1][1], deep=True)
-        card(members[1][2], interest=2, deep=True)
-        card(members[1][3], read=True)
-        card(members[1][4], interest=3, read=True)
+        card(members[1][1], path="interest", deep=True)
+        card(members[1][2], path="interest", interest=2, deep=True)
+        card(members[1][3], path="interest", read=True)
+        card(members[1][4], path="interest", interest=3, read=True)
         # Not passed over: rated 3 but never marked read, and a card with no feedback.
-        card(members[1][5], interest=3)
-        card(members[1][6])
+        card(members[1][5], path="interest", interest=3)
+        card(members[1][6], path="interest")
         # Adjacent cluster 2: one liked, one passed over.
         card(members[2][0], interest=4, read=True)
         card(members[2][1], read=True)
@@ -324,12 +327,16 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         for index in range(16):
             card(members[3][index], interest=5 if index < 10 else 1 if index < 12 else None, read=True)
         assert db.cluster_ratings() == {1: (2, 1, 2), 2: (1, 0, 1), 3: (10, 2, 4)}
+        assert db.cluster_ratings(path="explore") == {1: (1, 0, 0), 2: (1, 0, 1), 3: (10, 2, 4)}
 
-        # With the Interest path on, Explore does not sample core cluster 1, so its cards stay out of the area.
+        # With the Interest path on, core cluster 1 counts only its Explore card, in its own counts and its area's:
+        # its Interest cards show Members, which Explore never picks.
         interest_on = replace(profile, paths={"interest": True, "explore": True})
         # By default a card that is only marked read is counted but weighs nothing, here or through the area.
         default = cluster_states(db, interest_on, gates)
-        assert default[2].passed_over == 1 and default[2].posterior("adjacent") == pytest.approx((2 + 1, 2))
+        assert (default[1].liked, default[1].disliked, default[1].passed_over) == (1, 0, 0)
+        assert default[2].passed_over == 1 and default[2].posterior("adjacent") == pytest.approx(
+            (2 + 1 + AREA_SHARE * 1, 2))
         assert default[3].posterior("far") == pytest.approx((1 + 10, 2 + 2))
         # n = 10 + 2 = 12 and AREA_SHARE * n = 6 is over the cap, so the area still adds AREA_MAX_EVIDENCE in all.
         assert default[4].posterior("far") == pytest.approx(
@@ -339,17 +346,24 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         papers = [db.get_paper(paper_id) for cluster in (2, 4) for paper_id in members[cluster][2:]]
         (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
         assert info["passed_over"] is None and (info["liked"], info["disliked"]) == (1, 0)
+        # Explore draws the core cluster as an adjacent one and records that it is core.
+        core_paper = db.get_paper(members[1][7])
+        selector = ExploreSelector(db, settings, interest_on, DAY, models=gates)
+        selector.rng = MeanSampler(0.0)
+        [(paper, info)] = selector.picks([core_paper], 1, lambda _paper: ())
+        assert paper.id == core_paper.id
+        assert (info["id"], info["kind"], info["map_kind"], info["liked"]) == (1, "adjacent", "core", 1)
 
         # With `discovery.passed_over_weight` set, it is that much of a failure.
         states = cluster_states(db, interest_on, gates, passed_over_weight=PASSED_OVER_WEIGHT)
         adjacent = states[2]
         assert (adjacent.liked, adjacent.disliked, adjacent.passed_over) == (1, 0, 1)
-        assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (0, 0, 0)
-        assert adjacent.posterior("adjacent") == pytest.approx((2 + 1, 2 + PASSED_OVER_WEIGHT))
-        # The core cluster sees the adjacent one's cards, which do not change what Explore samples.
+        assert (adjacent.area_liked, adjacent.area_disliked, adjacent.area_passed_over) == (1, 0, 0)
+        assert adjacent.posterior("adjacent") == pytest.approx((2 + 1 + AREA_SHARE * 1, 2 + PASSED_OVER_WEIGHT))
+        # The core cluster sees the adjacent one's cards.
         assert (states[1].area_liked, states[1].area_passed_over) == (1, 1)
 
-        # With it off, Explore samples core clusters too, and cluster 1 shares its cards at full AREA_SHARE:
+        # With it off, there are no Members, and cluster 1 shares all its cards at full AREA_SHARE:
         # n = 2 + 1 + 0.5 * 2 = 4 observations, AREA_SHARE * n = 2 is within AREA_MAX_EVIDENCE.
         interest_off = replace(profile, paths={"interest": False, "explore": True})
         adjacent = cluster_states(db, interest_off, gates, passed_over_weight=PASSED_OVER_WEIGHT)[2]
@@ -374,8 +388,8 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         selector.rng = MeanSampler(0.0)
         (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
         assert info == {
-            "id": 2, "kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1, "disliked": 0, "passed_over": 1,
-            "interest_share": 0.1, "keywords": [],
+            "id": 2, "kind": "adjacent", "map_kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1,
+            "disliked": 0, "passed_over": 1, "interest_share": 0.1, "keywords": [],
         }
 
 
@@ -392,7 +406,7 @@ def test_scoring_the_map_is_one_pass_over_the_stored_vectors(monkeypatch):
 
 
 @pytest.mark.parametrize(("coin", "share", "kinds"), [(0.0, 1.0, {"adjacent"}), (0.99, 0.0, {"far"})])
-def test_explore_takes_one_paper_per_cluster_and_skips_core(mapped, coin, share, kinds):
+def test_explore_takes_one_paper_per_cluster_and_draws_core_as_adjacent(mapped, coin, share, kinds):
     db, settings, profile, groups, _ = mapped
     settings = replace(settings, discovery=replace(settings.discovery, adjacent_share=share))
     papers = [db.get_paper(paper_id) for ids in groups.values() for paper_id in ids]
@@ -402,11 +416,71 @@ def test_explore_takes_one_paper_per_cluster_and_skips_core(mapped, coin, share,
     assert len(picks) == 3
     assert {info["kind"] for _, info in picks} == kinds
     assert len({info["id"] for _, info in picks}) == 3
+    # Core clusters take part as adjacent ones; the papers handed in (no Members here) are all eligible.
     core = {cluster for cluster, state in cluster_states(db, profile).items() if state.kind == "core"}
-    outside_core = [paper for paper in papers if not _clusters_of(db, [paper.id]) & core]
     everything = ExploreSelector(db, settings, profile, DAY).picks(papers, len(papers), lambda _paper: ())
-    assert 0 < len(everything) == len(outside_core) < len(papers)
-    assert not {info["id"] for _, info in everything} & core
+    assert len(everything) == len(papers)
+    from_core = [info for _, info in everything if info["id"] in core]
+    assert from_core and {(info["kind"], info["map_kind"]) for info in from_core} == {("adjacent", "core")}
+
+
+def _core_layout_run(db, settings, **kwargs):
+    """The hand map with trained gates, the Interest path on and Explore at ICLR: (profile, gates, members)."""
+    loaded = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    profile = replace(
+        loaded, paths={"interest": True, "explore": True}, quotas={"interest": {"iclr": 1}, "explore": {"iclr": 1}},
+    )
+    return profile, _gates(settings, t_alpha=2, t_beta=3), _hand_map(db, settings, _hand_layout(), **kwargs)
+
+
+def test_explore_offers_non_members_of_core_clusters_but_never_their_members():
+    settings = _settings()
+    with Database(":memory:") as db:
+        profile, gates, members = _core_layout_run(db, settings)
+        assert cluster_states(db, profile, gates)[1].kind == "core"
+        topic_members = membership_members(db, settings, gates)
+        member_ids = frozenset(paper_id for papers in topic_members.values() for paper_id in papers)
+        # Cluster 1's three alpha and one beta papers are Members; its six others are not.
+        core_members = set(members[1][:4])
+        assert core_members <= member_ids and not set(members[1][4:]) & member_ids
+        eligible = sum(len(ids) for ids in members.values()) - len(member_ids)
+
+        candidates = select_candidates(
+            db, settings, profile, DAY, models=gates, members=member_ids, remaining={"explore.iclr": eligible},
+        )
+        assert len(candidates) == eligible
+        from_core = [candidate for candidate in candidates if candidate.selection["cluster"]["id"] == 1]
+        assert {candidate.paper_id for candidate in from_core} == set(members[1][4:])
+        assert all(
+            (candidate.selection["cluster"]["kind"], candidate.selection["cluster"]["map_kind"]) == ("adjacent", "core")
+            for candidate in from_core
+        )
+        assert not core_members & {candidate.paper_id for candidate in candidates}
+
+
+def test_a_core_cluster_with_nothing_left_offers_no_candidate_and_uses_no_pick():
+    settings = _settings()
+    settings = replace(settings, discovery=replace(settings.discovery, adjacent_share=1.0))
+    with Database(":memory:") as db:
+        # Cluster 1's papers: four Members, one Seed and five read on an earlier day.
+        profile, gates, members = _core_layout_run(db, settings, titles={(1, 4): "Alpha seed 2"})
+        assert members[1][4] in profile_seed_ids(db, profile)
+        for card_no, paper_id in enumerate(members[1][5:], start=1):
+            _card(db, paper_id, card_no=card_no, run_date=DAY - timedelta(days=1))
+        member_ids = frozenset(members[1][:4])
+
+        # Every adjacent pick would go to a core or adjacent cluster: cluster 2 takes one and far clusters the rest.
+        picks = select_candidates(
+            db, settings, profile, DAY, models=gates, members=member_ids, remaining={"explore.iclr": 2},
+        )
+        assert [candidate.selection["cluster"]["id"] for candidate in picks][:1] == [2]
+        assert len(picks) == 2 and picks[1].selection["cluster"]["kind"] == "far"
+        # Every other paper is still offered, and none from cluster 1.
+        everything = select_candidates(
+            db, settings, profile, DAY, models=gates, members=member_ids, remaining={"explore.iclr": 1000},
+        )
+        assert len(everything) == len(members[2]) + len(members[3]) + len(members[4])
+        assert all(candidate.selection["cluster"]["id"] != 1 for candidate in everything)
 
 
 def test_explore_prefers_clusters_you_rated_highly_and_avoids_todays_clusters(mapped):
@@ -643,7 +717,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         # The run sorted clusters with the gates it trained, so their kinds come from interest shares.
         states = cluster_states(db, profile, load_models(tmp_path / "gate"))
         assert all(state.interest_share is not None for state in states.values())
-        assert all(states[why["cluster"]["id"]].kind != "core" for why in explore)
+        assert all(why["cluster"]["map_kind"] == states[why["cluster"]["id"]].kind for why in explore)
         assert all(why["cluster"]["interest_share"] == round(states[why["cluster"]["id"]].interest_share, 3)
                    and why["cluster"]["passed_over"] is None for why in explore)
 
