@@ -133,6 +133,16 @@ class MeanSampler:
         return self.coin
 
 
+class ScriptedSampler(MeanSampler):
+    """Posterior means for the draws, and the given coins in turn: per pick, near-or-far then core-or-adjacent."""
+
+    def __init__(self, coins):
+        self.coins = iter(coins)
+
+    def random(self):
+        return next(self.coins)
+
+
 def test_research_map_clusters_groups_and_keeps_ids_and_labels_across_rebuilds():
     settings = _settings()
     with Database(":memory:") as db:
@@ -187,6 +197,13 @@ def test_discovery_settings_are_validated(tmp_path):
     path = tmp_path / "settings.yaml"
     path.write_text(bundled.replace("adjacent_share: 0.7", "adjacent_share: 1.5"))
     with pytest.raises(ConfigError, match="adjacent_share"):
+        load_settings(path)
+    # Of the near picks, half come from core clusters unless the user sets another share.
+    assert load_settings().discovery.core_share == 0.5
+    path.write_text(bundled.replace("core_share: 0.5", "core_share: 0"))
+    assert load_settings(path).discovery.core_share == 0
+    path.write_text(bundled.replace("core_share: 0.5", "core_share: 1.01"))
+    with pytest.raises(ConfigError, match="core_share"):
         load_settings(path)
     # Reading a card without marking it is not counted against its cluster unless the user turns that on.
     assert load_settings().discovery.passed_over_weight == 0
@@ -483,6 +500,90 @@ def test_a_core_cluster_with_nothing_left_offers_no_candidate_and_uses_no_pick()
         assert all(candidate.selection["cluster"]["id"] != 1 for candidate in everything)
 
 
+def _arms_layout():
+    """Two core, two adjacent and two far clusters for t_alpha (axis 2), in one area.
+
+    Core: 2 of 10 papers fit (share 0.2). Adjacent: 1 of 10 sits at probability 0.5 (0.1, above the map's 6 / 120).
+    Far: none of 40 fit.
+    """
+    background, alpha, edge = np.eye(DIM)[0], np.eye(DIM)[2], 0.5 * np.eye(DIM)[2]
+    return {
+        1: (0, [alpha] * 2 + [background] * 8), 2: (0, [alpha] * 2 + [background] * 8),
+        3: (0, [edge] + [background] * 9), 4: (0, [edge] + [background] * 9),
+        5: (0, [background] * 40), 6: (0, [background] * 40),
+    }
+
+
+ARMS = {1: "core", 2: "core", 3: "adjacent", 4: "adjacent", 5: "far", 6: "far"}
+
+
+@pytest.mark.parametrize(("adjacent_share", "core_share", "coins", "expected"), [
+    # Every pick near and from core: the core arm empties, then the adjacent arm, then far.
+    (1.0, 1.0, [0.0] * 12, ["core", "core", "adjacent", "adjacent", "far", "far"]),
+    # Near picks from adjacent clusters only: core clusters come once the adjacent arm is empty.
+    (1.0, 0.0, [0.0] * 12, ["adjacent", "adjacent", "core", "core", "far", "far"]),
+    # Every pick far: once far is empty, the near arm the second coin chose (core), then the other.
+    (0.0, 1.0, [0.5] * 12, ["far", "far", "core", "core", "adjacent", "adjacent"]),
+    # The defaults: near with 0.7, and half of those from core.
+    (0.7, 0.5, [0.1, 0.2, 0.1, 0.8, 0.9, 0.0, 0.6, 0.4, 0.6, 0.9, 0.95, 0.9],
+     ["core", "adjacent", "far", "core", "adjacent", "far"]),
+])
+@pytest.mark.parametrize("interest", [True, False])
+def test_core_clusters_get_their_share_of_the_near_picks(adjacent_share, core_share, coins, expected, interest):
+    settings = _settings()
+    settings = replace(
+        settings, discovery=replace(settings.discovery, adjacent_share=adjacent_share, core_share=core_share),
+    )
+    profile = replace(
+        load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate),
+        paths={"interest": interest, "explore": True},
+    )
+    gates = _gates(settings, t_alpha=2)
+    with Database(":memory:") as db:
+        members = _hand_map(db, settings, _arms_layout())
+        states = cluster_states(db, profile, gates)
+        assert {cluster: state.kind for cluster, state in states.items()} == ARMS
+        # The topic's Members (the papers that fit it) are left out, as `select_candidates` does.
+        papers = [db.get_paper(paper_id) for ids in members.values() for paper_id in ids[2:]]
+        selector = ExploreSelector(db, settings, profile, DAY, models=gates)
+        selector.rng = ScriptedSampler(coins)
+        picks = selector.picks(papers, 6, lambda _paper: ())
+        assert [info["map_kind"] for _, info in picks] == expected
+        assert len({info["id"] for _, info in picks}) == 6
+        # The recorded draw stays near-or-far: core and adjacent clusters are both `adjacent`.
+        assert all(info["kind"] == ("far" if info["map_kind"] == "far" else "adjacent") for _, info in picks)
+
+
+def test_explore_hit_rates_report_core_clusters_and_keep_older_cards_by_their_draw():
+    settings = _settings()
+    with Database(":memory:") as db:
+        members = _hand_map(db, settings, _arms_layout())
+        numbers = iter(range(1, 100))
+
+        def card(cluster, index, kind, map_kind, interest):
+            cluster_info = {"id": cluster, "kind": kind, "near_topics": [], "liked": 0, "disliked": 0, "keywords": []}
+            if map_kind is not None:
+                cluster_info["map_kind"] = map_kind
+            _card(db, members[cluster][index], card_no=next(numbers), interest=interest, selection={
+                "method": "cluster", "venue": "iclr", "neighbors": [], "cluster": cluster_info,
+            })
+
+        # Picked before `map_kind` was recorded: counted by their draw, as before.
+        card(1, 0, "adjacent", None, 5)
+        card(5, 0, "far", None, 1)
+        # Picked since: counted by their cluster's own kind.
+        card(1, 1, "adjacent", "core", 5)
+        card(2, 0, "adjacent", "core", 2)
+        card(3, 0, "adjacent", "adjacent", 4)
+        card(6, 0, "far", "far", 5)
+        rates = discovery_report(db)["explore_hit_rate"]["cluster"]
+        assert (rates["rated"], rates["liked"]) == (6, 4)
+        assert rates["core"] == {"rated": 2, "liked": 1, "hit_rate": 0.5}
+        assert rates["adjacent"] == {"rated": 2, "liked": 2, "hit_rate": 1.0}
+        assert rates["far"] == {"rated": 2, "liked": 1, "hit_rate": 0.5}
+        assert sum(rates[kind]["rated"] for kind in ("core", "adjacent", "far")) == rates["rated"]
+
+
 def test_explore_prefers_clusters_you_rated_highly_and_avoids_todays_clusters(mapped):
     db, settings, profile, groups, _ = mapped
     settings = replace(settings, discovery=replace(settings.discovery, adjacent_share=0.0))
@@ -739,7 +840,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         report = discovery_report(db, passed_over=True)
         cluster = report["explore_hit_rate"]["cluster"]
         assert (cluster["rated"], cluster["liked"], cluster["hit_rate"]) == (3, 2, 2 / 3)
-        assert cluster["adjacent"]["rated"] + cluster["far"]["rated"] == 3
+        assert cluster["core"]["rated"] + cluster["adjacent"]["rated"] + cluster["far"]["rated"] == 3
         assert report["liked_cards"] == report["liked_clusters"] == 2
 
 

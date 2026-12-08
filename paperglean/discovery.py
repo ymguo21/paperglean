@@ -47,8 +47,9 @@ AREA_MAX_EVIDENCE = 4.0
 # least `INTEREST_PROBABILITY`, and a cluster is core when that share is at least `CORE_INTEREST_SHARE`.
 # Measured on two users: seed clusters had shares from 0.86 down to 0.03 and some seedless clusters reached 0.28,
 # so seeds alone do not mark where interest lies. Of the Explore cards the user read, those from middle-band
-# clusters were engaged with far more often (3 of 3) than those from low-share clusters (4 of 18). Explore draws
-# core clusters as adjacent ones: their Members go to the Interest path, and their other papers are Explore's.
+# clusters were engaged with far more often (3 of 3) than those from low-share clusters (4 of 18). Core clusters
+# take `discovery.core_share` of Explore's near picks: their Members go to the Interest path, their other papers
+# are Explore's.
 INTEREST_PROBABILITY = 0.5
 CORE_INTEREST_SHARE = 0.2
 _STOP_WORDS = sorted(ENGLISH_STOP_WORDS | {
@@ -375,11 +376,14 @@ def cluster_states(
 class ExploreSelector:
     """Pick Explore papers one cluster at a time with Thompson sampling over feedback on cards.
 
-    Core clusters take part as adjacent ones (see `cluster_states` for core, adjacent and far); the caller leaves
-    out the topics' Members, which belong to the Interest path, so a core cluster offers only its other papers and
-    one with none left is not drawn. Each slot draws its kind with `adjacent_share`, then takes the best untried
-    cluster of that kind by a sample from its Beta posterior. A day uses each cluster at most once until no
-    untried cluster has an eligible paper.
+    Each slot draws an arm: near with probability `adjacent_share`, far otherwise, and a near pick comes from the
+    core arm with probability `core_share` and from the adjacent arm otherwise (see `cluster_states` for core,
+    adjacent and far). It takes the best untried cluster of that arm by a sample from its Beta posterior. When the
+    arm has no untried cluster left, the slot falls back to the other near arm, then to far; a far slot falls back
+    to the near arm its draw chose, then to the other. The caller leaves out the topics' Members, which belong to
+    the Interest path, so a core cluster offers only its other papers and one with none left is not drawn. A day
+    uses each cluster at most once until no untried cluster has an eligible paper. The split is the same whether
+    the Interest path is on or off.
 
     A cluster's posterior pools its own feedback with a bounded share of its area's (`ClusterState.posterior`):
 
@@ -393,7 +397,8 @@ class ExploreSelector:
     `passed_over` cards marked read that are neither, and the `area_` counts are those of the other clusters in
     the same area (a core cluster's Explore cards only, while the Interest path is on). The area thus adds
     `w * n <= AREA_MAX_EVIDENCE` observations, and a cluster's own cards always count in full. The prior is
-    `PRIORS[kind]`.
+    `PRIORS[kind]`, where a core cluster's `kind` is adjacent: core and adjacent clusters share the prior and the
+    recorded `kind`, and the recorded `map_kind` tells them apart.
 
     `passed_over_weight` is the setting `discovery.passed_over_weight`, 0 by default: a card that is only
     marked read says little when the user does not mark everything they like, so it counts as a (partial)
@@ -407,6 +412,7 @@ class ExploreSelector:
         self.model = settings.embedding.space
         self.dim = settings.embedding.dimensions
         self.share = settings.discovery.adjacent_share
+        self.core_share = settings.discovery.core_share
         self.states = cluster_states(
             db, profile, models, passed_over_weight=settings.discovery.passed_over_weight,
         )
@@ -425,11 +431,13 @@ class ExploreSelector:
         for paper in papers:
             if (cluster_id := self.membership.get(paper.id)) in self.states:
                 groups[cluster_id].append(paper)
-        draws = {"adjacent": [], "far": []}
+        # One queue per arm (the cluster's own kind); `kind`, the prior and the recorded near-or-far draw, is
+        # adjacent for core clusters.
+        draws = {"core": [], "adjacent": [], "far": []}
         for cluster_id in sorted(groups):
             state = self.states[cluster_id]
             kind = "far" if state.kind == "far" else "adjacent"
-            draws[kind].append((self.rng.betavariate(*state.posterior(kind)), cluster_id, kind))
+            draws[state.kind].append((self.rng.betavariate(*state.posterior(kind)), cluster_id, kind))
         for entries in draws.values():
             entries.sort(key=lambda entry: (-entry[0], entry[1]))
         queues = {kind: deque(entries) for kind, entries in draws.items()}
@@ -442,16 +450,16 @@ class ExploreSelector:
 
         picks = []
         while len(picks) < limit and any(queues.values()):
-            kind = "adjacent" if self.rng.random() < self.share else "far"
-            if not queues[kind]:
-                kind = "far" if kind == "adjacent" else "adjacent"
-            _, cluster_id, kind = queues[kind].popleft()
+            near_pick = self.rng.random() < self.share
+            near = ("core", "adjacent") if self.rng.random() < self.core_share else ("adjacent", "core")
+            arm = next(arm for arm in ((*near, "far") if near_pick else ("far", *near)) if queues[arm])
+            _, cluster_id, kind = queues[arm].popleft()
             if cluster_id in self.used:
                 continue
             self.used.add(cluster_id)
             picks.append((take(cluster_id), self._info(cluster_id, kind)))
         # When every eligible cluster has a card, continue with further papers from the best draws.
-        best = sorted(draws["adjacent"] + draws["far"], key=lambda entry: (-entry[0], entry[1]))
+        best = sorted(draws["core"] + draws["adjacent"] + draws["far"], key=lambda entry: (-entry[0], entry[1]))
         while len(picks) < limit:
             added = False
             for _, cluster_id, kind in best:
@@ -569,6 +577,10 @@ def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, An
 
     A card enters the hit rates once it has an Interest rating or a deep mark; with `passed_over`
     (`discovery.passed_over_weight` above 0) a card that is only marked read enters them too, as a miss.
+
+    `cluster` splits by the kind of the card's cluster into `core`, `adjacent` and `far`, which add up to it. A
+    card picked before its cluster's own kind (`map_kind`) was recorded counts by its near-or-far draw, as before:
+    under `adjacent` (which then may include core clusters) or `far`.
     """
     meta = db.research_map()
     research_map = None
@@ -579,10 +591,10 @@ def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, An
             "papers": meta.papers, "clusters": clusters, "areas": areas,
         }
     groups = defaultdict(list)
-    for method, kind, engaged in db.explore_ratings(passed_over=passed_over):
+    for method, kind, map_kind, engaged in db.explore_ratings(passed_over=passed_over):
         groups[method].append(engaged)
         if method == "cluster":
-            groups[f"cluster.{kind}"].append(engaged)
+            groups[f"cluster.{map_kind or kind}"].append(engaged)
     liked_cards, liked_clusters = db.count_liked_cards_and_clusters()
     return {
         "map": research_map,
@@ -592,6 +604,7 @@ def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, An
                 **_hit_rate(groups["cluster"]),
                 "adjacent": _hit_rate(groups["cluster.adjacent"]),
                 "far": _hit_rate(groups["cluster.far"]),
+                "core": _hit_rate(groups["cluster.core"]),
             },
         },
         "liked_cards": liked_cards,

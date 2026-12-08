@@ -31,12 +31,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   count as *adjacent*: membership, not the screening's topic, decides whose card a paper is.
 - Explore excludes the topics' Members and asks the Membership Models which research-map clusters
   the topics cover; its screening and quality gate are unchanged. It no longer skips the core
-  clusters (20% or more of their papers fit a topic): it draws their non-Member papers as it draws an
-  adjacent cluster's. Before, a paper in a core cluster that no topic accepted was read by neither
-  path. While the Interest path is on, a core cluster's posterior and its share of its area's count
-  only its Explore cards. An Explore card's `why.cluster.map_kind` says whether its cluster is core,
-  adjacent or far (null on older cards), and the card page says when it came from a core cluster. An Explore card's topic fit
-  (`interest` on the card, the gate AUC in `gate-status`) is now the best membership probability.
+  clusters (20% or more of their papers fit a topic): it draws their non-Member papers too. Before,
+  a paper in a core cluster that no topic accepted was read by neither path. `discovery.adjacent_share`
+  is still the share of Explore picks from clusters near the topics, core and adjacent together; the
+  new `discovery.core_share` (default 0.5) is the share of those near picks drawn from core clusters,
+  in both modes of the Interest path. A pick whose arm has no cluster left falls back to the other
+  near arm, then to far (a far pick to the near arms). While the Interest path is on, a core
+  cluster's posterior and its share of its area's count only its Explore cards. An Explore card's
+  `why.cluster.map_kind` says whether its cluster is core, adjacent or far (null on older cards;
+  `why.cluster.kind` stays the near-or-far draw, `adjacent` for core clusters), and the card page says
+  when it came from a core cluster. `paperglean gate-status` adds `explore_hit_rate.cluster.core`;
+  `cluster.adjacent` and `cluster.far` now count by the cluster's own kind, and cards picked before
+  it was recorded by their draw as before. An Explore card's topic fit (`interest` on the card, the
+  gate AUC in `gate-status`) is now the best membership probability.
 - Cards that Select took carry `why.method: select`, their score and factors (`why.select`) and
   their Diversity label with how many cards with it came before (`diversity`).
 
