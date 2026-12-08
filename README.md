@@ -18,20 +18,29 @@ notes stay on your machine.
 1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
    join the same local pool whenever you ask.
-2. **Rank.** Each research topic learns your taste from its seed papers and then from your
-   ratings. An **Explore** queue looks beyond your topics: it maps the pool into weekly research
-   clusters and draws from each, favouring clusters near your topics and those you rate highly.
+2. **Choose, along two paths.** PaperGlean picks by three principles: **Interest**, **Diversity**
+   and **Quality**.
+   - **Interest: your topics.** Each topic is defined by its seed papers, and your ratings never
+     narrow it. Every paper that belongs to a topic is read, and the day's cards are the best of
+     them: likely to interest you, strong work, and not one more of a line you have already seen.
+   - **Explore: beyond your topics.** The rest of the pool is mapped into research clusters.
+     Explore samples them, leaning toward the clusters you have shown interest in while still
+     trying new ones, and drawing less from those it showed you recently.
 3. **Screen.** PaperGlean fetches the full text, reads the introduction and conclusion, and writes
-   a one-line gist, a **Problem / Idea / Contribution** breakdown and a **1–5 quality score** with
-   its reasons, judged against your own quality preferences.
+   a one-line gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to
+   5 with its reasons, judged against your own quality preferences. A paper under your quality bar
+   is never shown.
 4. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
-   you've read, and click a score to see why a paper was recommended. Every rating trains
-   tomorrow's ranking and sharpens your quality bar.
+   you've read, and click a score to see why a paper was recommended. Every rating shapes what
+   you see next and sharpens your quality bar.
 5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
    and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up
    ([how](#deep-reading-and-archiving)).
+
+How the two paths choose is described in [Attributes](docs/development/attributes.md) and
+[The daily pipeline](docs/development/pipeline.md).
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.
@@ -45,7 +54,8 @@ your approval first. No YAML by hand.
 |---|---|
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
 | **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
-| **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings |
+| **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores |
+| **How cards are chosen** | How much Diversity, Quality and Interest each weigh on the Interest path, how many papers a run reads, and how Explore splits its picks between the clusters you have shown interest in and the rest |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
 | **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
@@ -109,12 +119,13 @@ You operate PaperGlean by talking to your coding agent. It follows the
 | **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
 | **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note, and as a Notion page once you set one up, under one of your profile's topics. |
-| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra` to screen fresh papers from the pool and append new cards to today's page. The daily schedule is unaffected. |
+| **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra`, which reads any unread Members, selects more cards from each topic's Reserve, screens fresh Explore picks and appends the new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
 | **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
-| **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares the LLM's quality scores with yours, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
-| **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and ranking settings, and applies the edits you confirm. |
+| **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares Quality with your own scores, shows the calibration fitted from them, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
+| **See what a topic holds** | *"Why did my model merging topic get no cards today?"* / *"Show this topic's Diversity labels."* | Reports each topic's Members, its Reserve, what the latest run read and selected, and why a slot stayed empty; lists a topic's Diversity labels with their papers and cards. |
+| **Understand or tune settings** | *"What settings can I tune?"* / *"Show more arXiv papers and raise the quality bar."* | Explains your quotas, quality bar, and selection settings, and applies the edits you confirm. |
 
 ### Deep reading and archiving
 
@@ -173,7 +184,7 @@ the local files.
 - `user/<user_id>/` contains your `profile.yaml`, optional `settings.yaml`
   including the web port, seed proposals, `archive/` for deep-read notes, an
   optional `notion.json` for Notion archiving, and `data/` for the database, Membership Model
-  reports, and logs.
+  reports, the Interest model, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
   cache, the embedding cache, shared pacing locks for paper sources, and
   `plugins/` for your own plugins.
