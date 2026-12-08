@@ -18,42 +18,29 @@ notes stay on your machine.
 1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
    join the same local pool whenever you ask.
-2. **Choose and screen, along two paths.** Both paths follow the same three principles,
-   **Interest**, **Diversity** and **Quality**, in a different order.
-   - **Interest path: your topics.** Each topic is defined by its seed papers. A model trained on
-     the seeds alone decides which papers in the pool belong to it: its **Members**. Your ratings
-     never move that boundary, so a topic cannot narrow onto one kind of paper as you rate. This
-     path reads first and selects afterwards: every Member is screened once and waits in its
-     topic's **Reserve**, and each day's cards are the Reserve's highest scores, Diversity ×
-     Quality × Interest. Diversity: every screened paper gets a one-sentence label for the line of
-     work its main claim belongs to, and each card you already had with that label halves the
-     paper's score. Quality: the screening score. Interest: a model of which cards you engage
-     with, which weighs least.
-   - **Explore path: beyond your topics.** The pool is mapped into research clusters, rebuilt
-     weekly, and Explore draws from them papers that belong to no topic. This path selects first
-     and reads only what it picked.
-     Interest: each cluster has an interest value, from how near it lies to your topics and from
-     your ratings of its cards; in each venue the top tenth of the clusters get half of the picks,
-     the next fifth three in ten, and the rest two in ten. Diversity: within a tier, each Explore
-     card a cluster gave in the last two weeks halves its chance of being drawn. Quality: from the
-     chosen cluster comes its newest paper (at conferences, orals before spotlights), and it
-     becomes a card only if its screening clears your quality bar.
-
-   A screening fetches the full text, reads the introduction and conclusion, and writes a one-line
-   gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to 5 with
-   its reasons: originality and significance are each rated 1–5, soundness concerns and a
-   presentation that hides the contribution lower the score, and your written quality preferences
-   adjust it. On either path, a paper that hits one of your constraints or falls under your
-   quality bar is never shown.
-3. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
-   you've read, and click a score to see why a paper was recommended. What you read, rate and mark
-   for deep reading trains Interest; your quality ratings calibrate Quality; your ratings of
-   Explore cards raise or lower their clusters' interest.
-4. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
+2. **Choose, along two paths.** PaperGlean picks by three principles: **Interest**, **Diversity**
+   and **Quality**.
+   - **Interest: your topics.** Each topic is defined by its seed papers, and your ratings never
+     narrow it. Every paper that belongs to a topic is read, and the day's cards are the best of
+     them: likely to interest you, strong work, and not one more of a line you have already seen.
+   - **Explore: beyond your topics.** The rest of the pool is mapped into research clusters.
+     Explore samples them, leaning toward the clusters you have shown interest in while still
+     trying new ones, and drawing less from those it showed you recently.
+3. **Screen.** PaperGlean fetches the full text, reads the introduction and conclusion, and writes
+   a one-line gist, a **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to
+   5 with its reasons, judged against your own quality preferences. A paper under your quality bar
+   is never shown.
+4. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
+   you've read, and click a score to see why a paper was recommended. Every rating shapes what
+   you see next and sharpens your quality bar.
+5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
    and any idea it sparked as a Markdown note, and in your own Notion workspace once you set one up
    ([how](#deep-reading-and-archiving)).
+
+How the two paths choose is described in [Attributes](docs/development/attributes.md) and
+[The daily pipeline](docs/development/pipeline.md).
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.
