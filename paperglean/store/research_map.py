@@ -226,6 +226,16 @@ class ResearchMapQueries(StoreBase):
             )
         }
 
+    def explore_cards_by_cluster(self, start: date, end: date) -> dict[int, int]:
+        """Published Explore cards per cluster (by the current map) with a run date from `start` to before `end`."""
+        return dict(self.conn.execute(
+            """
+            SELECT pc.cluster_id, COUNT(*) FROM screenings s JOIN paper_clusters pc USING (paper_id)
+            WHERE s.path = 'explore' AND s.card_no IS NOT NULL AND s.run_date >= ? AND s.run_date < ?
+            GROUP BY pc.cluster_id
+            """, (start.isoformat(), end.isoformat()),
+        ).fetchall())
+
     def rated_cluster_cards(self) -> list[dict[str, Any]]:
         """Interest-rated cards of clustered papers, highest rating and newest first.
 

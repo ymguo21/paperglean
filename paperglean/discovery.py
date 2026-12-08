@@ -1,10 +1,12 @@
 """Cluster the paper pool into a research map and pick Explore papers cluster by cluster."""
 
 import logging
+import math
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
 from random import Random
 from typing import Any
@@ -41,15 +43,19 @@ PRIORS = {"adjacent": (2.0, 2.0), "far": (1.0, 2.0)}
 AREA_SHARE = 0.5
 # The area term is a prior of bounded strength: past this many weighted observations its weight shrinks so it never
 # counts for more, and a cluster's own cards decide. Without the cap, an area's ~30 Interest cards a day would make
-# its posteriors sharp within weeks and turn Thompson sampling into a fixed ranking of the user's existing topics.
+# its posteriors sharp within weeks and fix Explore's interest ranking on the user's existing topics.
 AREA_MAX_EVIDENCE = 4.0
+TIERS = ("high", "medium", "low")
+# Where a pick goes when its tier has no untried cluster: the nearest tier that has one. Medium is as near to high
+# as to low and falls back to high first, so the share of an empty medium tier never lifts low clusters above high
+# ones (see `tier_sizes`).
+FALLBACK = {"high": ("high", "medium", "low"), "medium": ("medium", "high", "low"), "low": ("low", "medium", "high")}
 # With trained gates, a paper counts toward its cluster's interest share when its best topic probability is at
 # least `INTEREST_PROBABILITY`, and a cluster is core when that share is at least `CORE_INTEREST_SHARE`.
 # Measured on two users: seed clusters had shares from 0.86 down to 0.03 and some seedless clusters reached 0.28,
 # so seeds alone do not mark where interest lies. Of the Explore cards the user read, those from middle-band
-# clusters were engaged with far more often (3 of 3) than those from low-share clusters (4 of 18). Core clusters
-# take `discovery.core_share` of Explore's near picks: their Members go to the Interest path, their other papers
-# are Explore's.
+# clusters were engaged with far more often (3 of 3) than those from low-share clusters (4 of 18). The Members of
+# core clusters go to the Interest path; their other papers are Explore's.
 INTEREST_PROBABILITY = 0.5
 CORE_INTEREST_SHARE = 0.2
 _STOP_WORDS = sorted(ENGLISH_STOP_WORDS | {
@@ -242,6 +248,17 @@ class ClusterState:
     topic_shares: tuple[tuple[str, float], ...] | None = None
     passed_over_weight: float = 0.0
 
+    @property
+    def prior_kind(self) -> str:
+        """The `PRIORS` key of the cluster: far, or adjacent for core and adjacent clusters."""
+        return "far" if self.kind == "far" else "adjacent"
+
+    @property
+    def interest(self) -> float:
+        """The posterior mean of engaging with a card from this cluster, which ranks it into Explore's tiers."""
+        alpha, beta = self.posterior(self.prior_kind)
+        return alpha / (alpha + beta)
+
     def posterior(self, kind: str) -> tuple[float, float]:
         """Beta(alpha, beta) on engaging with a card from this cluster, with `kind`'s prior (see `ExploreSelector`)."""
         alpha, beta = PRIORS[kind]
@@ -251,6 +268,46 @@ class ClusterState:
             alpha + self.liked + weight * self.area_liked,
             beta + self.disliked + self.passed_over_weight * self.passed_over + weight * area_failures,
         )
+
+
+def tier_chances(sizes: Sequence[int], shares: Sequence[float]) -> tuple[float | None, ...]:
+    """Each tier's chance per cluster on a pick (None for an empty tier): its share plus those passed on to it."""
+    totals = dict.fromkeys(TIERS, 0.0)
+    for tier, share in zip(TIERS, shares, strict=True):
+        target = next((other for other in FALLBACK[tier] if sizes[TIERS.index(other)]), None)
+        if target is not None:
+            totals[target] += share
+    return tuple(totals[tier] / size if size else None for tier, size in zip(TIERS, sizes, strict=True))
+
+
+def _round(value: float) -> int:
+    return math.floor(value + 0.5 + 1e-9)
+
+
+def tier_sizes(count: int, fractions: Sequence[float], shares: Sequence[float]) -> tuple[int, int, int]:
+    """How many of `count` clusters, ranked by interest, fall in the high, medium and low tiers.
+
+    High holds `fractions[0]` of them, rounded half up and at least one; high and medium together hold
+    `fractions[0] + fractions[1]`, rounded; low holds the rest. Settings validation makes each tier's share over
+    its fraction fall from high to low, so a cluster in a higher tier is drawn more often whenever the tiers hold
+    their fractions. With few clusters rounding can break that (three clusters split 1 / 1 / 1 give medium and
+    low the same 30%), so while two nonempty tiers in a row are out of order (`tier_chances`, which includes the
+    shares empty tiers pass on), the upper one gives its lowest cluster to the tier below. Each step moves a
+    cluster down, so this ends, at the latest with every cluster in one tier.
+    """
+    if count <= 0:
+        return 0, 0, 0
+    high = min(count, max(1, _round(fractions[0] * count)))
+    upper = min(count, max(high, _round((fractions[0] + fractions[1]) * count)))
+    sizes = [high, upper - high, count - upper]
+    while True:
+        chances = tier_chances(sizes, shares)
+        present = [index for index, size in enumerate(sizes) if size]
+        wrong = next((above for above, below in pairwise(present) if chances[above] <= chances[below]), None)
+        if wrong is None:
+            return sizes[0], sizes[1], sizes[2]
+        sizes[wrong] -= 1
+        sizes[wrong + 1] += 1
 
 
 def area_weight(evidence: float) -> float:
@@ -374,16 +431,28 @@ def cluster_states(
 
 
 class ExploreSelector:
-    """Pick Explore papers one cluster at a time with Thompson sampling over feedback on cards.
+    """Pick Explore papers one cluster at a time: by interest tier, then by how recently a cluster was shown.
 
-    Each slot draws an arm: near with probability `adjacent_share`, far otherwise, and a near pick comes from the
-    core arm with probability `core_share` and from the adjacent arm otherwise (see `cluster_states` for core,
-    adjacent and far). It takes the best untried cluster of that arm by a sample from its Beta posterior. When the
-    arm has no untried cluster left, the slot falls back to the other near arm, then to far; a far slot falls back
-    to the near arm its draw chose, then to the other. The caller leaves out the topics' Members, which belong to
-    the Interest path, so a core cluster offers only its other papers and one with none left is not drawn. A day
-    uses each cluster at most once until no untried cluster has an eligible paper. The split is the same whether
-    the Interest path is on or off.
+    **Interest.** A cluster's interest is the mean of its Beta posterior on engaging with a card from it
+    (`ClusterState.interest`). For each queue, `picks` ranks the clusters with an eligible paper by interest and
+    cuts them into tiers by rank (`tier_sizes`): by default the top 10% are high, the next 20% medium, the rest
+    low. Ranking per queue gives a venue with few near clusters all three tiers too. Clusters of equal interest
+    are ordered by a draw for the day, so a tie at a tier boundary does not favour the same cluster every day.
+
+    **Tier draw.** Each pick draws a tier with `discovery.tier_shares` (40% / 30% / 30% by default). When the drawn
+    tier has no untried cluster left, the pick goes to the nearest tier that has one (`FALLBACK`): high falls back
+    to medium, then low; low to medium, then high; medium, between the two, to high first, then low.
+
+    **Diversity.** Within the tier, a cluster is drawn with weight `recency_discount ** n`, where `n` counts the
+    Explore cards published from it in the `recency_days` days before the run date; the day's draws are without
+    replacement. A day uses each cluster at most once until no untried cluster has an eligible paper; then further
+    papers come from the queue's clusters in rank order. The draws are seeded by the run date and the clusters
+    already used that day, so a run is reproducible.
+
+    **Quality** is left to the caller's `order` (newest edition, then oral before spotlight) and to centrality within
+    the cluster (`_rank`), and to the quality floor after Screening. The caller leaves out the topics' Members,
+    which belong to the Interest path, so a core cluster offers only its other papers and one with none left is
+    not ranked. The tiers are the same whether the Interest path is on or off.
 
     A cluster's posterior pools its own feedback with a bounded share of its area's (`ClusterState.posterior`):
 
@@ -411,14 +480,17 @@ class ExploreSelector:
         self.db = db
         self.model = settings.embedding.space
         self.dim = settings.embedding.dimensions
-        self.share = settings.discovery.adjacent_share
-        self.core_share = settings.discovery.core_share
+        self.fractions = settings.discovery.tier_fractions
+        self.shares = settings.discovery.tier_shares
+        self.discount = settings.discovery.recency_discount
+        self.recency_days = settings.discovery.recency_days
         self.states = cluster_states(
             db, profile, models, passed_over_weight=settings.discovery.passed_over_weight,
         )
         self.membership = db.paper_clusters()
         self.keywords = db.cluster_keywords()
         self.used = db.explore_clusters_used(run_date)
+        self.recent = db.explore_cards_by_cluster(run_date - timedelta(days=self.recency_days), run_date)
         self.rng = Random(f"explore:{run_date.isoformat()}:{len(self.used)}")
         self._similarities: dict[int, dict[int, float]] = {}
 
@@ -431,44 +503,63 @@ class ExploreSelector:
         for paper in papers:
             if (cluster_id := self.membership.get(paper.id)) in self.states:
                 groups[cluster_id].append(paper)
-        # One queue per arm (the cluster's own kind); `kind`, the prior and the recorded near-or-far draw, is
-        # adjacent for core clusters.
-        draws = {"core": [], "adjacent": [], "far": []}
-        for cluster_id in sorted(groups):
-            state = self.states[cluster_id]
-            kind = "far" if state.kind == "far" else "adjacent"
-            draws[state.kind].append((self.rng.betavariate(*state.posterior(kind)), cluster_id, kind))
-        for entries in draws.values():
-            entries.sort(key=lambda entry: (-entry[0], entry[1]))
-        queues = {kind: deque(entries) for kind, entries in draws.items()}
-        ranked: dict[int, deque[Paper]] = {}
+        ties = {cluster_id: self.rng.random() for cluster_id in sorted(groups)}
+        ranked = sorted(groups, key=lambda cluster_id: (-self.states[cluster_id].interest, ties[cluster_id], cluster_id))
+        sizes = tier_sizes(len(ranked), self.fractions, self.shares)
+        tier_of, start = {}, 0
+        for tier, size in zip(TIERS, sizes, strict=True):
+            tier_of.update(dict.fromkeys(ranked[start:start + size], tier))
+            start += size
+        # Each tier's clusters not used yet today, in rank order.
+        untried = {tier: [] for tier in TIERS}
+        for cluster_id in ranked:
+            if cluster_id not in self.used:
+                untried[tier_of[cluster_id]].append(cluster_id)
+        ranked_papers: dict[int, deque[Paper]] = {}
 
         def take(cluster_id: int) -> Paper | None:
-            if cluster_id not in ranked:
-                ranked[cluster_id] = deque(self._rank(cluster_id, groups[cluster_id], order))
-            return ranked[cluster_id].popleft() if ranked[cluster_id] else None
+            if cluster_id not in ranked_papers:
+                ranked_papers[cluster_id] = deque(self._rank(cluster_id, groups[cluster_id], order))
+            return ranked_papers[cluster_id].popleft() if ranked_papers[cluster_id] else None
 
         picks = []
-        while len(picks) < limit and any(queues.values()):
-            near_pick = self.rng.random() < self.share
-            near = ("core", "adjacent") if self.rng.random() < self.core_share else ("adjacent", "core")
-            arm = next(arm for arm in ((*near, "far") if near_pick else ("far", *near)) if queues[arm])
-            _, cluster_id, kind = queues[arm].popleft()
-            if cluster_id in self.used:
-                continue
+        while len(picks) < limit and any(untried.values()):
+            tier = next(tier for tier in FALLBACK[self._draw_tier()] if untried[tier])
+            cluster_id = self._draw_cluster(untried[tier])
             self.used.add(cluster_id)
-            picks.append((take(cluster_id), self._info(cluster_id, kind)))
-        # When every eligible cluster has a card, continue with further papers from the best draws.
-        best = sorted(draws["core"] + draws["adjacent"] + draws["far"], key=lambda entry: (-entry[0], entry[1]))
+            picks.append((take(cluster_id), self._info(cluster_id, tier)))
+        # When every eligible cluster has a card, continue with further papers from the clusters in rank order.
         while len(picks) < limit:
             added = False
-            for _, cluster_id, kind in best:
+            for cluster_id in ranked:
                 if len(picks) < limit and (paper := take(cluster_id)) is not None:
-                    picks.append((paper, self._info(cluster_id, kind)))
+                    picks.append((paper, self._info(cluster_id, tier_of[cluster_id])))
                     added = True
             if not added:
                 break
         return picks
+
+    def _draw_tier(self) -> str:
+        draw, total = self.rng.random(), 0.0
+        for tier, share in zip(TIERS, self.shares, strict=True):
+            total += share
+            if draw < total:
+                return tier
+        return next(tier for tier, share in zip(reversed(TIERS), reversed(self.shares), strict=True) if share > 0)
+
+    def _draw_cluster(self, candidates: list[int]) -> int:
+        """Remove and return one of `candidates`, drawn with weight `recency_discount ** recent cards`."""
+        weights = [self.discount ** self.recent.get(cluster_id, 0) for cluster_id in candidates]
+        if not sum(weights):  # recency_discount 0 and every candidate shown recently
+            weights = [1.0] * len(candidates)
+        draw, total = self.rng.random() * sum(weights), 0.0
+        index = len(candidates) - 1
+        for position, weight in enumerate(weights):
+            total += weight
+            if draw < total:
+                index = position
+                break
+        return candidates.pop(index)
 
     def _rank(self, cluster_id: int, papers: list[Paper], order: Callable[[Paper], tuple]) -> list[Paper]:
         similarity = self._centroid_similarity(cluster_id)
@@ -486,11 +577,16 @@ class ExploreSelector:
             self._similarities[cluster_id] = similarity
         return self._similarities[cluster_id]
 
-    def _info(self, cluster_id: int, kind: str) -> dict[str, Any]:
+    def _info(self, cluster_id: int, tier: str) -> dict[str, Any]:
         state = self.states[cluster_id]
         return {
-            # `kind` is the draw (adjacent or far) the hit rates group by; `map_kind` the cluster's own kind.
-            "id": cluster_id, "kind": kind, "map_kind": state.kind, "near_topics": list(state.near_topics),
+            # `kind` is the prior (adjacent or far; adjacent for core clusters), which older hit rates group by;
+            # `map_kind` the cluster's own kind.
+            "id": cluster_id, "kind": state.prior_kind, "map_kind": state.kind, "near_topics": list(state.near_topics),
+            # The interest tier the pick came from, the cluster's interest (posterior mean) and its Explore cards in
+            # the `recent_days` days before the run date.
+            "tier": tier, "interest": round(state.interest, 3), "recent_cards": self.recent.get(cluster_id, 0),
+            "recent_days": self.recency_days,
             "liked": state.liked, "disliked": state.disliked,
             # Recorded only when it counted toward the pick.
             "passed_over": state.passed_over if state.passed_over_weight else None,
@@ -580,7 +676,8 @@ def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, An
 
     `cluster` splits by the kind of the card's cluster into `core`, `adjacent` and `far`, which add up to it. A
     card picked before its cluster's own kind (`map_kind`) was recorded counts by its near-or-far draw, as before:
-    under `adjacent` (which then may include core clusters) or `far`.
+    under `adjacent` (which then may include core clusters) or `far`. `cluster.tier` splits the cards picked by
+    interest tier into `high`, `medium` and `low`; cards picked before tiers are in none of them.
     """
     meta = db.research_map()
     research_map = None
@@ -591,10 +688,12 @@ def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, An
             "papers": meta.papers, "clusters": clusters, "areas": areas,
         }
     groups = defaultdict(list)
-    for method, kind, map_kind, engaged in db.explore_ratings(passed_over=passed_over):
+    for method, kind, map_kind, tier, engaged in db.explore_ratings(passed_over=passed_over):
         groups[method].append(engaged)
         if method == "cluster":
             groups[f"cluster.{map_kind or kind}"].append(engaged)
+            if tier is not None:
+                groups[f"tier.{tier}"].append(engaged)
     liked_cards, liked_clusters = db.count_liked_cards_and_clusters()
     return {
         "map": research_map,
@@ -605,6 +704,7 @@ def discovery_report(db: Database, *, passed_over: bool = False) -> dict[str, An
                 "adjacent": _hit_rate(groups["cluster.adjacent"]),
                 "far": _hit_rate(groups["cluster.far"]),
                 "core": _hit_rate(groups["cluster.core"]),
+                "tier": {tier: _hit_rate(groups[f"tier.{tier}"]) for tier in TIERS},
             },
         },
         "liked_cards": liked_cards,

@@ -42,18 +42,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Explore excludes the topics' Members and asks the Membership Models which research-map clusters
   the topics cover; its screening and quality gate are unchanged. It no longer skips the core
   clusters (20% or more of their papers fit a topic): it draws their non-Member papers too. Before,
-  a paper in a core cluster that no topic accepted was read by neither path. `discovery.adjacent_share`
-  is still the share of Explore picks from clusters near the topics, core and adjacent together; the
-  new `discovery.core_share` (default 0.5) is the share of those near picks drawn from core clusters,
-  in both modes of the Interest path. A pick whose arm has no cluster left falls back to the other
-  near arm, then to far (a far pick to the near arms). While the Interest path is on, a core
-  cluster's posterior and its share of its area's count only its Explore cards. An Explore card's
-  `why.cluster.map_kind` says whether its cluster is core, adjacent or far (null on older cards;
-  `why.cluster.kind` stays the near-or-far draw, `adjacent` for core clusters), and the card page says
-  when it came from a core cluster. `paperglean gate-status` adds `explore_hit_rate.cluster.core`;
-  `cluster.adjacent` and `cluster.far` now count by the cluster's own kind, and cards picked before
-  it was recorded by their draw as before. An Explore card's topic fit (`interest` on the card, the
-  gate AUC in `gate-status`) is now the best membership probability.
+  a paper in a core cluster that no topic accepted was read by neither path. While the Interest path
+  is on, a core cluster's posterior and its share of its area's count only its Explore cards. An
+  Explore card's `why.cluster.map_kind` says whether its cluster is core, adjacent or far (null on
+  older cards; `why.cluster.kind` is the prior it was drawn with, `adjacent` for core clusters), and
+  the card page says when it came from a core cluster. `paperglean gate-status` adds
+  `explore_hit_rate.cluster.core`; `cluster.adjacent` and `cluster.far` now count by the cluster's own
+  kind, and cards picked before it was recorded by their draw as before. An Explore card's topic fit
+  (`interest` on the card, the gate AUC in `gate-status`) is now the best membership probability.
+- Explore chooses clusters by interest tier instead of by near-or-far arms. A cluster's interest is
+  the mean of its posterior on engaging with a card from it (the prior from how near it lies to the
+  topics, updated by feedback as before); it replaces the Thompson draw. Each Explore queue ranks the
+  clusters it can draw from by interest and cuts them into tiers: the top 10% are high, the next 20%
+  medium, the rest low (`discovery.tier_sizes`). Each pick draws a tier with shares 40% / 30% / 30%
+  (`discovery.tier_shares`); a tier with no cluster left passes the pick to the nearest tier that has
+  one, medium to high first. A cluster in a higher tier is always likelier to be drawn: settings
+  whose share-to-size ratio does not fall from high to low are rejected, and with few clusters the
+  tier sizes are adjusted to keep the order. Within a tier, a cluster's weight halves for each
+  Explore card it gave in the 14 days before the run date (`discovery.recency_discount`,
+  `discovery.recency_days`), so the same clusters no longer come back day after day; a day still
+  uses each cluster once. Feedback can now move a cluster into any tier, wherever it lies on the map.
+  `discovery.adjacent_share` and `discovery.core_share` no longer have an effect: a settings file
+  that sets them still loads, and `paperglean check` names `discovery.tier_shares` instead. An
+  Explore card's `why.cluster` adds `tier`, `interest`, `recent_cards` and `recent_days` (null on
+  older cards); the card page shows the tier and the cluster's recent cards, and `paperglean
+  gate-status` adds hit rates by tier (`explore_hit_rate.cluster.tier`).
 - Cards that Select took carry `why.method: select`, their score and factors (`why.select`) and
   their Diversity label with how many cards with it came before (`diversity`).
 

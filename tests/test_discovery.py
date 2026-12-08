@@ -1,12 +1,16 @@
 import json
+from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
+from random import Random
 from types import SimpleNamespace
 
 import httpx
 import numpy as np
 import pytest
+import yaml
 from jsonschema import Draft202012Validator
 from openai import APIConnectionError
 
@@ -18,7 +22,9 @@ from paperglean.discovery import (
     _LABEL_SCHEMA,
     AREA_MAX_EVIDENCE,
     AREA_SHARE,
+    FALLBACK,
     PRIORS,
+    TIERS,
     ExploreSelector,
     cluster_states,
     discover,
@@ -26,7 +32,10 @@ from paperglean.discovery import (
     emerging_summary,
     ensure_map,
     label_clusters,
+    tier_chances,
+    tier_sizes,
 )
+from paperglean.discovery_settings import _load as load_discovery
 from paperglean.feedback import write_feedback
 from paperglean.membership import MembershipModels, _TopicModel, load_models, profile_seed_ids
 from paperglean.membership import members as membership_members
@@ -120,27 +129,30 @@ def _card(
         write_feedback(db, f"{run_date}/{card_no}", interest=interest, read=read, deep=deep)
 
 
-class MeanSampler:
-    """Replace Thompson draws with posterior means and fix the adjacent-or-far coin."""
+class FixedDraws:
+    """Stand in for the selector's `Random`: every draw is `value`.
 
-    def __init__(self, coin):
-        self.coin = coin
+    The selector first draws one tie-breaker per cluster (all equal here, so ties go to the lower id), then per pick
+    the tier (`value` below 0.4 is high with the default shares) and the cluster within it (0 takes the first
+    untried cluster in rank order).
+    """
 
-    def betavariate(self, alpha, beta):
-        return alpha / (alpha + beta)
-
-    def random(self):
-        return self.coin
-
-
-class ScriptedSampler(MeanSampler):
-    """Posterior means for the draws, and the given coins in turn: per pick, near-or-far then core-or-adjacent."""
-
-    def __init__(self, coins):
-        self.coins = iter(coins)
+    def __init__(self, value):
+        self.value = value
 
     def random(self):
-        return next(self.coins)
+        return self.value
+
+
+class ScriptedDraws(FixedDraws):
+    """The given draws in turn after `ties` tie-breakers of 0, then 0 for every further draw."""
+
+    def __init__(self, draws, *, ties):
+        super().__init__(0.0)
+        self.draws = iter([0.0] * ties + list(draws))
+
+    def random(self):
+        return next(self.draws, 0.0)
 
 
 def test_research_map_clusters_groups_and_keeps_ids_and_labels_across_rebuilds():
@@ -195,18 +207,47 @@ def test_research_map_waits_for_a_large_enough_pool():
 def test_discovery_settings_are_validated(tmp_path):
     bundled = (RESOURCES / "settings.yaml").read_text()
     path = tmp_path / "settings.yaml"
-    path.write_text(bundled.replace("adjacent_share: 0.7", "adjacent_share: 1.5"))
-    with pytest.raises(ConfigError, match="adjacent_share"):
-        load_settings(path)
-    # Of the near picks, half come from core clusters unless the user sets another share.
-    assert load_settings().discovery.core_share == 0.5
-    path.write_text(bundled.replace("core_share: 0.5", "core_share: 0"))
-    assert load_settings(path).discovery.core_share == 0
-    path.write_text(bundled.replace("core_share: 0.5", "core_share: 1.01"))
-    with pytest.raises(ConfigError, match="core_share"):
-        load_settings(path)
+    defaults = load_settings().discovery
+    assert defaults.tier_sizes == (0.1, 0.2) and defaults.tier_fractions == pytest.approx((0.1, 0.2, 0.7))
+    assert defaults.tier_shares == (0.4, 0.3, 0.3)
+    assert (defaults.recency_discount, defaults.recency_days) == (0.5, 14)
+
+    def load(old, new):
+        assert old in bundled
+        path.write_text(bundled.replace(old, new, 1))
+        return load_settings(path).discovery
+
+    # Tier sizes: both above zero, and together below 1 so that the low tier holds the rest.
+    assert load("    high: 0.1 ", "    high: 0.05 ").tier_fractions == pytest.approx((0.05, 0.2, 0.75))
+    for old, new in (("    high: 0.1 ", "    high: 0 "), ("    medium: 0.2 ", "    medium: 0.9 "),
+                     ("    high: 0.1 ", "    high: -0.1 "), ("    high: 0.1 ", "    high: 1.5 ")):
+        with pytest.raises(ConfigError, match=r"discovery\.tier_sizes"):
+            load(old, new)
+    # The low tier is the rest: it is not a size of its own.
+    with pytest.raises(ConfigError, match="low"):
+        load("    medium: 0.2 ", "    medium: 0.2\n    low: 0.7 ")
+    # Tier shares add up to 1 and give a higher tier a higher chance per cluster.
+    assert load("    high: 0.4\n    medium: 0.3\n    low: 0.3", "    high: 0.5\n    medium: 0.3\n    low: 0.2").tier_shares \
+        == (0.5, 0.3, 0.2)
+    with pytest.raises(ConfigError, match=r"discovery\.tier_shares must add up to 1, not 1\.1"):
+        load("    high: 0.4\n", "    high: 0.5\n")
+    # 0.1 / 0.1 = 1 for high against 0.3 / 0.2 = 1.5 for medium: a medium cluster would be likelier than a high one.
+    with pytest.raises(ConfigError, match=r"must fall from high to medium to low, but it is 1 / 1\.5 / 0\.857"):
+        load("    high: 0.4\n    medium: 0.3\n    low: 0.3", "    high: 0.1\n    medium: 0.3\n    low: 0.6")
+    # Equal chances in two tiers are rejected too: 0.2 / 0.2 for medium against 0.7 / 0.7 for low.
+    with pytest.raises(ConfigError, match="tier_shares must give"):
+        load("    high: 0.4\n    medium: 0.3\n    low: 0.3", "    high: 0.1\n    medium: 0.2\n    low: 0.7")
+    # The low tier may have no share of its own; it is then drawn only when the other tiers are empty.
+    assert load("    medium: 0.3\n    low: 0.3", "    medium: 0.6\n    low: 0").tier_shares == (0.4, 0.6, 0.0)
+    # The recency discount is a factor from 0 to 1 (1 turns it off) over a whole number of days (0 turns it off).
+    assert load("recency_discount: 0.5", "recency_discount: 1").recency_discount == 1
+    assert load("recency_days: 14", "recency_days: 0").recency_days == 0
+    with pytest.raises(ConfigError, match=r"discovery\.recency_discount must be between 0 and 1"):
+        load("recency_discount: 0.5", "recency_discount: 1.5")
+    with pytest.raises(ConfigError, match=r"discovery\.recency_days must be an integer"):
+        load("recency_days: 14", "recency_days: 2.5")
     # Reading a card without marking it is not counted against its cluster unless the user turns that on.
-    assert load_settings().discovery.passed_over_weight == 0
+    assert defaults.passed_over_weight == 0
     path.write_text(bundled.replace("passed_over_weight: 0 ", "passed_over_weight: 0.5 "))
     assert load_settings(path).discovery.passed_over_weight == 0.5
     path.write_text(bundled.replace("passed_over_weight: 0 ", "passed_over_weight: 1.5 "))
@@ -359,14 +400,14 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         assert default[4].posterior("far") == pytest.approx(
             (1 + 10 * AREA_MAX_EVIDENCE / 12, 2 + 2 * AREA_MAX_EVIDENCE / 12))
         selector = ExploreSelector(db, settings, interest_on, DAY, models=gates)
-        selector.rng = MeanSampler(0.0)
+        selector.rng = FixedDraws(0.0)
         papers = [db.get_paper(paper_id) for cluster in (2, 4) for paper_id in members[cluster][2:]]
         (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
         assert info["passed_over"] is None and (info["liked"], info["disliked"]) == (1, 0)
         # Explore draws the core cluster as an adjacent one and records that it is core.
         core_paper = db.get_paper(members[1][7])
         selector = ExploreSelector(db, settings, interest_on, DAY, models=gates)
-        selector.rng = MeanSampler(0.0)
+        selector.rng = FixedDraws(0.0)
         [(paper, info)] = selector.picks([core_paper], 1, lambda _paper: ())
         assert paper.id == core_paper.id
         assert (info["id"], info["kind"], info["map_kind"], info["liked"]) == (1, "adjacent", "core", 1)
@@ -402,12 +443,16 @@ def test_posteriors_count_engaged_disliked_and_passed_over_cards_and_share_them_
         assert busy.posterior("far") == pytest.approx((1 + 10, 2 + 2 + PASSED_OVER_WEIGHT * 4))
 
         selector = ExploreSelector(db, counting, interest_on, DAY, models=gates)
-        selector.rng = MeanSampler(0.0)
+        selector.rng = FixedDraws(0.0)
         (_, info), *_ = selector.picks(papers, 1, lambda _paper: ())
+        # Cluster 2's interest, (2 + 1 + 0.5) / (2 + 1 + 0.5 + 2 + 0.5), is above far cluster 4's (3.86 / 7), so of
+        # the two clusters it is the high tier.
         assert info == {
-            "id": 2, "kind": "adjacent", "map_kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1,
-            "disliked": 0, "passed_over": 1, "interest_share": 0.1, "keywords": [],
+            "id": 2, "kind": "adjacent", "map_kind": "adjacent", "near_topics": ["t_alpha"], "tier": "high",
+            "interest": 0.583, "recent_cards": 2, "recent_days": 14, "liked": 1, "disliked": 0, "passed_over": 1,
+            "interest_share": 0.1, "keywords": [],
         }
+        assert selector.states[2].interest == pytest.approx(3.5 / 6)
 
 
 def test_scoring_the_map_is_one_pass_over_the_stored_vectors(monkeypatch):
@@ -422,23 +467,27 @@ def test_scoring_the_map_is_one_pass_over_the_stored_vectors(monkeypatch):
         assert calls == [(settings.embedding.space, DIM)]
 
 
-@pytest.mark.parametrize(("coin", "share", "kinds"), [(0.0, 1.0, {"adjacent"}), (0.99, 0.0, {"far"})])
-def test_explore_takes_one_paper_per_cluster_and_draws_core_as_adjacent(mapped, coin, share, kinds):
+def test_explore_takes_one_paper_per_cluster_and_draws_core_as_adjacent(mapped):
     db, settings, profile, groups, _ = mapped
-    settings = replace(settings, discovery=replace(settings.discovery, adjacent_share=share))
     papers = [db.get_paper(paper_id) for ids in groups.values() for paper_id in ids]
-    selector = ExploreSelector(db, settings, profile, DAY)
-    selector.rng = MeanSampler(coin)
-    picks = selector.picks(papers, 3, lambda _paper: ())
-    assert len(picks) == 3
-    assert {info["kind"] for _, info in picks} == kinds
-    assert len({info["id"] for _, info in picks}) == 3
+    states = cluster_states(db, profile)
+    eligible = {db.paper_clusters([paper.id])[paper.id] for paper in papers}
+    for draw in (0.0, 0.5, 0.99):
+        selector = ExploreSelector(db, settings, profile, DAY)
+        selector.rng = FixedDraws(draw)
+        picks = selector.picks(papers, len(eligible), lambda _paper: ())
+        # A day takes one paper from each cluster before it takes a second from any.
+        assert len({info["id"] for _, info in picks}) == len(picks) == len(eligible)
+        assert all(info["kind"] == states[info["id"]].prior_kind for _, info in picks)
     # Core clusters take part as adjacent ones; the papers handed in (no Members here) are all eligible.
-    core = {cluster for cluster, state in cluster_states(db, profile).items() if state.kind == "core"}
+    core = {cluster for cluster, state in states.items() if state.kind == "core"}
     everything = ExploreSelector(db, settings, profile, DAY).picks(papers, len(papers), lambda _paper: ())
     assert len(everything) == len(papers)
     from_core = [info for _, info in everything if info["id"] in core]
     assert from_core and {(info["kind"], info["map_kind"]) for info in from_core} == {("adjacent", "core")}
+    # Once every cluster has a card, further papers come from the clusters in rank order: high tier first.
+    seen = [info["id"] for _, info in everything]
+    assert seen[len(eligible)] == next(info["id"] for _, info in everything if info["tier"] == "high")
 
 
 def _core_layout_run(db, settings, **kwargs):
@@ -477,7 +526,6 @@ def test_explore_offers_non_members_of_core_clusters_but_never_their_members():
 
 def test_a_core_cluster_with_nothing_left_offers_no_candidate_and_uses_no_pick():
     settings = _settings()
-    settings = replace(settings, discovery=replace(settings.discovery, adjacent_share=1.0))
     with Database(":memory:") as db:
         # Cluster 1's papers: four Members, one Seed and five read on an earlier day.
         profile, gates, members = _core_layout_run(db, settings, titles={(1, 4): "Alpha seed 2"})
@@ -486,12 +534,11 @@ def test_a_core_cluster_with_nothing_left_offers_no_candidate_and_uses_no_pick()
             _card(db, paper_id, card_no=card_no, run_date=DAY - timedelta(days=1))
         member_ids = frozenset(members[1][:4])
 
-        # Every adjacent pick would go to a core or adjacent cluster: cluster 2 takes one and far clusters the rest.
+        # Cluster 1 is not ranked: the three other clusters fill the tiers and take the three picks.
         picks = select_candidates(
-            db, settings, profile, DAY, models=gates, members=member_ids, remaining={"explore.iclr": 2},
+            db, settings, profile, DAY, models=gates, members=member_ids, remaining={"explore.iclr": 3},
         )
-        assert [candidate.selection["cluster"]["id"] for candidate in picks][:1] == [2]
-        assert len(picks) == 2 and picks[1].selection["cluster"]["kind"] == "far"
+        assert sorted(candidate.selection["cluster"]["id"] for candidate in picks) == [2, 3, 4]
         # Every other paper is still offered, and none from cluster 1.
         everything = select_candidates(
             db, settings, profile, DAY, models=gates, members=member_ids, remaining={"explore.iclr": 1000},
@@ -514,44 +561,218 @@ def _arms_layout():
     }
 
 
-ARMS = {1: "core", 2: "core", 3: "adjacent", 4: "adjacent", 5: "far", 6: "far"}
+# Valid tier settings (sizes of high and medium, shares of high, medium and low), the defaults first.
+TIER_SETTINGS = [
+    ((0.1, 0.2), (0.4, 0.3, 0.3)),
+    ((0.05, 0.2), (0.5, 0.3, 0.2)),
+    ((0.2, 0.3), (0.5, 0.35, 0.15)),
+    ((0.3, 0.3), (0.34, 0.33, 0.33)),
+    ((0.1, 0.2), (0.4, 0.6, 0.0)),
+    ((0.01, 0.01), (0.02, 0.0101, 0.9699)),
+]
 
 
-@pytest.mark.parametrize(("adjacent_share", "core_share", "coins", "expected"), [
-    # Every pick near and from core: the core arm empties, then the adjacent arm, then far.
-    (1.0, 1.0, [0.0] * 12, ["core", "core", "adjacent", "adjacent", "far", "far"]),
-    # Near picks from adjacent clusters only: core clusters come once the adjacent arm is empty.
-    (1.0, 0.0, [0.0] * 12, ["adjacent", "adjacent", "core", "core", "far", "far"]),
-    # Every pick far: once far is empty, the near arm the second coin chose (core), then the other.
-    (0.0, 1.0, [0.5] * 12, ["far", "far", "core", "core", "adjacent", "adjacent"]),
-    # The defaults: near with 0.7, and half of those from core.
-    (0.7, 0.5, [0.1, 0.2, 0.1, 0.8, 0.9, 0.0, 0.6, 0.4, 0.6, 0.9, 0.95, 0.9],
-     ["core", "adjacent", "far", "core", "adjacent", "far"]),
-])
-@pytest.mark.parametrize("interest", [True, False])
-def test_core_clusters_get_their_share_of_the_near_picks(adjacent_share, core_share, coins, expected, interest):
+@pytest.mark.parametrize(("sizes", "shares"), TIER_SETTINGS)
+def test_a_cluster_in_a_higher_tier_is_always_likelier_whatever_the_number_of_clusters(sizes, shares):
+    raw = yaml.safe_load((RESOURCES / "settings.yaml").read_text())["discovery"]
+    raw["tier_sizes"] = dict(zip(("high", "medium"), sizes, strict=True))
+    raw["tier_shares"] = dict(zip(TIERS, shares, strict=True))
+    discovery = load_discovery(raw)
+    for count in range(301):
+        tiers = tier_sizes(count, discovery.tier_fractions, discovery.tier_shares)
+        chances = tier_chances(tiers, discovery.tier_shares)
+        assert sum(tiers) == count and min(tiers) >= 0
+        present = [chance for chance, size in zip(chances, tiers, strict=True) if size]
+        # Strictly falling from tier to tier, and every share reaches some cluster.
+        assert all(above > below for above, below in pairwise(present)), (count, tiers, chances)
+        if count:
+            assert sum(chance * size for chance, size in zip(chances, tiers, strict=True) if size) == pytest.approx(1)
+    if (sizes, shares) == TIER_SETTINGS[0]:
+        assert [tier_sizes(count, discovery.tier_fractions, shares) for count in (1, 2, 3, 5, 10, 145)] == [
+            (1, 0, 0), (1, 0, 1), (1, 0, 2), (1, 1, 3), (1, 2, 7), (15, 29, 101),
+        ]
+
+
+def test_rounding_that_would_tie_two_tiers_moves_a_cluster_down():
+    # Three clusters split 1 / 1 / 1 would give medium and low 30% each; medium's cluster moves to low, and the
+    # empty medium tier passes its share to high: 70% against 15% each.
+    assert tier_chances((1, 1, 1), (0.4, 0.3, 0.3)) == (0.4, 0.3, 0.3)
+    assert tier_sizes(3, (0.3, 0.3, 0.4), (0.4, 0.3, 0.3)) == (1, 0, 2)
+    assert tier_chances((1, 0, 2), (0.4, 0.3, 0.3)) == pytest.approx((0.7, None, 0.15))
+
+
+def _ranked_map(db, settings, count, *, extra=2):
+    """`count` clusters, each alone in its area, where cluster i has i engaged Explore cards from long ago.
+
+    Higher ids are thus more interesting. Returns the papers still eligible (`extra` per cluster) by cluster.
+    """
+    rng = np.random.default_rng(count)
+    layout = {
+        cluster: (cluster, [np.eye(DIM)[cluster % DIM] + rng.normal(0, 0.01, DIM) for _ in range(cluster + extra)])
+        for cluster in range(1, count + 1)
+    }
+    members = _hand_map(db, settings, layout)
+    numbers = iter(range(1, 10_000))
+    for cluster, ids in members.items():
+        for paper_id in ids[:cluster]:
+            _card(db, paper_id, card_no=next(numbers), interest=5, run_date=DAY - timedelta(days=60))
+    return {cluster: [db.get_paper(paper_id) for paper_id in ids[cluster:]] for cluster, ids in members.items()}
+
+
+@pytest.mark.parametrize("count", [3, 5, 12, 30])
+def test_picks_per_cluster_fall_from_the_high_to_the_low_tier(count):
     settings = _settings()
-    settings = replace(
-        settings, discovery=replace(settings.discovery, adjacent_share=adjacent_share, core_share=core_share),
-    )
-    profile = replace(
-        load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate),
-        paths={"interest": interest, "explore": True},
-    )
-    gates = _gates(settings, t_alpha=2)
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
     with Database(":memory:") as db:
-        members = _hand_map(db, settings, _arms_layout())
-        states = cluster_states(db, profile, gates)
-        assert {cluster: state.kind for cluster, state in states.items()} == ARMS
-        # The topic's Members (the papers that fit it) are left out, as `select_candidates` does.
+        eligible = _ranked_map(db, settings, count)
+        papers = [paper for ids in eligible.values() for paper in ids]
+        sizes = tier_sizes(count, settings.discovery.tier_fractions, settings.discovery.tier_shares)
+        days = 300
+        tiers, per_cluster = Counter(), Counter()
+        for day in range(days):
+            selector = ExploreSelector(db, settings, profile, DAY + timedelta(days=day))
+            [(_, info)] = selector.picks(papers, 1, lambda _paper: ())
+            tiers[info["tier"]] += 1
+            per_cluster[info["id"]] += 1
+            # The tiers follow the interest ranking: the most-liked clusters are high.
+            rank = count - info["id"]
+            assert info["tier"] == ("high" if rank < sizes[0] else "medium" if rank < sizes[0] + sizes[1] else "low")
+        rates = [tiers[tier] / (days * size) for tier, size in zip(TIERS, sizes, strict=True) if size]
+        assert all(above > below for above, below in pairwise(rates)), rates
+        expected = [chance for chance in tier_chances(sizes, settings.discovery.tier_shares) if chance is not None]
+        assert rates == pytest.approx(expected, abs=0.06)
+        # Every cluster gets a turn now and then, the low tier too.
+        if count <= 12:
+            assert set(per_cluster) == set(eligible)
+
+
+def test_a_day_keeps_the_order_across_its_picks():
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    with Database(":memory:") as db:
+        eligible = _ranked_map(db, settings, 30)
+        papers = [paper for ids in eligible.values() for paper in ids]
+        sizes = tier_sizes(30, settings.discovery.tier_fractions, settings.discovery.tier_shares)
+        tiers, days = Counter(), 200
+        for day in range(days):
+            picks = ExploreSelector(db, settings, profile, DAY + timedelta(days=day)).picks(papers, 4, lambda _p: ())
+            assert len({info["id"] for _, info in picks}) == 4
+            tiers.update(info["tier"] for _, info in picks)
+        per_cluster_day = [tiers[tier] / (days * size) for tier, size in zip(TIERS, sizes, strict=True)]
+        assert per_cluster_day[0] > per_cluster_day[1] > per_cluster_day[2]
+
+
+def test_a_pick_falls_back_to_the_nearest_tier_with_a_cluster_left():
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    assert FALLBACK == {
+        "high": ("high", "medium", "low"), "medium": ("medium", "high", "low"), "low": ("low", "medium", "high"),
+    }
+    with Database(":memory:") as db:
+        eligible = _ranked_map(db, settings, 10)
+        papers = [paper for ids in eligible.values() for paper in ids]
+        # Ten clusters: 10 is high, 9 and 8 medium, 7 to 1 low. Cluster 10 was used earlier today.
+        _card(db, eligible[10][0].id, card_no=None)
+        selector = ExploreSelector(db, settings, profile, DAY)
+        # High (0.1) is empty, so medium; medium (0.5); medium again, now empty, and high too: low; then low (0.9).
+        selector.rng = ScriptedDraws([0.1, 0.0, 0.5, 0.0, 0.5, 0.0, 0.9, 0.0], ties=10)
+        picks = selector.picks(papers, 4, lambda _paper: ())
+        assert [(info["id"], info["tier"]) for _, info in picks] == [(9, "medium"), (8, "medium"), (7, "low"), (6, "low")]
+
+        # An empty low tier passes its picks to medium first.
+        for cluster in range(1, 8):
+            _card(db, eligible[cluster][0].id, card_no=None)
+        selector = ExploreSelector(db, settings, profile, DAY)
+        selector.rng = ScriptedDraws([0.9, 0.0, 0.9, 0.0], ties=10)
+        picks = selector.picks(papers, 3, lambda _paper: ())
+        # With no untried cluster left, a third paper comes from the clusters in rank order: cluster 10 first.
+        assert [(info["id"], info["tier"]) for _, info in picks] == [(9, "medium"), (8, "medium"), (10, "high")]
+
+    with Database(":memory:") as db:
+        # Three clusters: 3 is high, medium is empty, 2 and 1 are low. A medium draw goes to high first.
+        eligible = _ranked_map(db, settings, 3)
+        papers = [paper for ids in eligible.values() for paper in ids]
+        selector = ExploreSelector(db, settings, profile, DAY)
+        selector.rng = ScriptedDraws([0.5, 0.0, 0.5, 0.0], ties=3)
+        picks = selector.picks(papers, 2, lambda _paper: ())
+        assert [(info["id"], info["tier"]) for _, info in picks] == [(3, "high"), (2, "low")]
+
+
+def test_a_cluster_shown_in_the_window_is_drawn_less_within_its_tier():
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    with Database(":memory:") as db:
+        # Twelve clusters of equal interest: no feedback on any card.
+        layout = {cluster: (cluster, [np.eye(DIM)[cluster % DIM]] * 6) for cluster in range(1, 13)}
+        members = _hand_map(db, settings, layout)
+        numbers = iter(range(1, 100))
+
+        def card(cluster, index, days_before, **kwargs):
+            _card(db, members[cluster][index], card_no=next(numbers), run_date=DAY - timedelta(days=days_before),
+                  **kwargs)
+
+        # Cluster 1: one Explore card 14 days before (inside the window). Cluster 2: two, 1 and 3 days before.
+        card(1, 0, 14)
+        card(2, 0, 1)
+        card(2, 1, 3)
+        # Not counted: 15 days before, an Interest card, and a paper screened but not published.
+        card(3, 0, 15)
+        card(4, 0, 2, path="interest")
+        _card(db, members[5][0], card_no=None, run_date=DAY - timedelta(days=2))
+        selector = ExploreSelector(db, settings, profile, DAY)
+        assert selector.recent == {1: 1, 2: 2}
+        # Feedback-free cards leave the clusters' interest equal.
+        assert len({round(state.interest, 9) for state in selector.states.values()}) == 1
+
+        # Within a tier the weights are 0.5 ** n: 0.5, 0.25 and 1 for an unshown cluster.
+        draws = [(index + 0.5) / 1000 for index in range(1000)]
+        chosen = Counter()
+        for draw in draws:
+            selector.rng = FixedDraws(draw)
+            chosen[selector._draw_cluster([1, 2, 6])] += 1
+        assert [chosen[cluster] / len(draws) for cluster in (1, 2, 6)] == pytest.approx(
+            [0.5 / 1.75, 0.25 / 1.75, 1 / 1.75], abs=0.002)
+
+        # Over many draws of a first pick, the shown clusters come up less often. Not half and a quarter as often:
+        # with twelve clusters the high tier holds one, and a cluster alone in its tier is not discounted.
         papers = [db.get_paper(paper_id) for ids in members.values() for paper_id in ids[2:]]
-        selector = ExploreSelector(db, settings, profile, DAY, models=gates)
-        selector.rng = ScriptedSampler(coins)
-        picks = selector.picks(papers, 6, lambda _paper: ())
-        assert [info["map_kind"] for _, info in picks] == expected
-        assert len({info["id"] for _, info in picks}) == 6
-        # The recorded draw stays near-or-far: core and adjacent clusters are both `adjacent`.
-        assert all(info["kind"] == ("far" if info["map_kind"] == "far" else "adjacent") for _, info in picks)
+
+        def first_picks(settings):
+            counts = Counter()
+            for seed in range(3000):
+                selector = ExploreSelector(db, settings, profile, DAY)
+                selector.rng = Random(seed)
+                [(_, info)] = selector.picks(papers, 1, lambda _paper: ())
+                counts[info["id"]] += 1
+                if info["id"] in (1, 2):
+                    assert info["recent_cards"] == info["id"] and info["recent_days"] == 14
+            return counts
+
+        counts = first_picks(settings)
+        unshown = sum(counts[cluster] for cluster in range(3, 13)) / 10
+        assert counts[2] < counts[1] < 0.85 * unshown
+        # Without the discount they come up as often as the others.
+        counts = first_picks(replace(settings, discovery=replace(settings.discovery, recency_discount=1.0)))
+        unshown = sum(counts[cluster] for cluster in range(3, 13)) / 10
+        assert 0.8 < counts[1] / unshown < 1.2 and 0.8 < counts[2] / unshown < 1.2
+        # The window can be shortened: 7 days leaves only cluster 2's cards.
+        short = ExploreSelector(db, replace(settings, discovery=replace(settings.discovery, recency_days=7)), profile, DAY)
+        assert short.recent == {2: 2}
+
+
+def test_explore_draws_are_reproducible_for_a_run_date():
+    settings = _settings()
+    profile = load_profile(ROOT / "tests/fixtures/gate/profile.yaml", settings.gate)
+    with Database(":memory:") as db:
+        eligible = _ranked_map(db, settings, 12)
+        papers = [paper for ids in eligible.values() for paper in ids]
+
+        def run(day):
+            return [(paper.id, info["tier"]) for paper, info in
+                    ExploreSelector(db, settings, profile, day).picks(papers, 5, lambda _paper: ())]
+
+        assert run(DAY) == run(DAY)
+        assert any(run(DAY) != run(DAY + timedelta(days=day)) for day in range(1, 5))
 
 
 def test_explore_hit_rates_report_core_clusters_and_keep_older_cards_by_their_draw():
@@ -560,10 +781,12 @@ def test_explore_hit_rates_report_core_clusters_and_keep_older_cards_by_their_dr
         members = _hand_map(db, settings, _arms_layout())
         numbers = iter(range(1, 100))
 
-        def card(cluster, index, kind, map_kind, interest):
+        def card(cluster, index, kind, map_kind, interest, tier=None):
             cluster_info = {"id": cluster, "kind": kind, "near_topics": [], "liked": 0, "disliked": 0, "keywords": []}
             if map_kind is not None:
                 cluster_info["map_kind"] = map_kind
+            if tier is not None:
+                cluster_info.update(tier=tier, interest=0.5, recent_cards=0, recent_days=14)
             _card(db, members[cluster][index], card_no=next(numbers), interest=interest, selection={
                 "method": "cluster", "venue": "iclr", "neighbors": [], "cluster": cluster_info,
             })
@@ -576,17 +799,26 @@ def test_explore_hit_rates_report_core_clusters_and_keep_older_cards_by_their_dr
         card(2, 0, "adjacent", "core", 2)
         card(3, 0, "adjacent", "adjacent", 4)
         card(6, 0, "far", "far", 5)
+        # Picked by interest tier: also counted by tier, and by kind as before.
+        card(1, 2, "adjacent", "core", 5, tier="high")
+        card(5, 1, "far", "far", 1, tier="high")
+        card(6, 1, "far", "far", 4, tier="low")
         rates = discovery_report(db)["explore_hit_rate"]["cluster"]
-        assert (rates["rated"], rates["liked"]) == (6, 4)
-        assert rates["core"] == {"rated": 2, "liked": 1, "hit_rate": 0.5}
+        assert (rates["rated"], rates["liked"]) == (9, 6)
+        assert rates["core"] == {"rated": 3, "liked": 2, "hit_rate": 2 / 3}
         assert rates["adjacent"] == {"rated": 2, "liked": 2, "hit_rate": 1.0}
-        assert rates["far"] == {"rated": 2, "liked": 1, "hit_rate": 0.5}
+        assert rates["far"] == {"rated": 4, "liked": 2, "hit_rate": 0.5}
         assert sum(rates[kind]["rated"] for kind in ("core", "adjacent", "far")) == rates["rated"]
+        # Cards picked before tiers are in no tier.
+        assert rates["tier"] == {
+            "high": {"rated": 2, "liked": 1, "hit_rate": 0.5},
+            "medium": {"rated": 0, "liked": 0, "hit_rate": None},
+            "low": {"rated": 1, "liked": 1, "hit_rate": 1.0},
+        }
 
 
 def test_explore_prefers_clusters_you_rated_highly_and_avoids_todays_clusters(mapped):
     db, settings, profile, groups, _ = mapped
-    settings = replace(settings, discovery=replace(settings.discovery, adjacent_share=0.0))
     liked_cluster = max(_clusters_of(db, groups["b2"]), key=lambda cluster: (_size(db, cluster), -cluster))
     members = [row[0] for row in db.conn.execute(
         "SELECT paper_id FROM paper_clusters WHERE cluster_id = ? ORDER BY paper_id", (liked_cluster,))]
@@ -595,19 +827,22 @@ def test_explore_prefers_clusters_you_rated_highly_and_avoids_todays_clusters(ma
     rated = set(members[:3])
     papers = [db.get_paper(paper_id) for ids in groups.values() for paper_id in ids if paper_id not in rated]
 
+    # The liked cluster has the highest interest, so it is the high tier, and a high draw takes it.
     selector = ExploreSelector(db, settings, profile, DAY)
-    selector.rng = MeanSampler(0.99)
+    selector.rng = FixedDraws(0.0)
     (first, info), *_ = selector.picks(papers, 1, lambda _paper: ())
-    assert info["id"] == liked_cluster and info["liked"] == 3 and info["kind"] == "far"
+    assert info["id"] == liked_cluster and info["liked"] == 3 and info["kind"] == "far" and info["tier"] == "high"
+    assert info["interest"] == round(selector.states[liked_cluster].interest, 3) and info["recent_cards"] == 3
     assert first.id in members
 
-    # Once screened today, a later round starts with other clusters.
+    # Once screened today, a later round starts with other clusters: the empty high tier passes to medium.
     assert liked_cluster not in selector.used - {info["id"]}
-    _card(db, first.id, card_no=1)
+    _card(db, first.id, card_no=4)
     later = ExploreSelector(db, settings, profile, DAY)
     assert liked_cluster in later.used
-    later.rng = MeanSampler(0.99)
-    assert later.picks(papers, 1, lambda _paper: ())[0][1]["id"] != liked_cluster
+    later.rng = FixedDraws(0.0)
+    [(_, again)] = later.picks(papers, 1, lambda _paper: ())
+    assert again["id"] != liked_cluster and again["tier"] == "medium"
 
 
 def test_explore_orders_papers_within_a_cluster_by_tier_then_centrality(mapped):
@@ -754,13 +989,18 @@ def test_cards_show_a_clusters_interest_share_when_recorded(mapped):
     _card(db, new_paper, card_no=2, selection={
         "method": "cluster", "venue": "iclr", "neighbors": [],
         "cluster": {"id": new_cluster, "kind": "adjacent", "near_topics": ["t_alpha"], "liked": 1, "disliked": 0,
-                    "passed_over": 2, "interest_share": 0.083, "keywords": ["transformer expressivity"]},
+                    "passed_over": 2, "interest_share": 0.083, "keywords": ["transformer expressivity"],
+                    "map_kind": "adjacent", "tier": "medium", "interest": 0.61, "recent_cards": 2, "recent_days": 14},
     })
     cards = read_cards(db, profile, DAY)
     Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text())).validate(cards)
     old, new = (card["why"] for card in cards["cards"])
     assert (old["cluster"]["interest_share"], old["cluster"]["passed_over"]) == (None, None)
     assert (new["cluster"]["interest_share"], new["cluster"]["passed_over"]) == (0.083, 2)
+    # Cards picked before interest tiers have none of the tier fields.
+    fields = ("tier", "interest", "recent_cards", "recent_days")
+    assert [old["cluster"][field] for field in fields] == [None] * 4
+    assert [new["cluster"][field] for field in fields] == ["medium", 0.61, 2, 14]
 
 
 def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp_path):
@@ -821,6 +1061,9 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         assert all(why["cluster"]["map_kind"] == states[why["cluster"]["id"]].kind for why in explore)
         assert all(why["cluster"]["interest_share"] == round(states[why["cluster"]["id"]].interest_share, 3)
                    and why["cluster"]["passed_over"] is None for why in explore)
+        assert all(why["cluster"]["tier"] in TIERS for why in explore)
+        assert all(why["cluster"]["interest"] == round(states[why["cluster"]["id"]].interest, 3) for why in explore)
+        assert all((why["cluster"]["recent_cards"], why["cluster"]["recent_days"]) == (0, 14) for why in explore)
 
         liked_ref, deep_ref, read_ref = (card["ref"] for card in cards if card["path"] == "explore")
         write_feedback(db, liked_ref, interest=5)
@@ -841,6 +1084,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         cluster = report["explore_hit_rate"]["cluster"]
         assert (cluster["rated"], cluster["liked"], cluster["hit_rate"]) == (3, 2, 2 / 3)
         assert cluster["core"]["rated"] + cluster["adjacent"]["rated"] + cluster["far"]["rated"] == 3
+        assert sum(entry["rated"] for entry in cluster["tier"].values()) == 3
         assert report["liked_cards"] == report["liked_clusters"] == 2
 
 

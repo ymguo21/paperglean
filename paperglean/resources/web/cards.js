@@ -602,6 +602,19 @@ function whyPanel(card) {
       detail.append(fits);
     }
     if (cluster.label && cluster.keywords.length) detail.append(node("span", "why-keywords", cluster.keywords.join(" · ")));
+    // Cards picked before interest tiers have no tier (null).
+    if (cluster.tier) {
+      const recent = cluster.recent_cards
+        ? `${cluster.recent_cards} Explore card${cluster.recent_cards === 1 ? "" : "s"} from this cluster`
+        : "no Explore card from this cluster";
+      const picked = row(
+        "Picked", node("strong", "", `${cluster.tier[0].toUpperCase()}${cluster.tier.slice(1)} interest tier`),
+        node("span", "why-muted", ` · ${recent} in the ${cluster.recent_days} days before this pick`),
+      );
+      picked.title = "Explore ranks the clusters it can draw from for this venue by how likely you are to engage "
+        + "with their cards, and draws each pick from the high, medium or low tier. Within a tier, a cluster "
+        + "shown recently is drawn less often";
+    }
     const passed = cluster.passed_over ?? 0;
     // While the Interest path is on, a core cluster counts only its Explore cards.
     const cards = core ? "Explore cards" : "cards";
