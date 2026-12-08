@@ -25,7 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   accept belongs, once read, to the topic its screening placed it under, and otherwise to the topic
   that scores it highest. Every daily run screens unread Members slot by slot (each slot takes as
   many turns per round as its quota, emptiest Reserves first, newest papers first within a slot), up
-  to `read.max_per_run` (default 40) per run, with no quality gate, and keeps them in the topic's
+  to `read.max_per_run` (default 50) per run, with no quality gate, and keeps them in the topic's
   *Reserve* (a new table; the database upgrades itself). Each Interest slot then takes its cards from
   the Reserve, one at a time, by the product of three attributes of each paper: Diversity (halved for
   each card the reader already had with the paper's Diversity label), Quality (the screening score,
@@ -33,6 +33,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a negative-constraint hit or Quality under `tau_q` are kept but never shown. A slot with nothing
   eligible stays empty, and `paperglean status` says why (`topics`). Until the Diversity and Interest
   modules land, every paper is unlabelled and equally interesting, so Quality alone orders the cards.
+- `read.max_per_run` defaults to 50 (was 40). Every Member is read once; this number is how many a
+  run reads, over all topics. A smaller number costs fewer tokens per run, but fills the Reserves
+  more slowly, and Diversity is less accurate until a topic is fully read.
 - The ranking gate is gone. `gate` settings (and a topic's `gate` block) now tune the Membership
   Model only (`C`, `n_background`, `w_seed`); `w_pos`, `w_neg`, `w_deep` and `w_mismatch` were
   removed and are reported as errors when set. `paperglean gate-status` shows each topic's seeds,
@@ -79,6 +82,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `paperglean status` shows how far the topics are from fully read: each active topic's unread
+  Members (`topics.<id>.unread`), counted as the next run's read stage would count them, and how
+  many runs reading them all takes at the current `read.max_per_run`, assuming no new Members
+  arrive (`reading`). It uses the Membership Models the last run stored; it calls no LLM and no
+  network.
 - `paperglean deep-read score <ref> <1-5>` records the quality score a deep read ended with
   (`--by reader` for the reader's own, `--reason` for its reason). The deep-read first message tells
   the conversation to record its score and every change to it. A later score replaces the earlier
@@ -223,6 +231,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Removed
 
 - `paperglean deep-read archive`: the archive skill writes the Markdown note itself.
+- `Attribute.estimate` and `ReadCandidate.estimates`, the values estimated before reading for an
+  ordering that was never built. The read stage no longer calls `estimate`; an attribute module that
+  still defines it keeps working, and the method is ignored.
 
 ## [1.0.0] - 2026-11-28
 

@@ -1,26 +1,23 @@
 """Which unread Members the read stage screens first; pure functions.
 
-Full mode reads unread Members slot by slot, up to `read.max_per_run`. `read_order` is the one place that decides the
-order. Each candidate carries the attributes' estimates before reading (`Attribute.estimate`), so a later budget
-mode can order by the same product as Select without changing anything else; full mode ignores them.
+Every Member is read once. A run reads up to `read.max_per_run` of them, slot by slot; `read_order` is the one place
+that decides the order.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 
 
 @dataclass(frozen=True)
 class ReadCandidate:
-    """An unread Member: its topic and venue, its date, and the estimates the attributes could make before reading,
-    by attribute name (`diversity`, `quality`, `interest`); an attribute that knows nothing is absent."""
+    """An unread Member: its topic and venue, and its date."""
 
     paper_id: int
     topic_id: str
     venue: str
     paper_date: date
-    estimates: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -35,7 +32,7 @@ class ReadSlot:
 
 
 def read_order(candidates: Sequence[ReadCandidate], slots: Sequence[ReadSlot]) -> list[ReadCandidate]:
-    """Full mode: slot by slot, each slot's Members newest first (ties by paper id).
+    """Slot by slot, each slot's Members newest first (ties by paper id).
 
     The slots take turns in rounds. In a round a slot takes as many turns as its quota, one at a time: the first
     turn of every slot, then the second turn of the slots with a quota of two or more, and so on. Within a round the

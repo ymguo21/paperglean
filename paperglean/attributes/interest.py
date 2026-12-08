@@ -322,7 +322,3 @@ class ReaderInterest(Interest):
         if model is None:
             return dict.fromkeys(paper_ids, NEUTRAL)
         return model.scores(ctx.db, paper_ids)
-
-    def estimate(self, ctx: RunContext, topic_id: str, paper_ids: Sequence[int]) -> dict[int, float]:
-        # Interest needs only the paper's vector, so it is known before reading.
-        return self.values(ctx, topic_id, paper_ids)

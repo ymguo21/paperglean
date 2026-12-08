@@ -194,10 +194,10 @@ def test_the_read_stage_reads_unread_members_at_quota_venues_newest_first(contex
     slots = read_slots(db, context.profile)
     # The profile's order, each slot's quota, and the unshown papers already in its Reserve.
     assert [(slot.venue, slot.quota, slot.reserve) for slot in slots] == [("arxiv", 2, 1), ("jmlr", 1, 0)]
-    chosen = reading_list(context, Attributes(NoLabels(), ScreeningScore(), ConstantInterest()), unread, 2, slots)
+    chosen = reading_list(unread, 2, slots)
     # Slot by slot: the journal slot, whose Reserve is emptier, reads first; the arXiv slot then reads its newest.
     assert [item.paper_id for item in chosen] == [journal, newest]
-    assert chosen[1].estimates == {"interest": 0.5} and chosen[1].venue == "arxiv"
+    assert chosen[1].venue == "arxiv"
     # An extra round's one queue reads only its venue and topic, even one the profile's quotas leave out.
     only = unread_members(db, context.profile, members, DAY, only=RoundQuota(QueuePath.INTEREST, "iclr", 1, TOPIC))
     assert [paper.id for paper, _ in only[TOPIC]] == [no_slot]
@@ -221,7 +221,6 @@ def test_the_read_stage_and_rehoming_follow_the_screenings_topic(monkeypatch):
     import numpy as np
 
     from paperglean import daily
-    from paperglean.attributes import load_attributes
     from paperglean.membership import MembershipModels, _TopicModel
     from paperglean.models import Extraction, ExtractionMethod, Screening
 
@@ -258,7 +257,7 @@ def test_the_read_stage_and_rehoming_follow_the_screenings_topic(monkeypatch):
         found = daily.find_members(run, models)
         # Unread: the highest probability.
         assert set(found[TOPIC]) == set(ids.values()) and not found["t_second"]
-        daily.read_members(run, found, load_attributes(settings))
+        daily.read_members(run, found)
         homes = {row["paper_id"]: (row["topic_id"], round(row["membership"], 2)) for row in db.reserve_rows()}
         # Read: the Screening's topic when it accepts the paper and has a quota at its venue; otherwise as before.
         assert homes == {ids["To second"]: ("t_second", 0.62), ids["To no slot"]: (TOPIC, 0.88),

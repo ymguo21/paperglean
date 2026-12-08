@@ -363,7 +363,7 @@ def test_load_attributes_uses_the_quality_module(isolated_home):
         statistics = attributes.quality.update(ctx)
         assert json.loads(json.dumps(statistics)) == statistics and statistics["card_scores"] == 1
         after = attributes.quality.values(ctx, "t_icl", [unscored])
-        assert after[unscored] < 4.0 and attributes.quality.estimate(ctx, "t_icl", [unscored]) == {}
+        assert after[unscored] < 4.0
 
 
 def test_quality_settings_are_validated(isolated_home):

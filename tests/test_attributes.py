@@ -42,8 +42,7 @@ def test_the_defaults_are_neutral():
         assert NoLabels().labels(ctx, "t", [paper_id]) == {} and NoLabels().shown(ctx, "t") == {}
         assert ScreeningScore().values(ctx, "t", [paper_id, 999]) == {paper_id: 4.0}
         assert ConstantInterest().values(ctx, "t", [paper_id, 999]) == {paper_id: NEUTRAL_INTEREST, 999: 0.5}
-        assert ConstantInterest().estimate(ctx, "t", [7]) == {7: NEUTRAL_INTEREST}
-        assert NoLabels().estimate(ctx, "t", [7]) == {} and NoLabels().update(ctx) == {}
+        assert NoLabels().update(ctx) == {}
         assert json.dumps(ScreeningScore().update(ctx)) == "{}"
 
 
@@ -71,10 +70,10 @@ def _candidates(slot, *days, start=0):
     return [ReadCandidate(start + index, topic, venue, date(2026, 3, day)) for index, day in enumerate(days)]
 
 
-def test_full_mode_reads_slot_by_slot_newest_first_whatever_the_estimates():
+def test_the_read_order_goes_slot_by_slot_newest_first():
     a, b, c = ("t", "arxiv"), ("t", "iclr"), ("u", "arxiv")
     candidates = (_candidates(a, 1, 5, 3, start=10) + _candidates(b, 2, 9, start=20)
-                  + _candidates(c, 4, start=30) + [ReadCandidate(40, "t", "jmlr", date(2026, 3, 30), {"quality": 5.0})])
+                  + _candidates(c, 4, start=30) + [ReadCandidate(40, "t", "jmlr", date(2026, 3, 30))])
     slots = [ReadSlot("t", "arxiv", 1, 0), ReadSlot("t", "iclr", 1, 0), ReadSlot("u", "arxiv", 1, 0),
              ReadSlot("u", "iclr", 1, 0)]
     order = [item.paper_id for item in read_order(candidates, slots)]
@@ -100,7 +99,7 @@ def test_select_and_read_settings(isolated_home):
     assert (settings.select.diversity_step, settings.select.quality_range, settings.select.interest_range) == (
         0.5, (0.5, 1.0), (0.9, 1.0),
     )
-    assert settings.read.max_per_run == 40
+    assert settings.read.max_per_run == 50
     for text, match in (
         ("select: {diversity_step: 2}", r"select\.diversity_step"),
         ("select: {quality_range: [1.0, 0.5]}", r"select\.quality_range must satisfy"),

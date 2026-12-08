@@ -70,7 +70,7 @@ names.
 | 4 | `train_membership_models` | `papers`, `embeddings`, `screenings` (screening agreement), seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` | Membership Models, or `None` |
 | 5 | `find_members` | `embeddings`, Membership Models | `reserve.topic_id` of unshown rows whose paper is now another topic's Member. Stats: `topics.<id>.members` | Each topic's Members and their probabilities |
 | 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
-| 7 | `read_members` | Members, `papers`, `screenings`; the attributes' estimates; full text over HTTP; the LLM | `papers.status` (`aged_out`, `extract_failed`, `screen_failed`), `extractions`, `screenings` (`passed = 0`), `reserve`. Stats: `topics.<id>` read counters, `llm`, `llm_first_call`, `llm_unavailable` | — |
+| 7 | `read_members` | Members, `papers`, `screenings`; full text over HTTP; the LLM | `papers.status` (`aged_out`, `extract_failed`, `screen_failed`), `extractions`, `screenings` (`passed = 0`), `reserve`. Stats: `topics.<id>` read counters, `llm`, `llm_first_call`, `llm_unavailable` | — |
 | 8 | `update_attributes` | `reserve`, published cards; whatever each attribute reads | Whatever each attribute writes. Stats: `attributes.<name>`, `llm` | The `RunContext` Select uses |
 | 9 | `plan_round` | `screenings` of the run date (Explore), `reserve` rows shown on it (Interest) | Stats: `queues.<slot>` counters | `QueuePlan` (targets, remaining) |
 | 10 | `select_cards` | `reserve`, `screenings`, the attributes, plan | `screenings` (`run_date`, `passed`, `queue_pos`, `selection_json` of the cards taken), `reserve.shown_on`. Stats: `topics.<id>` Select counters, `queues.<slot>.cards` | — |
@@ -101,11 +101,15 @@ Select skips it.
 `read_members` ages out feed papers past `arxiv_window_days` (as Explore does), then lists each
 topic's unread Members (`read.unread_members`): embedded, never screened, not a feed paper dated
 after the run, and at a venue where the topic has an Interest quota (an extra round with `--quota`
-replaces the profile's quotas with its one queue). Each attribute may estimate its raw value
-before reading (`Attribute.estimate`). `read_order` orders the candidates over the round's slots
-(`read.read_slots`: each topic's Interest slots in the profile's order, with their quotas and the
-unshown papers in their Reserves), and the stage screens the first `read.max_per_run` over all
-topics. Full mode, which ignores the estimates, reads slot by slot: the slots take turns in rounds,
+replaces the profile's quotas with its one queue). Every Member is read once; `read.max_per_run`
+is how many a run reads, over all topics, and the rest wait for the next run. A smaller number
+fills the Reserves more slowly, and Diversity is less accurate until a topic is fully read, since
+it spreads cards over the labels of papers already read. `paperglean status` shows each topic's
+unread Members and how many runs reading them all takes (`read.unread_counts`, from the stored
+Membership Models, assuming no new Members arrive). `read_order` orders the candidates over the
+round's slots (`read.read_slots`: each topic's Interest slots in the profile's order, with their
+quotas and the unshown papers in their Reserves), and the stage screens the first
+`read.max_per_run`. It reads slot by slot: the slots take turns in rounds,
 a slot taking as many turns in a round as its quota (first every slot's first turn, then the
 second turns, and so on); within a round the slots whose Reserve holds the fewest unshown papers
 go first, counting what earlier rounds took, ties in the profile's order; a slot with no unread

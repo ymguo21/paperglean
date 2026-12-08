@@ -268,7 +268,7 @@ def test_the_stored_model_and_its_report(settings, tmp_path):
         assert load_model(path, settings) is None
 
 
-def test_the_attribute_trains_in_update_and_estimates_before_reading(settings, isolated_home):
+def test_the_attribute_trains_in_update(settings, isolated_home):
     with Database(":memory:") as db:
         pool = Pool(db, settings)
         pool.background()
@@ -282,7 +282,6 @@ def test_the_attribute_trains_in_update_and_estimates_before_reading(settings, i
         assert json.loads(json.dumps(report))["state"] == "trained"
         values = attribute.values(ctx, "t1", unread)
         assert len(set(values.values())) == 4 and all(0 < value < 1 for value in values.values())
-        assert attribute.estimate(ctx, "t1", unread) == values
         # A later process reads the stored model.
         assert load_attributes(settings).interest.values(ctx, "t1", unread) == pytest.approx(values)
         assert (isolated_home / "alice" / "data" / "interest.json").exists()
