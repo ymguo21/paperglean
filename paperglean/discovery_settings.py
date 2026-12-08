@@ -16,7 +16,7 @@ class DiscoverySettings:
     tier_sizes: tuple[float, float]
     tier_shares: tuple[float, float, float]  # chance that a pick draws the high, medium and low tier
     recency_discount: float  # a cluster's weight in its tier is this to the power of its recent Explore cards
-    recency_days: int  # how many days before the run date those cards count
+    recency_days: int  # how many days those cards count, the run date included (plus the run's own earlier picks)
     passed_over_weight: float  # how much of a miss a card read without a rating or deep mark is; 0 = not counted
 
     @property

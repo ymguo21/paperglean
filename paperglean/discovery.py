@@ -45,8 +45,17 @@ AREA_SHARE = 0.5
 # counts for more, and a cluster's own cards decide. Without the cap, an area's ~30 Interest cards a day would make
 # its posteriors sharp within weeks and fix Explore's interest ranking on the user's existing topics.
 AREA_MAX_EVIDENCE = 4.0
+# While the Interest path is on, the feedback on a core cluster's Interest-path cards (its Members) says how much the
+# reader likes the cluster's subject, so it counts toward the cluster's interest, but with bounded strength: together
+# those cards count for at most this many cards. Uncapped, one reader's 156 Interest cards in core clusters (against
+# 4 Explore cards) would pin every core cluster in the high tier whatever its Explore cards say; with no count at
+# all, core clusters stayed at their prior and far clusters with one or two liked cards outranked them.
+INTEREST_PATH_MAX_EVIDENCE = 4.0
+# The map kinds whose Interest-path cards count with that bound while the Interest path is on; the Interest-path cards
+# of other clusters count in full, as their Explore cards do. A replay can widen it to compare rules.
+CAPPED_INTEREST_PATH_KINDS = frozenset({"core"})
 TIERS = ("high", "medium", "low")
-# Where a pick goes when its tier has no untried cluster: the nearest tier that has one. Medium is as near to high
+# Where a pick goes when its tier has no cluster with a paper left: the nearest tier that has one. Medium is as near to high
 # as to low and falls back to high first, so the share of an empty medium tier never lifts low clusters above high
 # ones (see `tier_sizes`).
 FALLBACK = {"high": ("high", "medium", "low"), "medium": ("medium", "high", "low"), "low": ("low", "medium", "high")}
@@ -227,8 +236,9 @@ class ClusterState:
     """How a cluster relates to the user's topics and to feedback on cards from it and its area.
 
     `liked`, `disliked` and `passed_over` count the cluster's own published cards (engaged, rated 1-2, read and
-    neither); the `area_` counts sum the other clusters of its area (see `cluster_states` for which cards a core
-    cluster counts). `interest_share` and `topic_shares` are set when the kind came from trained gates
+    neither); the `path_` counts are a core cluster's Interest-path cards, kept apart while the Interest path is on
+    because they count with bounded strength (`INTEREST_PATH_MAX_EVIDENCE`); the `area_` counts sum the other
+    clusters of its area (see `cluster_states` for which cards a core cluster counts). `interest_share` and `topic_shares` are set when the kind came from trained gates
     (see `cluster_states`), and are None otherwise. `passed_over_weight` is `discovery.passed_over_weight`: how
     much of a failure a passed-over card is, 0 (the default) when such cards are not counted.
     """
@@ -244,6 +254,9 @@ class ClusterState:
     area_liked: int = 0
     area_disliked: int = 0
     area_passed_over: int = 0
+    path_liked: int = 0
+    path_disliked: int = 0
+    path_passed_over: int = 0
     interest_share: float | None = None
     topic_shares: tuple[tuple[str, float], ...] | None = None
     passed_over_weight: float = 0.0
@@ -264,9 +277,13 @@ class ClusterState:
         alpha, beta = PRIORS[kind]
         area_failures = self.area_disliked + self.passed_over_weight * self.area_passed_over
         weight = area_weight(self.area_liked + area_failures)
+        path_failures = self.path_disliked + self.passed_over_weight * self.path_passed_over
+        path_evidence = self.path_liked + path_failures
+        path = min(1.0, INTEREST_PATH_MAX_EVIDENCE / path_evidence) if path_evidence else 1.0
         return (
-            alpha + self.liked + weight * self.area_liked,
-            beta + self.disliked + self.passed_over_weight * self.passed_over + weight * area_failures,
+            alpha + self.liked + path * self.path_liked + weight * self.area_liked,
+            beta + self.disliked + self.passed_over_weight * self.passed_over + path * path_failures
+            + weight * area_failures,
         )
 
 
@@ -371,12 +388,14 @@ def cluster_states(
     the map's embedding space, a cluster holding topic seeds is core, one sharing an area with a core cluster is
     adjacent and the rest are far, with `near_topics` the topics seeded in its area.
 
-    While the Interest path is on, a core cluster counts only its Explore cards, in its own counts and in its
-    area's. Its Interest cards show its Members, which Explore never picks, and they are many (156 of one
-    user's 268 cards, against 4 Explore cards): they would make every core cluster's posterior sharp, so the
-    adjacent draws would rank the core clusters the same way every day, and they would outweigh the Explore
-    evidence of their neighbours. `passed_over_weight` is what a card read without a rating or deep mark counts
-    as a failure in the posteriors (0: not at all).
+    While the Interest path is on, a core cluster's Interest-path cards count apart from its Explore cards (the
+    `path_` counts), and together for at most `INTEREST_PATH_MAX_EVIDENCE` cards: they show its Members, which
+    Explore never picks, and they are many (156 of one user's 268 cards, against 4 Explore cards), so in full they
+    would pin every core cluster in the high tier. Its Explore cards count in full, so feedback on them can still
+    move it down. Only its Explore cards reach its area's totals: its neighbours already carry the near prior from
+    the Membership Models, and the same few observations from every core cluster would flatten the differences their
+    own Explore cards make. `passed_over_weight` is what a card read without a rating or deep mark counts as a
+    failure in the posteriors (0: not at all).
     """
     area = db.cluster_areas()
     if not area:
@@ -408,9 +427,15 @@ def cluster_states(
             )
         kinds[cluster_id] = (kind, near_topics, interest_share, topic_shares)
     all_cards = db.cluster_ratings()
-    explore_cards = db.cluster_ratings(path="explore") if profile.paths["interest"] else all_cards
+    split = profile.paths["interest"]
+    explore_cards = db.cluster_ratings(path="explore") if split else all_cards
+    path_cards = db.cluster_ratings(path="interest") if split else {}
+
+    def capped(cluster_id: int) -> bool:
+        return split and kinds[cluster_id][0] in CAPPED_INTEREST_PATH_KINDS
+
     ratings = {
-        cluster_id: (explore_cards if kinds[cluster_id][0] == "core" else all_cards).get(cluster_id, (0, 0, 0))
+        cluster_id: (explore_cards if capped(cluster_id) else all_cards).get(cluster_id, (0, 0, 0))
         for cluster_id in area
     }
     area_totals = defaultdict(lambda: np.zeros(3, dtype=np.int64))
@@ -420,11 +445,13 @@ def cluster_states(
     for cluster_id, cluster_area in area.items():
         kind, near_topics, interest_share, topic_shares = kinds[cluster_id]
         own = ratings[cluster_id]
+        path = path_cards.get(cluster_id, (0, 0, 0)) if capped(cluster_id) else (0, 0, 0)
         others = area_totals[cluster_area] - own
         states[cluster_id] = ClusterState(
             id=cluster_id, area=cluster_area, kind=kind, seed_topics=tuple(sorted(cluster_topics[cluster_id])),
             near_topics=near_topics, liked=own[0], disliked=own[1], passed_over=own[2],
             area_liked=int(others[0]), area_disliked=int(others[1]), area_passed_over=int(others[2]),
+            path_liked=path[0], path_disliked=path[1], path_passed_over=path[2],
             interest_share=interest_share, topic_shares=topic_shares, passed_over_weight=passed_over_weight,
         )
     return states
@@ -440,32 +467,41 @@ class ExploreSelector:
     are ordered by a draw for the day, so a tie at a tier boundary does not favour the same cluster every day.
 
     **Tier draw.** Each pick draws a tier with `discovery.tier_shares` (40% / 30% / 30% by default). When the drawn
-    tier has no untried cluster left, the pick goes to the nearest tier that has one (`FALLBACK`): high falls back
-    to medium, then low; low to medium, then high; medium, between the two, to high first, then low.
+    tier has no cluster with a paper left, the pick goes to the nearest tier that has one (`FALLBACK`): high falls
+    back to medium, then low; low to medium, then high; medium, between the two, to high first, then low. A cluster
+    with no paper left for the queue is no candidate, and a queue with none left at all stays short.
 
-    **Diversity.** Within the tier, a cluster is drawn with weight `recency_discount ** n`, where `n` counts the
-    Explore cards published from it in the `recency_days` days before the run date; the day's draws are without
-    replacement. A day uses each cluster at most once until no untried cluster has an eligible paper; then further
-    papers come from the queue's clusters in rank order. The draws are seeded by the run date and the clusters
-    already used that day, so a run is reproducible.
+    **Diversity.** Within the tier, a cluster is drawn with weight `recency_discount ** n`. `n` counts the Explore
+    cards published from it in the last `recency_days` days, the run date included (an earlier round today), plus
+    the picks this selector already made from it: earlier picks of the same queue and of the queues before it in
+    this run. Each pick counts as a card though it is only a candidate that Screening may reject, since which picks
+    become cards is not known yet. There is no cap: a cluster may be drawn again the same day, discounted, and then
+    gives its next paper. The draws are seeded by the run date and the number of Explore screenings already recorded
+    on it, so a run is reproducible for a given run date and state.
 
     **Quality** is left to the caller's `order` (newest edition, then oral before spotlight) and to centrality within
     the cluster (`_rank`), and to the quality floor after Screening. The caller leaves out the topics' Members,
     which belong to the Interest path, so a core cluster offers only its other papers and one with none left is
     not ranked. The tiers are the same whether the Interest path is on or off.
 
-    A cluster's posterior pools its own feedback with a bounded share of its area's (`ClusterState.posterior`):
+    A cluster's posterior pools its own feedback with a bounded share of its area's, and a core cluster's with a
+    bounded share of its Interest-path cards' (`ClusterState.posterior`):
 
         n     = area_liked + area_disliked + passed_over_weight * area_passed_over
         w     = AREA_SHARE * min(1, AREA_MAX_EVIDENCE / (AREA_SHARE * n))      (w = AREA_SHARE when n = 0)
-        alpha = prior_alpha + liked + w * area_liked
+        m     = path_liked + path_disliked + passed_over_weight * path_passed_over
+        v     = min(1, INTEREST_PATH_MAX_EVIDENCE / m)                          (v = 1 when m = 0)
+        alpha = prior_alpha + liked + v * path_liked + w * area_liked
         beta  = prior_beta + disliked + passed_over_weight * passed_over
+                + v * (path_disliked + passed_over_weight * path_passed_over)
                 + w * (area_disliked + passed_over_weight * area_passed_over)
 
     where `liked` counts engaged cards (rated 4-5, or deep-marked without a rating), `disliked` cards rated 1-2,
-    `passed_over` cards marked read that are neither, and the `area_` counts are those of the other clusters in
-    the same area (a core cluster's Explore cards only, while the Interest path is on). The area thus adds
-    `w * n <= AREA_MAX_EVIDENCE` observations, and a cluster's own cards always count in full. The prior is
+    `passed_over` cards marked read that are neither, the `path_` counts are a core cluster's Interest-path cards
+    while the Interest path is on (0 otherwise; there its other counts are its Explore cards), and the `area_`
+    counts are those of the other clusters in the same area (a core cluster's Explore cards only, while the
+    Interest path is on). The area thus adds `w * n <= AREA_MAX_EVIDENCE` observations and the Interest-path cards
+    `v * m <= INTEREST_PATH_MAX_EVIDENCE`, and a cluster's own Explore cards always count in full. The prior is
     `PRIORS[kind]`, where a core cluster's `kind` is adjacent: core and adjacent clusters share the prior and the
     recorded `kind`, and the recorded `map_kind` tells them apart.
 
@@ -489,9 +525,12 @@ class ExploreSelector:
         )
         self.membership = db.paper_clusters()
         self.keywords = db.cluster_keywords()
-        self.used = db.explore_clusters_used(run_date)
-        self.recent = db.explore_cards_by_cluster(run_date - timedelta(days=self.recency_days), run_date)
-        self.rng = Random(f"explore:{run_date.isoformat()}:{len(self.used)}")
+        # Cards of the last `recency_days` days, the run date included (an empty window when it is 0).
+        self.recent = db.explore_cards_by_cluster(
+            run_date - timedelta(days=self.recency_days - 1), run_date + timedelta(days=1),
+        )
+        self.run_picks: Counter[int] = Counter()  # picks this selector made, over all its queues
+        self.rng = Random(f"explore:{run_date.isoformat()}:{db.count_explore_screenings(run_date)}")
         self._similarities: dict[int, dict[int, float]] = {}
 
     def picks(
@@ -510,33 +549,25 @@ class ExploreSelector:
         for tier, size in zip(TIERS, sizes, strict=True):
             tier_of.update(dict.fromkeys(ranked[start:start + size], tier))
             start += size
-        # Each tier's clusters not used yet today, in rank order.
-        untried = {tier: [] for tier in TIERS}
-        for cluster_id in ranked:
-            if cluster_id not in self.used:
-                untried[tier_of[cluster_id]].append(cluster_id)
-        ranked_papers: dict[int, deque[Paper]] = {}
-
-        def take(cluster_id: int) -> Paper | None:
-            if cluster_id not in ranked_papers:
-                ranked_papers[cluster_id] = deque(self._rank(cluster_id, groups[cluster_id], order))
-            return ranked_papers[cluster_id].popleft() if ranked_papers[cluster_id] else None
-
+        # Each cluster's eligible papers in screening order: newest edition, oral before spotlight, then nearest the
+        # centroid (`_rank`, sorted when the cluster is first drawn).
+        remaining: dict[int, deque[Paper]] = {}
         picks = []
-        while len(picks) < limit and any(untried.values()):
-            tier = next(tier for tier in FALLBACK[self._draw_tier()] if untried[tier])
-            cluster_id = self._draw_cluster(untried[tier])
-            self.used.add(cluster_id)
-            picks.append((take(cluster_id), self._info(cluster_id, tier)))
-        # When every eligible cluster has a card, continue with further papers from the clusters in rank order.
         while len(picks) < limit:
-            added = False
-            for cluster_id in ranked:
-                if len(picks) < limit and (paper := take(cluster_id)) is not None:
-                    picks.append((paper, self._info(cluster_id, tier_of[cluster_id])))
-                    added = True
-            if not added:
+            open_tiers = {
+                tier: [cluster_id for cluster_id in ranked
+                       if tier_of[cluster_id] == tier and (cluster_id not in remaining or remaining[cluster_id])]
+                for tier in TIERS
+            }
+            if not any(open_tiers.values()):
                 break
+            tier = next(tier for tier in FALLBACK[self._draw_tier()] if open_tiers[tier])
+            cluster_id = self._draw_cluster(open_tiers[tier])
+            if cluster_id not in remaining:
+                remaining[cluster_id] = deque(self._rank(cluster_id, groups[cluster_id], order))
+            info = self._info(cluster_id, tier)
+            self.run_picks[cluster_id] += 1
+            picks.append((remaining[cluster_id].popleft(), info))
         return picks
 
     def _draw_tier(self) -> str:
@@ -547,19 +578,21 @@ class ExploreSelector:
                 return tier
         return next(tier for tier, share in zip(reversed(TIERS), reversed(self.shares), strict=True) if share > 0)
 
+    def shown(self, cluster_id: int) -> int:
+        """`n` of the recency discount: the cluster's recent Explore cards plus this selector's picks from it."""
+        return self.recent.get(cluster_id, 0) + self.run_picks[cluster_id]
+
     def _draw_cluster(self, candidates: list[int]) -> int:
-        """Remove and return one of `candidates`, drawn with weight `recency_discount ** recent cards`."""
-        weights = [self.discount ** self.recent.get(cluster_id, 0) for cluster_id in candidates]
+        """One of `candidates`, drawn with weight `recency_discount ** shown`."""
+        weights = [self.discount ** self.shown(cluster_id) for cluster_id in candidates]
         if not sum(weights):  # recency_discount 0 and every candidate shown recently
             weights = [1.0] * len(candidates)
         draw, total = self.rng.random() * sum(weights), 0.0
-        index = len(candidates) - 1
-        for position, weight in enumerate(weights):
+        for cluster_id, weight in zip(candidates, weights, strict=True):
             total += weight
             if draw < total:
-                index = position
-                break
-        return candidates.pop(index)
+                return cluster_id
+        return candidates[-1]
 
     def _rank(self, cluster_id: int, papers: list[Paper], order: Callable[[Paper], tuple]) -> list[Paper]:
         similarity = self._centroid_similarity(cluster_id)
@@ -583,10 +616,10 @@ class ExploreSelector:
             # `kind` is the prior (adjacent or far; adjacent for core clusters), which older hit rates group by;
             # `map_kind` the cluster's own kind.
             "id": cluster_id, "kind": state.prior_kind, "map_kind": state.kind, "near_topics": list(state.near_topics),
-            # The interest tier the pick came from, the cluster's interest (posterior mean) and its Explore cards in
-            # the `recent_days` days before the run date.
+            # The interest tier the pick came from, the cluster's interest (posterior mean), its Explore cards in
+            # the last `recent_days` days (the run date included) and the picks this run made from it before this one.
             "tier": tier, "interest": round(state.interest, 3), "recent_cards": self.recent.get(cluster_id, 0),
-            "recent_days": self.recency_days,
+            "recent_days": self.recency_days, "run_picks": self.run_picks[cluster_id],
             "liked": state.liked, "disliked": state.disliked,
             # Recorded only when it counted toward the pick.
             "passed_over": state.passed_over if state.passed_over_weight else None,

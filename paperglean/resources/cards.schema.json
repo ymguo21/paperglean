@@ -127,7 +127,7 @@
           "additionalProperties": false,
           "required": [
             "id", "label", "keywords", "kind", "liked", "disliked", "near_topics", "interest_share", "passed_over",
-            "map_kind", "tier", "interest", "recent_cards", "recent_days"
+            "map_kind", "tier", "interest", "recent_cards", "recent_days", "run_picks"
           ],
           "properties": {
             "id": {"type": "integer"},
@@ -143,7 +143,8 @@
             "tier": {"enum": ["high", "medium", "low", null]},
             "interest": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
             "recent_cards": {"type": ["integer", "null"], "minimum": 0},
-            "recent_days": {"type": ["integer", "null"], "minimum": 0}
+            "recent_days": {"type": ["integer", "null"], "minimum": 0},
+            "run_picks": {"type": ["integer", "null"], "minimum": 0}
           }
         },
         "screening": {

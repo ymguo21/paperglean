@@ -44,8 +44,9 @@ discovery:
     high: 0.4
     medium: 0.3
     low: 0.3
-  recency_discount: 0.5            # within a tier, a cluster's weight halves for each Explore card it gave
-  recency_days: 14                 # in the 14 days before the run date (recency_discount 1 or recency_days 0: off)
+  recency_discount: 0.5            # within a tier, a cluster's weight halves for each Explore card it gave in the
+  recency_days: 14                 # last 14 days (today included) and each pick from it earlier in the run; a
+                                   # cluster may give several cards a day. recency_discount 1 turns this off
   passed_over_weight: 0            # off; 0.5 makes an Explore card you marked read without rating or deep-marking
                                    # it count as half a miss for its cluster (only if you mark what you like)
 

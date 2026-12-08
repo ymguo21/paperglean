@@ -215,16 +215,11 @@ class ResearchMapQueries(StoreBase):
         vectors = np.frombuffer(buffer, dtype=FLOAT16).reshape(len(rows), dim).astype(np.float32)
         return clusters, vectors
 
-    def explore_clusters_used(self, run_date: date) -> set[int]:
-        """Clusters of the papers screened on the Explore path on a day."""
-        return {
-            row[0] for row in self.conn.execute(
-                """
-                SELECT pc.cluster_id FROM screenings s JOIN paper_clusters pc USING (paper_id)
-                WHERE s.run_date = ? AND s.path = 'explore'
-                """, (run_date.isoformat(),),
-            )
-        }
+    def count_explore_screenings(self, run_date: date) -> int:
+        """Papers screened on the Explore path on a day (earlier rounds); seeds the day's Explore draws."""
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM screenings WHERE run_date = ? AND path = 'explore'", (run_date.isoformat(),),
+        ).fetchone()[0]
 
     def explore_cards_by_cluster(self, start: date, end: date) -> dict[int, int]:
         """Published Explore cards per cluster (by the current map) with a run date from `start` to before `end`."""

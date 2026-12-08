@@ -607,23 +607,29 @@ function whyPanel(card) {
       const recent = cluster.recent_cards
         ? `${cluster.recent_cards} Explore card${cluster.recent_cards === 1 ? "" : "s"} from this cluster`
         : "no Explore card from this cluster";
+      // run_picks is null on cards picked while a cluster gave at most one card a day.
+      const earlier = cluster.run_picks
+        ? ` · drawn ${cluster.run_picks} time${cluster.run_picks === 1 ? "" : "s"} earlier in this run`
+        : "";
       const picked = row(
         "Picked", node("strong", "", `${cluster.tier[0].toUpperCase()}${cluster.tier.slice(1)} interest tier`),
-        node("span", "why-muted", ` · ${recent} in the ${cluster.recent_days} days before this pick`),
+        node("span", "why-muted", ` · ${recent} in the last ${cluster.recent_days} days${earlier}`),
       );
       picked.title = "Explore ranks the clusters it can draw from for this venue by how likely you are to engage "
         + "with their cards, and draws each pick from the high, medium or low tier. Within a tier, a cluster "
-        + "shown recently is drawn less often";
+        + "is drawn less often for each card it gave recently and each earlier pick in the same run";
     }
     const passed = cluster.passed_over ?? 0;
-    // While the Interest path is on, a core cluster counts only its Explore cards.
+    // While the Interest path is on, a core cluster's own counts are its Explore cards; its Interest cards count
+    // apart, capped (see the tooltip).
     const cards = core ? "Explore cards" : "cards";
     const history = row("History", cluster.liked || cluster.disliked || passed
       ? `Earlier ${cards} from this cluster: ${cluster.liked} liked, ${cluster.disliked} rated 1–2`
         + (passed ? `, ${passed} read and passed over` : "")
       : `No feedback on ${cards} from this cluster yet`);
     history.title = "Liked: rated 4–5, or marked for deep reading without a rating. "
-      + "Feedback on nearby Explore clusters in the same area also counts a little, at most as much as four cards";
+      + "Feedback on nearby Explore clusters in the same area also counts a little, at most as much as four cards"
+      + (core ? ". So does your feedback on this cluster's Interest cards, at most as much as four cards" : "");
   } else {
     row("Pick", `Newest ${card.venue} papers (no research map yet)`);
   }

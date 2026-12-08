@@ -136,6 +136,8 @@ class WhyReader:
                 "interest_share": cluster.get("interest_share"), "passed_over": cluster.get("passed_over"),
                 "map_kind": cluster.get("map_kind"), "tier": cluster.get("tier"), "interest": cluster.get("interest"),
                 "recent_cards": cluster.get("recent_cards"), "recent_days": cluster.get("recent_days"),
+                # Picks this run made from the cluster before this one; None before clusters could repeat in a day.
+                "run_picks": cluster.get("run_picks"),
             }
         screened_topic = row["topic_id"] if row["topic_id"] in self.active else None
         queue_topic = row["queue_topic"] if row["path"] == "interest" else None
