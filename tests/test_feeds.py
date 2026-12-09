@@ -398,6 +398,7 @@ def test_ingest_feed_tries_and_backfills_without_touching_daily_progress(tmp_pat
         assert stats["added"] == 3 and stats["since"] == "2026-11-01"
         assert [row["job"] for row in db.conn.execute("SELECT job FROM runs")] == ["ingest:preprints"]
         assert ingest_list(db)[0]["id"] == "preprints" and ingest_list(db)[0]["papers"] == 3
+    assert not shared_paths().venue_records.exists()
     assert cli.main(["ingest", "preprints", "--year", "2025"]) == 1
     assert "Preprints is a feed: start from a date with --since, not --year" in capsys.readouterr().err
 

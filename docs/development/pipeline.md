@@ -312,6 +312,28 @@ with `tests/fixtures/daily/`. After an intended change to the statistics, re-rec
 with `PAPERGLEAN_RECORD_DAILY_FIXTURES=1 uv run python -m pytest tests/test_daily_stats_compat.py`
 and review the diff.
 
+## On-demand venue ingestion
+
+`paperglean ingest` caches complete conference and journal listings in `user/shared/venues.sqlite3`.
+Conference entries are keyed by venue, source configuration and edition. The catalog used to select
+and validate an edition is cached separately. Both are fresh for 24 hours. Journal entries are keyed
+by venue, source configuration and the inclusive `--since` date and are fresh for 6 hours. Each
+reader's journal history still determines their default start date. A journal cache write removes that
+venue's expired windows. arXiv and other feeds are fetched per reader using their own settings and windows.
+
+A per-venue lock under `user/shared/venue-locks/` covers lookup, fetching and publication of complete
+listings. Readers waiting for the same listing can reuse the result. Source requests still use the
+shared pacing locks. SQLite commits each completed listing atomically. The venue lock is released
+before the caller upserts papers and uses the shared embedding cache. Built-in conference decisions are
+mapped using each reader's overrides after cache lookup. For plugin conferences, overrides are also
+part of the cache key because adapters can read them while fetching.
+
+Use `paperglean ingest <id> --refresh` to bypass previous listings for the selected edition or journal
+window. Use `--since` to specify a different window. A `--dry-run` or `--limit` request can read a
+complete listing or fetch a sample from the source. Only a full ingest publishes a listing to the
+shared store. Existing readers can keep their data and settings as-is. The cache fills on the next full
+ingest and paper IDs, embeddings, screening records, and feedback stay in each reader's database.
+
 ## Add a stage
 
 1. Write the stage as a function in `paperglean/daily.py` that takes the `DailyRun` and the
