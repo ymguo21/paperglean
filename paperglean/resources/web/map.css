@@ -444,6 +444,9 @@
   overflow: auto;
   box-shadow: var(--shadow);
 }
+/* The panel scrolls when its content is taller than the plot. Nothing in it may shrink to make room: a block
+   that clips, such as a Cluster's Coverage rows, would otherwise collapse to an empty box. */
+.map-detail > * { flex-shrink: 0; }
 
 .map-detail-head {
   display: flex;

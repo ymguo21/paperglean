@@ -12,8 +12,7 @@ const capitalize = text => text[0].toUpperCase() + text.slice(1);
 const interestText = (value, prior) => value == null ? "—" : `${(1 + 4 * value).toFixed(1)}${prior ? " (prior)" : ""}`;
 const qualityText = value => value == null ? "—" : String(Math.round(value * 100));
 const plural = (count, word) => `${number.format(count)} ${count === 1 ? word : `${word}s`}`;
-const QUALITY_HINT = "Quality percentile: the paper’s estimated percentile among accepted ICLR, ICML and NeurIPS "
-  + "papers (ML conference calibration)";
+const QUALITY_HINT = "Percentile among accepted ICLR, ICML and NeurIPS papers (ML conference calibration)";
 const MAP_COLORS = [
   "interest", "coverage", "quality", "interest-ring", "card-read", "card-unread", "line", "seed",
 ];
@@ -25,7 +24,7 @@ const QUALITY_AXIS = .5;
 const LABELED_QUALITY = 8;
 // Backbone links between Cards less similar than this are drawn fainter; they still hold the layout together.
 const WEAK_BRIDGE = .35;
-const PRIOR_HINT = "prior: less than one Card’s worth of your feedback is near it, so Interest is the prior";
+const PRIOR_HINT = "prior only: too little of your feedback is near it";
 
 function el(tag, className, text) {
   const item = document.createElement(tag);
@@ -160,40 +159,31 @@ function progressRow(attribute, { name, share, count, tip, help: helpOptions }) 
 
 // Three Coverage rows: all papers, High Quality (Quality percentile in the top 30%) and High Interest (Interest in
 // the top 30%). The top 30% is a cut by score, per Topic or per venue, so papers tied at the cut all count.
-// `cut` names where the cut is taken, `scope` where Interest ranking applies, and `where` adds a sentence for a
-// Cluster's rows.
+// Each row explains itself in one short line: `all` names the first row's papers, `of` whose top 30% the others
+// take, `where` narrows them to a Cluster, and `extra` says what a click does.
 function progressRows(progress, meta, {
-  unit = "Member", scope = "this Topic", cut = "this Topic", all = "", where = "", extra = "", help: helpOptions,
+  unit = "Member", all = "All Members of this Topic", of = "of this Topic", where = "", extra = "",
+  help: helpOptions,
 } = {}) {
   const top = percent(meta.top_fraction);
   const count = ({ covered, count }) => (count
     ? `${number.format(covered)} / ${number.format(count)} covered` : "None here");
-  const meaning = "A paper is covered when a Card in the coverage window reaches the similarity cap for it.";
-  const absent = group => (group.count ? ""
-    : ` None of these ${unit}s fall in this Cluster, so it has no ring in this mode.`);
   const { coverage, quality, interest } = progress;
   const ranking = "ranked" in interest ? interest : meta.ranking ?? { ranked: true };
-  const off = ranking.ranked ? ""
-    : ` Interest ranking is off for ${scope}${ranking.reason ? ` (${ranking.reason})` : ""}; High Interest still uses`
-      + " its Interest scores.";
-  const ties = "at or above the cut; papers tied at the cut all count.";
+  const off = ranking.ranked ? "" : " Interest ranking is off here.";
+  const best = by => `Top ${top} ${of} by ${by}, ties included${where}.`;
   return [
     progressRow("coverage", {
       name: unit === "paper" ? "All papers" : "All Members", share: coverage.share, count: count(coverage),
-      tip: `${all || `All ${unit}s`}. ${meaning}${absent(coverage)}${extra}`, help: helpOptions,
+      tip: `${all}. Covered: a recent Card is close enough.${extra}`, help: helpOptions,
     }),
     progressRow("quality", {
       name: "High Quality", share: quality.share, count: count(quality),
-      tip: `High Quality: the ${unit}s whose Quality percentile is in the top ${top} of ${cut}, ${ties}${where} `
-        + `${meaning} ${QUALITY_HINT}.${absent(quality)}${extra}`,
-      help: helpOptions,
+      tip: `${best("Quality percentile")}${extra}`, help: helpOptions,
     }),
     progressRow("interest", {
       name: "High Interest", share: interest.share, count: count(interest),
-      tip: `High Interest: the ${unit}s whose Interest, the value each pie shows (from your feedback, or the prior `
-        + `where there is too little), is in the top ${top} of ${cut}, ${ties}${where} ${meaning}${off}`
-        + `${absent(interest)}${extra}`,
-      help: helpOptions,
+      tip: `${best("Interest")}${off}${extra}`, help: helpOptions,
     }),
   ];
 }
@@ -318,10 +308,10 @@ async function load() {
     if (revision !== run) return;
     $("map-progress").replaceChildren(...progressRows(data.progress, meta, explore
       ? {
-        unit: "paper", scope: "Explore", cut: "their venue", help: { clickOpens: false },
-        extra: " Click to show this share as the rings around the Clusters.",
+        unit: "paper", all: "All Explore papers", of: "of each venue", help: { clickOpens: false },
+        extra: " Click to show it as the rings.",
       }
-      : scope.topic ? { scope: "this Topic", cut: "this Topic" } : { scope: "your Topics", cut: "their Topic" }));
+      : scope.topic ? {} : { all: "All Members of your Topics", of: "of each Topic" }));
     $("map-progress").hidden = false;
     $("map-progress").classList.toggle("selectable", explore);
     if (explore) arcSwitch();
@@ -383,9 +373,7 @@ function renderTopics(meta) {
     const head = el("span", "map-topic-head");
     head.append(el("span", "map-topic-name", topic.name), el("span", "map-topic-count", plural(topic.count, "Member")));
     // A Topic card is a link: its rows explain themselves on hover, and a click opens the Topic.
-    link.append(head, ...progressRows(topic.progress, meta, {
-      scope: "this Topic", cut: "this Topic", help: { clickOpens: false, focusable: false },
-    }));
+    link.append(head, ...progressRows(topic.progress, meta, { help: { clickOpens: false, focusable: false } }));
     link.addEventListener("click", event => {
       if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
@@ -496,8 +484,7 @@ async function renderDetail(item, prompt) {
     interestMetric(data.interest, data.interest_prior),
     metric("coverage", {
       label: "Coverage gain", value: data.gain, text: exact(data.gain),
-      title: "How much of the Topic this paper would cover that the Cards of the coverage window do not, "
-        + "against the largest gain in the Topic",
+      title: "How much coverage this paper would add (1 = the most in the Topic)",
       note: el("span", "map-pill map-covered", `Covered ${percent(data.coverage)}`),
     }),
     qualityMetric(data.quality),
@@ -544,10 +531,10 @@ function renderCardPanel(panel, item) {
   const fields = [
     ["interest", "Interest", "reader_interest",
       `Interest model · ${interestText(data.model_interest, data.model_interest_prior)}`,
-      "Interest model: how likely you are to engage with this paper in this Topic, on the Member pies' 1–5 scale"
+      "The Interest model's estimate, 1–5"
         + (data.model_interest_prior ? `; ${PRIOR_HINT}` : "")],
     ["quality", "Quality", "reader_quality", `LLM screening · ${data.screened_quality}`,
-      "Quality from the LLM screening, on the same 1–5 scale as your rating"],
+      "The LLM screening's rating, 1–5"],
   ];
   for (const [field, label, key, model, explanation] of fields) {
     const group = el("div", "rating map-rating");
@@ -623,7 +610,7 @@ function renderCluster(panel, data) {
   const metrics = el("div", "map-detail-metrics");
   metrics.append(metric("coverage", {
     label: "Cards", text: `${number.format(read)} read · ${number.format(unread)} unread`, bar: false,
-    title: "Cards in this Cluster within the coverage window, from either path",
+    title: "Recent Cards in this Cluster, from either path",
   }));
   metrics.append(metric("quality", {
     label: "Quality share", value: data.quality_share, title: qualityShareText(data),
@@ -635,9 +622,7 @@ function renderCluster(panel, data) {
     // The top rows' groups, restricted to this Cluster: the same rows, names and meaning.
     const rows = el("div", "map-progress-list");
     rows.append(...progressRows(data.coverage, data, {
-      unit: "paper", scope: "Explore", cut: "their venue",
-      all: "All papers: this Cluster's Explore candidates",
-      where: " These are the papers of that group that fall in this Cluster.",
+      unit: "paper", all: "This Cluster's Explore papers", of: "of each venue", where: ", in this Cluster",
     }));
     panel.append(rows);
   }
@@ -676,19 +661,19 @@ function radius(item) {
 function qualityShareText(data) {
   const papers = plural(data.quality_papers, "ICLR, ICML or NeurIPS paper");
   return data.quality_share == null
-    ? `Quality share not computed: ${papers} with an edition percentile, fewer than 20`
-    : `Quality share ${percent(data.quality_share)}: of its ${papers} with an edition percentile, `
-      + "the share in the top 30% by Quality percentile";
+    ? `Not computed: only ${papers} (needs 20)`
+    : `Share of its ${papers} in the top 30% by Quality percentile`;
 }
 
 function tooltipLines(item) {
   const { data, kind } = item;
   if (kind === "cluster") {
     const share = value => value == null ? "—" : percent(value);
-    return [data.label, `Interest ${interestText(data.interest, data.interest_prior)}`, qualityShareText(data),
+    return [data.label, `Interest ${interestText(data.interest, data.interest_prior)}`,
+      `Quality share ${data.quality_share == null ? "—" : percent(data.quality_share)}`,
       `Coverage: All papers ${share(data.coverage.coverage.share)} · High Quality ${share(data.coverage.quality.share)}`
         + ` · High Interest ${share(data.coverage.interest.share)}`,
-      `Cards in the window: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`,
+      `Cards: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`,
       `${plural(data.count, "candidate")} · ${data.kind}`];
   }
   const hanging = data.similarity == null ? null : `Similarity ${exact(data.similarity)} to the Card it hangs from`;

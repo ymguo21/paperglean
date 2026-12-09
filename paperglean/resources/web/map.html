@@ -93,7 +93,7 @@
                     title="Put every paper back where the layout placed it">Restore layout</button>
             <div class="segmented map-arrange" id="map-arrange" role="group" aria-label="Arrange Clusters" hidden>
               <button type="button" data-arrange="map" aria-pressed="true"
-                      title="Positions from the true distances between Clusters">Map</button>
+                      title="Placed by true distances">Map</button>
               <button type="button" data-arrange="principles" aria-pressed="false"
                       title="Across: Quality share. Up: Interest">Principles</button>
             </div>
@@ -116,7 +116,7 @@
               </svg>Size = Quality percentile</span>
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true"><path class="k-line faint" d="M2 8h12"/><path class="k-line" d="M18 8h14"/></svg>Darker line = closer to covered</span>
             <button type="button" class="map-key-help" aria-label="About this map"
-                    data-help="Each line’s length is the true distance between its papers, at one scale; the distance between two points without a line means nothing. A Member hangs from its nearest own Card, or from a Card that covers it. Drag a paper to turn it around the Card it hangs from; Restore layout puts it back.">?</button>
+                    data-help="Line length = true distance between papers. Drag a paper to turn it around its Card.">?</button>
             </div>
           </div>
           <div class="map-key" id="map-explore-key" hidden>
@@ -130,7 +130,7 @@
               </svg>Size = Quality share</span>
             <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle class="k-size" cx="8" cy="8" r="4.6"/><path class="k-ring" d="M8 1.4A6.6 6.6 0 1 1 1.9 10.6"/></svg>Ring = selected Coverage row</span>
             <button type="button" class="map-key-help" aria-label="About this map"
-                    data-help="Each Cluster's pie is its Interest; a hollow one rests on the prior. Its size is its Quality share: of its ICLR, ICML and NeurIPS papers, the share in the top 30% by Quality percentile. Its ring is its Coverage of the row selected above. Map places Clusters by their true distances; Principles plots Quality share across and Interest up.">?</button>
+                    data-help="Quality share: the share of a Cluster’s ICLR, ICML and NeurIPS papers in the top 30% by Quality percentile.">?</button>
             </div>
           </div>
         </div>
