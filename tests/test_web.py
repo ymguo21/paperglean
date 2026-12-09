@@ -251,6 +251,15 @@ def test_pages_name_the_selection_values_apart_from_the_readers_ratings():
         assert stale not in page
 
 
+def test_map_progress_rows_are_all_coverage_rows():
+    page = (RESOURCES / "web" / "map.js").read_text()
+    for name in ('"Coverage"', '"All Members"', '"All papers"', '"High Quality"', '"High Interest"'):
+        assert name in page
+    # High Interest is always the top 30% by Interest; the engagement fallback is gone.
+    for stale in ("Engaged / rated", "engaged`", "interest.rated", "interest.engaged"):
+        assert stale not in page
+
+
 @pytest.mark.parametrize(("path", "expected"), [
     ("/api/map?venue=", 400), ("/api/map?venue=iclr&venue=jmlr", 400), ("/api/map?day=1", 400),
     ("/api/map?venue=%FF", 400), ("/api/map?venue=bad%20id", 400), ("/api/map?venue=nonexistent", 404),
@@ -273,9 +282,10 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     assert set(overview) == {"has_map", "interest", "explore"}
     assert overview["has_map"] is False and overview["explore"]["clusters"] == []
     progress = {
-        "coverage": {"covered": 0, "count": 0, "share": None}, "quality": {"covered": 0, "count": 0, "share": None},
-        "interest": {"ranked": False, "engaged": 0, "rated": 0, "share": None,
-                     "reason": "The Interest model has not been validated yet."},
+        "coverage": {"covered": 0, "count": 0, "share": None},
+        "quality": {"covered": 0, "count": 0, "share": None, "target": 0},
+        "interest": {"covered": 0, "count": 0, "share": None, "target": 0, "ranked": False,
+                     "reason": "the Interest model has not been validated yet"},
     }
     assert overview["interest"]["topics"] == [
         {"id": "t_icl", "name": "In-Context Learning", "count": 0, "progress": progress},

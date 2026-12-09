@@ -368,28 +368,42 @@ def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_in
     assert overview["progress"] == overview["topics"][0]["progress"] == progress
     assert overview["topics"][0]["count"] == len(members) == 6
     assert progress["coverage"] == {"covered": len(covered), "count": 6, "share": len(covered) / 6}
-    found, count = top_covered(quality, covered, .3)
-    assert count == 2  # ceil(0.3 * 6)
-    assert progress["quality"] == {"covered": found, "count": 2, "share": found / 2}
-    found, count = top_covered(interest, covered, .3)
-    assert progress["interest"] == {"ranked": True, "covered": found, "count": 2, "share": found / 2}
+    for attribute, values in (("quality", quality), ("interest", interest)):
+        top = whole_top(values, .3)
+        found = len(top & covered)
+        row = progress[attribute]
+        assert (row["covered"], row["count"], row["target"]) == (found, len(top), 2)  # target ceil(0.3 * 6)
+        assert isinstance(row["covered"], int) and row["share"] == found / len(top)
+    assert (progress["interest"]["ranked"], progress["interest"]["reason"]) == (True, None)
 
-    # While the Interest path does not rank by Interest, the row shows engagement on the Topic's rated Cards:
-    # the rated In-context induction Card engaged, the read-only Unembedded Card did not.
+    # While the Interest path does not rank by Interest, High Interest still covers its top by Interest scores,
+    # and the row says why ranking is off.
     save_calibration(view.paths, interest=False)
     unranked = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)["progress"]["interest"]
-    assert unranked == {"ranked": False, "engaged": 1, "rated": 2, "share": .5,
-                        "reason": "The Interest model did not pass validation."}
-    assert unranked["share"] is not None
+    assert {key: unranked[key] for key in ("covered", "count", "share", "target")} == {
+        key: progress["interest"][key] for key in ("covered", "count", "share", "target")
+    }
+    assert (unranked["ranked"], unranked["reason"]) == (False, "the Interest model did not pass validation")
+    assert "engaged" not in unranked and "rated" not in unranked
 
 
-def test_top_covered_shares_places_tied_at_the_cut():
+def whole_top(values, fraction):
+    """The top `fraction` by value, the k-th value's ties included whole."""
+    target = int(np.ceil(fraction * len(values) - 1e-9))
+    cut = sorted(values.values(), reverse=True)[target - 1]
+    return {key for key, value in values.items() if value >= cut}
+
+
+def test_top_covered_includes_the_whole_tie_block_at_the_cut():
     values = {1: .9, 2: .5, 3: .5, 4: .5, 5: .1}
-    assert top_covered(values, {2}, .4) == pytest.approx((1 / 3, 2))
-    assert top_covered(values, {1, 2}, .4) == pytest.approx((1 + 1 / 3, 2))
-    assert top_covered(values, {5}, .4) == (0, 2)
-    assert top_covered({}, set(), .3) == (0, 0)
-    assert top_covered({7: .2}, {7}, .3) == (1, 1)
+    # The target is two papers; the three tied at 0.5 join paper 1, so the top holds four.
+    assert top_covered(values, {2}, .4) == (1, 4, 2)
+    assert top_covered(values, {1, 2, 3}, .4) == (3, 4, 2)
+    assert top_covered(values, {5}, .4) == (0, 4, 2)
+    assert top_covered({1: .9, 2: .8, 3: .5}, {2}, .4) == (1, 2, 2)  # No tie: exactly the target.
+    assert top_covered({}, set(), .3) == (0, 0, 0)
+    assert top_covered({7: .2}, {7}, .3) == (1, 1, 1)
+    assert all(isinstance(value, int) for value in top_covered(values, {2}, .4))
 
 
 def test_ranking_reasons_and_no_calibration_display(research_map):
@@ -400,7 +414,7 @@ def test_ranking_reasons_and_no_calibration_display(research_map):
     stricter = replace(view.settings, select=replace(view.settings.select, min_interest_auc=.85))
     strict = MapView(view.db, stricter, view.profile, view.paths).overview()
     assert strict["interest"]["ranking"] == {
-        "ranked": False, "reason": "Its within-Topic AUC 0.83 is under select.min_interest_auc (0.85).",
+        "ranked": False, "reason": "within-Topic AUC 0.83 < select.min_interest_auc 0.85",
     }
     assert strict["explore"]["ranking"]["ranked"]
     assert strict["interest"]["progress"]["interest"]["ranked"] is False
@@ -408,7 +422,7 @@ def test_ranking_reasons_and_no_calibration_display(research_map):
     assert all(member["tier"] is None for member in strict_topic["members"])
     disabled = replace(view.settings, interest=replace(view.settings.interest, enabled=False))
     assert MapView(view.db, disabled, view.profile, view.paths).overview()["explore"]["ranking"] == {
-        "ranked": False, "reason": "Interest is turned off (interest.enabled).",
+        "ranked": False, "reason": "interest.enabled is false",
     }
 
 
@@ -454,8 +468,8 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     covered_members = reached & set(members)
     assert clusters[1]["coverage"] == {
         "coverage": pytest.approx(len(covered_members) / 4),
-        "quality": pytest.approx(top_covered(quality, covered_members, .3)[0] / 2),
-        "interest": pytest.approx(top_covered(interest, covered_members, .3)[0] / 2),
+        "quality": pytest.approx(len(whole_top(quality, .3) & covered_members) / len(whole_top(quality, .3))),
+        "interest": pytest.approx(len(whole_top(interest, .3) & covered_members) / len(whole_top(interest, .3))),
     }
     assert "anchors" not in view.overview()["explore"]
     assert not {"progress", "avg_coverage", "avg_diversity"} & clusters[1].keys()

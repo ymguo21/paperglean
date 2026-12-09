@@ -15,12 +15,11 @@ from scipy.linalg import eigh
 from sklearn.manifold import MDS
 
 from paperglean.attributes.base import PRIOR_EVIDENCE, RunContext
-from paperglean.attributes.interest import InterestModel, Outcome, interest_status
+from paperglean.attributes.interest import InterestModel, interest_status
 from paperglean.cards import local_date
 from paperglean.config import Settings, load_settings
 from paperglean.discovery import emerging_summary, has_map
 from paperglean.membership import load_models, members, profile_seed_ids, topic_seed_ids
-from paperglean.models import Path as CardPath
 from paperglean.paths import UserPaths
 from paperglean.pipeline.coverage import VenueFacts, edition_percentiles, interest_ranks, tier_windows, unit
 from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
@@ -344,22 +343,19 @@ def quality_shares(
     }
 
 
-def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[float, int]:
-    """Covered papers among the top `fraction` by value, and the size of that top.
+def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[int, int, int]:
+    """Covered papers among the top `fraction` by value, the size of that top, and its target size.
 
-    Papers tied at the cut share the remaining places, each counting by its chance of a place under a random
-    tie-break, so the result does not depend on paper ids.
+    The target k is `fraction` of the papers, rounded up; the top is every paper whose value is at least the k-th
+    largest, so papers tied at the cut are included whole and the counts stay integers.
     """
     if not values:
-        return 0.0, 0
-    limit = tier_windows(len(values), (fraction, fraction), step=0)["high"]
+        return 0, 0, 0
+    target = tier_windows(len(values), (fraction, fraction), step=0)["high"]
     rounded = {paper_id: round(float(value), 12) for paper_id, value in values.items()}
-    cut = sorted(rounded.values(), reverse=True)[limit - 1]
-    above = [paper_id for paper_id, value in rounded.items() if value > cut]
-    tied = [paper_id for paper_id, value in rounded.items() if value == cut]
-    found = sum(paper_id in covered for paper_id in above)
-    found += (limit - len(above)) * sum(paper_id in covered for paper_id in tied) / len(tied)
-    return float(found), limit
+    cut = sorted(rounded.values(), reverse=True)[target - 1]
+    top = [paper_id for paper_id, value in rounded.items() if value >= cut]
+    return sum(paper_id in covered for paper_id in top), len(top), target
 
 
 @dataclass(frozen=True)
@@ -393,7 +389,7 @@ class _Cohort:
     def covered(self) -> set[int]:
         return {paper_id for paper_id, score in self.scores.items() if score.covered}
 
-    def top(self, attribute: str) -> tuple[float, int]:
+    def top(self, attribute: str) -> tuple[int, int, int]:
         values = {paper_id: getattr(score, attribute) for paper_id, score in self.scores.items()}
         return top_covered(values, self.covered, self.select.tier_reach[1])
 
@@ -403,32 +399,25 @@ class _Cohort:
         return {paper_id: next(tier for tier in TIERS if rank < windows[tier]) for paper_id, rank in ranks.items()}
 
 
-def _share(found: float, total: int) -> dict:
+def _share(found: int, total: int) -> dict:
     return {"covered": found, "count": total, "share": found / total if total else None}
 
 
-def _progress(cohorts: Iterable[_Cohort], ranking: _Ranking, engagement: tuple[int, int]) -> dict:
-    """Covered shares of all papers, of the top Quality percentiles and of the top Interest (or, when the path
-    does not rank by Interest, the engagement rate on its rated Cards)."""
+def _top_share(tops: list[tuple[int, int, int]]) -> dict:
+    found, total, target = (sum(values) for values in zip(*tops, strict=True)) if tops else (0, 0, 0)
+    return {**_share(found, total), "target": target}
+
+
+def _progress(cohorts: Iterable[_Cohort], ranking: _Ranking) -> dict:
+    """Covered shares of all papers, of the High Quality papers (top 30% by Quality percentile) and of the High
+    Interest papers (top 30% by Interest), ties at the cut included. High Interest ranks by the Interest scores
+    whether or not the path ranks by Interest; `ranked` and `reason` say which."""
     groups = list(cohorts)
-    coverage = sum(len(group.covered) for group in groups), sum(len(group.scores) for group in groups)
-    quality = [group.top("quality") for group in groups]
-    result = {
-        "coverage": _share(*coverage),
-        "quality": _share(sum(found for found, _ in quality), sum(total for _, total in quality)),
+    return {
+        "coverage": _share(sum(len(group.covered) for group in groups), sum(len(group.scores) for group in groups)),
+        "quality": _top_share([group.top("quality") for group in groups]),
+        "interest": {**_top_share([group.top("interest") for group in groups]), **ranking.payload()},
     }
-    if ranking.ranked:
-        interest = [group.top("interest") for group in groups]
-        result["interest"] = {
-            "ranked": True, **_share(sum(found for found, _ in interest), sum(total for _, total in interest)),
-        }
-    else:
-        engaged, rated = engagement
-        result["interest"] = {
-            "ranked": False, "engaged": engaged, "rated": rated, "share": engaged / rated if rated else None,
-            "reason": ranking.reason,
-        }
-    return result
 
 
 @dataclass(frozen=True)
@@ -539,40 +528,23 @@ class MapView:
                 auc = report.get(auc_key)
                 measured = isinstance(auc, (int, float))
                 if not config.enabled:
-                    reason = "Interest is turned off (interest.enabled)."
+                    reason = "interest.enabled is false"
                 elif not report:
-                    reason = "The Interest model has not been validated yet."
+                    reason = "the Interest model has not been validated yet"
                 elif report.get(f"{prefix}reason"):
-                    reason = f"The Interest model {report[f'{prefix}reason']}."
+                    reason = f"the Interest model {report[f'{prefix}reason']}"
                 elif not measured:
-                    reason = f"The Interest model has no {label} yet."
+                    reason = f"no {label} yet"
                 elif auc < minimum:
-                    reason = f"Its {label} {auc:.2f} is under select.min_interest_auc ({minimum:g})."
+                    reason = f"{label} {auc:.2f} < select.min_interest_auc {minimum:g}"
                 elif report.get(f"{prefix}validated") is not True:
-                    reason = "The Interest model did not pass validation."
+                    reason = "the Interest model did not pass validation"
                 else:
                     reason = None
                 result[path] = _Ranking(reason is None, reason)
             return result
 
         return self._cached(("rankings",), build)
-
-    @cached_property
-    def engagement(self) -> dict[tuple[str, str | None], tuple[int, int]]:
-        """Engaged and rated Cards by path and Topic (None for Explore), as the Interest model counts them."""
-        def build():
-            counts = defaultdict(lambda: [0, 0])
-            for example in self.interest.evidence.examples:
-                key = (example.path.value, example.group if example.path == CardPath.INTEREST else None)
-                counts[key][0] += example.outcome == Outcome.POSITIVE
-                counts[key][1] += 1
-            return {key: (engaged, rated) for key, (engaged, rated) in counts.items()}
-
-        return self._cached(("engagement",), build)
-
-    def _engagement(self, path: str, topics: Iterable[str | None]) -> tuple[int, int]:
-        pairs = [self.engagement.get((path, topic), (0, 0)) for topic in topics]
-        return sum(engaged for engaged, _ in pairs), sum(rated for _, rated in pairs)
 
     def _scores(self, ids: list[int], universe: Universe, topic: str | None = None) -> dict[int, _Score]:
         if not ids:
@@ -720,19 +692,17 @@ class MapView:
             "has_map": self.map_built,
             "interest": {
                 **self._common("interest"), "enabled": self.profile.paths["interest"],
-                "progress": _progress(
-                    (topic.cohort for topic in topics.values()), ranking, self._engagement("interest", topics),
-                ),
+                "progress": _progress((topic.cohort for topic in topics.values()), ranking),
                 "topics": [
                     {"id": key, "name": topic.name, "count": len(topic.cohort.scores),
-                     "progress": _progress([topic.cohort], ranking, self._engagement("interest", [key]))}
+                     "progress": _progress([topic.cohort], ranking)}
                     for key, topic in topics.items()
                 ],
             },
             "explore": {
                 **self._common("explore"), "enabled": bool(self.venues), "venue": venue,
                 "venues": [{"id": key, "name": registry.get(key).name} for key in self.venues],
-                "progress": _progress(cohorts, self.rankings["explore"], self._engagement("explore", [None])),
+                "progress": _progress(cohorts, self.rankings["explore"]),
                 "count": sum(len(cohort.scores) for cohort in cohorts),
                 "clusters": [self._cluster_view(explore, key, venue)[0] for key in explore.nodes],
             },
@@ -802,7 +772,7 @@ class MapView:
                               "similarity": similarity})
         return {
             **self._common("interest"), "id": topic_id, "name": topic.name, "tau": tau,
-            "progress": _progress([cohort], ranking, self._engagement("interest", [topic_id])),
+            "progress": _progress([cohort], ranking),
             "members": members_out, "edges": edges, "seed_edges": seed_edges,
             "card_edges": [
                 {"source": parent, "target": child, "similarity": similarity}

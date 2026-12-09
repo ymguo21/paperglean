@@ -165,7 +165,7 @@ name them under `deep_read` in `user/<user_id>/settings.yaml`.
 
 - Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
 - Choose **Map** to see what your recent Cards cover across your Interest Topics and Explore venues:
-  each Topic's covered shares of its Members, of its top Quality percentiles and of its top Interest, and
+  each Topic's Coverage of All Members, of its High Quality and of its High Interest papers (the top 30%), and
   a tree of its Cards and Members in which every line has its true length at one scale (points without a
   line between them are not placed by distance). Explore shows each Cluster's Interest, Quality share and
   covered share, on the map or on a Quality-by-Interest plot. Hover a point for its values, drag it to turn it around its

@@ -262,10 +262,17 @@
 }
 
 .map-plot {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.map-canvas {
   position: relative;
+  flex: 1;
+  min-height: 0;
   background-image: radial-gradient(var(--border) 1px, transparent 1px);
   background-size: 20px 20px;
-  overflow: hidden;
 }
 
 #research-map {
@@ -310,51 +317,39 @@
 }
 .map-relayout:hover { border-color: var(--border-strong); }
 
+/* The legend sits in a solid strip under the plot, so it stays readable at any width. */
 .map-key {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  right: 60px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  width: fit-content;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  gap: 6px 18px;
+  padding: 9px 14px 10px;
+  border-top: 1px solid var(--border);
   background: var(--surface);
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.4;
-  pointer-events: auto;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
   cursor: help;
 }
 
 .map-key[hidden] { display: none; }
-.map-key span { display: inline-flex; align-items: center; gap: 5px; }
-.map-key i { display: inline-block; flex: none; width: 8px; height: 8px; }
-.card-key { border-radius: 2px; background: var(--map-card-read); }
-.card-key.unread { background: var(--map-card-unread); }
-.card-key.borrowed { outline: 1.2px dashed var(--map-coverage); outline-offset: 1.5px; }
-.seed-key { width: 7px; height: 7px; border: 1.3px solid var(--map-seed); transform: rotate(45deg); }
-.map-key .member-key {
-  width: 10px;
-  height: 10px;
-  border: 1.2px solid var(--map-interest);
-  border-radius: 50%;
-  background: conic-gradient(var(--map-interest) 0 40%, var(--surface) 0);
-}
-.map-key .member-key.size { width: 13px; height: 13px; border-color: var(--muted); background: var(--surface); }
-.map-key .line-key { width: 16px; height: 2px; background: linear-gradient(90deg, transparent, var(--map-coverage)); }
-.map-key .ring-key {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--muted);
-  border-left-color: transparent;
-  border-bottom-color: transparent;
-  border-radius: 50%;
-}
+.map-key span { display: inline-flex; align-items: center; gap: 7px; }
+.key-glyph { flex: none; width: 16px; height: 16px; overflow: visible; }
+.key-glyph.wide { width: 34px; }
+.k-pie-edge { fill: var(--surface); stroke: var(--map-interest); stroke-width: 1.3; }
+.k-pie { fill: var(--map-interest); }
+.k-hollow { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 2.5 2; }
+.k-size { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
+.k-card { fill: var(--map-card-read); }
+.k-card.unread { fill: var(--map-card-unread); }
+.k-borrowed { fill: none; stroke: var(--map-coverage); stroke-width: 1.2; stroke-dasharray: 2.5 2; }
+.k-seed { fill: var(--surface); stroke: var(--map-seed); stroke-width: 1.5; }
+.k-line { stroke: var(--map-coverage); stroke-width: 2.4; stroke-linecap: round; }
+.k-line.faint { opacity: .3; stroke-width: 1.2; }
+.k-ring { fill: none; stroke: var(--map-coverage); stroke-width: 2.2; stroke-linecap: round; }
+/* The legend's ring takes the selected row's colour, as the Cluster rings do. */
+.map-key[data-ring="quality"] .k-ring { stroke: var(--map-quality); }
+.map-key[data-ring="interest"] .k-ring { stroke: var(--map-interest-ring); }
 
 .map-tooltip {
   position: absolute;
@@ -460,7 +455,7 @@
   .map-shell { padding-inline: 12px; gap: 12px; }
   .map-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 55dvh) auto; }
   .map-progress-row { padding: 10px 10px 12px; }
-  .map-key { bottom: 8px; left: 8px; right: 8px; gap: 2px 9px; padding: 3px 7px; font-size: 10.5px; }
+  .map-key { gap: 5px 14px; padding: 8px 10px 9px; }
   .map-progress-value { font-size: 22px; }
   .map-page { height: auto; min-height: 100dvh; overflow: visible; }
   .map-detail { max-height: none; }

@@ -74,41 +74,54 @@
       <div class="map-topics" id="map-topics" hidden></div>
       <div class="map-split" id="map-split" hidden>
         <div class="map-plot">
-          <canvas id="research-map" tabindex="0" aria-label="Research map" aria-describedby="map-keys">
-            A map of papers or research clusters.
-          </canvas>
-          <span class="visually-hidden" id="map-keys">
-            Use arrow keys to select a point, plus or minus to zoom, and Home to reset. In a Topic, each line’s
-            length is the true distance between its papers, at one scale; the distance between two points without a
-            line means nothing.
-          </span>
-          <button type="button" class="icon-button map-reset" id="map-reset" aria-label="Reset view" title="Reset view">
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M3.5 7V3.5H7m6 0h3.5V7m0 6v3.5H13m-6 0H3.5V13M10 9.9v.2"/>
-            </svg>
-          </button>
-          <button type="button" class="map-relayout" id="map-relayout" hidden
-                  title="Put every paper back where the layout placed it">Restore layout</button>
-          <div class="map-tooltip" id="map-tooltip" role="tooltip" hidden></div>
+          <div class="map-canvas">
+            <canvas id="research-map" tabindex="0" aria-label="Research map" aria-describedby="map-keys">
+              A map of papers or research clusters.
+            </canvas>
+            <span class="visually-hidden" id="map-keys">
+              Use arrow keys to select a point, plus or minus to zoom, and Home to reset. In a Topic, each line’s
+              length is the true distance between its papers, at one scale; the distance between two points without
+              a line means nothing.
+            </span>
+            <button type="button" class="icon-button map-reset" id="map-reset" aria-label="Reset view" title="Reset view">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3.5 7V3.5H7m6 0h3.5V7m0 6v3.5H13m-6 0H3.5V13M10 9.9v.2"/>
+              </svg>
+            </button>
+            <button type="button" class="map-relayout" id="map-relayout" hidden
+                    title="Put every paper back where the layout placed it">Restore layout</button>
+            <div class="segmented map-arrange" id="map-arrange" role="group" aria-label="Arrange Clusters" hidden>
+              <button type="button" data-arrange="map" aria-pressed="true"
+                      title="Positions from the true distances between Clusters">Map</button>
+              <button type="button" data-arrange="principles" aria-pressed="false"
+                      title="Across: Quality share. Up: Interest">Principles</button>
+            </div>
+            <div class="map-tooltip" id="map-tooltip" role="tooltip" hidden></div>
+          </div>
           <div class="map-key" id="map-topic-key"
                title="Each line’s length is the true distance between its papers, at one scale; the distance between two points without a line means nothing. Drag a paper to turn it around the Card it hangs from.">
-            <span><i class="card-key"></i>Read Card</span>
-            <span><i class="card-key unread"></i>Unread Card</span>
-            <span id="key-borrowed" hidden><i class="card-key borrowed"></i>Borrowed Card</span>
-            <span><i class="member-key"></i>Member (pie = Interest, size = Quality; hollow = prior)</span>
-            <span><i class="seed-key"></i>Seed</span>
-            <span><i class="line-key"></i>Darker line = closer to covered</span>
-          </div>
-          <div class="segmented map-arrange" id="map-arrange" role="group" aria-label="Arrange Clusters" hidden>
-            <button type="button" data-arrange="map" aria-pressed="true"
-                    title="Positions from the true distances between Clusters">Map</button>
-            <button type="button" data-arrange="principles" aria-pressed="false"
-                    title="Across: Quality share. Up: Interest">Principles</button>
+            <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
+                <circle class="k-pie-edge" cx="8" cy="8" r="6.6"/><path class="k-pie" d="M8 8V1.4A6.6 6.6 0 0 1 14.1 10.5Z"/>
+                <circle class="k-hollow" cx="25" cy="8" r="6.6"/>
+              </svg>Pie = Interest (hollow = prior)</span>
+            <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
+                <circle class="k-size" cx="5" cy="10" r="3.6"/><circle class="k-size" cx="22" cy="8" r="7"/>
+              </svg>Size = Quality percentile</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card" x="2" y="2" width="12" height="12" rx="2.5"/></svg>Read Card</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card unread" x="2" y="2" width="12" height="12" rx="2.5"/></svg>Unread Card</span>
+            <span id="key-borrowed" hidden><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card" x="3.5" y="3.5" width="9" height="9" rx="2"/><rect class="k-borrowed" x="1" y="1" width="14" height="14" rx="3"/></svg>Borrowed Card</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><path class="k-seed" d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/></svg>Seed</span>
+            <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true"><path class="k-line faint" d="M2 8h12"/><path class="k-line" d="M18 8h14"/></svg>Darker line = closer to covered</span>
           </div>
           <div class="map-key" id="map-explore-key" hidden>
-            <span><i class="member-key"></i>Pie = Interest (hollow = prior)</span>
-            <span><i class="member-key size"></i>Size = Quality share</span>
-            <span><i class="ring-key"></i>Ring = selected progress</span>
+            <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
+                <circle class="k-pie-edge" cx="8" cy="8" r="6.6"/><path class="k-pie" d="M8 8V1.4A6.6 6.6 0 0 1 14.1 10.5Z"/>
+                <circle class="k-hollow" cx="25" cy="8" r="6.6"/>
+              </svg>Pie = Interest (hollow = prior)</span>
+            <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
+                <circle class="k-size" cx="5" cy="10" r="3.6"/><circle class="k-size" cx="22" cy="8" r="7"/>
+              </svg>Size = Quality share</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle class="k-size" cx="8" cy="8" r="4.6"/><path class="k-ring" d="M8 1.4A6.6 6.6 0 1 1 1.9 10.6"/></svg>Ring = selected Coverage row</span>
           </div>
         </div>
         <aside class="map-detail" id="map-detail" aria-label="Selected point"></aside>

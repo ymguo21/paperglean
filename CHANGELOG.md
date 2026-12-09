@@ -11,10 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The local web page has a **Map** tab for Interest Topics and Explore Clusters. Its covered set is every
   Card of the coverage window (`select.window_days`), the set selection uses; read Cards are drawn dark and
-  unread ones light. Each Topic shows three covered shares (a paper is covered when a Card reaches the
-  similarity cap tau for it): of its Members, of its top 30% by Quality percentile, and of its top 30% by
-  Interest, or, while the Interest path does not rank by Interest, its engagement on rated Cards and why
-  ranking is off. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
+  unread ones light. Each Topic, and Explore, shows three Coverage rows (a paper is covered when a Card
+  reaches the similarity cap tau for it): All Members, High Quality (the top 30% by Quality percentile) and
+  High Interest (the top 30% by Interest, also while Interest ranking is off, which the row's tooltip says),
+  with papers tied at the 30% cut included whole. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
   its own Cards, and every Member and Seed hung from its nearest own Card, or from a Card that covers it (a Card
   from another Topic or Explore appears only then, framed), each line as dark as its similarity over tau.
   Each line is drawn at its true cosine distance at one scale, laid out by repulsion between rods of fixed

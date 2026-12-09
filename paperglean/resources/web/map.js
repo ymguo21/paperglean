@@ -76,14 +76,14 @@ function metric(attribute, { label = names[attribute], scope, value, text, note,
   return row;
 }
 
-// One progress row: what share is covered, as a large percentage, its count and a thick bar. Settings notes live in
-// the row's tooltip.
-function progressRow(attribute, { scope, share, count, tip }) {
+// One progress row: how much of a group of papers is covered, as a large percentage, its count and a thick bar.
+// Every row is Coverage; its name says which papers. Definitions and settings notes live in the tooltip.
+function progressRow(attribute, { name, share, count, tip }) {
   const row = el("div", `map-progress-row ${attribute}`);
   row.dataset.attribute = attribute;
   row.title = tip;
   const head = el("div", "map-progress-head");
-  head.append(el("span", "map-progress-name", names[attribute]), el("span", "map-progress-scope", scope));
+  head.append(el("span", "map-progress-name", "Coverage"), el("span", "map-progress-scope", name));
   const figures = el("div", "map-progress-figures");
   // Small shares keep a decimal, so 3.6% does not read as 4%.
   const shown = share == null ? "—" : share < .1 ? `${(share * 100).toFixed(1)}%` : percent(share);
@@ -92,43 +92,38 @@ function progressRow(attribute, { scope, share, count, tip }) {
   const meter = el("progress", "map-progress-bar");
   meter.max = 1;
   meter.value = share ?? 0;
-  meter.setAttribute("aria-label", `${names[attribute]}, ${scope}`);
+  meter.setAttribute("aria-label", `Coverage, ${name}`);
   meter.setAttribute("aria-valuetext", `${value.textContent}, ${count}`);
   row.append(head, figures, meter);
   return row;
 }
 
-// Three covered shares: of all papers, of the top by Quality percentile, and of the top by Interest (or the
-// engagement rate on rated Cards while the path does not rank by Interest).
-function progressRows(progress, meta, { unit = "Member" } = {}) {
-  const top = `Top ${percent(meta.top_fraction)}`;
-  const amount = value => number.format(Math.round(value * 10) / 10);
-  const covered = ({ covered, count }) => `${amount(covered)} / ${number.format(count)} covered`;
-  const meaning = "covered: a Card in the coverage window reaches the similarity cap for them";
+// Three Coverage rows: all papers, High Quality (top 30% by Quality percentile) and High Interest (top 30% by
+// Interest), ties at the cut included.
+function progressRows(progress, meta, { unit = "Member", scope = "this Topic" } = {}) {
+  const top = percent(meta.top_fraction);
+  const count = ({ covered, count }) => `${number.format(covered)} / ${number.format(count)} covered`;
+  const meaning = "A paper is covered when a Card in the coverage window reaches the similarity cap for it.";
+  const ties = target => target == null ? "" : ` The ${top} target is ${number.format(target)}; papers tied at the cut`
+    + " are included, so the group can be larger.";
   const { coverage, quality, interest } = progress;
+  const ranking = interest.ranked ? ""
+    : ` Interest ranking is off for ${scope}${interest.reason ? ` (${interest.reason})` : ""}; High Interest still uses`
+      + " its Interest scores.";
   return [
     progressRow("coverage", {
-      scope: `All ${unit}s`, share: coverage.share, count: covered(coverage),
-      tip: `${amount(coverage.covered)} of ${plural(coverage.count, unit)} ${meaning}`,
+      name: unit === "paper" ? "All papers" : "All Members", share: coverage.share, count: count(coverage),
+      tip: `All ${plural(coverage.count, unit)}. ${meaning}`,
     }),
     progressRow("quality", {
-      scope: `${top} by Quality percentile`, share: quality.share, count: covered(quality),
-      tip: `${amount(quality.covered)} of the ${plural(quality.count, unit)} with the highest Quality percentile `
-        + `${meaning}. Papers tied at the cut count in part. ${QUALITY_HINT}.`,
+      name: "High Quality", share: quality.share, count: count(quality),
+      tip: `High Quality: the top ${top} by Quality percentile.${ties(quality.target)} ${meaning} ${QUALITY_HINT}.`,
     }),
-    interest.ranked
-      ? progressRow("interest", {
-        scope: `${top} by Interest`, share: interest.share, count: covered(interest),
-        tip: `${amount(interest.covered)} of the ${plural(interest.count, unit)} you are likeliest to engage with `
-          + meaning,
-      })
-      : progressRow("interest", {
-        scope: "Engaged / rated Cards", share: interest.share,
-        count: interest.rated
-          ? `${number.format(interest.engaged)} / ${number.format(interest.rated)} engaged` : "No feedback yet",
-        tip: `Interest ranking is off. ${interest.reason ?? ""} Until it is on, this row shows engagement: Cards rated `
-          + "4–5 or marked for deep reading, out of Cards with feedback the Interest model counts.",
-      }),
+    progressRow("interest", {
+      name: "High Interest", share: interest.share, count: count(interest),
+      tip: `High Interest: the top ${top} by Interest, the value each pie shows (from your feedback, or the prior `
+        + `where there is too little).${ties(interest.target)} ${meaning}${ranking}`,
+    }),
   ];
 }
 
@@ -250,7 +245,10 @@ async function load() {
     let data = meta;
     if (!explore && scope.topic) data = await getData("/api/map/topic", { id: scope.topic });
     if (revision !== run) return;
-    $("map-progress").replaceChildren(...progressRows(data.progress, meta, { unit: explore ? "paper" : "Member" }));
+    const rowScope = explore ? "Explore" : scope.topic ? "this Topic" : "your Topics";
+    $("map-progress").replaceChildren(...progressRows(data.progress, meta, {
+      unit: explore ? "paper" : "Member", scope: rowScope,
+    }));
     $("map-progress").hidden = false;
     $("map-progress").classList.toggle("selectable", explore);
     if (explore) arcSwitch();
@@ -282,6 +280,7 @@ async function load() {
 
 // The three Explore rows choose which covered share the Cluster arcs show.
 function arcSwitch() {
+  $("map-explore-key").dataset.ring = arcMode;
   for (const row of $("map-progress").children) {
     const attribute = row.dataset.attribute;
     row.tabIndex = 0;
@@ -290,6 +289,7 @@ function arcSwitch() {
     row.title = `${row.title ? `${row.title}. ` : ""}Show this covered share as the arcs around the Clusters`;
     const pick = () => {
       arcMode = attribute;
+      $("map-explore-key").dataset.ring = arcMode;
       for (const other of $("map-progress").children) other.setAttribute("aria-pressed", String(other === row));
       graph.schedule();
     };
@@ -310,7 +310,7 @@ function renderTopics(meta) {
     link.href = mapUrl({ ...state, ...target });
     const head = el("span", "map-topic-head");
     head.append(el("span", "map-topic-name", topic.name), el("span", "map-topic-count", plural(topic.count, "Member")));
-    link.append(head, ...progressRows(topic.progress, meta));
+    link.append(head, ...progressRows(topic.progress, meta, { scope: "this Topic" }));
     link.addEventListener("click", event => {
       if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
