@@ -396,10 +396,16 @@ function renderCard(card) {
 
   const scores = node("div", "scores");
   const interest = button("score interest-toggle");
-  interest.title = "Show why this paper was recommended (i)";
+  interest.title = "Interest: how likely you are to engage with this paper, on 1–5. "
+    + "Show why this paper was recommended (i)";
   interest.append("Interest", node("strong", "", card.interest?.toFixed(1) ?? "—"));
+  if (card.interest_prior) {
+    interest.append(node("span", "score-prior", "prior"));
+    interest.title = "Interest rests on its prior: less than one Card’s worth of your feedback is near this paper. "
+      + "Show why this paper was recommended (i)";
+  }
   const quality = button("score quality-toggle");
-  quality.title = "Show why the screening gave this quality score (r)";
+  quality.title = "Quality from the screening, on the same 1–5 scale as your Quality rating. Show the rationale (r)";
   quality.append("Quality", node("strong", "", formatQuality(card.quality)));
   scores.append(interest, quality);
   top.append(badge, divider, chips, scores);
@@ -478,6 +484,19 @@ function clusterName(cluster) {
   return cluster.label || cluster.keywords.slice(0, 3).join(", ") || `Cluster ${cluster.id}`;
 }
 
+const QUALITY_PERCENTILE_HINT = "Quality percentile: the paper’s estimated percentile among accepted ICLR, ICML "
+  + "and NeurIPS papers (ML conference calibration), from its decision and reviewer ratings within its edition, "
+  + "or its venue’s typical value (select.venue_quality).";
+
+function qualityPercentile(value) {
+  return `Quality percentile ${Math.round(value * 100)}`;
+}
+
+// Interest is recorded as a probability; cards show it on 1–5, marked "prior" under one Card's worth of evidence.
+function interestValue(value, evidence) {
+  return `${(1 + 4 * value).toFixed(1)}${evidence != null && evidence < 1 ? " (prior)" : ""}`;
+}
+
 // Quality is composed from sub-scores in half points; show 4 as "4" and 3.5 as "3.5".
 function formatQuality(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -522,9 +541,24 @@ function whyPanel(card) {
     const size = picked.tier_size == null ? "" : picked.tier_size === 0 ? " (widened)" : ` (${picked.tier_size} available)`;
     const tier = picked.tier ? `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} Interest tier${size} · ` : "";
     const score = row("Picked", `${tier}${picked.mode} score ${picked.score.toFixed(2)}`);
-    score.append(node("span", "why-muted",
-      ` · ${picked.fallback ? "Novelty" : "Diversity"} ${picked.diversity.toFixed(2)}`
-      + ` · Pre-read quality ${picked.pre_quality.toFixed(2)} · Interest ${picked.interest.toFixed(2)}`));
+    const gainName = picked.fallback ? "Novelty" : "Coverage gain";
+    const values = node("span", "why-muted",
+      ` · ${gainName} ${picked.diversity.toFixed(2)} · ${qualityPercentile(picked.pre_quality)}`
+      + ` · Interest ${interestValue(picked.interest, picked.interest_evidence)}`);
+    values.title = `${gainName}: ${picked.fallback
+      ? "how unlike your recent Cards the paper is; nothing in the window gained coverage. "
+      : "how much of the pool this paper covers that your recent Cards do not, against the largest gain. "}`
+      + QUALITY_PERCENTILE_HINT + " Interest: how likely you are to engage with it, on 1–5.";
+    score.append(values);
+    if (picked.diversity_rank != null && picked.quality_rank != null) {
+      const weight = picked.quality_weight ?? 0;
+      const rule = row("Score", `(1 − λ) × ${gainName} rank + λ × Quality percentile rank`);
+      rule.append(node("span", "why-muted", ` = ${(1 - weight).toFixed(2)} × ${picked.diversity_rank.toFixed(2)}`
+        + ` + ${weight.toFixed(2)} × ${picked.quality_rank.toFixed(2)}`));
+      rule.title = "Within the drawn window, each candidate is ranked by coverage gain (or novelty) and by Quality "
+        + "percentile, as mid-rank percentiles from 0 to 1, and the two ranks are weighted by λ "
+        + "(select.quality_weight; 0 in diversity mode, 1 in quality mode)";
+    }
     const nearest = picked.nearest_covered;
     const covered = row("Nearest card", nearest ? node("span", "why-title", nearest.title) : "No recent Card with an embedding");
     if (nearest) {
@@ -547,16 +581,15 @@ function whyPanel(card) {
       score.title = "Your Interest model ranks the topic's unread Members well enough to split them into high, "
         + "medium and low tiers; each pick draws a tier and takes the best-scoring Member in it";
     }
-    const parts = node("span", "why-muted", picked.fallback
-      ? ` · score ${picked.score.toFixed(2)} = distance ${(1 - (picked.nearest_covered?.similarity ?? 0)).toFixed(2)}`
-        + ` × prior ${picked.pre_quality.toFixed(2)}`
-      : ` · score ${picked.score.toFixed(2)} = coverage gain ${picked.coverage_gain.toFixed(2)}`
-        + ` × prior ${picked.pre_quality.toFixed(2)}`);
+    const parts = node("span", "why-muted", ` · score ${picked.score.toFixed(2)} · `
+      + `${picked.fallback ? "Novelty" : "Coverage gain"} ${(picked.fallback
+        ? 1 - (picked.nearest_covered?.similarity ?? 0) : picked.coverage_gain).toFixed(2)}`);
     parts.title = (picked.fallback
       ? "Your recent cards already cover this topic, so the pick is the Member least like any of them. "
       : "Coverage gain: how much of the topic, weighted by membership, this paper covers that your recent cards "
         + "in it do not. ")
-      + "Prior: what the venue says before reading (rating and decision, or recency), from 0.6 to 1";
+      + "This Card was picked by an earlier rule. Cards are now scored within the drawn window as "
+      + "(1 − λ) × Coverage gain rank + λ × Quality percentile rank";
     score.append(parts);
     const nearest = picked.nearest_covered;
     const covered = row("Nearest card", nearest

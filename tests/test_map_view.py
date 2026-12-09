@@ -2,22 +2,23 @@ import json
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
-from random import Random
 
 import numpy as np
 import pytest
 
 from paperglean import map_view
+from paperglean.attributes.base import InterestScore
 from paperglean.attributes.interest import STORE_VERSION, InterestModel
 from paperglean.config import load_settings
 from paperglean.discovery import cluster_states
 from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
-from paperglean.map_view import MapCache, MapNotFound, MapView, card_backbone, project
+from paperglean.map_view import MapCache, MapNotFound, MapView, card_backbone, classical_mds, project, top_covered
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
-from paperglean.pipeline.coverage import interest_ranks, tier_windows, unit
+from paperglean.pipeline.coverage import unit
 from paperglean.pipeline.selection import SelectionDiversity, covering_cards, pre_read_quality
+from paperglean.select_settings import TIERS
 from paperglean.profile import load_profile
 from paperglean.store.db import Database, encode_vector
 
@@ -81,6 +82,8 @@ def populate_map(db, settings, profile, paths, day=DAY):
         ("Prompt representations", (1, .19, .06), "ICLR", DecisionType.SPOTLIGHT, 8),
         ("A theory of in-context generalization", (1, -.5, .1), None, None, None),
         ("Computational limits of prompting", (1, .24, -.4), None, None, None),
+        ("Kernel views of prompting", (1, -.3, -.35), None, None, None),
+        ("Sparse attention in context", (1, .5, .45), "ICLR", DecisionType.ORAL, 8),
         ("Unembedded Card", None, None, None, None),
         ("Structure in reinforcement learning", (-1, .25, .1), "ICLR", DecisionType.ORAL, 9),
         ("Sparse policy optimization", (-1, .45, .25), "ICLR", DecisionType.SPOTLIGHT, 7),
@@ -154,87 +157,171 @@ def research_map(monkeypatch):
         yield MapView(db, settings, profile, paths), ids
 
 
-def normalized_cover(universe):
-    coverage = universe.coverage
-    return dict(zip(universe.ids, coverage.cover / coverage.tau, strict=True))
 
 
-def test_topic_nodes_use_selection_space_members_nearest_and_attributes(research_map):
+def covered_by_window(view, universe):
+    """Members some Card of the window reaches tau for, computed from the rows rather than the coverage state."""
+    cards = [paper_id for paper_id in covering_cards(view.ctx) if paper_id in universe.vectors]
+    tau = universe.coverage.tau
+    nearest = (universe.rows(universe.ids) @ universe.rows(cards).T).max(axis=1)
+    return {paper_id for paper_id, value in zip(universe.ids, nearest, strict=True) if value >= tau - 1e-6}
+
+
+def test_covered_set_is_every_window_card_drawn_read_or_unread(research_map):
+    view, ids = research_map
+    window = covering_cards(view.ctx)
+    assert list(view.cards) == window
+    unread = {ids["Prompt representations"], ids["Computational limits of prompting"]}
+    assert unread <= set(window) and ids["Transfer to new tasks"] not in window  # The exclusive date boundary.
+    payload = view.topic(TOPIC)
+    cards = {card["id"]: card for card in payload["cards"]}
+    own = {ids["In-context induction"]: True, ids["Unembedded Card"]: True, **dict.fromkeys(unread, False)}
+    assert {key: card["read"] for key, card in cards.items() if card["in_topic"]} == own
+    # A Card from elsewhere is drawn only as the nearest Card of a Member.
+    assert {key for key, card in cards.items() if not card["in_topic"]} <= {edge["card"] for edge in payload["edges"]}
+    assert cards[ids["In-context induction"]]["ref"] == f"{DAY}/1"
+    anchor = cards[ids["In-context induction"]]
+    assert (anchor["reader_interest"], anchor["screened_quality"]) == (5, 4)
+
+    for row in view.db.map_card_rows(sorted(unread)).values():
+        write_feedback(view.db, f"{row['run_date']}/{row['card_no']}", read=True)
+    updated = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)
+    assert all(card["read"] for card in updated["cards"] if card["in_topic"])
+    # Marking a Card read changes its style and the Interest feedback, not what it covers.
+    keys = ("id", "position", "coverage", "covered", "covering_card", "gain")
+    assert [{key: item[key] for key in keys} for item in updated["members"]] == [
+        {key: item[key] for key in keys} for item in payload["members"]
+    ]
+    assert updated["edges"] == payload["edges"] and updated["progress"]["coverage"] == payload["progress"]["coverage"]
+
+
+def test_topic_nodes_join_each_member_to_its_nearest_card_at_its_coverage(research_map):
     view, ids = research_map
     payload = view.topic(TOPIC)
+    ctx = view.ctx
+    universe = SelectionDiversity(ctx).universe(TOPIC)
+    window = set(covering_cards(ctx))
+    open_members = [paper_id for paper_id in universe.ids if paper_id not in window]
+    assert sorted(open_members) == sorted(ids[key] for key in (
+        "A theory of in-context generalization", "Kernel views of prompting", "Sparse attention in context",
+    ))
     members = {item["id"]: item for item in payload["members"]}
-    expected_members = [
-        ids["In-context induction"], ids["Prompt representations"],
-        ids["A theory of in-context generalization"], ids["Computational limits of prompting"],
-    ]
-    assert sorted(members) == sorted(expected_members)
+    assert list(members) == open_members
     assert {item["id"] for item in payload["seeds"]} == {
         ids["Fake Seed: In-Context Induction"], ids["Fake Seed for Prompt Examples"],
     }
     assert next(seed for seed in payload["seeds"] if seed["id"] == ids["Fake Seed for Prompt Examples"])["position"] is None
 
-    ctx = view.ctx
-    topic_cards = [ids["In-context induction"], ids["Unembedded Card"]]
-    universe = SelectionDiversity(ctx, covering={TOPIC: topic_cards}).universe(TOPIC)
-    quality = pre_read_quality(ctx, universe.ids)
+    tau = universe.coverage.tau
+    assert payload["tau"] == tau > 0
+    cards = [paper_id for paper_id in covering_cards(ctx) if paper_id in universe.vectors]
+    similarity = np.clip(universe.rows(open_members) @ universe.rows(cards).T, 0, 1)
+    covered = covered_by_window(view, universe)
+    quality = pre_read_quality(ctx, open_members)
     interest = InterestModel.from_context(ctx).scores(universe.ids, TOPIC)
-    coverage = normalized_cover(universe)
-    ranks = interest_ranks({key: score.value for key, score in interest.items()}, Random(0))
-    windows = tier_windows(len(members), ctx.settings.select.tier_reach, ctx.settings.select.tier_step)
+    gains = dict(zip(open_members, universe.scores(open_members), strict=True))
     expected_edges = []
-    for paper_id, scores in zip(universe.ids, universe.scores(universe.ids), strict=True):
+    for row, paper_id in zip(similarity, open_members, strict=True):
         member = members[paper_id]
-        expected_tier = next(tier for tier, end in windows.items() if ranks[paper_id] < end)
-        assert member["tier"] == expected_tier
-        assert member["interest"] == interest[paper_id].value
+        # A Member no Card is similar to at all has no line; every other Member has one, to its nearest Card.
+        nearest = cards[int(row.argmax())] if row.max() > 0 else None
+        coverage = min(1.0, float(row.max()) / tau)
+        if nearest is not None:
+            expected_edges.append({"member": paper_id, "card": nearest, "similarity": pytest.approx(row.max()),
+                                   "coverage": pytest.approx(coverage)})
+        assert member["covering_card"] == nearest
+        assert member["coverage"] == pytest.approx(coverage)
+        assert member["covered"] == (paper_id in covered)
         assert member["quality"] == quality[paper_id]
-        assert member["diversity"] == scores.value
-        assert member["coverage"] == pytest.approx(coverage[paper_id])
-        if coverage[paper_id] >= .5:
-            expected_edges.append({"member": paper_id, "card": scores.nearest, "coverage": member["coverage"]})
-            assert member["covering_card"] == scores.nearest
-        else:
-            assert member["covering_card"] is None
-    assert 0 < len(expected_edges) < len(members)
+        assert member["interest"] == interest[paper_id].value
+        assert member["interest_prior"] == (interest[paper_id].evidence_weight < 1)
+        assert member["gain"] == gains[paper_id].value
+        assert member["tier"] in TIERS  # The fixture's Interest path validates.
+    assert 0 < len(expected_edges) < len(open_members)
     assert payload["edges"] == expected_edges
-    assert all(edge["card"] in {card["id"] for card in payload["cards"]} for edge in expected_edges)
-    assert [card["id"] for card in payload["cards"]] == topic_cards
-    assert payload["card_edges"] == []
-    anchor = next(item for item in payload["cards"] if item["id"] == ids["In-context induction"])
-    assert (anchor["ref"], anchor["reader_interest"], anchor["screened_quality"]) == (f"{DAY}/1", 5, 4)
-    assert anchor["covers"] == sum(edge["card"] == anchor["id"] for edge in expected_edges)
+    covers = {card["id"]: card["covers"] for card in payload["cards"]}
+    assert all(covers[key] == sum(edge["card"] == key for edge in expected_edges) for key in covers)
+
     points = {item["id"]: item["position"] for item in payload["members"] + payload["cards"] + payload["seeds"]
               if item["position"] is not None}
-    assert np.asarray(list(points.values())).shape == (len(points), 2)
-    assert np.allclose([points[key] for key in sorted(points)], project(universe.rows(sorted(points))))
+    drawn = sorted(points)
+    expected = set(universe.ids) | {card["id"] for card in payload["cards"]} | {ids["Fake Seed: In-Context Induction"]}
+    assert drawn == sorted(expected - {ids["Unembedded Card"]})
+    assert np.allclose([points[key] for key in drawn], classical_mds(universe.rows(drawn)))
+    embedded_cards = [card["id"] for card in payload["cards"] if card["position"] is not None]
+    assert len(payload["card_edges"]) == len(embedded_cards) - 1
+    joined = {key for edge in payload["card_edges"] for key in (edge["source"], edge["target"])}
+    assert joined == set(embedded_cards)
 
 
-def test_topic_progress_uses_membership_weights_and_top_fraction(research_map):
-    view, _ = research_map
-    payload = view.topic(TOPIC)
+def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_interest(research_map):
+    view, ids = research_map
+    ctx = view.ctx
+    universe = SelectionDiversity(ctx).universe(TOPIC)
+    members = list(universe.ids)
+    covered = covered_by_window(view, universe)
+    assert {ids["In-context induction"], ids["Prompt representations"]} <= covered  # Carded Members are covered.
+    quality = pre_read_quality(ctx, members)
+    interest = {key: score.value for key, score in InterestModel.from_context(ctx).scores(members, TOPIC).items()}
+    progress = view.topic(TOPIC)["progress"]
     overview = view.overview()["interest"]
-    members = payload["members"]
-    assert len(overview["topics"]) == 1
-    assert overview["topics"][0]["count"] == len(members)
-    assert overview["progress"] == overview["topics"][0]["progress"] == payload["progress"]
+    assert overview["progress"] == overview["topics"][0]["progress"] == progress
+    assert overview["topics"][0]["count"] == len(members) == 6
+    assert progress["coverage"] == {"covered": len(covered), "count": 6, "share": len(covered) / 6}
+    found, count = top_covered(quality, covered, .3)
+    assert count == 2  # ceil(0.3 * 6)
+    assert progress["quality"] == {"covered": found, "count": 2, "share": found / 2}
+    found, count = top_covered(interest, covered, .3)
+    assert progress["interest"] == {"ranked": True, "covered": found, "count": 2, "share": found / 2}
 
-    def weighted(papers):
-        return sum(item["weight"] * item["coverage"] for item in papers) / sum(item["weight"] for item in papers)
+    # While the Interest path does not rank by Interest, the row shows engagement on the Topic's rated Cards:
+    # the rated In-context induction Card engaged, the read-only Unembedded Card did not.
+    save_calibration(view.paths, interest=False)
+    unranked = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)["progress"]["interest"]
+    assert unranked == {"ranked": False, "engaged": 1, "rated": 2, "share": .5,
+                        "reason": "The Interest model did not pass validation."}
+    assert unranked["share"] is not None
 
-    coverage = payload["progress"]
-    count = 2  # ceil(0.30 * 4)
-    assert coverage["coverage"] == pytest.approx(weighted(members))
-    assert coverage["quality"] == pytest.approx(weighted(sorted(members, key=lambda item: -item["quality"])[:count]))
-    assert coverage["interest"] == pytest.approx(weighted(sorted(members, key=lambda item: -item["interest"])[:count]))
+
+def test_top_covered_shares_places_tied_at_the_cut():
+    values = {1: .9, 2: .5, 3: .5, 4: .5, 5: .1}
+    assert top_covered(values, {2}, .4) == pytest.approx((1 / 3, 2))
+    assert top_covered(values, {1, 2}, .4) == pytest.approx((1 + 1 / 3, 2))
+    assert top_covered(values, {5}, .4) == (0, 2)
+    assert top_covered({}, set(), .3) == (0, 0)
+    assert top_covered({7: .2}, {7}, .3) == (1, 1)
 
 
-def test_explore_scopes_progress_per_venue_and_keeps_screened_papers(research_map):
+def test_ranking_reasons_and_no_calibration_display(research_map):
+    view, _ = research_map
+    response = view.overview()
+    assert response["interest"]["ranking"] == response["explore"]["ranking"] == {"ranked": True, "reason": None}
+    assert "calibration" not in response["interest"] and "calibration" not in view.topic(TOPIC)
+    stricter = replace(view.settings, select=replace(view.settings.select, min_interest_auc=.85))
+    strict = MapView(view.db, stricter, view.profile, view.paths).overview()
+    assert strict["interest"]["ranking"] == {
+        "ranked": False, "reason": "Its within-Topic AUC 0.83 is under select.min_interest_auc (0.85).",
+    }
+    assert strict["explore"]["ranking"]["ranked"]
+    assert strict["interest"]["progress"]["interest"]["ranked"] is False
+    strict_topic = MapView(view.db, stricter, view.profile, view.paths).topic(TOPIC)
+    assert all(member["tier"] is None for member in strict_topic["members"])
+    disabled = replace(view.settings, interest=replace(view.settings.interest, enabled=False))
+    assert MapView(view.db, disabled, view.profile, view.paths).overview()["explore"]["ranking"] == {
+        "ranked": False, "reason": "Interest is turned off (interest.enabled).",
+    }
+
+
+def test_interest_prior_is_less_than_one_cards_worth_of_evidence():
+    assert InterestScore(.4, .5, .99).on_prior
+    assert not InterestScore(.4, .5, 1.0).on_prior
+
+
+def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_map):
     default_view, ids = research_map
     settings = replace(default_view.settings, select=replace(default_view.settings.select, explore_min_percentile=.2))
     view = MapView(default_view.db, settings, default_view.profile, default_view.paths)
-    overview = view.overview()
-    explore = overview["explore"]
-    assert overview["has_map"]
+    explore = view.overview()["explore"]
     assert [item["id"] for item in explore["venues"]] == ["jmlr", "iclr"]
     jmlr = [ids[key] for key in ("Transfer to new tasks", "Reproducible inference", "Learning geometry",
                                 "An unplaced journal paper")]
@@ -242,69 +329,48 @@ def test_explore_scopes_progress_per_venue_and_keeps_screened_papers(research_ma
                                 "Optimization in high dimensions")]
     assert explore["count"] == len(jmlr + iclr)
     ctx = view.ctx
-    covering = [ids["In-context induction"], ids["Unembedded Card"], ids["Structure in reinforcement learning"]]
-    universe = SelectionDiversity(ctx, covering={None: covering}).universe(None)
-    coverage = normalized_cover(universe)
-    quality = pre_read_quality(ctx, jmlr + iclr)
-    interest = InterestModel.from_context(ctx).scores(jmlr + iclr)
-
-    def average(keys, values):
-        return np.mean([values[key] for key in keys])
-
-    def expected_progress(pools):
-        top_quality, top_interest, all_ids = [], [], []
-        for ids in pools:
-            ranks = interest_ranks({key: interest[key].value for key in ids}, Random(0))
-            limit = int(np.ceil(.3 * len(ids)))
-            top_quality.extend(sorted(ids, key=lambda key: -quality[key])[:limit])
-            top_interest.extend(key for key in ids if ranks[key] < limit)
-            all_ids.extend(ids)
-        return average(top_interest, coverage), average(all_ids, coverage), average(top_quality, coverage)
-
-    assert list(explore["progress"].values()) == pytest.approx(expected_progress([jmlr, iclr]))
     clusters = {cluster["id"]: cluster for cluster in explore["clusters"]}
     assert set(clusters) == {1, 2}
-    assert clusters[1]["count"] == 4  # Three ICLR papers and the older JMLR Card.
-    assert clusters[2]["count"] == 2  # Includes a rejected Explore screening.
-    assert clusters[1]["emerging"]
-    assert clusters[2]["label"] == "inference / geometry"
+    assert not any("area" in cluster for cluster in clusters.values())
+    # Cards of the window in each Cluster, from either path: two read (one per path) and two unread Interest Cards.
+    assert clusters[1]["cards"] == {"read": 2, "unread": 2}
+    assert clusters[2]["cards"] == {"read": 0, "unread": 0}  # A rejected screening is not a Card.
+    assert (clusters[1]["count"], clusters[2]["count"]) == (4, 2)
+    assert clusters[1]["emerging"] and clusters[2]["label"] == "inference / geometry"
     assert clusters[1]["kind"] == cluster_states(view.db, view.profile, ctx.models)[1].kind
-    cluster_ids = iclr + jmlr[:1]
-    assert clusters[1]["avg_interest"] == pytest.approx(average(cluster_ids, {key: s.value for key, s in interest.items()}))
-    assert clusters[1]["avg_quality"] == pytest.approx(average(cluster_ids, quality))
-    assert clusters[1]["avg_coverage"] == pytest.approx(average(cluster_ids, coverage))
-    diversity = dict(zip(sorted(jmlr + iclr), universe.scores(sorted(jmlr + iclr)), strict=True))
-    assert clusters[1]["avg_diversity"] == pytest.approx(average(cluster_ids, {key: s.value for key, s in diversity.items()}))
+    members = iclr + jmlr[:1]
+    scores = InterestModel.from_context(ctx).scores(members)
+    quality = pre_read_quality(ctx, members)
+    assert clusters[1]["interest"] == pytest.approx(np.mean([scores[key].value for key in members]))
+    assert clusters[1]["interest_prior"] == (np.median([scores[key].evidence_weight for key in members]) < 1)
+    assert clusters[1]["quality"] == pytest.approx(np.mean([quality[key] for key in members]))
+    assert not {"progress", "avg_coverage", "avg_diversity"} & clusters[1].keys()
+
+    universe = SelectionDiversity(ctx).universe(None)
+    coverage = universe.coverage
+    covered = {key for key, value in zip(universe.ids, coverage.cover, strict=True) if value >= coverage.tau - 1e-6}
+    covered |= set(covering_cards(ctx))
+    detail = view.cluster(1, None)
+    assert detail["covered"] == {"covered": len(covered & set(members)), "count": 4,
+                                 "share": len(covered & set(members)) / 4}
+    gains = dict(zip(members, universe.scores(members), strict=True))
+    assert detail["gain"] == pytest.approx(np.mean([gains[key].value for key in members]))
+    newest = detail["recent_cards"][0]
+    assert (newest["id"], newest["read"]) == (ids["Computational limits of prompting"], False)
+    assert {card["id"] for card in detail["recent_cards"]} == {
+        ids["In-context induction"], ids["Prompt representations"], ids["Computational limits of prompting"],
+        ids["Structure in reinforcement learning"],
+    }
+    assert view.cluster(1, "iclr")["representative"]["id"] == iclr[0]
+    assert view.cluster(2, "iclr")["representative"] is None
     filtered = view.overview("iclr")["explore"]
-    assert list(filtered["progress"].values()) == pytest.approx(expected_progress([iclr]))
     assert [(item["id"], item["count"]) for item in filtered["clusters"]] == [(1, 3), (2, 0)]
     assert [(item["x"], item["y"]) for item in filtered["clusters"]] == [(item["x"], item["y"]) for item in clusters.values()]
-    detail = view.cluster(1, "iclr")
-    assert detail["representative"]["id"] == iclr[0]
-    assert [card["id"] for card in detail["recent_cards"]] == iclr[:1]
-    assert [card["id"] for card in view.cluster(1, "jmlr")["recent_cards"]] == jmlr[:1]
-    assert view.cluster(2, "iclr")["representative"] is None
     assert default_view.overview("iclr")["explore"]["count"] == 1
-    assert [card["id"] for card in default_view.cluster(1, "iclr")["recent_cards"]] == iclr[:1]
     with pytest.raises(MapNotFound, match="Cluster"):
         view.cluster(3, None)
     with pytest.raises(MapNotFound, match="venue"):
         view.overview("neurips")
-
-
-def test_interest_validation_is_independent_and_uses_current_auc_threshold(research_map):
-    view, _ = research_map
-    save_calibration(view.paths, interest=False)
-    response = view.overview()
-    required = view.settings.interest.min_examples
-    assert response["interest"]["calibration"] == {"validated": False, "current": 4, "required": required}
-    assert response["interest"]["progress"]["interest"] is None
-    assert response["explore"]["calibration"]["validated"]
-    assert {member["tier"] for member in view.topic(TOPIC)["members"]} == {"prior"}
-
-    stricter = replace(view.settings, select=replace(view.settings.select, min_interest_auc=.95))
-    strict_view = MapView(view.db, stricter, view.profile, view.paths)
-    assert strict_view.overview()["explore"]["progress"]["interest"] is None
 
 
 def test_empty_research_map_and_enabled_venues_without_papers(monkeypatch):
@@ -318,7 +384,8 @@ def test_empty_research_map_and_enabled_venues_without_papers(monkeypatch):
         assert not response["has_map"]
         assert response["explore"]["enabled"]
         assert response["explore"]["clusters"] == []
-        assert response["interest"]["progress"] == {"interest": None, "coverage": 0, "quality": 0}
+        assert response["interest"]["progress"]["coverage"] == {"covered": 0, "count": 0, "share": None}
+        assert response["interest"]["progress"]["interest"]["ranked"] is False
         assert empty.topic(TOPIC)["edges"] == []
         no_paths = replace(profile, topics=(), paths={"interest": False, "explore": False})
         disabled = MapView(db, settings, no_paths, paths).overview()
@@ -327,83 +394,61 @@ def test_empty_research_map_and_enabled_venues_without_papers(monkeypatch):
         json.dumps(disabled, allow_nan=False)
 
 
-def test_topic_with_members_but_no_covering_cards(research_map, monkeypatch):
+def test_topic_with_members_but_no_cards_in_the_window(research_map, monkeypatch):
     view, _ = research_map
     later = DAY + timedelta(days=view.settings.select.window_days + 1)
     monkeypatch.setattr(map_view, "local_date", lambda profile: later)
     result = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)
-    assert result["members"] and result["seeds"]
+    assert len(result["members"]) == 6 and result["seeds"]
     assert not result["cards"] and not result["edges"]
-    assert all(item["coverage"] == 0 and item["covering_card"] is None for item in result["members"])
+    assert all(item["coverage"] == 0 and not item["covered"] and item["covering_card"] is None
+               for item in result["members"])
+    assert result["progress"]["coverage"]["share"] == 0
 
 
-def test_map_read_filter_leaves_the_daily_covering_set_and_interest_scores_intact(research_map):
-    view, ids = research_map
-    default_cards = covering_cards(view.ctx)
-    read_cards = covering_cards(view.ctx, read_only=True)
-    unread = ids["Prompt representations"]
-    no_feedback = ids["Computational limits of prompting"]
-    cross_topic = ids["Structure in reinforcement learning"]
-    assert {unread, no_feedback, cross_topic} <= set(default_cards)
-    assert cross_topic in read_cards and not ({unread, no_feedback} & set(read_cards))
-    assert ids["Transfer to new tasks"] not in read_cards  # The exclusive date boundary.
-    before = view.topic(TOPIC)
-    assert not ({unread, no_feedback, cross_topic} & {card["id"] for card in before["cards"]})
-
-    screening = view.db.map_card_rows([unread])[unread]
-    assert screening["topic_id"] is None
-    write_feedback(view.db, f"{DAY}/{screening['card_no']}", read=True)
-    updated = MapView(view.db, view.settings, view.profile, view.paths)
-    after = updated.topic(TOPIC)
-    assert unread in {card["id"] for card in after["cards"]}  # A read Card can belong by Membership.
-    assert cross_topic not in {card["id"] for card in after["cards"]}
-    assert covering_cards(updated.ctx) == default_cards
-    assert [member["interest"] for member in after["members"]] == [member["interest"] for member in before["members"]]
-    first, second = updated.selection.universe(TOPIC).rows([ids["In-context induction"], unread])
-    assert after["card_edges"] == [{
-        "source": ids["In-context induction"], "target": unread, "similarity": pytest.approx(first @ second),
-    }]
-
-
-def test_unread_cards_do_not_cover_either_map_path(research_map):
-    view, _ = research_map
-    for paper_id, card in view.read_cards.items():
-        assert paper_id in covering_cards(view.ctx)
-        write_feedback(view.db, f"{card['run_date']}/{card['card_no']}", read=False)
-    updated = MapView(view.db, view.settings, view.profile, view.paths)
-    overview = updated.overview()
-    assert overview["interest"]["progress"]["coverage"] == overview["explore"]["progress"]["coverage"] == 0
-    assert all(node["avg_coverage"] == 0 for node in overview["explore"]["clusters"])
-    topic = updated.topic(TOPIC)
-    assert topic["members"]
-    assert topic["edges"] == topic["card_edges"] == topic["cards"] == []
-
-
-def test_card_backbone_uses_maximum_similarity_and_drops_only_weak_bridges():
-    angles = np.deg2rad([0, 15, 28, 110, 120, 240])
+def test_card_backbone_is_a_minimum_spanning_tree_over_cosine_distances():
+    angles = np.deg2rad([0, 15, 28, 110, 120, 250])
     rows = np.column_stack((np.cos(angles), np.sin(angles)))
     ids = [11, 12, 13, 14, 15, 16]
     edges = card_backbone(ids, rows)
     assert edges == card_backbone(ids, rows)
+    # Every Card joins, including the far ones, along the shortest links.
     assert {frozenset((edge["source"], edge["target"])) for edge in edges} == {
-        frozenset((11, 12)), frozenset((12, 13)), frozenset((14, 15)),
+        frozenset((11, 12)), frozenset((12, 13)), frozenset((13, 14)), frozenset((14, 15)), frozenset((11, 16)),
     }
     for edge in edges:
         assert edge["similarity"] == pytest.approx(rows[ids.index(edge["source"])] @ rows[ids.index(edge["target"])])
     assert card_backbone([], np.empty((0, 2))) == []
     assert card_backbone([11], rows[:1]) == []
-    assert card_backbone([11, 12], np.array([[1, 0], [.35, np.sqrt(1 - .35**2)]]))[0]["similarity"] == .35
 
 
-def test_exact_and_landmark_projection_edge_cases_and_reproducibility():
+def test_classical_mds_keeps_distances_without_moving_points():
     assert project(np.zeros((0, 3))).shape == (0, 2)
     assert project(np.ones((1, 3))).tolist() == [[0, 0]]
     assert project(np.eye(2)).tolist() == [[-.5, 0], [.5, 0]]
     assert np.array_equal(project(np.vstack([np.eye(3)[0]] * 4)), np.zeros((4, 2)))
+    # Three orthogonal rows are an equilateral triangle, exactly.
     exact = project(np.eye(3))
     distances = np.linalg.norm(exact[:, None] - exact, axis=-1)
-    assert distances[np.triu_indices(3, 1)] == pytest.approx([1, 1, 1], abs=.004)
-    assert np.array_equal(exact, project(np.eye(3)))
+    assert distances[np.triu_indices(3, 1)] == pytest.approx([1, 1, 1], abs=1e-9)
+
+    rows = unit(np.random.default_rng(3).normal(size=(40, 6)))
+    rows[7] = rows[3]  # A coincident pair stays coincident: no overlap removal.
+    positions = project(rows)
+    assert np.array_equal(positions, project(rows)) and np.array_equal(positions, classical_mds(rows))
+    assert np.allclose(positions[7], positions[3], rtol=0, atol=1e-12)
+    # Torgerson: the top two axes of the double-centred squared cosine distances, up to their signs.
+    squared = np.clip(1 - rows @ rows.T, 0, 2) ** 2
+    np.fill_diagonal(squared, 0)
+    centring = np.eye(len(rows)) - 1 / len(rows)
+    values, vectors = np.linalg.eigh(-.5 * centring @ squared @ centring)
+    expected = vectors[:, -2:] * np.sqrt(values[-2:])
+    assert np.allclose(positions @ positions.T, expected @ expected.T)
+    # Positions depend on the distances alone: any rotation of the embedding space leaves them unchanged.
+    rotation = np.linalg.qr(np.random.default_rng(4).normal(size=(6, 6)))[0]
+    assert np.allclose(project(rows @ rotation), positions)
+    # The orientation is fixed: each axis has its largest coordinate positive.
+    assert all(positions[np.abs(positions[:, axis]).argmax(), axis] > 0 for axis in range(2))
 
     rows = np.repeat(np.eye(2), 415, axis=0)
     landmarks = project(rows)
@@ -429,7 +474,7 @@ def test_cache_reuses_a_generation_and_invalidates_on_wal_model_and_local_day(mo
         assert cache.get("/api/map", None, None) is updated
         save_calibration(paths)
         calibrated = cache.get("/api/map", None, None)
-        assert calibrated["interest"]["calibration"]["validated"]
+        assert calibrated["interest"]["ranking"]["ranked"]
         assert calibrated is not updated
         today += timedelta(days=1)
         assert cache.get("/api/map", None, None) is not calibrated

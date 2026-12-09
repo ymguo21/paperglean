@@ -804,6 +804,15 @@ button.score:hover {
 
 button.score:hover strong { color: var(--accent-strong); }
 
+.score-prior {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 500;
+}
+
 button.score::after {
   content: "";
   width: 5.5px;

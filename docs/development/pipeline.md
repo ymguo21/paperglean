@@ -167,7 +167,9 @@ its candidate pool.
    0.958 and its posters 0.458. An edition whose papers all share one band and have no rating (journals, COLT, the
    arXiv feed) has no in-venue signal: its papers take the venue's quality from `select.venue_quality`, the
    percentile among accepted ICLR, ICML and NeurIPS papers that a typical paper of the venue matches (bundled: JMLR
-   0.85, Nature Machine Intelligence 0.9; 0.5 for any venue it does not name). Within one Slot a constant venue
+   0.85, Nature Machine Intelligence 0.9, the arXiv feed 0.3; 0.5 for any venue it does not name). The card page and
+   the map show q × 100 as **Quality percentile**, d as **Coverage gain** and the Screening's 1–5 score as
+   **Quality**. Within one Slot a constant venue
    quality does not change the pick; it changes q on Cards and comparisons across venues. Paper date plays no part.
    The ordering and the bands are fixed in code (`edition_percentiles`, `edition_bands`) and have no settings.
 4. **Pick score.** Both signals are ranked within the drawn window's candidates before they are weighted.
@@ -180,7 +182,7 @@ its candidate pool.
    places zero-gain papers last, and breaks ties by d. The final tiebreaker is the lower paper id. Ranking
    both makes λ mean the same trade on both paths: d alone is divided by the universe's G and q is
    absolute, so on raw values Explore's q (its candidates all sit near the top of their editions) barely
-   moved the pick while the Interest path's q outweighed d. An offline replay of two readers over 14 days
+   moved the pick while the Interest path's q outweighed d. An offline replay of one reader over 14 days
    found that at λ 0.5 ranking both keeps 82% of the quality gain and 84% of the novelty on Explore, and 73% and
    62% on the Interest path, against 18% and 52%, and 88% and 54%, on raw values.
 5. **Screening.** The pick leaves the Slot's pool and counts a try. An extraction failure counts

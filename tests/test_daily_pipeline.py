@@ -729,6 +729,8 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
         validator.validate(cards)
         assert len(cards["cards"]) == 2
         assert all(card["path"] == "explore" for card in cards["cards"])
+        # No feedback yet: each card's Interest rests on its prior.
+        assert all(card["interest_prior"] is True for card in cards["cards"])
         if topics == "mixed":
             assert all(1.0 <= card["interest"] <= 5.0 for card in cards["cards"])
             assert {row["topic_id"] for row in membership_status(gate_dir)} == {topic.id}

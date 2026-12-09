@@ -110,3 +110,4 @@ select:
   venue_quality:                   # pre-read quality of a venue without decisions or ratings: the percentile among
     jmlr: 0.85                     # accepted ICLR, ICML and NeurIPS papers its typical paper matches (unnamed: 0.5)
     natmi: 0.9
+    arxiv: 0.3                     # a feed id works too: an unreviewed preprint sits near the 30th percentile

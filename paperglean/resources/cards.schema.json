@@ -35,6 +35,7 @@
           "idea": {"type": "string"},
           "contribution": {"type": "string"},
           "interest": {"type": ["number", "null"], "minimum": 1, "maximum": 5},
+          "interest_prior": {"type": ["boolean", "null"]},
           "quality": {"type": "number", "minimum": 1, "maximum": 5},
           "quality_scores": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/quality_scores"}]},
           "reason": {"type": "string"},

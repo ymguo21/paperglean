@@ -87,17 +87,14 @@ class ScreeningQueries(StoreBase):
             )
         }
 
-    def covering_cards(self, *, after: date | None, until: date, read_only: bool = False) -> list[int]:
-        """Passed Screenings in (after, until], or only published Cards marked read with `read_only`."""
-        query = "SELECT s.paper_id FROM screenings s"
-        if read_only:
-            query += " JOIN feedback f ON f.paper_id = s.paper_id AND f.read = 1 AND s.card_no IS NOT NULL"
-        query += " WHERE s.passed = 1 AND s.run_date <= ?"
+    def covering_cards(self, *, after: date | None, until: date) -> list[int]:
+        """Passed Screenings of either path, dated after `after` and through `until`, oldest first."""
+        query = "SELECT paper_id FROM screenings WHERE passed = 1 AND run_date <= ?"
         params: tuple = (until.isoformat(),)
         if after is not None:
-            query += " AND s.run_date > ?"
+            query += " AND run_date > ?"
             params += (after.isoformat(),)
-        return [row[0] for row in self.conn.execute(query + " ORDER BY s.run_date, s.paper_id", params)]
+        return [row[0] for row in self.conn.execute(query + " ORDER BY run_date, paper_id", params)]
 
     def low_quality_rejections(self, *, after: date | None, until: date) -> list[dict[str, Any]]:
         """Screenings rejected for low Quality, dated after `after` and through `until`, whose paper is still
@@ -144,13 +141,14 @@ class ScreeningQueries(StoreBase):
         )}
 
     def map_card_rows(self, paper_ids: list[int]) -> dict[int, dict[str, Any]]:
-        """The passed screenings and reader Interest ratings needed for the map."""
+        """The passed screenings, reader Interest ratings and read marks needed for the map."""
         cards = {}
         for start in range(0, len(paper_ids), CHUNK):
             ids = paper_ids[start:start + CHUNK]
             cards.update((row["paper_id"], dict(row)) for row in self.conn.execute(
                 f"""
-                SELECT s.paper_id, s.topic_id, s.path, s.run_date, s.card_no, s.quality, f.interest
+                SELECT s.paper_id, s.topic_id, s.path, s.run_date, s.card_no, s.quality, f.interest,
+                       COALESCE(f.read, 0) AS read
                 FROM screenings s LEFT JOIN feedback f USING (paper_id)
                 WHERE s.passed = 1 AND s.paper_id IN ({placeholders(ids)})
                 """, ids,

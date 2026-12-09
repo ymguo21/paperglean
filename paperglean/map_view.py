@@ -1,27 +1,28 @@
 """Read the current selection spaces for the local Research Map."""
 
-from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from random import Random
+from statistics import median
 from threading import Lock
 from typing import Any
 
 import numpy as np
 from scipy.linalg import eigh
-from sklearn.manifold import MDS
 
-from paperglean.attributes.base import RunContext
+from paperglean.attributes.base import PRIOR_EVIDENCE, RunContext
 from paperglean.attributes.interest import InterestModel, Outcome, interest_status
 from paperglean.cards import local_date
 from paperglean.config import Settings, load_settings
 from paperglean.discovery import emerging_summary, has_map
 from paperglean.membership import load_models, members, profile_seed_ids, topic_seed_ids
+from paperglean.models import Path as CardPath
 from paperglean.paths import UserPaths
 from paperglean.pipeline.coverage import interest_ranks, tier_windows, unit
-from paperglean.pipeline.selection import SelectionDiversity, Universe, covering_cards, pre_read_quality
+from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.profile import Profile, load_profile
 from paperglean.read import placed_topics
 from paperglean.select import explore_candidates, explore_venues
@@ -30,10 +31,10 @@ from paperglean.sources import registry
 from paperglean.store.db import Database, decode_vector
 from paperglean.venues import venue_id_for
 
-EDGE_MINIMUM = 0.5
-CARD_BRIDGE_MINIMUM = 0.35
 LANDMARK_THRESHOLD = 800
 LANDMARK_COUNT = 250
+# A paper is covered when some Card reaches the universe's cap tau for it; float32 rounding stays inside this.
+COVERED_TOLERANCE = 1e-6
 
 
 class MapNotFound(LookupError):
@@ -42,6 +43,28 @@ class MapNotFound(LookupError):
 
 def _distances(left: np.ndarray, right: np.ndarray) -> np.ndarray:
     return np.clip(1 - left @ right.T, 0, 2)
+
+
+def _oriented(vectors: np.ndarray) -> np.ndarray:
+    """Flip each eigenvector so its largest entry is positive, which fixes the map's orientation."""
+    signs = np.sign(vectors[np.abs(vectors).argmax(axis=0), np.arange(vectors.shape[1])])
+    return vectors * np.where(signs == 0, 1, signs)
+
+
+def _top_axes(gram: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    values, vectors = eigh(gram, subset_by_index=(len(gram) - 2, len(gram) - 1))
+    return values[::-1], _oriented(vectors[:, ::-1])
+
+
+def classical_mds(rows: np.ndarray) -> np.ndarray:
+    """Classical (Torgerson) MDS of the cosine distances between unit-space rows: the top two axes of the
+    double-centred squared distances, so positions are a fixed linear function of the distances."""
+    squared = _distances(rows, rows).astype(np.float64) ** 2
+    np.fill_diagonal(squared, 0)
+    means = squared.mean(axis=0)
+    gram = -0.5 * (squared - means[:, None] - means + means.mean())
+    values, vectors = _top_axes(gram)
+    return vectors * np.sqrt(np.clip(values, 0, None))
 
 
 def _landmark_projection(rows: np.ndarray) -> np.ndarray:
@@ -63,8 +86,7 @@ def _landmark_projection(rows: np.ndarray) -> np.ndarray:
     np.fill_diagonal(squared, 0)
     means = squared.mean(axis=0)
     gram = -0.5 * (squared - means[:, None] - means + means.mean())
-    values, vectors = eigh(gram, subset_by_index=(len(anchors) - 2, len(anchors) - 1))
-    values, vectors = values[::-1], vectors[:, ::-1]
+    values, vectors = _top_axes(gram)
     scales = np.sqrt(np.clip(values, 0, None))
     axes = np.divide(vectors, scales, out=np.zeros_like(vectors), where=scales > 1e-9)
     positions = np.empty((len(rows), 2))
@@ -76,7 +98,8 @@ def _landmark_projection(rows: np.ndarray) -> np.ndarray:
 
 
 def project(rows: np.ndarray) -> np.ndarray:
-    """Project cosine distances from unit-space rows, using the exact solution for two points."""
+    """Project cosine distances from unit-space rows by classical MDS, exactly for two points and through
+    landmarks for large sets. Points are never moved apart afterwards: overlaps are left to zoom and hover."""
     count = len(rows)
     if count < 2:
         return np.zeros((count, 2))
@@ -85,55 +108,66 @@ def project(rows: np.ndarray) -> np.ndarray:
         return np.array([[-half, 0.0], [half, 0.0]])
     if count > LANDMARK_THRESHOLD:
         return _landmark_projection(rows.astype(np.float32))
-    distances = _distances(rows, rows)
-    np.fill_diagonal(distances, 0)
-    if distances.max() <= 1e-7:
-        return np.zeros((count, 2))
-    # scikit-learn renamed the metric-MDS switch and the precomputed-distance argument.
-    options = (
-        {"metric_mds": True, "metric": "precomputed", "init": "random"}
-        if hasattr(MDS(), "metric_mds") else {"metric": True, "dissimilarity": "precomputed"}
-    )
-    return MDS(n_components=2, random_state=0, normalized_stress="auto", n_init=1, **options).fit_transform(distances)
+    return classical_mds(rows)
 
 
 def card_backbone(ids: list[int], rows: np.ndarray) -> list[dict]:
-    """Prim's maximum spanning tree, with bridges below the minimum similarity omitted."""
+    """Prim's minimum spanning tree over the Cards' cosine distances, joining every Card."""
     if len(ids) < 2:
         return []
     similarity = np.clip(rows @ rows.T, -1, 1)
     remaining = np.ones(len(ids), dtype=bool)
     parents = np.full(len(ids), -1, dtype=int)
     best = np.full(len(ids), -np.inf)
+    best[0] = np.inf
     edges = []
     for _ in ids:
-        node = int(best.argmax())
-        if best[node] >= CARD_BRIDGE_MINIMUM:
+        node = int(np.where(remaining, best, -np.inf).argmax())
+        if parents[node] >= 0:
             edges.append({"source": ids[parents[node]], "target": ids[node], "similarity": float(best[node])})
         remaining[node] = False
-        best[node] = -np.inf
         improved = remaining & (similarity[node] > best)
         best[improved] = similarity[node, improved]
         parents[improved] = node
     return edges
 
 
+def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[float, int]:
+    """Covered papers among the top `fraction` by value, and the size of that top.
+
+    Papers tied at the cut share the remaining places, each counting by its chance of a place under a random
+    tie-break, so the result does not depend on paper ids.
+    """
+    if not values:
+        return 0.0, 0
+    limit = tier_windows(len(values), (fraction, fraction), step=0)["high"]
+    rounded = {paper_id: round(float(value), 12) for paper_id, value in values.items()}
+    cut = sorted(rounded.values(), reverse=True)[limit - 1]
+    above = [paper_id for paper_id, value in rounded.items() if value > cut]
+    tied = [paper_id for paper_id, value in rounded.items() if value == cut]
+    found = sum(paper_id in covered for paper_id in above)
+    found += (limit - len(above)) * sum(paper_id in covered for paper_id in tied) / len(tied)
+    return float(found), limit
+
+
 @dataclass(frozen=True)
 class _Score:
-    weight: float
     coverage: float
+    covered: bool
     interest: float
+    prior: bool
     quality: float
 
 
 @dataclass(frozen=True)
-class _Calibration:
-    validated: bool
-    current: int
-    required: int
+class _Ranking:
+    """Whether a path ranks by Interest, and why not."""
 
-    def progress(self) -> dict:
-        return {"validated": self.validated, "current": self.current, "required": self.required}
+    ranked: bool
+    reason: str | None
+
+    def payload(self) -> dict:
+        return {"ranked": self.ranked, "reason": self.reason}
 
 
 class _Cohort:
@@ -144,36 +178,45 @@ class _Cohort:
         self.select = select
 
     @cached_property
-    def ranks(self) -> dict[int, int]:
-        return interest_ranks({paper_id: score.interest for paper_id, score in self.scores.items()}, Random(0))
+    def covered(self) -> set[int]:
+        return {paper_id for paper_id, score in self.scores.items() if score.covered}
 
-    def top(self, attribute: str) -> Iterable[_Score]:
-        limit = tier_windows(len(self.scores), self.select.tier_reach, step=0)["medium"]
-        if attribute == "interest":
-            return (score for paper_id, score in self.scores.items() if self.ranks[paper_id] < limit)
-        return sorted(self.scores.values(), key=lambda score: -score.quality)[:limit]
+    def top(self, attribute: str) -> tuple[float, int]:
+        values = {paper_id: getattr(score, attribute) for paper_id, score in self.scores.items()}
+        return top_covered(values, self.covered, self.select.tier_reach[1])
 
     def tiers(self) -> dict[int, str]:
+        ranks = interest_ranks({paper_id: score.interest for paper_id, score in self.scores.items()}, Random(0))
         windows = tier_windows(len(self.scores), self.select.tier_reach, self.select.tier_step)
-        return {paper_id: next(tier for tier in TIERS if rank < windows[tier]) for paper_id, rank in self.ranks.items()}
+        return {paper_id: next(tier for tier in TIERS if rank < windows[tier]) for paper_id, rank in ranks.items()}
 
 
-def _coverage(scores: Iterable[_Score]) -> float:
-    weight = covered = 0.0
-    for score in scores:
-        weight += score.weight
-        covered += score.coverage * score.weight
-    return covered / weight if weight else 0.0
+def _share(found: float, total: int) -> dict:
+    return {"covered": found, "count": total, "share": found / total if total else None}
 
 
-def _progress(cohorts: Iterable[_Cohort], calibration: _Calibration) -> dict:
+def _progress(cohorts: Iterable[_Cohort], ranking: _Ranking, engagement: tuple[int, int]) -> dict:
+    """Covered shares of all papers, of the top Quality percentiles and of the top Interest (or, when the path
+    does not rank by Interest, the engagement rate on its rated Cards)."""
     groups = list(cohorts)
-    return {
-        "interest": _coverage(score for group in groups for score in group.top("interest"))
-        if calibration.validated else None,
-        "coverage": _coverage(score for group in groups for score in group.scores.values()),
-        "quality": _coverage(score for group in groups for score in group.top("quality")),
+    coverage = sum(len(group.covered) for group in groups), sum(len(group.scores) for group in groups)
+    quality = [group.top("quality") for group in groups]
+    result = {
+        "coverage": _share(*coverage),
+        "quality": _share(sum(found for found, _ in quality), sum(total for _, total in quality)),
     }
+    if ranking.ranked:
+        interest = [group.top("interest") for group in groups]
+        result["interest"] = {
+            "ranked": True, **_share(sum(found for found, _ in interest), sum(total for _, total in interest)),
+        }
+    else:
+        engaged, rated = engagement
+        result["interest"] = {
+            "ranked": False, "engaged": engaged, "rated": rated, "share": engaged / rated if rated else None,
+            "reason": ranking.reason,
+        }
+    return result
 
 
 @dataclass(frozen=True)
@@ -190,6 +233,7 @@ class _Explore:
     nodes: dict[int, dict]
     centroids: dict[int, np.ndarray]
     diversity: dict[int, float]
+    evidence: dict[int, float]
     vectors: dict[int, np.ndarray]
 
 
@@ -204,7 +248,8 @@ def _card(row: dict, paper: dict) -> dict:
     number = row["card_no"]
     return {
         **_paper(paper), "ref": f"{row['run_date']}/{number}" if number is not None else None,
-        "date": row["run_date"], "reader_interest": row["interest"], "screened_quality": row["quality"],
+        "date": row["run_date"], "path": row["path"], "read": bool(row["read"]),
+        "reader_interest": row["interest"], "screened_quality": row["quality"],
     }
 
 
@@ -242,19 +287,20 @@ class MapView:
         return RunContext(self.db, self.settings, self.profile, self.today, found, models)
 
     @cached_property
-    def read_cards(self) -> dict[int, dict]:
+    def cards(self) -> dict[int, dict]:
+        """The covered set S: every Card of the coverage window, read or not, as selection uses it."""
         def build():
-            ids = covering_cards(self.ctx, read_only=True)
+            ids = self.selection.initial
             rows = self.db.map_card_rows(ids)
             return {paper_id: rows[paper_id] for paper_id in ids}
 
-        return self._cached(("read_cards",), build)
+        return self._cached(("cards",), build)
 
     @cached_property
     def topic_cards(self) -> dict[str, list[int]]:
         return {
             topic: [
-                paper_id for paper_id, card in self.read_cards.items()
+                paper_id for paper_id, card in self.cards.items()
                 if card["topic_id"] == topic or paper_id in self.ctx.members.get(topic, {})
             ]
             for topic in self.topics
@@ -262,35 +308,60 @@ class MapView:
 
     @cached_property
     def selection(self) -> SelectionDiversity:
-        return SelectionDiversity(self.ctx, covering={None: list(self.read_cards), **self.topic_cards})
+        return SelectionDiversity(self.ctx)
 
     @cached_property
     def interest(self) -> InterestModel:
         return InterestModel.from_context(self.ctx)
 
     @cached_property
-    def calibrations(self) -> dict[str, _Calibration]:
+    def rankings(self) -> dict[str, _Ranking]:
         def build():
             report = interest_status(self.paths.interest_model) or {}
             config = self.settings.interest
+            minimum = self.settings.select.min_interest_auc
             result = {}
-            for path, prefix, auc_key in (
-                ("interest", "", "cv_auc_within_topic"), ("explore", "explore_", "explore_cv_auc"),
+            for path, prefix, auc_key, label in (
+                ("interest", "", "cv_auc_within_topic", "within-Topic AUC"),
+                ("explore", "explore_", "explore_cv_auc", "Explore AUC"),
             ):
-                examples = report.get(f"{prefix}examples")
-                counts = examples if examples is not None else Counter(
-                    item.outcome for item in self.interest.evidence.examples if item.path == path
-                )
-                current = min(counts.get(Outcome.POSITIVE, 0),
-                              counts.get(Outcome.NEGATIVE, 0) + counts.get(Outcome.WEAK_NEGATIVE, 0))
                 auc = report.get(auc_key)
-                valid = config.enabled and report.get(f"{prefix}validated") is True and isinstance(auc, (int, float))
-                result[path] = _Calibration(
-                    valid and auc >= self.settings.select.min_interest_auc, current, config.min_examples,
-                )
+                measured = isinstance(auc, (int, float))
+                if not config.enabled:
+                    reason = "Interest is turned off (interest.enabled)."
+                elif not report:
+                    reason = "The Interest model has not been validated yet."
+                elif report.get(f"{prefix}reason"):
+                    reason = f"The Interest model {report[f'{prefix}reason']}."
+                elif not measured:
+                    reason = f"The Interest model has no {label} yet."
+                elif auc < minimum:
+                    reason = f"Its {label} {auc:.2f} is under select.min_interest_auc ({minimum:g})."
+                elif report.get(f"{prefix}validated") is not True:
+                    reason = "The Interest model did not pass validation."
+                else:
+                    reason = None
+                result[path] = _Ranking(reason is None, reason)
             return result
 
-        return self._cached(("calibration",), build)
+        return self._cached(("rankings",), build)
+
+    @cached_property
+    def engagement(self) -> dict[tuple[str, str | None], tuple[int, int]]:
+        """Engaged and rated Cards by path and Topic (None for Explore), as the Interest model counts them."""
+        def build():
+            counts = defaultdict(lambda: [0, 0])
+            for example in self.interest.evidence.examples:
+                key = (example.path.value, example.group if example.path == CardPath.INTEREST else None)
+                counts[key][0] += example.outcome == Outcome.POSITIVE
+                counts[key][1] += 1
+            return {key: (engaged, rated) for key, (engaged, rated) in counts.items()}
+
+        return self._cached(("engagement",), build)
+
+    def _engagement(self, path: str, topics: Iterable[str | None]) -> tuple[int, int]:
+        pairs = [self.engagement.get((path, topic), (0, 0)) for topic in topics]
+        return sum(engaged for engaged, _ in pairs), sum(rated for _, rated in pairs)
 
     def _scores(self, ids: list[int], universe: Universe, topic: str | None = None) -> dict[int, _Score]:
         if not ids:
@@ -299,12 +370,16 @@ class MapView:
         model = self.interest.scores(ids, topic)
         quality = pre_read_quality(self.ctx, ids)
         coverage = universe.coverage
-        normalized = np.clip(coverage.cover / coverage.tau, 0, 1) if coverage.tau > 0 else coverage.cover
+        tau = coverage.tau
+        normalized = np.clip(coverage.cover / tau, 0, 1) if tau > 0 else np.zeros(len(coverage.cover))
+        cards = self.cards
         return {
             paper_id: _Score(
-                float(weight), float(covered), model[paper_id].value, quality[paper_id],
+                float(covered),
+                paper_id in cards or (tau > 0 and float(cover) >= tau - COVERED_TOLERANCE),
+                model[paper_id].value, model[paper_id].on_prior, quality[paper_id],
             )
-            for paper_id, weight, covered in zip(universe.ids, coverage.weights, normalized, strict=True)
+            for paper_id, cover, covered in zip(universe.ids, coverage.cover, normalized, strict=True)
             if paper_id in wanted
         }
 
@@ -327,15 +402,16 @@ class MapView:
 
     def _explore(self) -> _Explore:
         def build():
+            empty = _Explore({}, {}, {}, {}, {}, {}, {})
             if not self.venues:
-                return _Explore({}, {}, {}, {}, {}, {})
+                return empty
             pools = explore_candidates(
                 self.db, self.venues, excluded=profile_seed_ids(self.db, self.profile) | self.selection.membership.keys(),
                 min_percentile=self.settings.select.explore_min_percentile, screened_through=self.today,
             )
             ids = sorted(paper_id for pool in pools.values() for paper_id in pool if paper_id in self.ctx.vectors)
             if not ids:
-                return _Explore({}, {}, {}, {}, {}, {})
+                return empty
             universe = self.selection.universe(None)
             scores = self._scores(ids, universe)
             cohorts = {}
@@ -367,7 +443,8 @@ class MapView:
                 for node, position in zip(nodes.values(), project(np.stack(list(centroids.values()))), strict=True):
                     node["x"], node["y"] = position.tolist()
             diversity = {paper_id: score.value for paper_id, score in zip(ids, universe.scores(ids), strict=True)}
-            return _Explore(cohorts, clusters, nodes, centroids, diversity, self.ctx.vectors)
+            evidence = {paper_id: score.evidence_weight for paper_id, score in self.interest.scores(ids).items()}
+            return _Explore(cohorts, clusters, nodes, centroids, diversity, evidence, self.ctx.vectors)
 
         return self._cached(("explore",), build)
 
@@ -375,52 +452,65 @@ class MapView:
     def map_built(self) -> bool:
         return has_map(self.db) and self.db.research_map() is not None
 
+    @cached_property
+    def cluster_cards(self) -> dict[int, list[int]]:
+        """Cards of the covered set S by the Research Map Cluster their paper sits in, oldest first."""
+        found = defaultdict(list)
+        for paper_id in self.cards:
+            if (cluster_id := self.ctx.clusters.get(paper_id)) is not None:
+                found[cluster_id].append(paper_id)
+        return found
+
     def _check_venue(self, venue: str | None) -> None:
         if venue is not None and venue not in self.venues:
             raise MapNotFound("Explore venue not found")
 
     def _cluster_view(self, explore: _Explore, cluster_id: int, venue: str | None) -> tuple[dict, list[int]]:
         by_venue = explore.clusters[cluster_id]
-        groups = [group for key, group in by_venue.items() if venue is None or key == venue]
-        papers = {paper_id: score for group in groups for paper_id, score in group.scores.items()}
+        papers = {
+            paper_id: score for key, group in by_venue.items() if venue is None or key == venue
+            for paper_id, score in group.scores.items()
+        }
         count = len(papers)
-        calibration = self.calibrations["explore"]
+        cards = [self.cards[paper_id] for paper_id in self.cluster_cards.get(cluster_id, ())]
+        read = sum(bool(card["read"]) for card in cards)
         summary = {
-            **explore.nodes[cluster_id], "count": count, "progress": _progress(groups, calibration),
-            "avg_interest": sum(score.interest for score in papers.values()) / count if count else None,
-            "avg_quality": sum(score.quality for score in papers.values()) / count if count else None,
-            "avg_coverage": _coverage(papers.values()),
-            "avg_diversity": sum(explore.diversity[paper_id] for paper_id in papers) / count if count else None,
+            **explore.nodes[cluster_id], "count": count,
+            "interest": sum(score.interest for score in papers.values()) / count if count else None,
+            # A Cluster rests on its prior when the median paper has less than one Card's worth of evidence.
+            "interest_prior": median(explore.evidence[paper_id] for paper_id in papers) < PRIOR_EVIDENCE
+            if count else True,
+            "quality": sum(score.quality for score in papers.values()) / count if count else None,
+            "cards": {"read": read, "unread": len(cards) - read},
         }
         return summary, list(papers)
 
     def _common(self, path: str) -> dict:
-        return {
-            "top_fraction": self.settings.select.tier_reach[1],
-            "calibration": self.calibrations[path].progress(),
-        }
+        return {"top_fraction": self.settings.select.tier_reach[1], "ranking": self.rankings[path].payload()}
 
     def overview(self, venue: str | None = None) -> dict:
         self._check_venue(venue)
         topics = {key: self._topic(key) for key in self.topics}
-        calibration = self.calibrations["interest"]
+        ranking = self.rankings["interest"]
         explore = self._explore()
         cohorts = [cohort for key, cohort in explore.cohorts.items() if venue is None or key == venue]
         return {
             "has_map": self.map_built,
             "interest": {
                 **self._common("interest"), "enabled": self.profile.paths["interest"],
-                "progress": _progress((topic.cohort for topic in topics.values()), calibration),
+                "progress": _progress(
+                    (topic.cohort for topic in topics.values()), ranking, self._engagement("interest", topics),
+                ),
                 "topics": [
                     {"id": key, "name": topic.name, "count": len(topic.cohort.scores),
-                     "progress": _progress([topic.cohort], calibration)}
+                     "progress": _progress([topic.cohort], ranking, self._engagement("interest", [key]))}
                     for key, topic in topics.items()
                 ],
             },
             "explore": {
                 **self._common("explore"), "enabled": bool(self.venues), "venue": venue,
                 "venues": [{"id": key, "name": registry.get(key).name} for key in self.venues],
-                "progress": _progress(cohorts, self.calibrations["explore"]),
+                "progress": _progress(cohorts, self.rankings["explore"], self._engagement("explore", [None])),
                 "count": sum(len(cohort.scores) for cohort in cohorts),
                 "clusters": [self._cluster_view(explore, key, venue)[0] for key in explore.nodes],
             },
@@ -431,41 +521,52 @@ class MapView:
             raise MapNotFound("Active Topic not found")
         topic = self._topic(topic_id)
         universe, cohort = topic.universe, topic.cohort
-        calibration = self.calibrations["interest"]
+        ranking = self.rankings["interest"]
+        tau = universe.coverage.tau
         member_ids = list(cohort.scores)
         seed_ids = sorted(topic_seed_ids(self.db, self.profile)[topic_id])
-        card_ids = self.topic_cards[topic_id]
-        diversity_scores = universe.scores(member_ids)
-        nearest_cards = {
-            paper_id: score.nearest for paper_id, score in zip(member_ids, diversity_scores, strict=True)
-            if score.nearest is not None and cohort.scores[paper_id].coverage >= EDGE_MINIMUM
+        own_cards = set(self.topic_cards[topic_id])
+        # Each Member that is not a Card joins the Card of S nearest to it, which may come from elsewhere; a Member
+        # no Card is similar to at all has no line.
+        open_members = [paper_id for paper_id in member_ids if paper_id not in self.cards]
+        gains = dict(zip(member_ids, universe.scores(member_ids), strict=True))
+        nearest = {
+            paper_id: gains[paper_id].nearest for paper_id in open_members
+            if gains[paper_id].nearest is not None and gains[paper_id].similarity > 0
         }
+        card_ids = [paper_id for paper_id in self.cards if paper_id in own_cards or paper_id in nearest.values()]
         ids = sorted(set(member_ids + card_ids + seed_ids))
         embedded = [paper_id for paper_id in ids if paper_id in universe.vectors]
         points = dict(zip(embedded, project(universe.rows(embedded)).tolist(), strict=True))
-        embedded_cards = sorted(set(card_ids) & points.keys())
+        embedded_cards = [paper_id for paper_id in card_ids if paper_id in points]
         papers = self.db.map_paper_rows(ids)
-        tiers = cohort.tiers() if calibration.validated else {}
+        tiers = cohort.tiers() if ranking.ranked else {}
         members_out, edges = [], []
-        covers = Counter()
-        for paper_id, diversity in zip(member_ids, diversity_scores, strict=True):
+        covers = defaultdict(int)
+        for paper_id in open_members:
             score = cohort.scores[paper_id]
-            nearest = nearest_cards.get(paper_id)
-            if nearest is not None:
-                edges.append({"member": paper_id, "card": nearest, "coverage": score.coverage})
-                covers[nearest] += 1
+            card = nearest.get(paper_id)
+            if card is not None:
+                similarity = gains[paper_id].similarity
+                edges.append({
+                    "member": paper_id, "card": card, "similarity": similarity,
+                    "coverage": min(1.0, similarity / tau) if tau > 0 else 0.0,
+                })
+                covers[card] += 1
             members_out.append({
-                **_paper(papers[paper_id]), "position": points[paper_id], "weight": score.weight,
-                "interest": score.interest, "coverage": score.coverage, "quality": score.quality,
-                "diversity": diversity.value, "tier": tiers.get(paper_id, "prior"), "covering_card": nearest,
+                **_paper(papers[paper_id]), "position": points[paper_id],
+                "interest": score.interest, "interest_prior": score.prior, "quality": score.quality,
+                "coverage": score.coverage, "covered": score.covered, "gain": gains[paper_id].value,
+                "tier": tiers.get(paper_id), "covering_card": card,
             })
         return {
-            **self._common("interest"), "id": topic_id, "name": topic.name,
-            "progress": _progress([cohort], calibration), "members": members_out, "edges": edges,
+            **self._common("interest"), "id": topic_id, "name": topic.name, "tau": tau,
+            "progress": _progress([cohort], ranking, self._engagement("interest", [topic_id])),
+            "members": members_out, "edges": edges,
             "card_edges": card_backbone(embedded_cards, universe.rows(embedded_cards)),
             "cards": [
-                {**_card(self.read_cards[paper_id], papers[paper_id]),
-                 "position": points.get(paper_id), "covers": covers[paper_id]}
+                {**_card(self.cards[paper_id], papers[paper_id]), "position": points.get(paper_id),
+                 "covers": covers[paper_id], "in_topic": paper_id in own_cards}
                 for paper_id in card_ids
             ],
             "seeds": [{**_paper(papers[key]), "position": points.get(key)} for key in seed_ids],
@@ -477,6 +578,8 @@ class MapView:
         if cluster_id not in explore.nodes:
             raise MapNotFound("Explore Cluster not found")
         summary, ids = self._cluster_view(explore, cluster_id, venue)
+        groups = [group for key, group in explore.clusters[cluster_id].items() if venue is None or key == venue]
+        covered = sum(len(group.covered) for group in groups)
         representative = None
         centroid = explore.centroids[cluster_id]
         if ids:
@@ -490,14 +593,18 @@ class MapView:
                 rows = unit(np.stack([vectors[key] for key in ordered]))
                 key = ordered[int((rows @ centroid).argmax())]
                 representative = _paper(self.db.map_paper_rows([key])[key])
-        cards = self.db.map_card_rows(ids)
         recent = sorted(
-            (row for row in cards.values() if row["path"] == "explore" and row["card_no"] is not None),
+            (self.cards[paper_id] for paper_id in self.cluster_cards.get(cluster_id, ())
+             if self.cards[paper_id]["card_no"] is not None),
             key=lambda row: (row["run_date"], row["card_no"]), reverse=True,
         )[:5]
         papers = self.db.map_paper_rows(row["paper_id"] for row in recent)
-        return {**summary, **self._common("explore"), "representative": representative,
-                "recent_cards": [_card(row, papers[row["paper_id"]]) for row in recent]}
+        return {
+            **summary, **self._common("explore"), "covered": _share(covered, len(ids)),
+            "gain": sum(explore.diversity[key] for key in ids) / len(ids) if ids else None,
+            "representative": representative,
+            "recent_cards": [_card(row, papers[row["paper_id"]]) for row in recent],
+        }
 
 
 def _stamp(path: Path, *, ignore_empty: bool = False) -> tuple | None:

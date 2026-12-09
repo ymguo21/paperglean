@@ -218,6 +218,21 @@ def test_map_routes_have_strict_security_headers(server, path, media):
     assert b'<a href="/map">Map</a>' in request(server, "GET", "/")[2]
 
 
+def test_pages_name_the_selection_values_apart_from_the_readers_ratings():
+    web_dir = RESOURCES / "web"
+    cards = (web_dir / "cards.js").read_text()
+    page = (web_dir / "map.js").read_text() + (web_dir / "map.html").read_text()
+    # The pick rule is the current rank-based one, and q, d and the Screening's score keep their shown names.
+    assert "(1 − λ) × ${gainName} rank + λ × Quality percentile rank" in cards
+    assert "(1 − λ) × Coverage gain rank + λ × Quality percentile rank" in cards
+    for text in ("Quality percentile", "ML conference calibration", "Coverage gain", "prior"):
+        assert text in cards and text in page
+    for stale in ("from 0.6 to 1", "× prior", "Pre-read quality", "Screened Quality", "Screening Quality"):
+        assert stale not in cards and stale not in page
+    for stale in ("Diversity", "Calibration", "top x%", "of its edition", "Area"):
+        assert stale not in page
+
+
 @pytest.mark.parametrize(("path", "expected"), [
     ("/api/map?venue=", 400), ("/api/map?venue=iclr&venue=jmlr", 400), ("/api/map?day=1", 400),
     ("/api/map?venue=%FF", 400), ("/api/map?venue=bad%20id", 400), ("/api/map?venue=nonexistent", 404),
@@ -239,19 +254,25 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     assert status == 200
     assert set(overview) == {"has_map", "interest", "explore"}
     assert overview["has_map"] is False and overview["explore"]["clusters"] == []
+    progress = {
+        "coverage": {"covered": 0, "count": 0, "share": None}, "quality": {"covered": 0, "count": 0, "share": None},
+        "interest": {"ranked": False, "engaged": 0, "rated": 0, "share": None,
+                     "reason": "The Interest model has not been validated yet."},
+    }
     assert overview["interest"]["topics"] == [
-        {"id": "t_icl", "name": "In-Context Learning", "count": 0, "progress": {
-            "interest": None, "coverage": 0.0, "quality": 0.0,
-        }},
+        {"id": "t_icl", "name": "In-Context Learning", "count": 0, "progress": progress},
     ]
+    assert overview["interest"]["ranking"] == {"ranked": False, "reason": progress["interest"]["reason"]}
     status, _, body = request(server, "GET", "/api/map/topic?id=t_icl")
     topic = json.loads(body)
     assert status == 200
     assert set(topic) == {
-        "id", "name", "members", "cards", "seeds", "edges", "card_edges", "progress", "calibration", "top_fraction",
+        "id", "name", "members", "cards", "seeds", "edges", "card_edges", "progress", "ranking", "top_fraction", "tau",
     }
-    assert topic["members"] == topic["seeds"] == topic["edges"] == topic["cards"] == topic["card_edges"] == []
-    assert topic["progress"]["coverage"] == 0
+    assert topic["members"] == topic["seeds"] == topic["edges"] == topic["card_edges"] == []
+    # Every Card of the coverage window covers, read or not.
+    assert [(card["ref"], card["read"]) for card in topic["cards"]] == [(REF, False)]
+    assert topic["progress"] == progress
 
     with Database(paths.db) as db:
         write_feedback(db, REF, read=True)
@@ -291,8 +312,9 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     }
     assert [card["ref"] for card in detail["recent_cards"]] == [f"{DAY}/3"]
     topic = json.loads(request(server, "GET", "/api/map/topic?id=t_icl")[2])
-    assert [card["ref"] for card in topic["cards"]] == [REF]
+    assert [(card["ref"], card["read"]) for card in topic["cards"]] == [(REF, True)]
     assert topic["cards"][0]["position"] is None
+    assert cluster["cards"] == {"read": 1, "unread": 0}
     status, _, body = request(server, "GET", f"/api/cards?date={DAY}")
     assert status == 200
     card = next(item for item in json.loads(body)["cards"] if item["paper_id"] == paper_id)
@@ -303,7 +325,7 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     })[0] == 404
 
 
-def test_topic_route_scopes_read_cards_and_returns_their_backbone(server, cards_db, monkeypatch):
+def test_topic_route_draws_window_cards_with_their_read_state_and_backbone(server, cards_db, monkeypatch):
     paths, settings, _ = cards_db
     monkeypatch.setattr(map_view, "local_date", lambda profile: DAY)
     with Database(paths.db) as db:
@@ -320,16 +342,17 @@ def test_topic_route_scopes_read_cards_and_returns_their_backbone(server, cards_
 
     path = "/api/map/topic?id=t_icl"
     first = json.loads(request(server, "GET", path)[2])
-    assert [card["id"] for card in first["cards"]] == [first_id]
-    assert first["card_edges"] == []
+    assert [(card["id"], card["read"]) for card in first["cards"]] == [(first_id, True), (second_id, False)]
+    backbone = [{"source": first_id, "target": second_id, "similarity": pytest.approx(.8, abs=.001)}]
+    assert first["card_edges"] == backbone
 
     with Database(paths.db) as db:
         write_feedback(db, f"{DAY}/2", read=True)
     status, _, body = request(server, "GET", path)
     assert status == 200
     updated = json.loads(body)
-    assert [card["id"] for card in updated["cards"]] == [first_id, second_id]
-    assert updated["card_edges"] == [{"source": first_id, "target": second_id, "similarity": pytest.approx(.8, abs=.001)}]
+    assert [(card["id"], card["read"]) for card in updated["cards"]] == [(first_id, True), (second_id, True)]
+    assert updated["card_edges"] == backbone
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])

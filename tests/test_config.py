@@ -170,12 +170,13 @@ def test_edition_overrides_add_the_editions_labels_to_the_venues():
 
 def test_venue_quality_and_explore_percentile_defaults_overrides_and_validation(tmp_path):
     settings = load_settings()
-    assert settings.select.venue_quality == {"jmlr": 0.85, "natmi": 0.9}
+    # arXiv is a feed id: an unreviewed preprint sits near the 30th percentile of accepted big-three papers.
+    assert settings.select.venue_quality == {"jmlr": 0.85, "natmi": 0.9, "arxiv": 0.3}
     assert settings.select.explore_min_percentile == 0.9
     user = user_paths().user_settings
-    user.write_text("select:\n  venue_quality: {colt: 0.7, jmlr: 0.8}\n  explore_min_percentile: 0.95\n")
+    user.write_text("select:\n  venue_quality: {colt: 0.7, jmlr: 0.8, arxiv: 0.4}\n  explore_min_percentile: 0.95\n")
     settings = load_settings()
-    assert settings.select.venue_quality == {"jmlr": 0.8, "natmi": 0.9, "colt": 0.7}
+    assert settings.select.venue_quality == {"jmlr": 0.8, "natmi": 0.9, "arxiv": 0.4, "colt": 0.7}
     assert settings.select.explore_min_percentile == 0.95
     for text, message in (
         ("select: {venue_quality: {nowhere: 0.5}}", "Invalid venue id in select.venue_quality: 'nowhere'"),

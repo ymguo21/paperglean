@@ -5,6 +5,7 @@ from datetime import date, datetime
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from paperglean.attributes.base import PRIOR_EVIDENCE
 from paperglean.feedback import feedback_fields
 from paperglean.models import Status
 from paperglean.profile import Profile
@@ -56,6 +57,8 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
         method = selection.get("method")
         # Coverage and Select record Interest. Earlier Cards expose the gate score.
         interest = selection.get("interest") if method in ("coverage", "select") else row["gate_score"]
+        # Interest rests on its prior with less than one Card's worth of evidence; unknown before it was recorded.
+        evidence = selection.get("interest_evidence") if method == "coverage" else None
         # Only cards Select took from the Reserve have a Diversity label.
         diversity = selection.get("diversity") if method == "select" else None
         ref = f"{row['run_date']}/{row['card_no']}"
@@ -81,6 +84,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "topic": topics.get(topic_id, "Other"),
             **output["summary"],
             "interest": round(1 + 4 * interest, 1) if interest is not None else None,
+            "interest_prior": evidence < PRIOR_EVIDENCE if evidence is not None else None,
             "quality": round(row["quality"], 2),
             "quality_scores": _quality_scores(output),
             "reason": output["quality"]["reason"],
