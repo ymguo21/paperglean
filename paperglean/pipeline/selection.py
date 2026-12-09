@@ -34,6 +34,7 @@ class Universe:
         self.vectors = vectors
         self.dimensions = dimensions
         self.centre = centre
+        self.ids = ids
         rows = self.rows(ids)
         self.coverage = Coverage(rows, weights, coverage_tau(rows, percentile))
         self.extend(initial)

@@ -9,6 +9,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The local web page has a **Map** tab for Interest Topics and Explore Clusters. Its covered set is every
+  Card of the coverage window (`select.window_days`), the set selection uses; read Cards are drawn dark and
+  unread ones light. Each Topic, and Explore, shows three Coverage rows (a paper is covered when a Card
+  reaches the similarity cap tau for it): All Members, High Quality (Quality percentile in the top 30% of
+  the Topic, or of the venue on Explore) and High Interest (the same by Interest, also while Interest ranking
+  is off). The top 30% is a cut by score, so papers tied at the cut all count. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
+  its own Cards, and every Member and Seed hung from its nearest own Card, or from a Card that covers it (a Card
+  from another Topic or Explore appears only then, framed), each line as dark as its similarity over tau.
+  Each line is drawn at its true cosine distance at one scale, laid out by repulsion between rods of fixed
+  length, then rods are turned until no glyphs overlap on the canvas the map opens at (720×520) where they
+  fit; the distance between two points without a line means nothing. Dragging a paper turns it around
+  the Card it hangs from (a root moves its whole tree), and **Restore layout** puts the computed layout
+  back. Members are sized by Quality percentile and filled to their Interest (hollow while Interest is only
+  its prior). An Explore Cluster shows Interest as its pie, its Quality share (of its ICLR, ICML and NeurIPS
+  papers, the share in the top 30% by Quality percentile) as its area, and as a blue arc the covered share
+  chosen by clicking one of the three Explore rows, drawn in that row's colour; a Cluster's rows count the
+  top rows' groups restricted to the Cluster, so they add up to the top rows. Selecting a Card in a Topic lets
+  the reader rate its Interest and Quality and write a note, as on the Cards page, with the Interest model's
+  and the LLM screening's values shown where they have not rated. Explanations open in an in-page tooltip on
+  hover, focus or click. Clusters switch between the
+  stress-MDS map of their centroids and a principles plot (Quality share across, Interest up). Card links
+  open the corresponding Topic or Cluster, Cards and Map keep each other's filter and date, and the two pages
+  share one header and cross-fade between each other where the browser supports view transitions.
 - `paperglean health` prints one report: `attention` lists actionable problems with what to do (a high
   Interest or Explore rejection rate and its main reason, Membership Model flags, a path that does not
   rank by Interest and why, no low Quality ratings for a `tau_q` suggestion, rejection hotspots);
@@ -23,8 +46,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejections stay rejected, and raising the floor never removes a card. Runs record it under `regated`.
 - `select.venue_quality` sets the pre-read quality of a venue without decisions or ratings: the
   percentile among accepted ICLR, ICML and NeurIPS papers that a typical paper of the venue matches.
-  Bundled defaults: JMLR 0.85, Nature Machine Intelligence 0.9, any other venue (COLT, arXiv, plugin
-  venues) 0.5. It never changes the ranking of a conference with decisions or ratings, and within one
+  Bundled defaults: JMLR 0.85, Nature Machine Intelligence 0.9, the arXiv feed 0.3 (a typical
+  unreviewed preprint sits near the 30th percentile of those accepted papers; feed ids are accepted like
+  venue ids), any other venue (COLT, plugin venues) 0.5. It never changes the ranking of a conference with decisions or ratings, and within one
   slot it does not change which paper is picked; it changes the pre-read quality shown on cards.
 - `decision_overrides` accepts journal venue ids and venue-level keys (`iclr`, `jmlr`) as well as
   editions (`iclr-2026`, `jmlr-2026`); an edition's labels replace the same labels of its venue. A
@@ -50,6 +74,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A window whose papers share one pre-read quality, such as a journal Slot, is decided by coverage.
   Diversity and quality modes keep their order. Each pick records `diversity_rank` and `quality_rank`, and
   its `score` is the rank-based score.
+- The card page names the selection values apart from the reader's ratings: **Interest** stays on 1–5 and is
+  marked "prior" while less than one Card's worth of feedback is near the paper; pre-read quality is shown as
+  **Quality percentile** (q × 100, calibrated against accepted ICLR, ICML and NeurIPS papers); diversity as
+  **Coverage gain**; the Screening's score stays **Quality**. A card's "why" panel shows the current pick
+  rule, `(1 − λ) × Coverage gain rank + λ × Quality percentile rank` within the drawn window. Cards carry
+  `interest_prior`. Stored keys and settings are unchanged.
 
 ### Deprecated
 

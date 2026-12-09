@@ -2,8 +2,10 @@
 
 import json
 from datetime import date, datetime
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from paperglean.attributes.base import PRIOR_EVIDENCE
 from paperglean.feedback import feedback_fields
 from paperglean.models import Status
 from paperglean.profile import Profile
@@ -46,21 +48,33 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
 
     topics = {topic.id: topic.name for topic in profile.active_topics}
     reader = WhyReader(db, profile)
-    for row in db.card_rows(None if unread else day):
+    rows = db.card_rows(None if unread else day)
+    clusters = db.paper_clusters(row["paper_id"] for row in rows if row["path"] == "explore")
+    for row in rows:
         output = json.loads(row["output_json"])
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
         selection = json.loads(row["selection_json"]) if row["selection_json"] else {}
         method = selection.get("method")
         # Coverage and Select record Interest. Earlier Cards expose the gate score.
         interest = selection.get("interest") if method in ("coverage", "select") else row["gate_score"]
+        # Interest rests on its prior with less than one Card's worth of evidence; unknown before it was recorded.
+        evidence = selection.get("interest_evidence") if method == "coverage" else None
         # Only cards Select took from the Reserve have a Diversity label.
         diversity = selection.get("diversity") if method == "select" else None
+        ref = f"{row['run_date']}/{row['card_no']}"
+        map_params = {"path": row["path"]}
+        if row["path"] == "explore":
+            if (cluster := clusters.get(row["paper_id"])) is not None:
+                map_params["cluster"] = cluster
+        elif (topic := topic_id or row["queue_topic"]) in topics:
+            map_params.update(topic=topic, card=ref)
         payload["cards"].append({
-            "ref": f"{row['run_date']}/{row['card_no']}",
+            "ref": ref,
             "paper_id": row["paper_id"],
             "path": row["path"],
             "title": row["title"],
             "url": row["url"],
+            "map_url": f"/map?{urlencode(map_params)}",
             "venue": row["venue"] or "arXiv",
             "decision": row["decision_type"],
             "rating_mean": row["rating_mean"],
@@ -70,6 +84,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "topic": topics.get(topic_id, "Other"),
             **output["summary"],
             "interest": round(1 + 4 * interest, 1) if interest is not None else None,
+            "interest_prior": evidence < PRIOR_EVIDENCE if evidence is not None else None,
             "quality": round(row["quality"], 2),
             "quality_scores": _quality_scores(output),
             "reason": output["quality"]["reason"],

@@ -7,19 +7,21 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 
+import numpy as np
 import pytest
 from jsonschema import Draft202012Validator
 
-from paperglean import web
+from paperglean import map_view, web
 from paperglean.cards import local_date, read_cards
 from paperglean.cli import main
 from paperglean.config import load_settings
 from paperglean.feedback import CardNotFound, write_feedback
-from paperglean.models import Bucket, SourceRecord
+from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.paths import RESOURCES, user_paths
 from paperglean.profile import load_profile
-from paperglean.store.db import Database
+from paperglean.store.db import Database, encode_vector
 from paperglean.summary import read_summary
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -184,11 +186,208 @@ def test_cards_use_active_topic_names_and_other(server):
     ]
     assert [card["why"]["screening"]["adjacent"] for card in cards] == [False, True]
     assert cards[1]["why"]["screening"]["queue_topic"] == "In-Context Learning"
+    assert parse_qs(urlsplit(cards[0]["map_url"]).query) == {
+        "path": ["interest"], "topic": ["t_icl"], "card": [REF],
+    }
     _, _, body = request(server, "GET", f"/api/cards?date={EARLIER}")
     card, = json.loads(body)["cards"]
     assert (card["topic_id"], card["topic"]) == (None, "Other")
     # Placed under a topic that is no longer active: still adjacent to the queue's topic.
     assert card["why"]["screening"]["adjacent"] is True
+
+
+@pytest.mark.parametrize(("path", "media"), [
+    ("/map?path=explore", "text/html"), ("/map.css", "text/css"),
+    ("/map.js", "text/javascript"), ("/theme.js", "text/javascript"), ("/theme-init.js", "text/javascript"),
+    ("/api/map", "application/json"),
+])
+def test_map_routes_have_strict_security_headers(server, path, media):
+    status, headers, body = request(server, "GET", path)
+    assert status == 200 and body
+    assert headers["Content-Type"].split(";")[0] == media
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Content-Security-Policy"] == (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "base-uri 'none'; frame-ancestors 'none'"
+    )
+    if media == "text/html":
+        assert b'<html lang="en">' in body and b'<a href="/map" id="nav-map" aria-current="page">Map</a>' in body
+        assert b"__PAPERGLEAN_TOKEN__" not in body and b"<canvas" in body
+    assert request(server, "GET", path, headers={"Host": f"other.test:{server.server_port}"})[0] == 403
+    assert b'<a href="/map" id="nav-map">Map</a>' in request(server, "GET", "/")[2]
+
+
+def test_cards_and_map_share_one_header_and_apply_the_theme_before_painting():
+    pages = [(RESOURCES / "web" / name).read_text() for name in ("index.html", "map.html")]
+
+    def shared(page):
+        leading = page[page.index('<div class="topbar-leading">'):page.index("</nav>", page.index('class="segmented page-nav"'))]
+        theme = page[page.index('<button type="button" class="theme-button"'):page.index("</header>")]
+        return leading.replace(' aria-current="page"', ""), theme
+
+    assert shared(pages[0]) == shared(pages[1])
+    for page in pages:
+        # The theme script runs before the body, so a saved theme never flashes the default one.
+        assert page.index('<script src="/theme-init.js"></script>') < page.index("<body")
+        # Refresh, then the theme button, end the bar on both pages, so page-specific buttons never move them.
+        refresh = 'id="refresh"' if 'id="refresh"' in page else 'id="map-refresh"'
+        assert page.index(refresh) < page.index('id="theme-toggle"') < page.index("</header>")
+
+
+def test_pages_name_the_selection_values_apart_from_the_readers_ratings():
+    web_dir = RESOURCES / "web"
+    cards = (web_dir / "cards.js").read_text()
+    page = (web_dir / "map.js").read_text() + (web_dir / "map.html").read_text()
+    # The pick rule is the current rank-based one, and q, d and the Screening's score keep their shown names.
+    assert "(1 − λ) × ${gainName} rank + λ × Quality percentile rank" in cards
+    assert "(1 − λ) × Coverage gain rank + λ × Quality percentile rank" in cards
+    for text in ("Quality percentile", "ML conference calibration", "Coverage gain", "prior"):
+        assert text in cards and text in page
+    for stale in ("from 0.6 to 1", "× prior", "Pre-read quality", "Screened Quality", "Screening Quality"):
+        assert stale not in cards and stale not in page
+    for stale in ("Diversity", "Calibration", "top x%", "of its edition", "Area"):
+        assert stale not in page
+
+
+def test_map_page_carries_the_feedback_token(server):
+    # A Card's panel on the map saves feedback with the same token the Cards page uses.
+    body = request(server, "GET", "/map")[2]
+    assert f'<meta name="paperglean-token" content="{server.token}">'.encode() in body
+
+
+def test_map_progress_rows_are_all_coverage_rows():
+    page = (RESOURCES / "web" / "map.js").read_text()
+    for name in ('"Coverage"', '"All Members"', '"All papers"', '"High Quality"', '"High Interest"'):
+        assert name in page
+    # High Interest is always the top 30% by Interest; the engagement fallback is gone.
+    for stale in ("Engaged / rated", "engaged`", "interest.rated", "interest.engaged", "target is", "can be larger"):
+        assert stale not in page
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("/api/map?venue=", 400), ("/api/map?venue=iclr&venue=jmlr", 400), ("/api/map?day=1", 400),
+    ("/api/map?venue=%FF", 400), ("/api/map?venue=bad%20id", 400), ("/api/map?venue=nonexistent", 404),
+    ("/api/map/topic", 400), ("/api/map/topic?id=", 400), ("/api/map/topic?id=one&id=two", 400),
+    ("/api/map/topic?id=t_icl&venue=iclr", 400), ("/api/map/topic?id=t_inactive", 404),
+    ("/api/map/cluster?id=-1", 400), ("/api/map/cluster?id=1.0", 400), ("/api/map/cluster?id=1", 404),
+])
+def test_map_query_errors_are_json(server, path, expected):
+    status, _, body = request(server, "GET", path)
+    assert status == expected
+    assert isinstance(json.loads(body)["error"], str)
+
+
+def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
+    paths, settings, profile = cards_db
+    monkeypatch.setattr(map_view, "local_date", lambda profile: DAY)
+    status, _, body = request(server, "GET", "/api/map")
+    overview = json.loads(body)
+    assert status == 200
+    assert set(overview) == {"has_map", "interest", "explore"}
+    assert overview["has_map"] is False and overview["explore"]["clusters"] == []
+    progress = {
+        "coverage": {"covered": 0, "count": 0, "share": None},
+        "quality": {"covered": 0, "count": 0, "share": None},
+        "interest": {"covered": 0, "count": 0, "share": None, "ranked": False,
+                     "reason": "the Interest model has not been validated yet"},
+    }
+    assert overview["interest"]["topics"] == [
+        {"id": "t_icl", "name": "In-Context Learning", "count": 0, "progress": progress},
+    ]
+    assert overview["interest"]["ranking"] == {"ranked": False, "reason": progress["interest"]["reason"]}
+    status, _, body = request(server, "GET", "/api/map/topic?id=t_icl")
+    topic = json.loads(body)
+    assert status == 200
+    assert set(topic) == {
+        "id", "name", "members", "cards", "seeds", "edges", "seed_edges", "card_edges", "root", "progress", "ranking",
+        "top_fraction", "tau",
+    }
+    assert topic["members"] == topic["seeds"] == topic["edges"] == topic["seed_edges"] == topic["card_edges"] == []
+    # Every Card of the coverage window covers, read or not.
+    assert [(card["ref"], card["read"]) for card in topic["cards"]] == [(REF, False)]
+    assert topic["progress"] == progress
+
+    with Database(paths.db) as db:
+        write_feedback(db, REF, read=True)
+        paper_id = db.upsert_paper(SourceRecord(
+            title="A journal paper with a cluster", abstract="Abstract", authors=(), paper_date=DAY,
+            url="https://example.test/journal", bucket=Bucket.JOURNAL, venue="JMLR", source="fixture", source_id="j1",
+        ))
+        row = np.zeros(settings.embedding.dimensions)
+        row[0] = 1
+        db.save_embedding(paper_id, settings.embedding.space, row)
+        db.set_status(paper_id, Status.EMBEDDED)
+        db.insert_screening(
+            paper_id=paper_id, run_date=DAY, path="explore", queue="explore.jmlr", queue_topic=None, queue_pos=1,
+            gate_score=None, gate_topic_id=None, llm_model="fixture", profile_hash=profile.hash,
+            output=json.loads((FIXTURES / "screen" / "suggested.json").read_text()), quality=4,
+            score_capped=False, topic_id=None, suggested_topic=None, passed=True, reject_reason=None,
+            tokens_in=0, tokens_cached=0, tokens_out=0, selection={"method": "coverage", "cluster_id": 3},
+        )
+        db.set_card_number(paper_id, 3)
+        db.set_status(paper_id, Status.CARDED)
+        write_feedback(db, f"{DAY}/3", read=True)
+        db.replace_research_map(
+            [(7, 1, 1, encode_vector(row), ["journal"], "Current cluster")], [(paper_id, 7)],
+            built_on=DAY, embedding_model=settings.embedding.space, dim=len(row), papers=1,
+        )
+
+    status, _, body = request(server, "GET", "/api/map?venue=jmlr")
+    cluster, = json.loads(body)["explore"]["clusters"]
+    assert status == 200
+    assert (cluster["id"], cluster["x"], cluster["y"], cluster["count"]) == (7, 0, 0, 1)
+    status, _, body = request(server, "GET", "/api/map/cluster?id=7&venue=jmlr")
+    detail = json.loads(body)
+    assert status == 200
+    assert detail["representative"] == {
+        "id": paper_id, "title": "A journal paper with a cluster",
+        "venue": "JMLR", "url": "https://example.test/journal",
+    }
+    assert [card["ref"] for card in detail["recent_cards"]] == [f"{DAY}/3"]
+    topic = json.loads(request(server, "GET", "/api/map/topic?id=t_icl")[2])
+    assert [(card["ref"], card["read"]) for card in topic["cards"]] == [(REF, True)]
+    assert topic["cards"][0]["position"] is None
+    assert cluster["cards"] == {"read": 1, "unread": 0}
+    status, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    assert status == 200
+    card = next(item for item in json.loads(body)["cards"] if item["paper_id"] == paper_id)
+    assert card["map_url"] == "/map?path=explore&cluster=7"
+    assert request(server, "POST", "/api/map/topic?id=t_icl", body="{}", headers={
+        "Origin": f"http://127.0.0.1:{server.server_port}", "Content-Type": "application/json",
+        "X-PaperGlean-Token": server.token,
+    })[0] == 404
+
+
+def test_topic_route_draws_window_cards_with_their_read_state_and_backbone(server, cards_db, monkeypatch):
+    paths, settings, _ = cards_db
+    monkeypatch.setattr(map_view, "local_date", lambda profile: DAY)
+    with Database(paths.db) as db:
+        first_id = db.card_paper_id(REF)
+        second_id = db.card_paper_id(f"{DAY}/2")
+        db.conn.execute("UPDATE screenings SET topic_id = 't_icl' WHERE paper_id = ?", (second_id,))
+        rows = np.zeros((2, settings.embedding.dimensions))
+        rows[0, 0] = 1
+        rows[1, :2] = [.8, .6]
+        for paper_id, row in zip([first_id, second_id], rows, strict=True):
+            db.save_embedding(paper_id, settings.embedding.space, row)
+        write_feedback(db, REF, read=True)
+        write_feedback(db, f"{EARLIER}/1", read=True)
+
+    path = "/api/map/topic?id=t_icl"
+    first = json.loads(request(server, "GET", path)[2])
+    assert [(card["id"], card["read"]) for card in first["cards"]] == [(first_id, True), (second_id, False)]
+    backbone = [{"source": first_id, "target": second_id, "similarity": pytest.approx(.8, abs=.001)}]
+    assert first["card_edges"] == backbone
+
+    with Database(paths.db) as db:
+        write_feedback(db, f"{DAY}/2", read=True)
+    status, _, body = request(server, "GET", path)
+    assert status == 200
+    updated = json.loads(body)
+    assert [(card["id"], card["read"]) for card in updated["cards"]] == [(first_id, True), (second_id, True)]
+    assert updated["card_edges"] == backbone
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])
