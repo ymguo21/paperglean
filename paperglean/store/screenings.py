@@ -104,6 +104,20 @@ class ScreeningQueries(StoreBase):
             params += (after.isoformat(),)
         return [dict(row) for row in self.conn.execute(query + " ORDER BY s.run_date, s.paper_id", params)]
 
+    def window_screenings(self, *, after: date | None, until: date) -> list[dict[str, Any]]:
+        """Screenings dated after `after` and through `until`, oldest first: paper_id, title, run_date, path, queue,
+        passed, reject_reason, quality, card_no, output_json and selection_json."""
+        query = """
+            SELECT s.paper_id, p.title, s.run_date, s.path, s.queue, s.passed, s.reject_reason, s.quality, s.card_no,
+                   s.output_json, s.selection_json
+            FROM screenings s JOIN papers p ON p.id = s.paper_id WHERE s.run_date <= ?
+        """
+        params: tuple = (until.isoformat(),)
+        if after is not None:
+            query += " AND s.run_date > ?"
+            params += (after.isoformat(),)
+        return [dict(row) for row in self.conn.execute(query + " ORDER BY s.run_date, s.paper_id", params)]
+
     def pass_screening(self, paper_id: int) -> None:
         """Turn a rejected Screening into a passed one, to be numbered as a Card (`regate_rejections`)."""
         self.conn.execute(

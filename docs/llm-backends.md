@@ -35,7 +35,7 @@ llm:
   backend: openai_responses        # or a plugin backend's name
   options: {}                      # per backend: llm.options.<backend>; only the selected backend's are used
   reasoning: { effort: high }      # reasoning effort for screening (cluster names always use low)
-  training_cutoff: null            # the model's training cutoff, for quality-review
+  training_cutoff: null            # the model's training cutoff, for paperglean health
 ```
 
 ```sh
