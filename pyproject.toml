@@ -1,6 +1,6 @@
 [project]
 name = "paperglean"
-version = "1.0.0"
+version = "1.5.0"
 description = "An agent-operated daily paper feed that ranks, screens and deep-reads new research to your taste"
 readme = "README.md"
 requires-python = "==3.12.*"
