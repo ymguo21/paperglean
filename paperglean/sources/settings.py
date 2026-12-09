@@ -75,13 +75,13 @@ def _feeds(value: Any) -> tuple[str, ...]:
 
 
 def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:
-    """Decision labels mapped to tiers, by conference edition (`<venue>-<year>`)."""
+    """Decision labels mapped to tiers, by conference or journal venue (`<venue>`) or edition (`<venue>-<year>`)."""
     values = mapping(value, "decision_overrides")
-    conferences = {spec.id for spec in registry.conferences()}
+    venues = {spec.id for spec in (*registry.conferences(), *registry.journals())}
     result = {}
     for event_id, entry in values.items():
-        match = re.fullmatch(r"([a-z][a-z0-9_]*)-([0-9]{4})", event_id) if isinstance(event_id, str) else None
-        if match is None or match[1] not in conferences:
+        match = re.fullmatch(r"([a-z][a-z0-9_]*)(-[0-9]{4})?", event_id) if isinstance(event_id, str) else None
+        if match is None or match[1] not in venues:
             raise _unknown_venue("venue id", "decision_overrides", event_id)
         labels = {}
         for label, tier in mapping(entry, f"decision_overrides.{event_id}").items():
@@ -92,6 +92,17 @@ def _decision_overrides(value: Any) -> dict[str, dict[str, DecisionType]]:
                 raise ConfigError(f"Invalid decision_type for {event_id}: {tier!r}") from exc
         result[event_id] = labels
     return result
+
+
+def edition_overrides(
+    overrides: Mapping[str, Mapping[str, DecisionType]], venue: str, year: int | None,
+) -> dict[str, DecisionType]:
+    """The labels that apply to one edition: the venue's (`<venue>`), with the edition's (`<venue>-<year>`) replacing
+    the same labels."""
+    labels = dict(overrides.get(venue, {}))
+    if year is not None:
+        labels.update(overrides.get(f"{venue}-{year}", {}))
+    return labels
 
 
 retire("journals", (

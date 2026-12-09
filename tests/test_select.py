@@ -44,7 +44,7 @@ def test_explore_eligibility_excludes_members_seeds_and_screenings():
         journal = _add(db, settings, "Eligible journal", Bucket.JOURNAL, 30)
         oral = _add(db, settings, "Older oral", Bucket.CONFERENCE, 300, tier=DecisionType.ORAL)
         spotlight = _add(db, settings, "Spotlight", Bucket.CONFERENCE, 30, tier=DecisionType.SPOTLIGHT)
-        untiered = _add(db, settings, "Untiered", Bucket.CONFERENCE, 30, tier=DecisionType.UNTIERED)
+        _add(db, settings, "Untiered", Bucket.CONFERENCE, 30, tier=DecisionType.UNTIERED)
         _add(db, settings, "Poster", Bucket.CONFERENCE, 1, tier=DecisionType.POSTER)
         _add(db, settings, "Preprint", Bucket.ARXIV, 0)
         db.upsert_paper(_record("Ingested journal", Bucket.JOURNAL, 3))
@@ -54,8 +54,26 @@ def test_explore_eligibility_excludes_members_seeds_and_screenings():
             VALUES (?, ?, 'explore', 'explore.jmlr', NULL, 'model', 'hash', '{}', 4, 1)
         """, (screened, TODAY.isoformat()))
 
-        pools = explore_candidates(db, {"iclr", "jmlr"}, excluded={member} | profile_seed_ids(db, profile))
-        assert pools == {"jmlr": [journal], "iclr": [oral, spotlight, untiered]}
+        excluded = {member} | profile_seed_ids(db, profile)
+        # The edition stacks untiered and poster [0, 0.4], spotlight [0.4, 0.6] and the orals [0.6, 1].
+        pools = explore_candidates(db, {"iclr", "jmlr"}, excluded=excluded, min_percentile=0.5)
+        assert pools == {"jmlr": [journal], "iclr": [oral, spotlight]}
+        assert explore_candidates(db, {"iclr", "jmlr"}, excluded=excluded, min_percentile=0.9) == {"jmlr": [journal]}
+
+
+def test_explore_eligibility_admits_every_paper_of_an_edition_without_signal():
+    settings = load_settings()
+    with Database(":memory:") as db:
+        papers = [
+            _add(db, settings, f"Untiered {index}", Bucket.CONFERENCE, 30, year=2026, tier=DecisionType.UNTIERED)
+            for index in range(3)
+        ]
+        rated = _add(db, settings, "Rated poster", Bucket.CONFERENCE, 30, year=2025, tier=DecisionType.POSTER)
+        other = _add(db, settings, "Other poster", Bucket.CONFERENCE, 30, year=2025, tier=DecisionType.POSTER)
+        db.conn.execute("UPDATE papers SET rating_mean = 6 WHERE id = ?", (rated,))
+        db.conn.execute("UPDATE papers SET rating_mean = 4 WHERE id = ?", (other,))
+        # The 2026 edition has neither bands nor ratings; in 2025 the ratings rank the two posters at 0.25 and 0.75.
+        assert explore_candidates(db, {"iclr"}, excluded=set(), min_percentile=0.7) == {"iclr": [*papers, rated]}
 
 
 def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
@@ -70,7 +88,7 @@ def test_aged_out_arxiv_is_eligible_again_when_promoted_to_conference():
                             year=2026, tier=DecisionType.ORAL)
         assert db.upsert_paper(published) == expired
         assert db.get_paper(expired).status == Status.EMBEDDED
-        assert explore_candidates(db, {"iclr"}, excluded=set()) == {"iclr": [expired]}
+        assert explore_candidates(db, {"iclr"}, excluded=set(), min_percentile=0.9) == {"iclr": [expired]}
 
 
 def test_paper_scores_include_read_members_and_posters_in_their_universes():
@@ -99,7 +117,8 @@ def test_paper_scores_include_read_members_and_posters_in_their_universes():
         scores = paper_scores(ctx, [member, poster])
         assert scores[member].interest.prior == 0.5
         assert scores[poster].interest.prior == pytest.approx(1 / 3)
-        assert scores[poster].pre_quality == 0.125
+        # The poster's base band is the edition's bottom third, two orals above it, and it takes its midpoint.
+        assert scores[poster].pre_quality == pytest.approx(1 / 6)
         assert scores[member].diversity.nearest == scores[poster].diversity.nearest == earlier_card
 
 

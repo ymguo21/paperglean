@@ -143,7 +143,45 @@ def test_decision_overrides_validate_venue_and_tier(tmp_path):
     raw["decision_overrides"] = {"iclr-2026": {"Featured": "spotlight"}}
     settings_file.write_text(yaml.safe_dump(raw))
     assert load_settings(settings_file).decision_overrides == {"iclr-2026": {"Featured": DecisionType.SPOTLIGHT}}
+    raw["decision_overrides"] = {"jmlr": {"Featured": "spotlight"}, "natmi-2026": {"Cover": "oral"}, "iclr": {}}
+    settings_file.write_text(yaml.safe_dump(raw))
+    assert load_settings(settings_file).decision_overrides == {
+        "jmlr": {"Featured": DecisionType.SPOTLIGHT}, "natmi-2026": {"Cover": DecisionType.ORAL}, "iclr": {},
+    }
+    raw["decision_overrides"] = {"arxiv": {"Featured": "spotlight"}}
+    settings_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="Invalid venue id"):
+        load_settings(settings_file)
     raw["decision_overrides"] = {"unknown-2026": {"Featured": "spotlight"}}
     settings_file.write_text(yaml.safe_dump(raw))
     with pytest.raises(ConfigError, match="Invalid venue id"):
         load_settings(settings_file)
+
+
+def test_edition_overrides_add_the_editions_labels_to_the_venues():
+    from paperglean.sources.settings import edition_overrides
+
+    overrides = {"jmlr": {"A": DecisionType.POSTER, "*": DecisionType.UNTIERED}, "jmlr-2025": {"A": DecisionType.ORAL}}
+    assert edition_overrides(overrides, "jmlr", 2025) == {"A": DecisionType.ORAL, "*": DecisionType.UNTIERED}
+    assert edition_overrides(overrides, "jmlr", 2024) == overrides["jmlr"]
+    assert edition_overrides(overrides, "jmlr", None) == overrides["jmlr"]
+    assert edition_overrides(overrides, "natmi", 2025) == {}
+
+
+def test_venue_quality_and_explore_percentile_defaults_overrides_and_validation(tmp_path):
+    settings = load_settings()
+    assert settings.select.venue_quality == {"jmlr": 0.85, "natmi": 0.9}
+    assert settings.select.explore_min_percentile == 0.9
+    user = user_paths().user_settings
+    user.write_text("select:\n  venue_quality: {colt: 0.7, jmlr: 0.8}\n  explore_min_percentile: 0.95\n")
+    settings = load_settings()
+    assert settings.select.venue_quality == {"jmlr": 0.8, "natmi": 0.9, "colt": 0.7}
+    assert settings.select.explore_min_percentile == 0.95
+    for text, message in (
+        ("select: {venue_quality: {nowhere: 0.5}}", "Invalid venue id in select.venue_quality: 'nowhere'"),
+        ("select: {venue_quality: {jmlr: 1.5}}", "select.venue_quality.jmlr must be between 0 and 1"),
+        ("select: {explore_min_percentile: 2}", "select.explore_min_percentile must be between 0 and 1"),
+    ):
+        user.write_text(text + "\n")
+        with pytest.raises(ConfigError, match=message):
+            load_settings()

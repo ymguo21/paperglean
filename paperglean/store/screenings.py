@@ -90,6 +90,36 @@ class ScreeningQueries(StoreBase):
             params += (after.isoformat(),)
         return [row[0] for row in self.conn.execute(query + " ORDER BY run_date, paper_id", params)]
 
+    def low_quality_rejections(self, *, after: date | None, until: date) -> list[dict[str, Any]]:
+        """Screenings rejected for low Quality, dated after `after` and through `until`, whose paper is still
+        `rejected`: paper_id, run_date, path, queue and output_json, oldest first."""
+        query = """
+            SELECT s.paper_id, s.run_date, s.path, s.queue, s.output_json
+            FROM screenings s JOIN papers p ON p.id = s.paper_id
+            WHERE s.passed = 0 AND s.reject_reason = 'low_quality' AND p.status = 'rejected' AND s.run_date <= ?
+        """
+        params: tuple = (until.isoformat(),)
+        if after is not None:
+            query += " AND s.run_date > ?"
+            params += (after.isoformat(),)
+        return [dict(row) for row in self.conn.execute(query + " ORDER BY s.run_date, s.paper_id", params)]
+
+    def pass_screening(self, paper_id: int) -> None:
+        """Turn a rejected Screening into a passed one, to be numbered as a Card (`regate_rejections`)."""
+        self.conn.execute(
+            "UPDATE screenings SET passed = 1, reject_reason = NULL WHERE paper_id = ? AND passed = 0", (paper_id,),
+        )
+
+    def card_refs(self, paper_ids) -> dict[int, str]:
+        """Each numbered Card's ref `YYYY-MM-DD/N`, by paper id."""
+        ids = list(paper_ids)
+        if not ids:
+            return {}
+        return {row[0]: f"{row[1]}/{row[2]}" for row in self.conn.execute(
+            f"SELECT paper_id, run_date, card_no FROM screenings WHERE card_no IS NOT NULL "
+            f"AND paper_id IN ({placeholders(ids)})", ids,
+        )}
+
     def next_card_number(self, run_date: date) -> int:
         return self.conn.execute(
             "SELECT COALESCE(MAX(card_no), 0) + 1 FROM screenings WHERE run_date = ?", (run_date.isoformat(),)

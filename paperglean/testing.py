@@ -234,7 +234,7 @@ def run_venue(
                                  f"{latest - registry.SUPPORTED_EDITIONS + 1}–{latest}")
             ctx.year = year
         records = iter(spec.fetch(ctx) or ())
-        if spec.bucket == Bucket.CONFERENCE:
+        if spec.bucket in (Bucket.CONFERENCE, Bucket.JOURNAL):
             records = registry.apply_decision_overrides(records, ctx.decision_overrides)
         found_records = list(records if limit is None else islice(records, limit))
     finally:
