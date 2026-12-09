@@ -183,7 +183,7 @@ class CardHandler(BaseHTTPRequestHandler):
             elif target.path in STATIC:
                 name, media_type = STATIC[target.path]
                 body = (RESOURCES / "web" / name).read_bytes()
-                if target.path == "/":
+                if target.path in ("/", "/map"):
                     body = body.replace(b"__PAPERGLEAN_TOKEN__", self.server.token.encode("ascii"))
                     body = body.replace(b"__PAPERGLEAN_LANGUAGE__", self._language().encode("ascii"))
                 self._reply(200, body, media_type)

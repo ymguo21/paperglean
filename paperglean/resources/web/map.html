@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <meta name="paperglean-token" content="__PAPERGLEAN_TOKEN__">
   <title>Research Map · PaperGlean</title>
   <link rel="stylesheet" href="/cards.css">
   <link rel="stylesheet" href="/map.css">
@@ -98,8 +99,14 @@
             </div>
             <div class="map-tooltip" id="map-tooltip" role="tooltip" hidden></div>
           </div>
-          <div class="map-key" id="map-topic-key"
-               title="Each line’s length is the true distance between its papers, at one scale; the distance between two points without a line means nothing. Drag a paper to turn it around the Card it hangs from.">
+          <div class="map-key" id="map-topic-key">
+            <div class="map-key-row">
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card" x="2" y="2" width="12" height="12" rx="2.5"/></svg>Read Card</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card unread" x="2" y="2" width="12" height="12" rx="2.5"/></svg>Unread Card</span>
+            <span id="key-borrowed" hidden><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card" x="3.5" y="3.5" width="9" height="9" rx="2"/><rect class="k-borrowed" x="1" y="1" width="14" height="14" rx="3"/></svg>Borrowed Card</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><path class="k-seed" d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/></svg>Seed</span>
+            </div>
+            <div class="map-key-row">
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
                 <circle class="k-pie-edge" cx="8" cy="8" r="6.6"/><path class="k-pie" d="M8 8V1.4A6.6 6.6 0 0 1 14.1 10.5Z"/>
                 <circle class="k-hollow" cx="25" cy="8" r="6.6"/>
@@ -107,13 +114,13 @@
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
                 <circle class="k-size" cx="5" cy="10" r="3.6"/><circle class="k-size" cx="22" cy="8" r="7"/>
               </svg>Size = Quality percentile</span>
-            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card" x="2" y="2" width="12" height="12" rx="2.5"/></svg>Read Card</span>
-            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card unread" x="2" y="2" width="12" height="12" rx="2.5"/></svg>Unread Card</span>
-            <span id="key-borrowed" hidden><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect class="k-card" x="3.5" y="3.5" width="9" height="9" rx="2"/><rect class="k-borrowed" x="1" y="1" width="14" height="14" rx="3"/></svg>Borrowed Card</span>
-            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><path class="k-seed" d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/></svg>Seed</span>
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true"><path class="k-line faint" d="M2 8h12"/><path class="k-line" d="M18 8h14"/></svg>Darker line = closer to covered</span>
+            <button type="button" class="map-key-help" aria-label="About this map"
+                    data-help="Each line’s length is the true distance between its papers, at one scale; the distance between two points without a line means nothing. A Member hangs from its nearest own Card, or from a Card that covers it. Drag a paper to turn it around the Card it hangs from; Restore layout puts it back.">?</button>
+            </div>
           </div>
           <div class="map-key" id="map-explore-key" hidden>
+            <div class="map-key-row">
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
                 <circle class="k-pie-edge" cx="8" cy="8" r="6.6"/><path class="k-pie" d="M8 8V1.4A6.6 6.6 0 0 1 14.1 10.5Z"/>
                 <circle class="k-hollow" cx="25" cy="8" r="6.6"/>
@@ -122,6 +129,9 @@
                 <circle class="k-size" cx="5" cy="10" r="3.6"/><circle class="k-size" cx="22" cy="8" r="7"/>
               </svg>Size = Quality share</span>
             <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle class="k-size" cx="8" cy="8" r="4.6"/><path class="k-ring" d="M8 1.4A6.6 6.6 0 1 1 1.9 10.6"/></svg>Ring = selected Coverage row</span>
+            <button type="button" class="map-key-help" aria-label="About this map"
+                    data-help="Each Cluster's pie is its Interest; a hollow one rests on the prior. Its size is its Quality share: of its ICLR, ICML and NeurIPS papers, the share in the top 30% by Quality percentile. Its ring is its Coverage of the row selected above. Map places Clusters by their true distances; Principles plots Quality share across and Interest up.">?</button>
+            </div>
           </div>
         </div>
         <aside class="map-detail" id="map-detail" aria-label="Selected point"></aside>
@@ -129,6 +139,7 @@
       </div>
     </section>
   </main>
+  <div class="map-help" id="map-help" role="tooltip" hidden></div>
 
 </body>
 </html>

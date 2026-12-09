@@ -54,10 +54,70 @@ function external(url, text = "Open ↗") {
   }
 }
 
+// In-page explanations. The Orca browser shows no native title tooltips, so every explanation on this page opens
+// in one floating box: on hover, on keyboard focus, and on click or tap (a second click, a click elsewhere or Esc
+// closes it). Elements whose click already does something open it on hover and focus only. The text also stays in
+// the element as a visually hidden description for screen readers.
+const help = { owner: null, pinned: false };
+let helpCount = 0;
+
+function attachHelp(element, text, { clickOpens = true, focusable = true } = {}) {
+  element.removeAttribute("title");
+  element.querySelector(":scope > .help-text")?.remove();
+  const described = el("span", "visually-hidden help-text", text);
+  described.id = `help-${++helpCount}`;
+  element.append(described);
+  element.setAttribute("aria-describedby", described.id);
+  element.dataset.help = text;
+  if (focusable && !element.matches("a, button, input, textarea, select, [tabindex]")) element.tabIndex = 0;
+  element.addEventListener("mouseenter", () => { if (!help.pinned) showHelp(element); });
+  element.addEventListener("mouseleave", () => { if (!help.pinned && help.owner === element) hideHelp(); });
+  element.addEventListener("focus", () => { if (!help.pinned) showHelp(element); });
+  element.addEventListener("blur", () => { if (!help.pinned && help.owner === element) hideHelp(); });
+  if (clickOpens) {
+    element.addEventListener("click", event => {
+      event.stopPropagation();
+      if (help.pinned && help.owner === element) return hideHelp();
+      showHelp(element);
+      help.pinned = true;
+    });
+  }
+  return element;
+}
+
+function showHelp(element) {
+  const box = $("map-help");
+  box.textContent = element.dataset.help;
+  box.hidden = false;
+  help.owner = element;
+  help.pinned = false;
+  // Below the element, or above it when there is no room; always inside the viewport.
+  const anchor = element.getBoundingClientRect();
+  const width = Math.min(320, innerWidth - 16);
+  box.style.maxWidth = `${width}px`;
+  const size = box.getBoundingClientRect();
+  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - size.width / 2), innerWidth - size.width - 8);
+  const below = anchor.bottom + 8;
+  const top = below + size.height > innerHeight - 8 ? Math.max(8, anchor.top - size.height - 8) : below;
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
+}
+
+function hideHelp() {
+  $("map-help").hidden = true;
+  help.owner = null;
+  help.pinned = false;
+}
+
+document.addEventListener("click", event => {
+  if (help.owner && !help.owner.contains(event.target) && !$("map-help").contains(event.target)) hideHelp();
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape" && help.owner) hideHelp(); });
+addEventListener("scroll", () => { if (help.owner) hideHelp(); }, { capture: true, passive: true });
+
 function metric(attribute, { label = names[attribute], scope, value, text, note, title, bar = true }) {
   const row = el("div", `map-metric ${attribute}`);
   row.dataset.attribute = attribute;
-  if (title) row.title = title;
   const head = el("div", "map-metric-head");
   head.append(el("span", "map-metric-name", label));
   if (scope) head.append(el("span", "map-metric-scope", scope));
@@ -73,20 +133,20 @@ function metric(attribute, { label = names[attribute], scope, value, text, note,
     meter.setAttribute("aria-valuetext", amount.textContent);
     row.append(meter);
   }
+  if (title) attachHelp(row, title);
   return row;
 }
 
 // One progress row: how much of a group of papers is covered, as a large percentage, its count and a thick bar.
 // Every row is Coverage; its name says which papers. Definitions and settings notes live in the tooltip.
-function progressRow(attribute, { name, share, count, tip }) {
+function progressRow(attribute, { name, share, count, tip, help: helpOptions }) {
   const row = el("div", `map-progress-row ${attribute}`);
   row.dataset.attribute = attribute;
-  row.title = tip;
   const head = el("div", "map-progress-head");
   head.append(el("span", "map-progress-name", "Coverage"), el("span", "map-progress-scope", name));
   const figures = el("div", "map-progress-figures");
   // Small shares keep a decimal, so 3.6% does not read as 4%.
-  const shown = share == null ? "—" : share < .1 ? `${(share * 100).toFixed(1)}%` : percent(share);
+  const shown = share == null ? "—" : share > 0 && share < .1 ? `${(share * 100).toFixed(1)}%` : percent(share);
   const value = el("span", "map-progress-value", shown);
   figures.append(value, el("span", "map-progress-count", count));
   const meter = el("progress", "map-progress-bar");
@@ -95,34 +155,45 @@ function progressRow(attribute, { name, share, count, tip }) {
   meter.setAttribute("aria-label", `Coverage, ${name}`);
   meter.setAttribute("aria-valuetext", `${value.textContent}, ${count}`);
   row.append(head, figures, meter);
-  return row;
+  return attachHelp(row, tip, helpOptions);
 }
 
-// Three Coverage rows: all papers, High Quality (top 30% by Quality percentile) and High Interest (top 30% by
-// Interest), ties at the cut included.
-function progressRows(progress, meta, { unit = "Member", scope = "this Topic" } = {}) {
+// Three Coverage rows: all papers, High Quality (Quality percentile in the top 30%) and High Interest (Interest in
+// the top 30%). The top 30% is a cut by score, per Topic or per venue, so papers tied at the cut all count.
+// `cut` names where the cut is taken, `scope` where Interest ranking applies, and `where` adds a sentence for a
+// Cluster's rows.
+function progressRows(progress, meta, {
+  unit = "Member", scope = "this Topic", cut = "this Topic", all = "", where = "", extra = "", help: helpOptions,
+} = {}) {
   const top = percent(meta.top_fraction);
-  const count = ({ covered, count }) => `${number.format(covered)} / ${number.format(count)} covered`;
+  const count = ({ covered, count }) => (count
+    ? `${number.format(covered)} / ${number.format(count)} covered` : "None here");
   const meaning = "A paper is covered when a Card in the coverage window reaches the similarity cap for it.";
-  const ties = target => target == null ? "" : ` The ${top} target is ${number.format(target)}; papers tied at the cut`
-    + " are included, so the group can be larger.";
+  const absent = group => (group.count ? ""
+    : ` None of these ${unit}s fall in this Cluster, so it has no ring in this mode.`);
   const { coverage, quality, interest } = progress;
-  const ranking = interest.ranked ? ""
-    : ` Interest ranking is off for ${scope}${interest.reason ? ` (${interest.reason})` : ""}; High Interest still uses`
+  const ranking = "ranked" in interest ? interest : meta.ranking ?? { ranked: true };
+  const off = ranking.ranked ? ""
+    : ` Interest ranking is off for ${scope}${ranking.reason ? ` (${ranking.reason})` : ""}; High Interest still uses`
       + " its Interest scores.";
+  const ties = "at or above the cut; papers tied at the cut all count.";
   return [
     progressRow("coverage", {
       name: unit === "paper" ? "All papers" : "All Members", share: coverage.share, count: count(coverage),
-      tip: `All ${plural(coverage.count, unit)}. ${meaning}`,
+      tip: `${all || `All ${unit}s`}. ${meaning}${absent(coverage)}${extra}`, help: helpOptions,
     }),
     progressRow("quality", {
       name: "High Quality", share: quality.share, count: count(quality),
-      tip: `High Quality: the top ${top} by Quality percentile.${ties(quality.target)} ${meaning} ${QUALITY_HINT}.`,
+      tip: `High Quality: the ${unit}s whose Quality percentile is in the top ${top} of ${cut}, ${ties}${where} `
+        + `${meaning} ${QUALITY_HINT}.${absent(quality)}${extra}`,
+      help: helpOptions,
     }),
     progressRow("interest", {
       name: "High Interest", share: interest.share, count: count(interest),
-      tip: `High Interest: the top ${top} by Interest, the value each pie shows (from your feedback, or the prior `
-        + `where there is too little).${ties(interest.target)} ${meaning}${ranking}`,
+      tip: `High Interest: the ${unit}s whose Interest, the value each pie shows (from your feedback, or the prior `
+        + `where there is too little), is in the top ${top} of ${cut}, ${ties}${where} ${meaning}${off}`
+        + `${absent(interest)}${extra}`,
+      help: helpOptions,
     }),
   ];
 }
@@ -245,10 +316,12 @@ async function load() {
     let data = meta;
     if (!explore && scope.topic) data = await getData("/api/map/topic", { id: scope.topic });
     if (revision !== run) return;
-    const rowScope = explore ? "Explore" : scope.topic ? "this Topic" : "your Topics";
-    $("map-progress").replaceChildren(...progressRows(data.progress, meta, {
-      unit: explore ? "paper" : "Member", scope: rowScope,
-    }));
+    $("map-progress").replaceChildren(...progressRows(data.progress, meta, explore
+      ? {
+        unit: "paper", scope: "Explore", cut: "their venue", help: { clickOpens: false },
+        extra: " Click to show this share as the rings around the Clusters.",
+      }
+      : scope.topic ? { scope: "this Topic", cut: "this Topic" } : { scope: "your Topics", cut: "their Topic" }));
     $("map-progress").hidden = false;
     $("map-progress").classList.toggle("selectable", explore);
     if (explore) arcSwitch();
@@ -286,7 +359,6 @@ function arcSwitch() {
     row.tabIndex = 0;
     row.setAttribute("role", "button");
     row.setAttribute("aria-pressed", String(attribute === arcMode));
-    row.title = `${row.title ? `${row.title}. ` : ""}Show this covered share as the arcs around the Clusters`;
     const pick = () => {
       arcMode = attribute;
       $("map-explore-key").dataset.ring = arcMode;
@@ -310,7 +382,10 @@ function renderTopics(meta) {
     link.href = mapUrl({ ...state, ...target });
     const head = el("span", "map-topic-head");
     head.append(el("span", "map-topic-name", topic.name), el("span", "map-topic-count", plural(topic.count, "Member")));
-    link.append(head, ...progressRows(topic.progress, meta, { scope: "this Topic" }));
+    // A Topic card is a link: its rows explain themselves on hover, and a click opens the Topic.
+    link.append(head, ...progressRows(topic.progress, meta, {
+      scope: "this Topic", cut: "this Topic", help: { clickOpens: false, focusable: false },
+    }));
     link.addEventListener("click", event => {
       if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
@@ -408,18 +483,7 @@ async function renderDetail(item, prompt) {
     return;
   }
   if (item.kind === "card") {
-    const link = el("a", "map-link", "Cards →");
-    link.href = `/?${new URLSearchParams({ date: data.date })}`;
-    panel.replaceChildren(detailHead(data.title, link), pills(
-      data.read ? "Read Card" : "Unread Card", cardOrigin(data), data.date, `Covers ${plural(data.covers, "Member")}`,
-    ));
-    const rows = el("div", "map-detail-metrics");
-    for (const [attribute, label, value] of [
-      ["interest", "Your Interest", data.reader_interest], ["quality", "Quality", data.screened_quality],
-    ]) {
-      if (value != null) rows.append(metric(attribute, { label, value: value / 5, text: `${value} / 5` }));
-    }
-    if (rows.childElementCount) panel.append(rows);
+    renderCardPanel(panel, item);
     return;
   }
   panel.replaceChildren(detailHead(data.title, external(data.url)));
@@ -458,6 +522,99 @@ async function renderDetail(item, prompt) {
   panel.append(footer);
 }
 
+const token = document.querySelector('meta[name="paperglean-token"]')?.content ?? "";
+const RATING_HINTS = {
+  interest: ["Not relevant", "Low interest", "Neutral", "Interested", "Must read"],
+  quality: ["Weak", "Below average", "Solid / neutral", "Strong", "Exceptional"],
+};
+
+// A Card's panel: its facts, and the reader's Interest, Quality and note, saved as on the Cards page. Where the
+// reader has not rated, the model's value shows beside the control with its source; showing it saves nothing.
+function renderCardPanel(panel, item) {
+  const data = item.data;
+  const link = el("a", "map-link", "Cards →");
+  link.href = `/?${new URLSearchParams({ date: data.date })}`;
+  panel.replaceChildren(detailHead(data.title, link), pills(
+    data.read ? "Read Card" : "Unread Card", cardOrigin(data), data.date, `Covers ${plural(data.covers, "Member")}`,
+  ));
+  const form = el("div", "map-feedback");
+  const status = el("p", "save-status");
+  status.setAttribute("role", "status");
+  const editable = Boolean(data.ref);
+  const fields = [
+    ["interest", "Interest", "reader_interest",
+      `Interest model · ${interestText(data.model_interest, data.model_interest_prior)}`,
+      "Interest model: how likely you are to engage with this paper in this Topic, on the Member pies' 1–5 scale"
+        + (data.model_interest_prior ? `; ${PRIOR_HINT}` : "")],
+    ["quality", "Quality", "reader_quality", `LLM screening · ${data.screened_quality}`,
+      "Quality from the LLM screening, on the same 1–5 scale as your rating"],
+  ];
+  for (const [field, label, key, model, explanation] of fields) {
+    const group = el("div", "rating map-rating");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", `Your ${field} rating`);
+    const pips = el("div", "pips");
+    for (const score of [1, 2, 3, 4, 5]) {
+      const control = button("", String(score));
+      const pressed = data[key] === score;
+      control.setAttribute("aria-pressed", String(pressed));
+      control.setAttribute("aria-label", `Your ${field} ${score} (${RATING_HINTS[field][score - 1]})`);
+      control.disabled = !editable;
+      control.addEventListener("click", () => save({ [field]: pressed ? 0 : score }));
+      pips.append(control);
+    }
+    group.append(el("span", "rating-label", label), pips);
+    const source = data[key] == null
+      ? attachHelp(el("span", "map-model-value", model), explanation)
+      : el("span", "map-model-value yours", "Your rating");
+    group.append(source);
+    form.append(group);
+  }
+  const note = el("label", "note");
+  const editor = el("textarea");
+  editor.rows = 2;
+  editor.placeholder = editable ? "Add a note…" : "This Card has no number yet";
+  editor.disabled = !editable;
+  editor.value = data.note ?? "";
+  const saveNote = () => { if (editor.value !== (data.note ?? "")) save({ note: editor.value }); };
+  editor.addEventListener("blur", saveNote);
+  editor.addEventListener("keydown", event => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      saveNote();
+    }
+  });
+  note.append(el("span", "visually-hidden", "Note"), editor);
+  form.append(note, status);
+  panel.append(form);
+
+  async function save(changes) {
+    status.classList.remove("error");
+    status.textContent = "Saving…";
+    try {
+      const response = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-PaperGlean-Token": token },
+        body: JSON.stringify({ ref: data.ref, ...changes }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+      // The saved feedback, as the Cards page shows it; the map keeps its layout.
+      Object.assign(data, {
+        reader_interest: result.interest, reader_quality: result.quality, note: result.note, read: Boolean(result.read),
+      });
+      requests.clear();
+      if (selection === item) renderCardPanel(panel, item);
+      $("map-detail").querySelector(".save-status").textContent = "Saved";
+      graph.schedule();
+    } catch (error) {
+      status.textContent = error instanceof TypeError
+        ? "Could not reach the server. Ask the agent to open the page again." : error.message;
+      status.classList.add("error");
+    }
+  }
+}
+
 function renderCluster(panel, data) {
   const meta = pills(plural(data.count, "paper"), data.kind, data.interest_prior && "Interest prior");
   if (data.emerging) meta.append(el("span", "map-pill map-palette-interest", "✦ Emerging"));
@@ -472,19 +629,18 @@ function renderCluster(panel, data) {
     label: "Quality share", value: data.quality_share, title: qualityShareText(data),
     text: data.quality_share == null ? "—" : percent(data.quality_share),
   }));
-  if (data.count) {
-    const top = `Top ${percent(data.top_fraction)}`;
-    metrics.append(
-      interestMetric(data.interest, data.interest_prior),
-      metric("coverage", {
-        label: "Covered", scope: "All candidates", value: data.coverage.coverage,
-        title: `${number.format(data.covered.covered)} of ${plural(data.covered.count, "paper")} covered`,
-      }),
-      metric("coverage", { label: "Covered", scope: `${top} by Quality percentile`, value: data.coverage.quality }),
-      metric("coverage", { label: "Covered", scope: `${top} by Interest`, value: data.coverage.interest }),
-    );
-  }
+  if (data.count) metrics.append(interestMetric(data.interest, data.interest_prior));
   panel.append(metrics);
+  if (data.count) {
+    // The top rows' groups, restricted to this Cluster: the same rows, names and meaning.
+    const rows = el("div", "map-progress-list");
+    rows.append(...progressRows(data.coverage, data, {
+      unit: "paper", scope: "Explore", cut: "their venue",
+      all: "All papers: this Cluster's Explore candidates",
+      where: " These are the papers of that group that fall in this Cluster.",
+    }));
+    panel.append(rows);
+  }
   if (data.recent_cards.length) {
     const list = el("ul", "map-card-list");
     for (const card of data.recent_cards) {
@@ -530,8 +686,8 @@ function tooltipLines(item) {
   if (kind === "cluster") {
     const share = value => value == null ? "—" : percent(value);
     return [data.label, `Interest ${interestText(data.interest, data.interest_prior)}`, qualityShareText(data),
-      `Covered: ${share(data.coverage.coverage)} of candidates · ${share(data.coverage.quality)} of the top by Quality`
-        + ` percentile · ${share(data.coverage.interest)} of the top by Interest`,
+      `Coverage: All papers ${share(data.coverage.coverage.share)} · High Quality ${share(data.coverage.quality.share)}`
+        + ` · High Interest ${share(data.coverage.interest.share)}`,
       `Cards in the window: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`,
       `${plural(data.count, "candidate")} · ${data.kind}`];
   }
@@ -1202,7 +1358,9 @@ class Scatterplot {
       pen.stroke();
     } else {
       this.drawDial(x, y, r, data.interest, data.interest_prior, colors);
-      if (kind === "cluster") this.drawCoverageArc(x, y, r, data.coverage[arcMode], colors[RING_COLORS[arcMode]]);
+      if (kind === "cluster") {
+        this.drawCoverageArc(x, y, r, data.coverage[arcMode].share, colors[RING_COLORS[arcMode]]);
+      }
     }
     if (item === selection) {
       pen.beginPath();
@@ -1270,6 +1428,12 @@ class Scatterplot {
   }
 }
 
+// Static explanations: the legends' "?" open on click as well; the plot's buttons act on click, so theirs open on
+// hover and focus.
+for (const node of document.querySelectorAll(".map-key-help")) attachHelp(node, node.dataset.help);
+for (const node of document.querySelectorAll(".map-canvas [title]")) {
+  attachHelp(node, node.title, { clickOpens: false });
+}
 const graph = new Scatterplot($("research-map"));
 $("map-path").addEventListener("click", event => {
   const path = event.target.closest("button")?.dataset.path;

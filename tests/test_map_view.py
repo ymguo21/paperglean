@@ -15,7 +15,8 @@ from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
 from paperglean.map_view import (
     CARD_RADIUS, MapCache, MapNotFound, MapView, canvas_scale, card_backbone, classical_mds, declutter, glyph_overlaps,
-    QUALITY_SHARE_MINIMUM, hang_leaves, project, quality_shares, rooted_tree, stress_projection, top_covered, tree_layout,
+    QUALITY_SHARE_MINIMUM, hang_leaves, project, quality_shares, rooted_tree, stress_projection, top_covered, top_group,
+    tree_layout,
 )
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
@@ -372,7 +373,7 @@ def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_in
         top = whole_top(values, .3)
         found = len(top & covered)
         row = progress[attribute]
-        assert (row["covered"], row["count"], row["target"]) == (found, len(top), 2)  # target ceil(0.3 * 6)
+        assert (row["covered"], row["count"]) == (found, len(top)) and len(top) >= 2  # ceil(0.3 * 6), with ties
         assert isinstance(row["covered"], int) and row["share"] == found / len(top)
     assert (progress["interest"]["ranked"], progress["interest"]["reason"]) == (True, None)
 
@@ -380,8 +381,8 @@ def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_in
     # and the row says why ranking is off.
     save_calibration(view.paths, interest=False)
     unranked = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)["progress"]["interest"]
-    assert {key: unranked[key] for key in ("covered", "count", "share", "target")} == {
-        key: progress["interest"][key] for key in ("covered", "count", "share", "target")
+    assert {key: unranked[key] for key in ("covered", "count", "share")} == {
+        key: progress["interest"][key] for key in ("covered", "count", "share")
     }
     assert (unranked["ranked"], unranked["reason"]) == (False, "the Interest model did not pass validation")
     assert "engaged" not in unranked and "rated" not in unranked
@@ -396,13 +397,14 @@ def whole_top(values, fraction):
 
 def test_top_covered_includes_the_whole_tie_block_at_the_cut():
     values = {1: .9, 2: .5, 3: .5, 4: .5, 5: .1}
-    # The target is two papers; the three tied at 0.5 join paper 1, so the top holds four.
-    assert top_covered(values, {2}, .4) == (1, 4, 2)
-    assert top_covered(values, {1, 2, 3}, .4) == (3, 4, 2)
-    assert top_covered(values, {5}, .4) == (0, 4, 2)
-    assert top_covered({1: .9, 2: .8, 3: .5}, {2}, .4) == (1, 2, 2)  # No tie: exactly the target.
-    assert top_covered({}, set(), .3) == (0, 0, 0)
-    assert top_covered({7: .2}, {7}, .3) == (1, 1, 1)
+    # 40% of five papers is two; the three tied at 0.5 with the second join paper 1, so the top holds four.
+    assert top_group(values, .4) == {1, 2, 3, 4}
+    assert top_covered(values, {2}, .4) == (1, 4)
+    assert top_covered(values, {1, 2, 3}, .4) == (3, 4)
+    assert top_covered(values, {5}, .4) == (0, 4)
+    assert top_covered({1: .9, 2: .8, 3: .5}, {2}, .4) == (1, 2)  # No tie at the cut: exactly 40%.
+    assert top_covered({}, set(), .3) == (0, 0)
+    assert top_covered({7: .2}, {7}, .3) == (1, 1)
     assert all(isinstance(value, int) for value in top_covered(values, {2}, .4))
 
 
@@ -459,18 +461,41 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     # The fixture's ICLR edition has 9 papers, fewer than the 20 a Quality share needs.
     assert (clusters[1]["quality_share"], clusters[1]["quality_papers"]) == (None, 7)
     assert "quality" not in clusters[1]
-    # Covered shares of the Cluster's candidates: all, top 30% by Quality percentile, top 30% by Interest.
-    quality = pre_read_quality(ctx, members)
-    interest = {key: scores[key].value for key in members}
+    # A Cluster's rows: its candidates, and the papers of Explore's High Quality and High Interest groups (each
+    # venue's top 30%, ties included) that fall in it.
+    pools = {"jmlr": jmlr, "iclr": iclr}
+    pool_ids = jmlr + iclr
+    quality = pre_read_quality(ctx, pool_ids)
+    interest = {key: score.value for key, score in InterestModel.from_context(ctx).scores(pool_ids).items()}
     universe = SelectionDiversity(ctx).universe(None)
     reached = {key for key, value in zip(universe.ids, universe.coverage.cover, strict=True)
                if value >= universe.coverage.tau - 1e-6} | set(covering_cards(ctx))
-    covered_members = reached & set(members)
-    assert clusters[1]["coverage"] == {
-        "coverage": pytest.approx(len(covered_members) / 4),
-        "quality": pytest.approx(len(whole_top(quality, .3) & covered_members) / len(whole_top(quality, .3))),
-        "interest": pytest.approx(len(whole_top(interest, .3) & covered_members) / len(whole_top(interest, .3))),
+    group = {
+        name: set().union(*(whole_top({key: values[key] for key in pool}, .3) for pool in pools.values()))
+        for name, values in (("quality", quality), ("interest", interest))
     }
+
+    def share(found):
+        return {"covered": len(found & reached), "count": len(found),
+                "share": len(found & reached) / len(found) if found else None}
+
+    assert clusters[1]["coverage"] == {
+        "coverage": share(set(members)),
+        "quality": share(group["quality"] & set(members)),
+        "interest": share(group["interest"] & set(members)),
+    }
+    # Summed over the Clusters, each row adds up to the top row, apart from group papers without a Cluster.
+    unplaced = {ids["An unplaced journal paper"]}
+    for name in ("quality", "interest"):
+        top_row = explore["progress"][name]
+        assert top_row["count"] == len(group[name])
+        assert sum(cluster["coverage"][name]["count"] for cluster in clusters.values()) == (
+            top_row["count"] - len(group[name] & unplaced)
+        )
+    # A Cluster holding none of a group's papers has no share in that mode, and so no ring.
+    empty = {"covered": 0, "count": 0, "share": None}
+    filtered_clusters = {cluster["id"]: cluster for cluster in view.overview("iclr")["explore"]["clusters"]}
+    assert filtered_clusters[2]["coverage"] == dict.fromkeys(("coverage", "quality", "interest"), empty)
     assert "anchors" not in view.overview()["explore"]
     assert not {"progress", "avg_coverage", "avg_diversity"} & clusters[1].keys()
 
@@ -479,8 +504,7 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     covered = {key for key, value in zip(universe.ids, coverage.cover, strict=True) if value >= coverage.tau - 1e-6}
     covered |= set(covering_cards(ctx))
     detail = view.cluster(1, None)
-    assert detail["covered"] == {"covered": len(covered & set(members)), "count": 4,
-                                 "share": len(covered & set(members)) / 4}
+    assert detail["coverage"] == clusters[1]["coverage"] and "covered" not in detail
     assert "gain" not in detail  # The panel no longer shows a Cluster's mean Coverage gain.
     newest = detail["recent_cards"][0]
     assert (newest["id"], newest["read"]) == (ids["Computational limits of prompting"], False)
@@ -724,3 +748,21 @@ def test_quality_share_counts_calibration_conference_papers_with_an_edition_perc
     assert QUALITY_SHARE_MINIMUM == 20
     # Every paper of the edition still sets the percentiles, even outside any Cluster.
     assert quality_shares(pool, {paper_id: 3 for paper_id in range(11, 31)}, .3)[3] == (pytest.approx(9 / 20), 20)
+
+
+def test_topic_cards_carry_the_readers_feedback_and_the_models_interest(research_map):
+    view, ids = research_map
+    card = ids["Computational limits of prompting"]
+    row = view.db.map_card_rows([card])[card]
+    write_feedback(view.db, f"{row['run_date']}/{row['card_no']}", interest=2, quality=5, note="Check the bound")
+    payload = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)
+    cards = {item["id"]: item for item in payload["cards"]}
+    rated, unrated = cards[card], cards[ids["Prompt representations"]]
+    assert (rated["reader_interest"], rated["reader_quality"], rated["note"]) == (2, 5, "Check the bound")
+    assert (unrated["reader_quality"], unrated["note"]) == (None, None)
+    # The model's values the panel shows beside unrated controls: Interest in this Topic, and screened Quality.
+    model = InterestModel.from_context(view.ctx).scores(list(cards), TOPIC)
+    for key, item in cards.items():
+        assert item["model_interest"] == model[key].value
+        assert item["model_interest_prior"] == model[key].on_prior
+        assert item["screened_quality"] == 4

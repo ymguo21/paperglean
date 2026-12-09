@@ -8,8 +8,11 @@
    without a line between them are not placed by their distance, so do not read anything into it. In Explore,
    a Cluster's pie is its Interest, its size its Quality share (of its ICLR, ICML and NeurIPS papers, the share
    in the top 30%), and its ring the Coverage row the reader selected. The three Coverage rows are All
-   Members (All papers on Explore), High Quality and High Interest: the top 30% by Quality percentile or by
-   Interest, papers tied at the cut included, so a row can hold somewhat more than 30%.
+   Members (All papers on Explore), High Quality and High Interest: the papers whose Quality percentile, or
+   Interest, is in the top 30% of their Topic (of their venue on Explore). It is a cut by score, so papers tied
+   at the cut all count and a row can hold more than 30% of the papers. A Cluster's rows count the papers of
+   those groups that fall in the Cluster. Feedback the reader gives in a Card's Map panel is the same as on
+   the Cards page.
    On the page, **Interest** (1–5, marked "prior" while less than one Card's worth of feedback is near the paper) is
    the model's chance the reader engages; **Quality** is the Screening's 1–5 score, on the reader's own Quality scale;
    **Quality percentile** is pre-read quality q × 100, calibrated against accepted ICLR, ICML and NeurIPS papers;

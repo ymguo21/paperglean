@@ -12,9 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The local web page has a **Map** tab for Interest Topics and Explore Clusters. Its covered set is every
   Card of the coverage window (`select.window_days`), the set selection uses; read Cards are drawn dark and
   unread ones light. Each Topic, and Explore, shows three Coverage rows (a paper is covered when a Card
-  reaches the similarity cap tau for it): All Members, High Quality (the top 30% by Quality percentile) and
-  High Interest (the top 30% by Interest, also while Interest ranking is off, which the row's tooltip says),
-  with papers tied at the 30% cut included whole. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
+  reaches the similarity cap tau for it): All Members, High Quality (Quality percentile in the top 30% of
+  the Topic, or of the venue on Explore) and High Interest (the same by Interest, also while Interest ranking
+  is off). The top 30% is a cut by score, so papers tied at the cut all count. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
   its own Cards, and every Member and Seed hung from its nearest own Card, or from a Card that covers it (a Card
   from another Topic or Explore appears only then, framed), each line as dark as its similarity over tau.
   Each line is drawn at its true cosine distance at one scale, laid out by repulsion between rods of fixed
@@ -24,7 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   back. Members are sized by Quality percentile and filled to their Interest (hollow while Interest is only
   its prior). An Explore Cluster shows Interest as its pie, its Quality share (of its ICLR, ICML and NeurIPS
   papers, the share in the top 30% by Quality percentile) as its area, and as a blue arc the covered share
-  chosen by clicking one of the three Explore rows, drawn in that row's colour. Clusters switch between the
+  chosen by clicking one of the three Explore rows, drawn in that row's colour; a Cluster's rows count the
+  top rows' groups restricted to the Cluster, so they add up to the top rows. Selecting a Card in a Topic lets
+  the reader rate its Interest and Quality and write a note, as on the Cards page, with the Interest model's
+  and the LLM screening's values shown where they have not rated. Explanations open in an in-page tooltip on
+  hover, focus or click. Clusters switch between the
   stress-MDS map of their centroids and a principles plot (Quality share across, Interest up). Card links
   open the corresponding Topic or Cluster, Cards and Map keep each other's filter and date, and the two pages
   share one header and cross-fade between each other where the browser supports view transitions.

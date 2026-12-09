@@ -343,19 +343,21 @@ def quality_shares(
     }
 
 
-def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[int, int, int]:
-    """Covered papers among the top `fraction` by value, the size of that top, and its target size.
-
-    The target k is `fraction` of the papers, rounded up; the top is every paper whose value is at least the k-th
-    largest, so papers tied at the cut are included whole and the counts stay integers.
-    """
+def top_group(values: Mapping[int, float], fraction: float) -> set[int]:
+    """The papers whose value is in the top `fraction`: at or above the k-th largest value, k being `fraction` of
+    the papers rounded up. It is a cut by score, so papers tied at the cut all count."""
     if not values:
-        return 0, 0, 0
+        return set()
     target = tier_windows(len(values), (fraction, fraction), step=0)["high"]
     rounded = {paper_id: round(float(value), 12) for paper_id, value in values.items()}
     cut = sorted(rounded.values(), reverse=True)[target - 1]
-    top = [paper_id for paper_id, value in rounded.items() if value >= cut]
-    return sum(paper_id in covered for paper_id in top), len(top), target
+    return {paper_id for paper_id, value in rounded.items() if value >= cut}
+
+
+def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[int, int]:
+    """Covered papers among the top `fraction` by value (`top_group`), and the size of that group."""
+    top = top_group(values, fraction)
+    return len(top & set(covered)), len(top)
 
 
 @dataclass(frozen=True)
@@ -384,14 +386,22 @@ class _Cohort:
     def __init__(self, scores: dict[int, _Score], select: SelectSettings):
         self.scores = scores
         self.select = select
+        self._groups: dict[str, set[int]] = {}
 
     @cached_property
     def covered(self) -> set[int]:
         return {paper_id for paper_id, score in self.scores.items() if score.covered}
 
-    def top(self, attribute: str) -> tuple[int, int, int]:
-        values = {paper_id: getattr(score, attribute) for paper_id, score in self.scores.items()}
-        return top_covered(values, self.covered, self.select.tier_reach[1])
+    def group(self, attribute: str) -> set[int]:
+        """The cohort's top 30% by `attribute` (High Quality or High Interest), ties at the cut included."""
+        if attribute not in self._groups:
+            values = {paper_id: getattr(score, attribute) for paper_id, score in self.scores.items()}
+            self._groups[attribute] = top_group(values, self.select.tier_reach[1])
+        return self._groups[attribute]
+
+    def top(self, attribute: str) -> tuple[int, int]:
+        group = self.group(attribute)
+        return len(group & self.covered), len(group)
 
     def tiers(self) -> dict[int, str]:
         ranks = interest_ranks({paper_id: score.interest for paper_id, score in self.scores.items()}, Random(0))
@@ -403,9 +413,8 @@ def _share(found: int, total: int) -> dict:
     return {"covered": found, "count": total, "share": found / total if total else None}
 
 
-def _top_share(tops: list[tuple[int, int, int]]) -> dict:
-    found, total, target = (sum(values) for values in zip(*tops, strict=True)) if tops else (0, 0, 0)
-    return {**_share(found, total), "target": target}
+def _top_share(tops: list[tuple[int, int]]) -> dict:
+    return _share(sum(found for found, _ in tops), sum(total for _, total in tops))
 
 
 def _progress(cohorts: Iterable[_Cohort], ranking: _Ranking) -> dict:
@@ -449,7 +458,8 @@ def _card(row: dict, paper: dict) -> dict:
     return {
         **_paper(paper), "ref": f"{row['run_date']}/{number}" if number is not None else None,
         "date": row["run_date"], "path": row["path"], "read": bool(row["read"]),
-        "reader_interest": row["interest"], "screened_quality": row["quality"],
+        "reader_interest": row["interest"], "reader_quality": row["reader_quality"], "note": row["note"],
+        "screened_quality": row["quality"],
     }
 
 
@@ -660,20 +670,23 @@ class MapView:
         count = len(papers)
         cards = [self.cards[paper_id] for paper_id in self.cluster_cards.get(cluster_id, ())]
         read = sum(bool(card["read"]) for card in cards)
-        cohort = _Cohort(papers, self.settings.select)
-        top_quality, top_interest = cohort.top("quality"), cohort.top("interest")
+        covered = {paper_id for paper_id, score in papers.items() if score.covered}
+        # High Quality and High Interest are the Explore groups of the top rows (each venue's top 30%), restricted to
+        # this Cluster, so the Clusters' rows add up to the top rows.
+        groups = {attribute: set() for attribute in ("quality", "interest")}
+        for key, group in by_venue.items():
+            if venue is None or key == venue:
+                for attribute, found in groups.items():
+                    found |= explore.cohorts[key].group(attribute) & group.scores.keys()
         summary = {
             **explore.nodes[cluster_id], "count": count,
             "interest": sum(score.interest for score in papers.values()) / count if count else None,
             # A Cluster rests on its prior when the median paper has less than one Card's worth of evidence.
             "interest_prior": median(explore.evidence[paper_id] for paper_id in papers) < PRIOR_EVIDENCE
             if count else True,
-            # Covered shares of its candidates, as the Topic rows count them: all, top by Quality percentile, top by
-            # Interest.
             "coverage": {
-                "coverage": len(cohort.covered) / count if count else None,
-                "quality": top_quality[0] / top_quality[1] if top_quality[1] else None,
-                "interest": top_interest[0] / top_interest[1] if top_interest[1] else None,
+                "coverage": _share(len(covered), count),
+                **{attribute: _share(len(found & covered), len(found)) for attribute, found in groups.items()},
             },
             "cards": {"read": read, "unread": len(cards) - read},
         }
@@ -744,6 +757,7 @@ class MapView:
         papers = self.db.map_paper_rows(sorted(set(member_ids + card_ids + seed_ids)))
         tiers = cohort.tiers() if ranking.ranked else {}
         gains = dict(zip(member_ids, universe.scores(member_ids), strict=True))
+        card_interest = self.interest.scores(card_ids, topic_id)
         members_out, edges, seed_edges = [], [], []
         covers = defaultdict(int)
         for paper_id in leaves:
@@ -783,7 +797,10 @@ class MapView:
                 {**_card(self.cards[paper_id], papers[paper_id]), "position": points.get(paper_id),
                  "covers": covers[paper_id], "in_topic": paper_id in own_cards, "source": self._source(paper_id),
                  "parent": card_parents.get(paper_id, (None, None))[0],
-                 "similarity": card_parents.get(paper_id, (None, None))[1]}
+                 "similarity": card_parents.get(paper_id, (None, None))[1],
+                 # The Interest model's value for the Card's paper in this Topic, as the Member pies show it.
+                 "model_interest": card_interest[paper_id].value,
+                 "model_interest_prior": card_interest[paper_id].on_prior}
                 for paper_id in card_ids
             ],
             "seeds": seeds_out,
@@ -840,8 +857,6 @@ class MapView:
         if cluster_id not in explore.nodes:
             raise MapNotFound("Explore Cluster not found")
         summary, ids = self._cluster_view(explore, cluster_id, venue)
-        groups = [group for key, group in explore.clusters[cluster_id].items() if venue is None or key == venue]
-        covered = sum(len(group.covered) for group in groups)
         representative = None
         centroid = explore.centroids[cluster_id]
         if ids:
@@ -862,7 +877,7 @@ class MapView:
         )[:5]
         papers = self.db.map_paper_rows(row["paper_id"] for row in recent)
         return {
-            **summary, **self._common("explore"), "covered": _share(covered, len(ids)),
+            **summary, **self._common("explore"),
             "representative": representative,
             "recent_cards": [_card(row, papers[row["paper_id"]]) for row in recent],
         }

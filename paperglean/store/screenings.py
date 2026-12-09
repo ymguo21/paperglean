@@ -141,14 +141,14 @@ class ScreeningQueries(StoreBase):
         )}
 
     def map_card_rows(self, paper_ids: list[int]) -> dict[int, dict[str, Any]]:
-        """The passed screenings, reader Interest ratings and read marks needed for the map."""
+        """The passed screenings and the reader's feedback on them (ratings, note, read mark) needed for the map."""
         cards = {}
         for start in range(0, len(paper_ids), CHUNK):
             ids = paper_ids[start:start + CHUNK]
             cards.update((row["paper_id"], dict(row)) for row in self.conn.execute(
                 f"""
                 SELECT s.paper_id, s.topic_id, s.path, s.run_date, s.card_no, s.quality, f.interest,
-                       COALESCE(f.read, 0) AS read
+                       f.quality AS reader_quality, f.note, COALESCE(f.read, 0) AS read
                 FROM screenings s LEFT JOIN feedback f USING (paper_id)
                 WHERE s.passed = 1 AND s.paper_id IN ({placeholders(ids)})
                 """, ids,

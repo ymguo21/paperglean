@@ -251,12 +251,18 @@ def test_pages_name_the_selection_values_apart_from_the_readers_ratings():
         assert stale not in page
 
 
+def test_map_page_carries_the_feedback_token(server):
+    # A Card's panel on the map saves feedback with the same token the Cards page uses.
+    body = request(server, "GET", "/map")[2]
+    assert f'<meta name="paperglean-token" content="{server.token}">'.encode() in body
+
+
 def test_map_progress_rows_are_all_coverage_rows():
     page = (RESOURCES / "web" / "map.js").read_text()
     for name in ('"Coverage"', '"All Members"', '"All papers"', '"High Quality"', '"High Interest"'):
         assert name in page
     # High Interest is always the top 30% by Interest; the engagement fallback is gone.
-    for stale in ("Engaged / rated", "engaged`", "interest.rated", "interest.engaged"):
+    for stale in ("Engaged / rated", "engaged`", "interest.rated", "interest.engaged", "target is", "can be larger"):
         assert stale not in page
 
 
@@ -283,8 +289,8 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     assert overview["has_map"] is False and overview["explore"]["clusters"] == []
     progress = {
         "coverage": {"covered": 0, "count": 0, "share": None},
-        "quality": {"covered": 0, "count": 0, "share": None, "target": 0},
-        "interest": {"covered": 0, "count": 0, "share": None, "target": 0, "ranked": False,
+        "quality": {"covered": 0, "count": 0, "share": None},
+        "interest": {"covered": 0, "count": 0, "share": None, "ranked": False,
                      "reason": "the Interest model has not been validated yet"},
     }
     assert overview["interest"]["topics"] == [
