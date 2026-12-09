@@ -37,10 +37,24 @@ class SelectSettings:
     min_interest_auc: float
     mode: str
     quality_weight: float
+    explore_min_percentile: float
+    # Pre-read quality of each named venue without in-venue signal; any other such venue has 0.5.
+    venue_quality: dict[str, float]
 
     @property
     def quality_share(self) -> float:
         return {"diversity": 0.0, "quality": 1.0}.get(self.mode, self.quality_weight)
+
+
+def _venue_quality(value) -> dict[str, float]:
+    from paperglean.sources import registry
+
+    raw = mapping(value if value is not None else {}, "select.venue_quality")
+    for venue in raw:
+        if not isinstance(venue, str) or registry.get(venue) is None:
+            raise ConfigError(f"Invalid venue id in select.venue_quality: {venue!r}{registry.plugin_hint()}")
+    return {venue: _fraction(quality, f"select.venue_quality.{venue}") for venue, quality in raw.items()}
+
 
 def _select(raw: dict) -> SelectSettings:
     tau = number(raw.get("tau_percentile"), "select.tau_percentile", allow_zero=True)
@@ -59,6 +73,8 @@ def _select(raw: dict) -> SelectSettings:
         min_interest_auc=_fraction(raw.get("min_interest_auc"), "select.min_interest_auc"),
         mode=mode,
         quality_weight=_fraction(raw.get("quality_weight"), "select.quality_weight"),
+        explore_min_percentile=_fraction(raw.get("explore_min_percentile"), "select.explore_min_percentile"),
+        venue_quality=_venue_quality(raw.get("venue_quality")),
     )
 
 
@@ -69,6 +85,7 @@ register(Section(
     keys=(
         "tau_percentile", "window_days", *(f"tier_reach.{tier}" for tier in TIERS[:2]),
         *(f"tier_draws.{tier}" for tier in TIERS), "tier_step", "min_interest_auc", "mode", "quality_weight",
+        "explore_min_percentile", "venue_quality",
     ),
     retired_keys={
         **dict.fromkeys(("diversity_step", "quality_range", "interest_range"), _COVERAGE),

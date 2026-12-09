@@ -27,9 +27,11 @@ ratings and notes stay on your machine.
      predictions against your own ratings before relying on them. Ratings never shrink a topic.
    - **Diversity.** Each pick is the paper that best covers what your recent cards, from either
      path, leave out, so you don't get one more of a line you have just seen.
-   - **Quality.** Before reading anything, PaperGlean leans toward papers with high reviewer
-     ratings and toward orals and spotlights. You decide whether diversity or quality comes first,
-     or how to balance the two.
+   - **Quality.** Before reading anything, PaperGlean ranks each paper within its conference
+     edition, orals first, then spotlights, then the rest, each by reviewer rating, and gives
+     journals a quality you can tune. Explore considers only about the top tenth of each
+     conference edition. You decide whether diversity or quality comes first, or how to balance
+     the two.
 3. **Screen.** PaperGlean fetches the paper and reads its abstract, outline, introduction and
    conclusion, without seeing its authors, venue or reviews. It writes a one-line gist, a
    **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to 5 with its reasons,
@@ -60,14 +62,15 @@ your approval first. No YAML by hand.
 |---|---|
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
 | **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
-| **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores |
+| **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores; how a journal compares with the top ML conferences; how deep into each conference Explore reaches |
 | **How cards are chosen** | Diversity first, quality first or a balance of the two, for both paths at once; how strongly your Interest steers the picks; how long a card counts as recent; how many papers a slot may try |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
 | **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
 
 Not sure where to start? Ask *"What settings can I tune?"*, or *"Find emerging interests"* to
-turn the clusters you keep rating highly into new topics.
+turn the clusters you keep rating highly into new topics. *"Is PaperGlean healthy?"* runs
+`paperglean health`, which lists what needs your attention and what to do about it.
 
 ## Quick start
 

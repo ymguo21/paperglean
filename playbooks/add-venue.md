@@ -21,7 +21,7 @@
        "Featured Presentation": spotlight
    ```
 
-   Rerun the ingest, compare distributions, and report which labels were corrected and confirmed.
+   An entry keyed by the venue alone (`iclr:`) applies to every edition, and an edition's own labels replace the same labels from it. Journals accept the same keys (`jmlr:` or `jmlr-2026:`, by each article's year) for journals whose listing carries a decision label (`decision_raw`); the built-in journals carry none today. Rerun the ingest, compare distributions, and report which labels were corrected and confirmed. The tiers decide each paper's pre-read quality and whether a conference paper reaches Explore (see `select.explore_min_percentile` in [Explain or tune settings](settings.md)).
 4. On failure, run `paperglean check`.
    - PaperGlean can renew an expired OpenReview access token with a valid cached refresh token. If `check` asks for a new login, have the user run `paperglean openreview-login` in their own terminal and enter the 2FA code, then rerun the ingest after confirmation.
    - Embedding error: resolve the provider issue and confirm retry output before reporting papers are in the pool.

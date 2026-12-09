@@ -221,6 +221,22 @@ class PaperQueries(StoreBase):
             )
         return promoted
 
+    def card_rejected_paper(self, paper_id: int) -> None:
+        """Move a `rejected` paper to `carded`: only re-gating does this, when its Screening passes a lowered floor.
+
+        `STATUS_TRANSITIONS` keeps `rejected` terminal for every other path.
+        """
+        with self.transaction() as conn:
+            row = conn.execute("SELECT status FROM papers WHERE id = ?", (paper_id,)).fetchone()
+            if row is None:
+                raise KeyError(paper_id)
+            if row["status"] != Status.REJECTED:
+                raise InvalidStatusTransition(f"Paper {paper_id}: {row['status']} -> {Status.CARDED} (not rejected)")
+            conn.execute(
+                "UPDATE papers SET status = ?, status_detail = NULL, updated_at = ? WHERE id = ?",
+                (Status.CARDED, utc_now(), paper_id),
+            )
+
     def set_status(self, paper_id: int, to: Status, detail: str | None = None) -> None:
         """Apply a legal lifecycle transition."""
         to = Status(to)

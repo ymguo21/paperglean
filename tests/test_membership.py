@@ -239,7 +239,7 @@ def test_resolved_journal_seeds_are_never_members_or_candidates(tmp_path):
         assert membership_status(tmp_path)[0]["seeds_ok"] == 5
         assert not {seed_id, inactive_id} & set(members(db, settings, models)["t_beta"])
         explore_only = replace(profile, paths={**profile.paths, "interest": False})
-        candidates = explore_candidates(db, {"jmlr"}, excluded=profile_seed_ids(db, explore_only))
+        candidates = explore_candidates(db, {"jmlr"}, excluded=profile_seed_ids(db, explore_only), min_percentile=0.9)
         assert candidates == {"jmlr": [actual]}
         assert ingest_list(db)[0]["papers"] == 1
         assert status_report(db, TODAY, tmp_path, profile=profile)["pool"] == {"journal": 1}

@@ -9,6 +9,12 @@ from pathlib import Path
 
 from paperglean.paths import REPO_ROOT, UserPaths, use_user, user_paths
 
+# Printed on stderr by the commands `paperglean health` replaces; they keep their output for one release.
+RETIRING = (
+    "`paperglean {command}` is retiring: `paperglean health` prints the same report as its `{section}` section, "
+    "with what needs attention."
+)
+
 
 def _date_arg(value: str) -> date:
     try:
@@ -84,8 +90,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     web_filter = web.add_mutually_exclusive_group()
     web_filter.add_argument("--date", type=_date_arg)
     web_filter.add_argument("--unread", action="store_true")
-    commands.add_parser("gate-status", help="Show the latest interest models")
-    commands.add_parser("quality-review", help="Review user and model quality ratings")
+    commands.add_parser(
+        "health", help="Report what needs attention, the topics, Quality, selection and rejections",
+    )
+    commands.add_parser(
+        "gate-status", help="Show the Membership Models, Explore feedback and the research map (retiring: use health)",
+    )
+    commands.add_parser("quality-review", help="Review user and model quality ratings (retiring: use health)")
     discover = commands.add_parser(
         "discover", help="Propose topics from cards you engaged with outside your topics, and flag topics to refine",
     )
@@ -216,6 +227,7 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
                            limit=args.limit, dry_run=args.dry_run, refresh=args.refresh, profile=profile))
         return 0
     if command == "gate-status":
+        print(RETIRING.format(command=command, section="topics"), file=sys.stderr)
         from paperglean.discovery import discovery_report
         from paperglean.membership import explore_auc, membership_status
 
@@ -264,6 +276,7 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         else:
             _print_json(list_deep_reads(db, profile, args.date, user_id=paths.user_id, skills=settings.deep_read))
     elif command == "quality-review":
+        print(RETIRING.format(command=command, section="quality"), file=sys.stderr)
         from paperglean.review import quality_review
 
         _print_json(quality_review(db, settings, profile))
@@ -273,6 +286,12 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         _print_json(discover(
             db, settings, profile, label=not args.no_llm, today=today, gate_dir=paths.gate_dir,
             themes_path=paths.topic_themes,
+        ))
+    elif command == "health":
+        from paperglean.health import health_report
+
+        _print_json(health_report(
+            db, settings, profile, today, gate_dir=paths.gate_dir, interest_path=paths.interest_model,
         ))
     elif command == "status":
         from paperglean.review import status_report

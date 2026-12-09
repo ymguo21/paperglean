@@ -18,8 +18,8 @@ from paperglean.discovery import TIERS
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.models import Path as QueuePath
 from paperglean.pipeline.coverage import (
-    Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, interest_ranks,
-    pre_qualities, pre_quality, tier_candidates, tier_windows,
+    Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, edition_bands,
+    edition_percentiles, interest_ranks, pre_qualities, tier_candidates, tier_windows,
 )
 from paperglean.profile import load_profile
 from paperglean.quality import ScreenedQuality
@@ -97,27 +97,59 @@ def test_pick_modes_and_ties():
     assert best(ids[:2], scores[:2], [0.9, 0.9], replace(config, mode="quality")) == (0, 0.9)
 
 
-def test_pre_read_quality():
-    assert pre_quality(rating_percentile=1.0, decision="oral") == pytest.approx(1.0)
-    assert pre_quality(rating_percentile=0.0, decision="poster") == 0.0
-    assert pre_quality(rating_percentile=0.5, decision="spotlight") == pytest.approx(0.5)
-    assert pre_quality(rating_percentile=0.5, decision=None) == 0.5
-    assert [pre_quality(rating_percentile=None, decision=kind) for kind in ("oral", "spotlight", "poster", None)] == [
-        1.0, 0.625, 0.125, 0.5,
-    ]
-
-
-def test_pre_read_quality_ranks_ratings_within_an_edition_and_averages_ties():
+def test_pre_read_quality_is_the_edition_percentile_with_decision_first():
     pool = [
-        VenueFacts(1, "iclr", 2026, 8.0, "oral"),
+        VenueFacts(1, "iclr", 2026, 3.0, "oral"),
         VenueFacts(2, "iclr", 2026, 4.0, "poster"),
         VenueFacts(3, "iclr", 2026, 4.0, "poster"),
         VenueFacts(4, "iclr", 2025, 4.0, "poster"),
         VenueFacts(5, "arxiv", None, None, None),
     ]
     priors = pre_qualities(pool, {1, 2, 3, 4, 5})
-    assert priors == pytest.approx({1: 0.7 * 2.5 / 3 + 0.3, 2: 0.7 / 3, 3: 0.7 / 3, 4: 0.35, 5: 0.5})
+    # An oral ranks above every poster whatever its rating; tied posters share the mid-rank of the base band.
+    assert priors == pytest.approx({1: 2 / 3 + 1 / 6, 2: 1 / 3, 3: 1 / 3, 4: 0.5, 5: 0.5})
     assert pre_qualities(pool, {2}) == {2: priors[2]}
+
+
+def test_pre_read_quality_bands_stack_by_share_and_spread_ratings_by_mid_rank():
+    pool = [
+        *(VenueFacts(paper_id, "neurips", 2026, float(paper_id), "poster") for paper_id in range(1, 9)),
+        VenueFacts(9, "neurips", 2026, None, "poster"),
+        VenueFacts(10, "neurips", 2026, 1.0, "spotlight"),
+        VenueFacts(11, "neurips", 2026, 2.0, "oral"),
+        VenueFacts(12, "neurips", 2026, 1.0, "untiered"),
+        VenueFacts(13, "neurips", 2026, None, None),
+    ]
+    (edition,) = edition_bands(pool)
+    assert edition.signal
+    assert {band: (round(entry.lower, 4), round(entry.upper, 4), entry.papers, entry.rated)
+            for band, entry in edition.bands.items()} == {
+        "base": (0.0, round(11 / 13, 4), 11, 9), "spotlight": (round(11 / 13, 4), round(12 / 13, 4), 1, 1),
+        "oral": (round(12 / 13, 4), 1.0, 1, 1),
+    }
+    q = edition_percentiles(pool)
+    width = 11 / 13
+    # Rated base-band papers spread over [0, 11/13] by mid-rank (ties averaged); unrated ones take the midpoint.
+    assert q[1] == pytest.approx(width * 1 / 9) and q[12] == pytest.approx(width * 1 / 9)
+    assert q[8] == pytest.approx(width * 8.5 / 9)
+    assert q[9] == q[13] == pytest.approx(width / 2)
+    assert q[10] == pytest.approx(11.5 / 13) and q[11] == pytest.approx(12.5 / 13)
+
+
+def test_pre_read_quality_without_ratings_uses_band_midpoints_and_without_signal_the_venue_quality():
+    pool = [
+        *(VenueFacts(paper_id, "icml", 2026, None, "poster") for paper_id in range(1, 10)),
+        VenueFacts(10, "icml", 2026, None, "spotlight"),
+        VenueFacts(11, "jmlr", None, None, None),
+        VenueFacts(12, "colt", 2026, None, "untiered"),
+        VenueFacts(13, "arxiv", None, None, None),
+    ]
+    venue_quality = {"jmlr": 0.85, "icml": 0.1}
+    q = pre_qualities(pool, set(range(1, 14)), venue_quality)
+    assert q[1] == pytest.approx(0.45) and q[10] == pytest.approx(0.95)
+    # Venue quality applies only to editions without in-venue signal.
+    assert (q[11], q[12], q[13]) == (0.85, 0.5, 0.5)
+    assert set(edition_percentiles(pool)) == set(range(1, 11))
 
 
 def test_interest_ranks_and_tier_draws():

@@ -18,6 +18,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 | "Archive this" in a deep-read conversation | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
 | "Set up Notion archiving" | [Archive a deep read](playbooks/deep-read.md#archive-a-deep-read) |
 | "Calibrate quality" | [Quality review](playbooks/quality-review.md) |
+| "Is PaperGlean healthy?" / "Why are so many papers rejected?" | Run `paperglean health` and walk through its `attention` items, using [Quality review](playbooks/quality-review.md), [Manage topics](playbooks/topics.md) and [Explain or tune settings](playbooks/settings.md) for the fixes |
 | "What settings can I tune?" / "Adjust my quotas / quality bar" | [Explain or tune settings](playbooks/settings.md) |
 | "Use a different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |
 | "Use another LLM provider" | [Explain or tune settings](playbooks/settings.md), [LLM backends](docs/llm-backends.md) |
@@ -111,9 +112,10 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run] [--refresh]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool. `--refresh` fetches conference or journal records again |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), each topic's Members, unread Members, covering cards and what the latest run screened and published (`topics`, with empty slots and why), whether the Interest loop draws Interest tiers and the Interest model's within-topic AUC (`interest_tiers`), and processing diagnostics |
-| `paperglean gate-status` | Agent | Show each topic's Membership Model (seeds, background, Member count, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method, cluster kind (core, adjacent, far) and interest tier (high, medium, low) |
+| `paperglean health` | Agent | One report: `attention` (actionable problems, each with what to do: high rejection rates and their main reason, Membership Model flags, a path that does not rank by Interest and why, no low Quality ratings for a `tau_q` suggestion, rejection hotspots); `topics` (each topic's Membership Model: seeds, background, Member count, seed recovery, screening agreement, `attention` flags; the research map; Explore hit rates by selection method, cluster kind and interest tier); `quality` (quality agreement, the calibration, threshold suggestion, disagreements); `selection` over `select.window_days` (per path and venue: screened, passed, rejections by reason, tries per card; per drawn tier; distinct clusters per card; novelty fallbacks; agreement of pre-read quality with Quality by venue); `rejections` (research-map clusters with two or more rejections, by reason, with titles) |
+| `paperglean gate-status` | Agent | Retiring: prints `health`'s `topics` section, with a notice on stderr |
 | `paperglean discover [--no-llm]` | Agent | Propose topics from cards you engaged with outside your topics (one cached LLM call; `--no-llm` skips it), with a preview of what each would bring; spread topics; topics whose Membership Model needs attention |
-| `paperglean quality-review` | Agent | Show quality agreement, the calibration, threshold suggestion, and disagreements |
+| `paperglean quality-review` | Agent | Retiring: prints `health`'s `quality` section, with a notice on stderr |
 
 ### Setup and maintenance
 
