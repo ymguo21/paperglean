@@ -7,6 +7,7 @@
   <title>Research Map · PaperGlean</title>
   <link rel="stylesheet" href="/cards.css">
   <link rel="stylesheet" href="/map.css">
+  <script src="/theme-init.js"></script>
   <script src="/theme.js" defer></script>
   <script type="module" src="/map.js"></script>
 </head>
@@ -25,15 +26,20 @@
           <span class="brand-name">PaperGlean</span>
         </a>
         <nav class="segmented page-nav" aria-label="PaperGlean pages">
-          <a href="/">Cards</a>
-          <a href="/map" aria-current="page">Map</a>
+          <a href="/" id="nav-cards">Cards</a>
+          <a href="/map" id="nav-map" aria-current="page">Map</a>
         </nav>
-        <div class="segmented map-path" id="map-path" role="group" aria-label="Reading path">
-          <button type="button" data-path="interest" aria-pressed="true">Interest</button>
-          <button type="button" data-path="explore" aria-pressed="false">Explore</button>
-        </div>
       </div>
+
+      <div class="segmented map-path" id="map-path" role="group" aria-label="Reading path">
+        <button type="button" data-path="interest" aria-pressed="true">Interest</button>
+        <button type="button" data-path="explore" aria-pressed="false">Explore</button>
+      </div>
+
       <div class="topbar-actions">
+        <button type="button" class="icon-button" id="map-refresh" aria-label="Refresh" title="Refresh map">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.7h-3.7"/></svg>
+        </button>
         <button type="button" class="theme-button" id="theme-toggle" aria-label="Theme: Auto" title="Switch theme (t)">
           <svg class="theme-icon icon-system" viewBox="0 0 20 20" aria-hidden="true">
             <rect x="3" y="4" width="14" height="10" rx="2"/>
@@ -55,9 +61,6 @@
             <path d="M16.2 12.1A6.5 6.5 0 0 1 7.9 3.8a6.5 6.5 0 1 0 8.3 8.3Z"/>
           </svg>
           <span class="theme-label" id="theme-label">Auto</span>
-        </button>
-        <button type="button" class="icon-button" id="map-refresh" aria-label="Refresh" title="Refresh map">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.7h-3.7"/></svg>
         </button>
       </div>
     </div>
@@ -87,18 +90,14 @@
           <button type="button" class="map-relayout" id="map-relayout" hidden
                   title="Put every paper back where the layout placed it">Restore layout</button>
           <div class="map-tooltip" id="map-tooltip" role="tooltip" hidden></div>
-          <div class="map-key" id="map-topic-key" aria-hidden="true">
+          <div class="map-key" id="map-topic-key"
+               title="Each line’s length is the true distance between its papers, at one scale; the distance between two points without a line means nothing. Drag a paper to turn it around the Card it hangs from.">
             <span><i class="card-key"></i>Read Card</span>
             <span><i class="card-key unread"></i>Unread Card</span>
-            <span><i class="card-key borrowed"></i>Card from elsewhere that covers a Member here</span>
-            <span><i class="member-key"></i>Member: pie = Interest, size = Quality percentile</span>
-            <span><i class="member-key prior"></i>Interest prior only</span>
+            <span id="key-borrowed" hidden><i class="card-key borrowed"></i>Borrowed Card</span>
+            <span><i class="member-key"></i>Member (pie = Interest, size = Quality; hollow = prior)</span>
             <span><i class="seed-key"></i>Seed</span>
-            <span><i class="line-key"></i>To the nearest Card, darker = more covered</span>
-            <span>
-              Each line’s length is the true distance, at one scale; points without a line between them are not
-              placed by distance. Drag a paper to turn it around the Card it hangs from.
-            </span>
+            <span><i class="line-key"></i>Darker line = closer to covered</span>
           </div>
           <div class="segmented map-arrange" id="map-arrange" role="group" aria-label="Arrange Clusters" hidden>
             <button type="button" data-arrange="map" aria-pressed="true"
@@ -106,11 +105,10 @@
             <button type="button" data-arrange="principles" aria-pressed="false"
                     title="Across: Quality share. Up: Interest">Principles</button>
           </div>
-          <div class="map-key" id="map-explore-key" aria-hidden="true" hidden>
-            <span><i class="member-key"></i>Pie = Interest</span>
-            <span><i class="member-key prior"></i>Interest prior only</span>
-            <span><i class="member-key size"></i>Size = Quality share: papers in the top 30%</span>
-            <span><i class="arc-key"></i>Arc = covered share chosen above</span>
+          <div class="map-key" id="map-explore-key" hidden>
+            <span><i class="member-key"></i>Pie = Interest (hollow = prior)</span>
+            <span><i class="member-key size"></i>Size = Quality share</span>
+            <span><i class="ring-key"></i>Ring = selected progress</span>
           </div>
         </div>
         <aside class="map-detail" id="map-detail" aria-label="Selected point"></aside>
@@ -119,36 +117,5 @@
     </section>
   </main>
 
-  <template id="glyph-interest">
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" stroke-width="1.3"/>
-      <path d="M10 10V2.8a7.2 7.2 0 0 1 6.2 10.9Z" fill="currentColor"/>
-    </svg>
-  </template>
-  <template id="glyph-line">
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="m4 14 12-8" fill="none" stroke="currentColor" stroke-width="1.4"/>
-      <circle cx="4" cy="14" r="2" fill="currentColor"/>
-      <circle cx="16" cy="6" r="2" fill="currentColor"/>
-    </svg>
-  </template>
-  <template id="glyph-arc">
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="4.5" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.3"/>
-      <path d="M10 2.8a7.2 7.2 0 1 1-6.2 10.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-    </svg>
-  </template>
-  <template id="glyph-card">
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <rect x="2.5" y="5.5" width="7.5" height="7.5" rx="1.6" fill="currentColor"/>
-      <rect x="11" y="8" width="6.5" height="6.5" rx="1.4" fill="currentColor" fill-opacity=".4"/>
-    </svg>
-  </template>
-  <template id="glyph-quality">
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="4" cy="11.5" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/>
-      <circle cx="13.5" cy="10" r="4.8" fill="none" stroke="currentColor" stroke-width="1.5"/>
-    </svg>
-  </template>
 </body>
 </html>

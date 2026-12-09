@@ -39,6 +39,7 @@ STATIC = {
     "/map.css": ("map.css", "text/css; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
+    "/theme-init.js": ("theme-init.js", "text/javascript; charset=utf-8"),
 }
 MAP_ROUTES = {"/api/map", "/api/map/topic", "/api/map/cluster"}
 MAP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")

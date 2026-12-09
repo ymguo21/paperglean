@@ -198,7 +198,8 @@ def test_cards_use_active_topic_names_and_other(server):
 
 @pytest.mark.parametrize(("path", "media"), [
     ("/map?path=explore", "text/html"), ("/map.css", "text/css"),
-    ("/map.js", "text/javascript"), ("/theme.js", "text/javascript"), ("/api/map", "application/json"),
+    ("/map.js", "text/javascript"), ("/theme.js", "text/javascript"), ("/theme-init.js", "text/javascript"),
+    ("/api/map", "application/json"),
 ])
 def test_map_routes_have_strict_security_headers(server, path, media):
     status, headers, body = request(server, "GET", path)
@@ -212,10 +213,27 @@ def test_map_routes_have_strict_security_headers(server, path, media):
         "base-uri 'none'; frame-ancestors 'none'"
     )
     if media == "text/html":
-        assert b'<html lang="en">' in body and b'<a href="/map" aria-current="page">Map</a>' in body
+        assert b'<html lang="en">' in body and b'<a href="/map" id="nav-map" aria-current="page">Map</a>' in body
         assert b"__PAPERGLEAN_TOKEN__" not in body and b"<canvas" in body
     assert request(server, "GET", path, headers={"Host": f"other.test:{server.server_port}"})[0] == 403
-    assert b'<a href="/map">Map</a>' in request(server, "GET", "/")[2]
+    assert b'<a href="/map" id="nav-map">Map</a>' in request(server, "GET", "/")[2]
+
+
+def test_cards_and_map_share_one_header_and_apply_the_theme_before_painting():
+    pages = [(RESOURCES / "web" / name).read_text() for name in ("index.html", "map.html")]
+
+    def shared(page):
+        leading = page[page.index('<div class="topbar-leading">'):page.index("</nav>", page.index('class="segmented page-nav"'))]
+        theme = page[page.index('<button type="button" class="theme-button"'):page.index("</header>")]
+        return leading.replace(' aria-current="page"', ""), theme
+
+    assert shared(pages[0]) == shared(pages[1])
+    for page in pages:
+        # The theme script runs before the body, so a saved theme never flashes the default one.
+        assert page.index('<script src="/theme-init.js"></script>') < page.index("<body")
+        # Refresh, then the theme button, end the bar on both pages, so page-specific buttons never move them.
+        refresh = 'id="refresh"' if 'id="refresh"' in page else 'id="map-refresh"'
+        assert page.index(refresh) < page.index('id="theme-toggle"') < page.index("</header>")
 
 
 def test_pages_name_the_selection_values_apart_from_the_readers_ratings():

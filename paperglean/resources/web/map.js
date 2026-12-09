@@ -1,7 +1,6 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const attributes = ["coverage", "quality", "interest"];
 const names = { interest: "Interest", coverage: "Coverage", quality: "Quality" };
 const circle = 2 * Math.PI;
 const dialStart = -Math.PI / 2;
@@ -15,6 +14,11 @@ const qualityText = value => value == null ? "—" : String(Math.round(value * 1
 const plural = (count, word) => `${number.format(count)} ${count === 1 ? word : `${word}s`}`;
 const QUALITY_HINT = "Quality percentile: the paper’s estimated percentile among accepted ICLR, ICML and NeurIPS "
   + "papers (ML conference calibration)";
+const MAP_COLORS = [
+  "interest", "coverage", "quality", "interest-ring", "card-read", "card-unread", "line", "seed",
+];
+// Each progress row's colour, which the Cluster rings take when that row is selected.
+const RING_COLORS = { coverage: "coverage", quality: "quality", interest: "interest-ring" };
 // The principles plot's Quality-share axis runs from 0 to this; Clusters above it sit at its edge.
 const QUALITY_AXIS = .5;
 // Besides Clusters with Interest evidence, label this many of the highest Quality shares.
@@ -50,14 +54,12 @@ function external(url, text = "Open ↗") {
   }
 }
 
-function metric(attribute, { label = names[attribute], scope, value, text, note, glyph, title, footnote, bar = true }) {
+function metric(attribute, { label = names[attribute], scope, value, text, note, title, bar = true }) {
   const row = el("div", `map-metric ${attribute}`);
   row.dataset.attribute = attribute;
   if (title) row.title = title;
   const head = el("div", "map-metric-head");
-  const name = el("span", "map-metric-name", label);
-  if (glyph) name.append($(`glyph-${glyph}`).content.cloneNode(true));
-  head.append(name);
+  head.append(el("span", "map-metric-name", label));
   if (scope) head.append(el("span", "map-metric-scope", scope));
   if (note) head.append(note);
   const amount = el("span", "map-metric-value", text ?? (value == null ? "—" : percent(value)));
@@ -71,39 +73,63 @@ function metric(attribute, { label = names[attribute], scope, value, text, note,
     meter.setAttribute("aria-valuetext", amount.textContent);
     row.append(meter);
   }
-  if (footnote) row.append(el("p", "map-metric-note", footnote));
+  return row;
+}
+
+// One progress row: what share is covered, as a large percentage, its count and a thick bar. Settings notes live in
+// the row's tooltip.
+function progressRow(attribute, { scope, share, count, tip }) {
+  const row = el("div", `map-progress-row ${attribute}`);
+  row.dataset.attribute = attribute;
+  row.title = tip;
+  const head = el("div", "map-progress-head");
+  head.append(el("span", "map-progress-name", names[attribute]), el("span", "map-progress-scope", scope));
+  const figures = el("div", "map-progress-figures");
+  // Small shares keep a decimal, so 3.6% does not read as 4%.
+  const shown = share == null ? "—" : share < .1 ? `${(share * 100).toFixed(1)}%` : percent(share);
+  const value = el("span", "map-progress-value", shown);
+  figures.append(value, el("span", "map-progress-count", count));
+  const meter = el("progress", "map-progress-bar");
+  meter.max = 1;
+  meter.value = share ?? 0;
+  meter.setAttribute("aria-label", `${names[attribute]}, ${scope}`);
+  meter.setAttribute("aria-valuetext", `${value.textContent}, ${count}`);
+  row.append(head, figures, meter);
   return row;
 }
 
 // Three covered shares: of all papers, of the top by Quality percentile, and of the top by Interest (or the
 // engagement rate on rated Cards while the path does not rank by Interest).
-function progressRows(progress, meta, { glyphs = false, unit = "Member", brief = false } = {}) {
+function progressRows(progress, meta, { unit = "Member" } = {}) {
   const top = `Top ${percent(meta.top_fraction)}`;
-  const counted = ({ covered, count }) => `${number.format(Math.round(covered * 10) / 10)} of ${plural(count, unit)}`
-    + " covered: a Card in the coverage window reaches the similarity cap for them";
-  return attributes.map(attribute => {
-    const glyph = !glyphs ? null : attribute !== "coverage" ? attribute : state.path === "explore" ? "arc" : "line";
-    const item = progress[attribute];
-    if (attribute === "coverage") {
-      return metric(attribute, { scope: `All ${unit}s`, value: item.share, glyph, title: counted(item) });
-    }
-    if (attribute === "quality") {
-      return metric(attribute, {
-        scope: `${top} by Quality percentile`, value: item.share, glyph,
-        title: `${counted(item)}. Papers tied at the cut count in part. ${QUALITY_HINT}.`,
-      });
-    }
-    if (item.ranked) {
-      return metric(attribute, { scope: `${top} by Interest`, value: item.share, glyph, title: counted(item) });
-    }
-    return metric(attribute, {
-      scope: "Engaged / rated Cards", value: item.share, glyph,
-      text: item.rated ? `${number.format(item.engaged)} / ${number.format(item.rated)}` : "—",
-      title: "Cards rated 4–5 or marked for deep reading, out of Cards with feedback the Interest model counts. "
-        + `Interest ranking is off. ${item.reason ?? ""}`.trim(),
-      footnote: brief ? "Interest ranking is off." : `Interest ranking is off. ${item.reason ?? ""}`.trim(),
-    });
-  });
+  const amount = value => number.format(Math.round(value * 10) / 10);
+  const covered = ({ covered, count }) => `${amount(covered)} / ${number.format(count)} covered`;
+  const meaning = "covered: a Card in the coverage window reaches the similarity cap for them";
+  const { coverage, quality, interest } = progress;
+  return [
+    progressRow("coverage", {
+      scope: `All ${unit}s`, share: coverage.share, count: covered(coverage),
+      tip: `${amount(coverage.covered)} of ${plural(coverage.count, unit)} ${meaning}`,
+    }),
+    progressRow("quality", {
+      scope: `${top} by Quality percentile`, share: quality.share, count: covered(quality),
+      tip: `${amount(quality.covered)} of the ${plural(quality.count, unit)} with the highest Quality percentile `
+        + `${meaning}. Papers tied at the cut count in part. ${QUALITY_HINT}.`,
+    }),
+    interest.ranked
+      ? progressRow("interest", {
+        scope: `${top} by Interest`, share: interest.share, count: covered(interest),
+        tip: `${amount(interest.covered)} of the ${plural(interest.count, unit)} you are likeliest to engage with `
+          + meaning,
+      })
+      : progressRow("interest", {
+        scope: "Engaged / rated Cards", share: interest.share,
+        count: interest.rated
+          ? `${number.format(interest.engaged)} / ${number.format(interest.rated)} engaged` : "No feedback yet",
+        tip: `Interest ranking is off. ${interest.reason ?? ""} Until it is on, this row shows engagement: Cards rated `
+          + "4–5 or marked for deep reading, out of Cards with feedback the Interest model counts.",
+      }),
+  ];
 }
 
 function scopeParams() {
@@ -112,6 +138,8 @@ function scopeParams() {
   return {
     path, topic: query.get("topic") || "", venue: query.get("venue") || "",
     card: query.get("card") || "", cluster: query.get("cluster") || "",
+    // The Cards page's date or unread view, carried so its link brings the reader back there.
+    date: query.get("date") || "", unread: query.get("unread") === "1" ? "1" : "",
   };
 }
 
@@ -128,8 +156,18 @@ const requests = new Map();
 function mapUrl(scope) {
   const query = new URLSearchParams({ path: scope.path });
   const keys = scope.path === "interest" ? ["topic", "card"] : ["venue", "cluster"];
-  for (const key of keys) if (scope[key]) query.set(key, scope[key]);
+  for (const key of [...keys, "date", "unread"]) if (scope[key]) query.set(key, scope[key]);
   return `/map?${query}`;
+}
+
+// Cards opens on the same filter as the map, at the date the reader came from.
+function cardsUrl(scope) {
+  const query = new URLSearchParams();
+  if (scope.unread) query.set("unread", "1");
+  else if (scope.date) query.set("date", scope.date);
+  query.set("queue", scope.path);
+  if (scope.path === "interest" && scope.topic) query.set("topic", scope.topic);
+  return `/?${query}`;
 }
 
 function setScope(changes) {
@@ -177,6 +215,7 @@ async function load() {
   const scope = state;
   const explore = scope.path === "explore";
   view = selection = null;
+  $("nav-cards").href = cardsUrl(scope);
   for (const control of $("map-path").querySelectorAll("button")) {
     control.setAttribute("aria-pressed", String(control.dataset.path === scope.path));
   }
@@ -211,9 +250,7 @@ async function load() {
     let data = meta;
     if (!explore && scope.topic) data = await getData("/api/map/topic", { id: scope.topic });
     if (revision !== run) return;
-    $("map-progress").replaceChildren(...progressRows(data.progress, meta, {
-      glyphs: true, unit: explore ? "paper" : "Member",
-    }));
+    $("map-progress").replaceChildren(...progressRows(data.progress, meta, { unit: explore ? "paper" : "Member" }));
     $("map-progress").hidden = false;
     $("map-progress").classList.toggle("selectable", explore);
     if (explore) arcSwitch();
@@ -224,7 +261,7 @@ async function load() {
       if (!overview.has_map) return status("The Research Map has not been built yet.");
       if (!meta.clusters.length) return status("No Explore papers have been placed on the Research Map.");
       const points = meta.clusters.map(item => point(item, "cluster", [item.x, item.y]));
-      view = { points, edges: [], seedEdges: [], cardEdges: [], data, explore, anchors: meta.anchors };
+      view = { points, edges: [], seedEdges: [], cardEdges: [], data, explore };
       showPlot(points.find(item => String(item.data.id) === scope.cluster && scope.cluster));
     } else if (scope.topic) {
       const points = [
@@ -273,7 +310,7 @@ function renderTopics(meta) {
     link.href = mapUrl({ ...state, ...target });
     const head = el("span", "map-topic-head");
     head.append(el("span", "map-topic-name", topic.name), el("span", "map-topic-count", plural(topic.count, "Member")));
-    link.append(head, ...progressRows(topic.progress, meta, { brief: true }));
+    link.append(head, ...progressRows(topic.progress, meta));
     link.addEventListener("click", event => {
       if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
@@ -297,6 +334,8 @@ function parentKey(item) {
 
 function showPlot(initial) {
   $("map-topic-key").hidden = view.explore;
+  const borrowed = view.points.some(item => item.kind === "card" && item.data.in_topic === false);
+  $("key-borrowed").hidden = view.explore || !borrowed;
   $("map-explore-key").hidden = !view.explore;
   $("map-arrange").hidden = !view.explore;
   $("map-split").hidden = false;
@@ -336,7 +375,8 @@ function pills(...labels) {
 
 function cardOrigin(data) {
   if (data.in_topic !== false) return null;
-  return `Borrowed from ${data.source ?? (data.path === "explore" ? "Explore" : "another Topic")}: it covers a Member here`;
+  const source = data.source ?? (data.path === "explore" ? "Explore" : "another Topic");
+  return `Borrowed from ${source}: it covers a Member here`;
 }
 
 function interestMetric(value, prior) {
@@ -442,7 +482,6 @@ function renderCluster(panel, data) {
       }),
       metric("coverage", { label: "Covered", scope: `${top} by Quality percentile`, value: data.coverage.quality }),
       metric("coverage", { label: "Covered", scope: `${top} by Interest`, value: data.coverage.interest }),
-      metric("coverage", { label: "Coverage gain, mean", value: data.gain, text: exact(data.gain) }),
     );
   }
   panel.append(metrics);
@@ -920,7 +959,8 @@ class Scatterplot {
     const { width, height, zoom } = this;
     const frame = { left: 62, right: width - 34, top: 30, bottom: height - 52 };
     const scores = points.map(item => 1 + 4 * (item.data.interest ?? 0));
-    const low = Math.floor(Math.min(...scores) * 2) / 2, high = Math.max(low + .5, Math.ceil(Math.max(...scores) * 2) / 2);
+    const low = Math.floor(Math.min(...scores) * 2) / 2;
+    const high = Math.max(low + .5, Math.ceil(Math.max(...scores) * 2) / 2);
     const zoomed = (x, y) => [(x - width / 2) * zoom + width / 2, (y - height / 2) * zoom + height / 2];
     const at = (share, score) => zoomed(
       frame.left + Math.min(Math.max(share, 0), QUALITY_AXIS) / QUALITY_AXIS * (frame.right - frame.left),
@@ -1006,7 +1046,8 @@ class Scatterplot {
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     pen.clearRect(0, 0, width, height);
     const style = getComputedStyle(this.canvas);
-    const palette = Object.fromEntries(attributes.map(key => [key, style.getPropertyValue(`--map-${key}`).trim()]));
+    // Map colours come from map.css, per theme, so the canvas follows the Cards page palette.
+    const palette = Object.fromEntries(MAP_COLORS.map(key => [key, style.getPropertyValue(`--map-${key}`).trim()]));
     for (const key of ["surface", "text", "text-2", "muted", "faint", "border-strong"]) {
       palette[key] = style.getPropertyValue(`--${key}`).trim();
     }
@@ -1035,7 +1076,7 @@ class Scatterplot {
     for (const edge of seeds) {
       const { from, to } = edge;
       pen.globalAlpha = this.alpha(`seed-${from.item.key}-${to.item.key}`, focus ? .12 : .35);
-      pen.strokeStyle = palette.quality;
+      pen.strokeStyle = palette.seed;
       pen.lineWidth = .9;
       pen.save();
       pen.setLineDash([3, 3]);
@@ -1049,9 +1090,9 @@ class Scatterplot {
     for (const edge of backbone) {
       const { from, to, segments, weak } = edge;
       const strong = this.connected(edge, focus, neighbors);
-      const opacity = focus && !strong ? .25 : weak ? .3 : .62;
+      const opacity = focus && !strong ? .35 : weak ? .5 : .95;
       pen.globalAlpha = this.alpha(`backbone-${from.item.key}-${to.item.key}`, opacity);
-      pen.strokeStyle = palette.text;
+      pen.strokeStyle = palette.line;
       pen.lineWidth = 1.8;
       pen.lineCap = "round";
       pen.beginPath();
@@ -1118,8 +1159,7 @@ class Scatterplot {
     pen.beginPath();
     pen.roundRect(x - r, y - r, 2 * r, 2 * r, Math.min(3, r / 2));
     pen.save();
-    if (!read) pen.globalAlpha *= .45;
-    pen.fillStyle = read ? colors.text : colors.muted;
+    pen.fillStyle = colors[read ? "card-read" : "card-unread"];
     pen.fill();
     pen.restore();
     pen.strokeStyle = colors.surface;
@@ -1157,12 +1197,12 @@ class Scatterplot {
       pen.closePath();
       pen.fillStyle = colors.surface;
       pen.fill();
-      pen.strokeStyle = colors.quality;
+      pen.strokeStyle = colors.seed;
       pen.lineWidth = 1.5;
       pen.stroke();
     } else {
       this.drawDial(x, y, r, data.interest, data.interest_prior, colors);
-      if (kind === "cluster") this.drawCoverageArc(x, y, r, data.coverage[arcMode], colors);
+      if (kind === "cluster") this.drawCoverageArc(x, y, r, data.coverage[arcMode], colors[RING_COLORS[arcMode]]);
     }
     if (item === selection) {
       pen.beginPath();
@@ -1173,49 +1213,29 @@ class Scatterplot {
     }
   }
 
-  // The covered share the selected top row counts, as a blue arc around the Cluster from twelve o'clock.
-  drawCoverageArc(x, y, r, share, colors) {
+  // The covered share the selected top row counts, as a ring in that row's colour, from twelve o'clock.
+  drawCoverageArc(x, y, r, share, color) {
     if (!share) return;
     const pen = this.pen;
     pen.beginPath();
     pen.arc(x, y, r + 2.8, dialStart, dialStart + circle * Math.min(1, share));
     pen.lineWidth = 2.4;
     pen.lineCap = "round";
-    pen.strokeStyle = colors.coverage;
+    pen.strokeStyle = color;
     pen.stroke();
   }
 
-  // Explore labels: each active Topic as "◆ name" by the Cluster holding most of its Members (map only, always
-  // shown), then Clusters with Interest evidence and the highest Quality shares. A label avoids other labels and
-  // pie glyphs; hollow glyphs may sit under it.
+  // Explore labels name Clusters with Interest evidence and the highest Quality shares. A label avoids other labels
+  // and pie glyphs; hollow glyphs may sit under it.
   drawLabels(colors) {
     const { width, height, pen } = this;
+    const font = "500 11px system-ui";
     const controls = { x: width - 52, y: 0, w: 52, h: 52 };
     const solid = this.layout.filter(point => !point.item.data.interest_prior);
-    const byId = new Map(this.layout.map(point => [point.item.data.id, point]));
     const free = (box, own) => box.x > 2 && box.y > 2 && box.x + box.w < width - 2 && box.y + box.h < height - 2
       && !overlapsBox(box, controls, 2) && !this.labels.some(label => overlapsBox(box, label, 2))
       && !solid.some(point => point !== own && coversPoint(box, point));
-    const place = (point, text, strong) => {
-      pen.font = strong ? "650 11.5px system-ui" : "500 11px system-ui";
-      const w = Math.ceil(pen.measureText(text).width) + 2, h = 14, gap = point.r + 5;
-      const { x, y } = point;
-      const options = [[x + gap, y - h / 2], [x - gap - w, y - h / 2], [x - w / 2, y - gap - h], [x - w / 2, y + gap]];
-      for (const [left, top] of options) {
-        const box = { x: left, y: top, w, h, point, text, strong };
-        if (free(box, point)) return this.labels.push(box);
-      }
-      if (strong) {
-        const [left, top] = options[0];
-        this.labels.push({ x: left, y: top, w, h, point, text, strong });
-      }
-    };
-    if (this.blend === 0) {
-      for (const anchor of view.anchors ?? []) {
-        const point = byId.get(anchor.cluster);
-        if (point) place(point, `◆ ${anchor.name}`, true);
-      }
-    }
+    pen.font = font;
     const shares = this.layout.map(point => point.item.data.quality_share ?? 0).sort((a, b) => b - a);
     const highQuality = shares[Math.min(shares.length, LABELED_QUALITY) - 1] ?? 1;
     const named = this.layout
@@ -1223,16 +1243,28 @@ class Scatterplot {
         || (point.item.data.quality_share ?? 0) >= highQuality)
       .sort((a, b) => Number(b.item === selection) - Number(a.item === selection)
         || b.item.data.interest - a.item.data.interest || a.item.data.id - b.item.data.id);
-    for (const point of named) place(point, shortName(point.item.data.label), false);
-    for (const { x, y, h, text, strong } of this.labels) {
-      pen.font = strong ? "650 11.5px system-ui" : "500 11px system-ui";
-      pen.textAlign = "left";
-      pen.textBaseline = "middle";
-      pen.lineJoin = "round";
-      pen.lineWidth = 3;
+    for (const point of named) {
+      const text = shortName(point.item.data.label);
+      const w = Math.ceil(pen.measureText(text).width) + 2, h = 14, gap = point.r + 5;
+      const { x, y } = point;
+      const spots = [[x + gap, y - h / 2], [x - gap - w, y - h / 2], [x - w / 2, y - gap - h], [x - w / 2, y + gap]];
+      for (const [left, top] of spots) {
+        const box = { x: left, y: top, w, h, point, text };
+        if (free(box, point)) {
+          this.labels.push(box);
+          break;
+        }
+      }
+    }
+    pen.textAlign = "left";
+    pen.textBaseline = "middle";
+    pen.lineJoin = "round";
+    pen.lineWidth = 3;
+    for (const { x, y, h, text } of this.labels) {
+      // A halo in the surface colour keeps the text legible over lines and hollow glyphs.
       pen.strokeStyle = colors.surface;
       pen.strokeText(text, x + 1, y + h / 2);
-      pen.fillStyle = strong ? colors.text : colors["text-2"] || colors.muted;
+      pen.fillStyle = colors["text-2"] || colors.muted;
       pen.fillText(text, x + 1, y + h / 2);
     }
   }

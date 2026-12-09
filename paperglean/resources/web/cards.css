@@ -249,9 +249,15 @@ kbd {
 
 [hidden] { display: none !important; }
 
-/* Top bar */
+/* Top bar: identical on the Cards and Map pages, so it stays put while the content cross-fades between them. */
+
+@view-transition { navigation: auto; }
+
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: 180ms; }
 
 .topbar {
+  view-transition-name: topbar;
   position: sticky;
   top: 0;
   z-index: 20;

@@ -1,35 +1,61 @@
-/* Research Map colors share the Cards page's paper and ink tokens. */
+/* Research Map colours, per theme, drawn from the Cards page palette (cards.css) and kept soft. In every theme the
+   Interest pie, and the three progress colours (Coverage, Quality, Interest ring) stay distinct from one another. */
 :root,
 :root[data-theme="light"] {
-  --map-interest: #a74e3c;
-  --map-coverage: #3c61b4;
-  --map-quality: #237657;
+  --map-interest: #c06a52;
+  --map-interest-ring: #8a63b8;
+  --map-coverage: #4f7cc4;
+  --map-quality: #b8862a;
+  --map-card-read: #4c5668;
+  --map-card-unread: #cdd3dd;
+  --map-line: #b3bccb;
+  --map-seed: #3f9a78;
 }
 
 :root[data-theme="sage"] {
-  --map-interest: #9a503f;
-  --map-coverage: #3d6292;
-  --map-quality: #286a49;
+  --map-interest: #ad634e;
+  --map-interest-ring: #7b5c9b;
+  --map-coverage: #2f6f80;
+  --map-quality: #9c7a24;
+  --map-card-read: #48594e;
+  --map-card-unread: #bccabf;
+  --map-line: #a2b4a7;
+  --map-seed: #3c7e55;
 }
 
 :root[data-theme="warm"] {
-  --map-interest: #9f5036;
-  --map-coverage: #415e99;
-  --map-quality: #336c4d;
+  --map-interest: #b05a3b;
+  --map-interest-ring: #7e5b8e;
+  --map-coverage: #41678f;
+  --map-quality: #96781f;
+  --map-card-read: #5b4d41;
+  --map-card-unread: #d4c7b4;
+  --map-line: #bcad96;
+  --map-seed: #4f7d58;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --map-interest: #e09a81;
-    --map-coverage: #86a9ed;
-    --map-quality: #6cbd9c;
+  :root:not([data-theme="light"]):not([data-theme="sage"]):not([data-theme="warm"]) {
+    --map-interest: #e0957d;
+    --map-interest-ring: #b89be6;
+    --map-coverage: #7ea8ee;
+    --map-quality: #dfb35b;
+    --map-card-read: #a9b5c7;
+    --map-card-unread: #3b475b;
+    --map-line: #4a586f;
+    --map-seed: #5fbf95;
   }
 }
 
 :root[data-theme="dark"] {
-  --map-interest: #e09a81;
-  --map-coverage: #86a9ed;
-  --map-quality: #6cbd9c;
+  --map-interest: #e0957d;
+  --map-interest-ring: #b89be6;
+  --map-coverage: #7ea8ee;
+  --map-quality: #dfb35b;
+  --map-card-read: #a9b5c7;
+  --map-card-unread: #3b475b;
+  --map-line: #4a586f;
+  --map-seed: #5fbf95;
 }
 
 .map-page {
@@ -39,7 +65,6 @@
   overflow: hidden;
 }
 
-.map-page .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; }
 .map-page .topbar { flex: 0 0 auto; }
 
 .map-shell {
@@ -89,13 +114,54 @@
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
-.map-progress > .map-metric { padding: 13px 16px 14px; }
-.map-progress > .map-metric + .map-metric { border-left: 1px solid var(--border); }
+.map-progress-row.coverage, .map-metric.coverage { --metric-color: var(--map-coverage); }
+.map-progress-row.quality, .map-metric.quality { --metric-color: var(--map-quality); }
+/* The Interest progress colour differs from the Interest pie, so its ring is never read as the pie. */
+.map-progress-row.interest { --metric-color: var(--map-interest-ring); }
 .map-metric.interest, .map-palette-interest { --metric-color: var(--map-interest); }
-.map-metric.coverage { --metric-color: var(--map-coverage); }
-.map-metric.quality { --metric-color: var(--map-quality); }
+
+.map-progress-row { min-width: 0; padding: 12px 16px 14px; }
+.map-progress > .map-progress-row + .map-progress-row { border-left: 1px solid var(--border); }
+.map-progress-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; }
+.map-progress-name { color: var(--text); font-size: 12.5px; font-weight: 600; }
+.map-progress-scope {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-progress-figures { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 3px 0 8px; }
+.map-progress-value {
+  color: var(--metric-color);
+  font: 650 26px/1.1 var(--display);
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.map-progress-count { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.map-progress-bar {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--metric-color) 14%, var(--surface-2));
+  overflow: hidden;
+}
+.map-progress-bar::-webkit-progress-bar { background: transparent; }
+.map-progress-bar::-webkit-progress-value { background: var(--metric-color); border-radius: 8px; }
+.map-progress-bar::-moz-progress-bar { background: var(--metric-color); border-radius: 8px; }
+
+/* A Topic card on the overview repeats the rows, more compactly. */
+.map-topic .map-progress-row { padding: 0; }
+.map-topic .map-progress-value { font-size: 20px; }
+.map-topic .map-progress-figures { margin: 1px 0 5px; }
 
 .map-metric-head {
   display: flex;
@@ -116,7 +182,6 @@
   font-weight: 600;
 }
 
-.map-metric-name svg { width: 17px; height: 17px; color: var(--metric-color); }
 .map-metric-value { margin-left: auto; color: var(--metric-color); font-weight: 600; }
 .map-metric-value, .map-pill, .map-topic-count { font-variant-numeric: tabular-nums; }
 
@@ -179,7 +244,6 @@
 
 .map-topic-name { font: 650 16px/1.35 var(--display); letter-spacing: -.02em; }
 .map-topic-count { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
-.map-topic .map-metric-head { margin-bottom: 5px; }
 
 .map-split {
   display: grid;
@@ -237,11 +301,12 @@
 .map-arrange { position: absolute; top: 11px; left: 11px; background: var(--surface); }
 .map-arrange[hidden] { display: none; }
 
-.map-progress.selectable > .map-metric { cursor: pointer; transition: box-shadow .15s, background .15s; }
-.map-progress.selectable > .map-metric:hover { background: var(--surface-2); }
-.map-progress.selectable > .map-metric[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--map-coverage) 7%, var(--surface));
-  box-shadow: inset 0 -2px 0 var(--map-coverage);
+.map-progress.selectable > .map-progress-row { cursor: pointer; transition: box-shadow .15s, background .15s; }
+.map-progress.selectable > .map-progress-row:hover { background: var(--surface-2); }
+/* The selected row is marked in its own colour, the colour the Cluster rings take. */
+.map-progress.selectable > .map-progress-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--metric-color) 8%, var(--surface));
+  box-shadow: inset 0 -3px 0 var(--metric-color);
 }
 .map-relayout:hover { border-color: var(--border-strong); }
 
@@ -262,16 +327,17 @@
   color: var(--muted);
   font-size: 11px;
   line-height: 1.4;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: help;
 }
 
 .map-key[hidden] { display: none; }
 .map-key span { display: inline-flex; align-items: center; gap: 5px; }
 .map-key i { display: inline-block; flex: none; width: 8px; height: 8px; }
-.card-key { border-radius: 2px; background: var(--text); }
-.card-key.unread { background: color-mix(in srgb, var(--muted) 45%, var(--surface)); }
+.card-key { border-radius: 2px; background: var(--map-card-read); }
+.card-key.unread { background: var(--map-card-unread); }
 .card-key.borrowed { outline: 1.2px dashed var(--map-coverage); outline-offset: 1.5px; }
-.seed-key { width: 7px; height: 7px; border: 1.3px solid var(--map-quality); transform: rotate(45deg); }
+.seed-key { width: 7px; height: 7px; border: 1.3px solid var(--map-seed); transform: rotate(45deg); }
 .map-key .member-key {
   width: 10px;
   height: 10px;
@@ -279,13 +345,12 @@
   border-radius: 50%;
   background: conic-gradient(var(--map-interest) 0 40%, var(--surface) 0);
 }
-.map-key .member-key.prior { border: 1.2px dashed var(--muted); background: var(--surface); }
-.map-key .line-key { width: 16px; height: 2px; background: var(--map-coverage); }
-.map-key .member-key.size { width: 14px; height: 14px; border-color: var(--muted); background: var(--surface); }
-.map-key .arc-key {
+.map-key .member-key.size { width: 13px; height: 13px; border-color: var(--muted); background: var(--surface); }
+.map-key .line-key { width: 16px; height: 2px; background: linear-gradient(90deg, transparent, var(--map-coverage)); }
+.map-key .ring-key {
   width: 12px;
   height: 12px;
-  border: 2px solid var(--map-coverage);
+  border: 2px solid var(--muted);
   border-left-color: transparent;
   border-bottom-color: transparent;
   border-radius: 50%;
@@ -312,7 +377,6 @@
 
 .map-tooltip[hidden] { display: none; }
 .map-tooltip strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-.map-metric-note { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 
 .map-card-list { display: grid; gap: 7px; margin: 4px 0 0; padding: 0; list-style: none; }
 .map-card-list li { display: grid; gap: 1px; padding-left: 9px; border-left: 3px solid var(--text); }
@@ -395,7 +459,9 @@
 @media (max-width: 760px) {
   .map-shell { padding-inline: 12px; gap: 12px; }
   .map-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 55dvh) auto; }
-  .map-progress > .map-metric { padding: 10px 9px; }
+  .map-progress-row { padding: 10px 10px 12px; }
+  .map-key { bottom: 8px; left: 8px; right: 8px; gap: 2px 9px; padding: 3px 7px; font-size: 10.5px; }
+  .map-progress-value { font-size: 22px; }
   .map-page { height: auto; min-height: 100dvh; overflow: visible; }
   .map-detail { max-height: none; }
 }
@@ -404,5 +470,5 @@
   .map-page .topbar-leading { gap: 6px; }
   .map-path button { padding: 0 7px; }
   .map-page .topbar-actions { gap: 0; }
-  .map-progress .map-metric-name { flex-basis: 100%; }
+  .map-progress-scope { white-space: normal; }
 }

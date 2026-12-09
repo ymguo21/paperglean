@@ -30,8 +30,8 @@ const openReasons = new Set();
 const openWhy = new Set();
 let chosenDate = initialView.get("date");
 let unread = initialView.get("unread") === "1";
-let queue = "";
-let topicFilter = "";
+let queue = ["interest", "explore"].includes(initialView.get("queue")) ? initialView.get("queue") : "";
+let topicFilter = initialView.get("topic") || "";
 let payload = null;
 let summary = null;
 let dates = [];
@@ -249,6 +249,7 @@ function updateQueueButtons() {
 function setTopicFilter(value) {
   topicFilter = value;
   elements.topic.value = value;
+  updateUrl();
   renderList();
   renderSummary();
 }
@@ -283,6 +284,7 @@ async function refresh() {
     updateNavigation();
     updateTopicOptions();
     updateQueueButtons();
+    updateUrl();
     renderList();
     renderSummary();
   } catch (error) {
@@ -310,9 +312,28 @@ async function refreshSummary() {
   } catch {}
 }
 
-function updateUrl() {
+// The page's own address: the date or unread view, plus the queue and Topic filters.
+function pageQuery() {
   const query = viewQuery();
+  if (queue) query.set("queue", queue);
+  if (topicFilter) query.set("topic", topicFilter);
+  return query;
+}
+
+function updateUrl() {
+  const query = pageQuery();
   history.replaceState(null, "", query.size ? `/?${query}` : "/");
+  updateMapLink();
+}
+
+// Map opens on the same path or Topic, and remembers this date so its Cards link comes back here.
+function updateMapLink() {
+  const query = new URLSearchParams();
+  if (topicFilter && topicFilter !== OTHER) query.set("path", "interest"), query.set("topic", topicFilter);
+  else query.set("path", queue || "interest");
+  if (unread) query.set("unread", "1");
+  else if (chosenDate) query.set("date", chosenDate);
+  $("nav-map").href = `/map?${query}`;
 }
 
 /* Card list */
@@ -1283,6 +1304,7 @@ elements.queue.addEventListener("click", event => {
   if (!control || control.disabled) return;
   queue = control.dataset.value;
   updateQueueButtons();
+  updateUrl();
   renderList();
 });
 elements.topic.addEventListener("change", () => setTopicFilter(elements.topic.value));
@@ -1301,4 +1323,5 @@ const syncFold = () => { elements.panelFold.open = !narrow.matches; };
 narrow.addEventListener("change", syncFold);
 syncFold();
 updateQueueButtons();
+updateMapLink();
 refresh();

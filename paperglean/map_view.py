@@ -1,6 +1,6 @@
 """Read the current selection spaces for the local Research Map."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -444,7 +444,6 @@ class _Explore:
     clusters: dict[int, dict[str, _Cohort]]
     nodes: dict[int, dict]
     centroids: dict[int, np.ndarray]
-    diversity: dict[int, float]
     evidence: dict[int, float]
     vectors: dict[int, np.ndarray]
 
@@ -614,7 +613,7 @@ class MapView:
 
     def _explore(self) -> _Explore:
         def build():
-            empty = _Explore({}, {}, {}, {}, {}, {}, {})
+            empty = _Explore({}, {}, {}, {}, {}, {})
             if not self.venues:
                 return empty
             pools = explore_candidates(
@@ -658,9 +657,8 @@ class MapView:
                 positions = stress_projection(np.stack(list(centroids.values())))
                 for node, position in zip(nodes.values(), positions, strict=True):
                     node["x"], node["y"] = position.tolist()
-            diversity = {paper_id: score.value for paper_id, score in zip(ids, universe.scores(ids), strict=True)}
             evidence = {paper_id: score.evidence_weight for paper_id, score in self.interest.scores(ids).items()}
-            return _Explore(cohorts, clusters, nodes, centroids, diversity, evidence, self.ctx.vectors)
+            return _Explore(cohorts, clusters, nodes, centroids, evidence, self.ctx.vectors)
 
         return self._cached(("explore",), build)
 
@@ -709,19 +707,6 @@ class MapView:
         }
         return summary, list(papers)
 
-    def _anchors(self, explore: _Explore) -> list[dict]:
-        """Each active Topic, by the Explore Cluster that holds most of its Members."""
-        anchors = []
-        for key, name in self.topics.items():
-            homes = Counter(
-                cluster_id for paper_id in self.ctx.members.get(key, {})
-                if (cluster_id := self.ctx.clusters.get(paper_id)) in explore.nodes
-            )
-            if homes:
-                cluster_id = min(homes, key=lambda cluster: (-homes[cluster], cluster))
-                anchors.append({"id": key, "name": name, "cluster": cluster_id, "members": homes[cluster_id]})
-        return anchors
-
     def _common(self, path: str) -> dict:
         return {"top_fraction": self.settings.select.tier_reach[1], "ranking": self.rankings[path].payload()}
 
@@ -748,7 +733,6 @@ class MapView:
                 **self._common("explore"), "enabled": bool(self.venues), "venue": venue,
                 "venues": [{"id": key, "name": registry.get(key).name} for key in self.venues],
                 "progress": _progress(cohorts, self.rankings["explore"], self._engagement("explore", [None])),
-                "anchors": self._anchors(explore),
                 "count": sum(len(cohort.scores) for cohort in cohorts),
                 "clusters": [self._cluster_view(explore, key, venue)[0] for key in explore.nodes],
             },
@@ -909,7 +893,6 @@ class MapView:
         papers = self.db.map_paper_rows(row["paper_id"] for row in recent)
         return {
             **summary, **self._common("explore"), "covered": _share(covered, len(ids)),
-            "gain": sum(explore.diversity[key] for key in ids) / len(ids) if ids else None,
             "representative": representative,
             "recent_cards": [_card(row, papers[row["paper_id"]]) for row in recent],
         }

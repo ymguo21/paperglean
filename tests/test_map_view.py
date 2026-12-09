@@ -457,8 +457,7 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
         "quality": pytest.approx(top_covered(quality, covered_members, .3)[0] / 2),
         "interest": pytest.approx(top_covered(interest, covered_members, .3)[0] / 2),
     }
-    anchors = view.overview()["explore"]["anchors"]
-    assert [(anchor["id"], anchor["cluster"]) for anchor in anchors] == [(TOPIC, 1)]
+    assert "anchors" not in view.overview()["explore"]
     assert not {"progress", "avg_coverage", "avg_diversity"} & clusters[1].keys()
 
     universe = SelectionDiversity(ctx).universe(None)
@@ -468,8 +467,7 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     detail = view.cluster(1, None)
     assert detail["covered"] == {"covered": len(covered & set(members)), "count": 4,
                                  "share": len(covered & set(members)) / 4}
-    gains = dict(zip(members, universe.scores(members), strict=True))
-    assert detail["gain"] == pytest.approx(np.mean([gains[key].value for key in members]))
+    assert "gain" not in detail  # The panel no longer shows a Cluster's mean Coverage gain.
     newest = detail["recent_cards"][0]
     assert (newest["id"], newest["read"]) == (ids["Computational limits of prompting"], False)
     assert {card["id"] for card in detail["recent_cards"]} == {

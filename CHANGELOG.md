@@ -24,9 +24,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   back. Members are sized by Quality percentile and filled to their Interest (hollow while Interest is only
   its prior). An Explore Cluster shows Interest as its pie, its Quality share (of its ICLR, ICML and NeurIPS
   papers, the share in the top 30% by Quality percentile) as its area, and as a blue arc the covered share
-  chosen by clicking one of the three Explore rows. Clusters switch between the stress-MDS map of their
-  centroids, with each Topic labeled by the Cluster holding most of its Members, and a principles plot
-  (Quality share across, Interest up). Card links open the corresponding Topic or Cluster.
+  chosen by clicking one of the three Explore rows, drawn in that row's colour. Clusters switch between the
+  stress-MDS map of their centroids and a principles plot (Quality share across, Interest up). Card links
+  open the corresponding Topic or Cluster, Cards and Map keep each other's filter and date, and the two pages
+  share one header and cross-fade between each other where the browser supports view transitions.
 - `paperglean health` prints one report: `attention` lists actionable problems with what to do (a high
   Interest or Explore rejection rate and its main reason, Membership Model flags, a path that does not
   rank by Interest and why, no low Quality ratings for a `tau_q` suggestion, rejection hotspots);
