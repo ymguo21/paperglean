@@ -19,7 +19,7 @@ from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, S
 from paperglean.models import Path as QueuePath
 from paperglean.pipeline.coverage import (
     Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, edition_bands,
-    edition_percentiles, interest_ranks, pre_qualities, tier_candidates, tier_windows,
+    edition_percentiles, interest_ranks, pre_qualities, tier_candidates, tier_windows, Pick, window_ranks,
 )
 from paperglean.profile import load_profile
 from paperglean.quality import ScreenedQuality
@@ -84,17 +84,56 @@ def test_tau_is_the_percentile_of_nearest_other_papers():
     assert coverage_tau(rows[:1], 90) == 0.0
 
 
-def test_pick_modes_and_ties():
+def _gains(*gains):
+    return [Diversity(0.0, gain, False, None, 0.0) for gain in gains]
+
+
+def test_window_ranks_are_mid_rank_percentiles():
+    assert window_ranks([1.0, 1.0, 3.0]) == pytest.approx([1 / 3, 1 / 3, 5 / 6])
+    assert window_ranks([0.7]) == [0.5]
+    assert window_ranks([0.9, 0.9, 0.9]) == [0.5, 0.5, 0.5]
+    assert window_ranks([]) == []
+
+
+def test_pick_modes_rank_d_and_q_within_the_window():
     config = load_settings(credentials=False).select
     ids = [3, 2, 1]
-    scores = [Diversity(d, gain, False, None, 0) for d, gain in ((1.0, 3.0), (0.8, 2.4), (0.0, 0.0))]
+    scores = _gains(3.0, 2.4, 0.0)
     quality = [0.2, 0.9, 1.0]
-    assert best(ids, scores, quality, config) == pytest.approx((1, 0.85))
-    assert best(ids, scores, quality, replace(config, mode="diversity")) == (0, 1.0)
-    assert best(ids, scores, quality, replace(config, mode="quality")) == (1, 0.9)
-    assert best(ids[:2], [scores[0]] * 2, quality[:2], replace(config, mode="diversity")) == (1, 1.0)
-    assert best(ids[:2], [scores[0]] * 2, [0.2, 0.2], config) == (1, 0.6)
-    assert best(ids[:2], scores[:2], [0.9, 0.9], replace(config, mode="quality")) == (0, 0.9)
+    # λ 0 takes the highest gain; λ 1 the highest q among papers that still gain coverage.
+    assert tuple(best(ids, scores, quality, replace(config, mode="diversity"))) == pytest.approx((0, 5 / 6, 5 / 6, 1 / 6))
+    assert tuple(best(ids, scores, quality, replace(config, mode="quality"))) == pytest.approx((1, 0.5, 0.5, 0.5))
+    # Weighted mode with every score tied falls back to raw q, then the lower paper id.
+    assert best(ids, scores, quality, config).index == 2
+    assert best(ids[:2], _gains(1.0, 1.0), [0.5, 0.5], config).index == 1
+
+
+def test_weighted_picks_prefer_a_balanced_candidate_over_one_sided_ones():
+    config = load_settings(credentials=False).select
+    ids = [1, 2, 3, 4]
+    # Most gain with the lowest q, then a balanced paper, then the highest q with the least gain.
+    scores, quality = _gains(10.0, 9.0, 0.5, 1.0), [0.1, 0.8, 0.9, 0.5]
+    pick = best(ids, scores, quality, config)
+    assert tuple(pick) == pytest.approx((1, 0.625, 0.625, 0.625))
+    assert best(ids, scores, quality, replace(config, quality_weight=0.0)).index == 0
+    assert best(ids, scores, quality, replace(config, quality_weight=1.0)).index == 2
+
+
+def test_equal_q_leaves_the_pick_to_diversity_and_one_candidate_takes_the_middle():
+    config = load_settings(credentials=False).select
+    # A journal window: every paper has the venue's quality, so q ranks 0.5 everywhere.
+    pick = best([1, 2, 3], _gains(0.2, 0.7, 0.4), [0.85] * 3, config)
+    assert (pick.index, pick.score, pick.quality_rank) == (1, pytest.approx(0.5 * 5 / 6 + 0.25), 0.5)
+    assert best([7], _gains(0.0), [0.3], config) == Pick(0, 0.5, 0.5, 0.5)
+    # Tied gains in diversity mode go to the higher q.
+    assert best([1, 2], _gains(1.0, 1.0), [0.2, 0.6], replace(config, mode="diversity")).index == 1
+
+
+def test_a_novelty_fallback_ranks_by_distance_to_the_covered_set():
+    config = load_settings(credentials=False).select
+    fallback = [Diversity(0.0, 0.0, True, 5, similarity) for similarity in (0.9, 0.2, 0.5)]
+    pick = best([1, 2, 3], fallback, [0.5, 0.5, 0.5], replace(config, mode="diversity"))
+    assert (pick.index, pick.diversity_rank) == (1, pytest.approx(5 / 6))
 
 
 def test_pre_read_quality_is_the_edition_percentile_with_decision_first():
@@ -356,7 +395,7 @@ def test_the_loop_covers_both_clusters_before_repeating_one(loop, tmp_path):
     coverage = second["coverage"]
     assert coverage["covered"] == 1 and coverage["tier"] is None and not coverage["fallback"]
     assert coverage["nearest_covered"] == {"title": "A 0", "similarity": 0.0}
-    assert coverage["score"] == pytest.approx((coverage["diversity"] + coverage["pre_quality"]) / 2, abs=1e-4)
+    assert coverage["score"] == pytest.approx((coverage["diversity_rank"] + coverage["quality_rank"]) / 2, abs=1e-4)
     assert coverage["interest"] == 0.5 and 0.5 <= coverage["membership"] <= 1
 
 

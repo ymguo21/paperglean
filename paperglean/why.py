@@ -89,7 +89,7 @@ def _coverage(selection: Mapping[str, Any]) -> dict[str, Any]:
     fields = (
         "tier", "tier_size", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered",
         "path", "venue", "mode", "quality_weight", "diversity", "interest_prior", "interest_evidence",
-        "initial_max_gain", "tau", "cluster_id", "cluster_kind",
+        "initial_max_gain", "tau", "cluster_id", "cluster_kind", "diversity_rank", "quality_rank",
     )
     return {
         key: selection[key] for key in fields if key in selection

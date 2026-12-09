@@ -130,7 +130,9 @@ def paper_scores(ctx: RunContext, paper_ids: Sequence[int]) -> dict[int, PaperSc
     """Score paper ids against the run date's feedback, covered set and current Membership snapshot.
 
     With no embedding, d is unavailable and I uses the prior alone. An unknown paper id also has no q.
-    Diversity fallback is evaluated over the requested, embedded papers of each universe.
+    Diversity fallback is evaluated over the requested, embedded papers of each universe. There is no drawn window
+    here, so these are the raw d and q; the pick loop's window ranks and rank-based score (`coverage.best`) are not
+    computed.
     """
     coverage = SelectionDiversity(ctx)
     interest = InterestModel.from_context(ctx)
