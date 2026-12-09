@@ -290,7 +290,7 @@ def fit_preview_gate(
     background_ids = Random(0).sample(background_pool, min(gate.n_background, len(background_pool)))
     weight = gate.w_seed * len(positives) / len(background_ids) if background_ids else 0.0
     background = [_Example(paper_id, 0, weight) for paper_id in background_ids]
-    topic = Topic(id="preview", name="preview", description="", seeds=(), quota=None, active=True, gate=gate)
+    topic = Topic(id="preview", name="preview", description="", seeds=(), active=True, gate=gate)
     return _fit(topic, positives + background, vectors)
 
 

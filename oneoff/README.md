@@ -37,8 +37,8 @@ Add `--user <user_id>` to repair one user.
 | `clear_extract_failures.py` | Clears cached extraction failures, including HTTP 403 errors from anonymous OpenReview PDF downloads, so the next daily run retries those papers. |
 | `migrate_settings.py` | Rewrites a `journals:` block in `user/<user_id>/settings.yaml` as `ingest.journal_backfill_years` and `sources.<id>` (the old block is rejected at startup). Keeps `settings.yaml.bak`; YAML comments in a rewritten file are lost. |
 
-`venue_quotas.py` leaves run statistics unchanged. Set `quotas.interest`, `quotas.explore`,
-and any topic overrides using the venue IDs in [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml)
+`venue_quotas.py` leaves run statistics unchanged. Set `quotas.explore` and each active topic's `interest`
+using the venue IDs in [`user/alice.example/profile.yaml`](../user/alice.example/profile.yaml)
 before running `paperglean daily`.
 
 Remove a script once every machine has run it.

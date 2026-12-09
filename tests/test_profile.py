@@ -1,4 +1,3 @@
-from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -7,7 +6,7 @@ import yaml
 
 from paperglean.config import ConfigError, load_settings, load_web_port
 from paperglean.paths import REPO_ROOT, UserPaths, user_ids
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/profile_with_seeds.yaml"
@@ -22,7 +21,8 @@ def test_load_profile_and_merge_gate_overrides(gate_defaults):
     profile = load_profile(FIXTURE, gate_defaults)
     topic, = profile.active_topics
     assert topic.id == "t_icl"
-    assert topic.quota is None
+    assert topic.interest == InterestQuota(counts={"arxiv": 3, "published": 3}, venues=("iclr", "neurips", "jmlr"))
+    assert profile.topics[1].interest == InterestQuota()
     assert topic.seeds[0] == "arxiv:2601.98761"
     assert topic.seeds[3] == "title: Fake Seed: In-Context Induction"
     assert topic.gate.C == 0.2
@@ -43,9 +43,11 @@ def test_example_template_includes_seeds_and_venue_quotas(gate_defaults):
     assert profile.schedule.timezone == "America/Los_Angeles"
     assert profile.arxiv_categories == ("cs.LG", "cs.AI", "stat.ML")
     assert profile.paths == {"interest": True, "explore": True}
-    assert profile.quotas["interest"] == {"arxiv": 3, "iclr": 1, "neurips": 1, "jmlr": 1}
-    assert profile.quotas["explore"] == {"iclr": 2, "neurips": 2, "jmlr": 1}
-    assert profile.topic_quota(profile.active_topics[1]) == {"arxiv": 1, "natmi": 3}
+    assert profile.quotas == {"explore": {"iclr": 2, "neurips": 2, "jmlr": 1}}
+    assert [topic.interest for topic in profile.active_topics] == [
+        InterestQuota(counts={"arxiv": 3, "published": 3}, venues=("iclr", "neurips", "jmlr")),
+        InterestQuota(counts={"arxiv": 1, "published": 3}, venues=("natmi",)),
+    ]
     assert profile.tau_q == 3
     assert load_web_port(UserPaths(REPO_ROOT / "user", "alice.example")) == 58371
     assert (REPO_ROOT / "user" / "shared" / ".env.example").is_file()
@@ -86,53 +88,80 @@ def test_explore_only_can_omit_topics(tmp_path, gate_defaults, topics):
 @pytest.mark.parametrize("path", ["interest", "explore"])
 def test_each_enabled_path_requires_a_positive_quota(tmp_path, gate_defaults, path):
     raw = yaml.safe_load(FIXTURE.read_text())
-    raw["quotas"][path] = {"jmlr": 0}
     if path == "interest":
-        raw["topics"][1]["quota"] = {"arxiv": 2}
+        raw["topics"][0]["interest"] = {"arxiv": 0, "published": {"count": 0, "venues": ["jmlr"]}}
+        # An inactive topic's counts do not count.
+        raw["topics"][1]["interest"] = {"arxiv": 2}
+    else:
+        raw["quotas"]["explore"] = {"jmlr": 0}
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
     with pytest.raises(ConfigError, match=f"{path} path requires at least one positive quota"):
         load_profile(profile_file, gate_defaults)
 
 
-@pytest.mark.parametrize("quota", [{"arxiv": 1, "natmi": 3}, {}])
-def test_topic_quota_replaces_default_mapping(tmp_path, gate_defaults, quota):
+def test_topic_interest_counts_feeds_alone_and_published_venues_together(tmp_path, gate_defaults):
     raw = yaml.safe_load(FIXTURE.read_text())
-    raw["topics"][0]["quota"] = quota
-    raw["topics"].append({**raw["topics"][0], "id": "t_default"})
-    del raw["topics"][-1]["quota"]
+    raw["topics"][0]["interest"] = {"published": {"count": 2, "venues": ["icml", "iclr"]}, "arxiv": 1}
+    raw["topics"].append({**raw["topics"][0], "id": "t_quiet", "interest": {
+        "arxiv": 0, "published": {"count": 0, "venues": ["jmlr"]},
+    }})
+    profile_file = tmp_path / "profile.yaml"
+    profile_file.write_text(yaml.safe_dump(raw, sort_keys=False))
+    profile = load_profile(profile_file, gate_defaults)
+    busy, quiet = profile.active_topics
+    assert busy.interest.queues() == {"published": 2, "arxiv": 1}
+    assert busy.interest.venues_of("published") == {"icml", "iclr"}
+    assert busy.interest.venues_of("arxiv") == {"arxiv"}
+    # Zero counts give a topic no Interest cards; its venues stay listed for an extra round.
+    assert quiet.interest.queues() == {}
+    assert quiet.interest.venues == ("jmlr",)
+
+
+def test_an_active_topic_sets_its_own_interest_while_the_interest_path_is_on(tmp_path, gate_defaults):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    del raw["topics"][0]["interest"]
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
-    profile = load_profile(profile_file, gate_defaults)
-    explicit, inherited = profile.active_topics
-    assert profile.topic_quota(explicit) == quota
-    assert profile.topic_quota(explicit).get("iclr", 0) == 0
-    assert profile.topic_quota(inherited) == raw["quotas"]["interest"]
-    updated = replace(profile, quotas={**profile.quotas, "interest": {"colt": 2}})
-    assert updated.topic_quota(inherited) == {"colt": 2}
-    assert updated.topic_quota(explicit) == quota
+    with pytest.raises(ConfigError, match=r"t_icl\.interest is required for an active topic"):
+        load_profile(profile_file, gate_defaults)
+    raw["paths"] = {"interest": False}
+    profile_file.write_text(yaml.safe_dump(raw))
+    assert load_profile(profile_file, gate_defaults).active_topics[0].interest == InterestQuota()
 
 
-def test_topic_quota_can_supply_all_interest_capacity(tmp_path, gate_defaults):
+@pytest.mark.parametrize(("change", "message"), [
+    ({"quotas": {"interest": {"arxiv": 3, "iclr": 1}, "explore": {}}},
+     r"quotas\.interest is replaced by each active topic's own `interest`"),
+    ({"quota": {"arxiv": 1}}, r"t_icl\.quota is replaced by t_icl\.interest"),
+])
+def test_old_interest_quotas_name_the_topic_interest_that_replaces_them(tmp_path, gate_defaults, change, message):
     raw = yaml.safe_load(FIXTURE.read_text())
-    raw["paths"] = {"explore": False}
-    raw.pop("quotas")
-    raw["topics"][0]["quota"] = {"arxiv": 2}
+    if "quota" in change:
+        raw["topics"][0].update(change)
+    else:
+        raw.update(change)
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
-    profile = load_profile(profile_file, gate_defaults)
-    assert profile.quotas == {"interest": {}, "explore": {}}
-    assert profile.topic_quota(profile.active_topics[0]) == {"arxiv": 2}
+    with pytest.raises(ConfigError, match=message) as error:
+        load_profile(profile_file, gate_defaults)
+    assert "published: {count: 3, venues: [iclr, icml, neurips]}" in str(error.value)
 
 
-@pytest.mark.parametrize(("path", "quota"), [("interest", {"unknown": 2}), ("explore", ["jmlr"])])
-def test_disabled_path_quotas_are_validated(tmp_path, gate_defaults, path, quota):
+@pytest.mark.parametrize(("path", "where", "value", "message"), [
+    ("interest", "topic", {"unknown": 2}, r"Invalid feed ID in t_icl\.interest"),
+    ("explore", "quotas", ["jmlr"], r"quotas\.explore"),
+])
+def test_disabled_path_quotas_are_validated(tmp_path, gate_defaults, path, where, value, message):
     raw = yaml.safe_load(FIXTURE.read_text())
     raw["paths"] = {path: False}
-    raw["quotas"][path] = quota
+    if where == "topic":
+        raw["topics"][0]["interest"] = value
+    else:
+        raw["quotas"][path] = value
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
-    with pytest.raises(ConfigError, match=rf"quotas\.{path}"):
+    with pytest.raises(ConfigError, match=message):
         load_profile(profile_file, gate_defaults)
 
 
@@ -141,9 +170,20 @@ def test_disabled_path_quotas_are_validated(tmp_path, gate_defaults, path, quota
     [
         (1, {"id": "t_icl"}, "Duplicate topic id"),
         (0, {"gate": {"C": -1}}, r"t_icl\.gate\.C"),
-        (0, {"quota": None}, r"t_icl\.quota must be a mapping"),
-        (1, {"quota": {"unknown": 1}}, r"Invalid venue ID in t_inactive\.quota"),
-        (1, {"quota": {"jmlr": False}}, r"t_inactive\.quota\.jmlr must be an integer"),
+        (0, {"interest": None}, r"t_icl\.interest must be a mapping"),
+        (1, {"interest": {"unknown": 1}}, r"Invalid feed ID in t_inactive\.interest"),
+        (1, {"interest": {"arxiv": False}}, r"t_inactive\.interest\.arxiv must be an integer"),
+        (0, {"interest": {"iclr": 1}}, r"t_icl\.interest\.iclr: iclr is a conference; list it in "
+                                       r"t_icl\.interest\.published\.venues"),
+        (0, {"interest": {"published": {"count": 2}}}, r"published\.venues must list the conferences or journals"),
+        (0, {"interest": {"published": {"venues": ["jmlr"]}}}, r"published\.count must be an integer"),
+        (0, {"interest": {"published": {"count": 1, "venues": "jmlr"}}}, r"published\.venues must be a list"),
+        (0, {"interest": {"published": {"count": 1, "venues": ["arxiv"]}}}, r"'arxiv' is a daily feed"),
+        (0, {"interest": {"published": {"count": 1, "venues": ["unknown"]}}},
+         r"Invalid venue ID in t_icl\.interest\.published\.venues"),
+        (0, {"interest": {"published": {"count": 1, "venues": ["jmlr", "jmlr"]}}}, r"lists a venue more than once"),
+        (0, {"interest": {"published": {"count": 1, "venues": ["jmlr"], "weights": {}}}},
+         r"published may only define count and venues"),
     ],
 )
 def test_reject_invalid_topics(tmp_path, gate_defaults, topic_index, patch, message):

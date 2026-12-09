@@ -14,7 +14,8 @@ Then try it without changing the pool, and ingest:
     paperglean ingest example_journal --dry-run
     paperglean ingest example_journal --limit 20
 
-The venue id can now appear in profile quotas (`quotas.explore.example_journal: 1`).
+The venue id can now appear in the profile: in Explore quotas (`quotas.explore.example_journal: 1`)
+and in a topic's published venues (`interest.published.venues: [iclr, example_journal]`).
 `paperglean check` lists the venue and reports the file if importing it fails.
 
 Rules for plugins:

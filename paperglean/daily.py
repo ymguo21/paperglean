@@ -37,7 +37,7 @@ from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, p
 from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.pipeline.state import RunStats, TopicStats
 from paperglean.profile import Profile
-from paperglean.read import Members, age_out_feed_papers, interest_quotas, placed_topics, unread_members
+from paperglean.read import Members, age_out_feed_papers, interest_queues, placed_topics, unread_members
 from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import RoundQuota, explore_candidates, explore_venues, slot_key
@@ -62,8 +62,8 @@ MAX_TRANSIENT_FAILURES = 3
 # The profile's seed papers per topic and ref, as `resolve_profile_seeds` returns them.
 PreparedSeeds = dict[str, dict[str, Paper | None]]
 # Why an Interest slot stayed short of its target.
-NO_UNREAD = "no_unread"  # the topic had no unread Member at the slot's venue
-RAN_OUT = "ran_out"  # the loop screened every unread Member at the venue and the slot still needs more
+NO_UNREAD = "no_unread"  # the topic had no unread Member at the slot's venues
+RAN_OUT = "ran_out"  # the loop screened every unread Member at the venues and the slot still needs more
 TRIES_SPENT = "tries_spent"  # the slot used its try budget (`quota * try_factor` per round)
 DIVERSITY_RETIRED = "Diversity labels are retired: the Interest loop picks by coverage"
 # A failed screening's reject reason, as `TopicStats.excluded` counts it.
@@ -204,7 +204,8 @@ def find_members(run: DailyRun, models: MembershipModels | None) -> Members:
     """Each active topic's Members, and the papers each topic's model accepts (`run.accepted`).
 
     A paper several models accept belongs to the topic its Interest screening placed it under, when that topic
-    accepts it and has a quota at its venue (`placed_topics`), otherwise to the highest probability.
+    accepts it and its Interest queues pick from the paper's venue (`placed_topics`), otherwise to the highest
+    probability.
     """
     if models is None or not models.topics:
         found: Members = {}
@@ -249,10 +250,12 @@ def update_attributes(
 @dataclass
 class _Slot:
     path: QueuePath
-    venue: str
+    name: str  # the queue after its path: an Explore venue, or an Interest feed id or `published`
     topic: str | None
     pool: list[int]
     tries: int
+    # Each pool paper's venue id, for a slot that picks from several venues (`interest.published`).
+    venues: dict[int, str] = field(default_factory=dict)
     interest: dict[int, InterestScore] = field(default_factory=dict)
     ranks: dict[int, int] = field(default_factory=dict)
     windows: dict[str, int] = field(default_factory=dict)
@@ -261,7 +264,7 @@ class _Slot:
 
     @property
     def queue(self) -> str:
-        return f"{self.path}.{self.venue}"
+        return f"{self.path}.{self.name}"
 
     @property
     def key(self) -> str:
@@ -285,11 +288,11 @@ def _open_slots(
         entry.unread = entry.eligible = len(entries)
         entry.tiered = interest_validated
         entry.covered = diversity.covered_count
-        for venue in interest_quotas(run.profile, topic_id, run.quota):
-            key = slot_key(f"interest.{venue}", topic_id)
+        for name, queue in interest_queues(run.profile, topic_id, run.quota).items():
+            key = slot_key(f"interest.{name}", topic_id)
             if key in plan.remaining:
-                pool = sorted(paper.id for paper, at in entries if at == venue)
-                slots.append(_Slot(QueuePath.INTEREST, venue, topic_id, pool, plan.remaining[key]))
+                venues = {paper.id: at for paper, at in entries if at in queue.venues}
+                slots.append(_Slot(QueuePath.INTEREST, name, topic_id, sorted(venues), plan.remaining[key], venues))
     venues = explore_venues(run.profile, run.quota)
     if venues:
         explore = explore_candidates(
@@ -333,8 +336,8 @@ def _candidate(
         }
     interest = slot.interest[paper_id]
     selection = {
-        "method": "coverage", "path": slot.path, "venue": slot.venue, "pool": len(slot.pool), "tier": tier,
-        "tier_size": tier_size,
+        "method": "coverage", "path": slot.path, "venue": slot.venues.get(paper_id, slot.name), "pool": len(slot.pool),
+        "tier": tier, "tier_size": tier_size,
         "topics": [{"id": best_topic, "score": round(gate_score, 4), "rank": None}] if best_topic else [],
         "mode": run.settings.select.mode, "quality_weight": run.settings.select.quality_share,
         "score": round(pick.score, 4), "diversity": round(diversity.value, 4), "pre_quality": round(quality, 4),
@@ -360,7 +363,7 @@ def _candidate(
 def screen_slots(run: DailyRun, attributes: Attributes, ctx: RunContext, plan: QueuePlan) -> None:
     """Screen one pick per open Slot in profile order, Interest first, then Explore."""
     db, stats, settings, profile = run.db, run.stats, run.settings, run.profile
-    extra_venue = run.quota.venue if run.quota and run.quota.path == QueuePath.EXPLORE else None
+    extra_venue = run.quota.name if run.quota and run.quota.path == QueuePath.EXPLORE else None
     diversity = SelectionDiversity(ctx, extra_venue)
     slots = _open_slots(run, attributes, ctx, plan, diversity)
     open_slots = [slot for slot in slots if slot.tries and slot.pool]

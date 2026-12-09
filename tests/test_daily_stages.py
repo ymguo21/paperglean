@@ -15,7 +15,7 @@ from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, rega
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
 from paperglean.pipeline.state import QueueStats, RunStats, TopicStats
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 from paperglean.screen.llm import ScreeningError
 from paperglean.store.db import Database
 from paperglean.store.papers import InvalidStatusTransition
@@ -27,15 +27,21 @@ EXPLORE = "explore.jmlr"
 OUTPUT = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
 
+def _set_interest(profile, counts, venues=()):
+    """The profile with every topic's `interest` set to `counts` (`published` picking from `venues`)."""
+    interest = InterestQuota(counts=counts, venues=tuple(venues))
+    return replace(profile, topics=tuple(replace(topic, interest=interest) for topic in profile.topics))
+
+
 @pytest.fixture
 def inputs(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = load_settings()
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
-    profile = replace(
+    profile = _set_interest(replace(
         loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
-        quotas={"interest": {"arxiv": 2}, "explore": {}},
-    )
+        quotas={"explore": {}},
+    ), {"arxiv": 2})
     return settings, profile
 
 
@@ -50,17 +56,18 @@ def _stored(db, run: DailyRun) -> dict:
 
 def test_open_queues_carries_failures_over_from_the_days_previous_run(inputs):
     _, profile = inputs
-    profile = replace(profile, quotas={"interest": {"arxiv": 2, "jmlr": 1}, "explore": {}})
+    profile = _set_interest(profile, {"published": 1, "arxiv": 2}, ["jmlr", "iclr"])
     prior = {
         SLOT: {**QueueStats(quota=2).to_json(), "screened": 3, "cards": 2, "candidates": 4,
                "screen_failed": 1, "permanent_extract_failed": 2, "extract_failed": 3},
         "interest.removed/t_icl": QueueStats(quota=1, screen_failed=5).to_json(),
     }
     queues = open_queues(profile, prior)
-    assert list(queues) == [SLOT, "interest.jmlr/t_icl"]
+    # Feeds come first, then the published papers of every listed venue as one queue.
+    assert list(queues) == [SLOT, "interest.published/t_icl"]
     # Only failures carry over; screenings are counted again from the day's screenings.
     assert queues[SLOT] == QueueStats(quota=2, screen_failed=1, permanent_extract_failed=2, extract_failed=2)
-    assert queues["interest.jmlr/t_icl"] == QueueStats(quota=1)
+    assert queues["interest.published/t_icl"] == QueueStats(quota=1)
 
 
 def test_open_queues_accepts_a_previous_run_stored_before_adjacent_was_counted(inputs):
@@ -223,8 +230,7 @@ def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacen
     """Run the shared loop with an Explore Slot and synthetic Screening outcomes."""
     settings, profile = inputs
     settings = replace(settings, select=replace(settings.select, tier_step=len(titles)))
-    profile = replace(profile, paths={"interest": False, "explore": True},
-                      quotas={"interest": {}, "explore": {"jmlr": 2}})
+    profile = replace(profile, paths={"interest": False, "explore": True}, quotas={"explore": {"jmlr": 2}})
     extracted = []
 
     def extract(db, _client, _settings, paper_id):
@@ -299,8 +305,8 @@ def test_candidate_loop_stops_after_three_outages_in_a_row(inputs, monkeypatch):
 def test_slots_round_robin_and_share_only_passed_cards(inputs, monkeypatch):
     settings, profile = inputs
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
-    profile = replace(profile, paths={"interest": True, "explore": True},
-                      quotas={"interest": {"arxiv": 3}, "explore": {"jmlr": 1}})
+    profile = _set_interest(replace(profile, paths={"interest": True, "explore": True},
+                                    quotas={"explore": {"jmlr": 1}}), {"arxiv": 3})
     order = []
 
     def screen(paper, *_):
@@ -339,8 +345,7 @@ def test_slots_round_robin_and_share_only_passed_cards(inputs, monkeypatch):
 def test_unvalidated_explore_uses_the_prior_and_records_the_drawn_window(inputs, monkeypatch):
     settings, profile = inputs
     settings = replace(settings, select=replace(settings.select, tier_draws=(1.0, 0.0, 0.0)))
-    profile = replace(profile, paths={"interest": False, "explore": True},
-                      quotas={"interest": {}, "explore": {"jmlr": 12}})
+    profile = replace(profile, paths={"interest": False, "explore": True}, quotas={"explore": {"jmlr": 12}})
     screened = []
 
     class OpposingScores(ConstantInterest):

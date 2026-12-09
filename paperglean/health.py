@@ -16,6 +16,7 @@ from paperglean.discovery import discovery_report
 from paperglean.membership import explore_auc, membership_status
 from paperglean.profile import Profile
 from paperglean.quality import quality_settings
+from paperglean.read import screened_venue
 from paperglean.review import _composed, _spearman, quality_review, tier_status
 from paperglean.store.db import Database
 
@@ -54,7 +55,8 @@ def _outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _venue(row: dict[str, Any]) -> str:
-    return row["queue"].split(".", 1)[1] if "." in row["queue"] else row["queue"]
+    """The venue a Screening's paper was picked at; `interest.published` picks from several, so its paper's own."""
+    return screened_venue(row["queue"], row["bucket"], row["venue"]) or row["queue"]
 
 
 def selection_report(db: Database, settings: Settings, rows: list[dict[str, Any]]) -> dict[str, Any]:

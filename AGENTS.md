@@ -79,7 +79,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
-| `user/<user_id>/profile.yaml` | Topics, seeds, schedule, categories, quotas, and preferences |
+| `user/<user_id>/profile.yaml` | Topics (with each one's Interest counts), seeds, schedule, categories, Explore quotas, and preferences |
 | `user/<user_id>/settings.yaml` | Optional per-user overrides (web port, venue decision mappings, etc.) |
 | `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) |
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
@@ -102,8 +102,8 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 
 | Command | Runner | Purpose |
 |---|---|---|
-| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and their quotas, profile, seeds, OpenReview login (a warning only), and whether the daily schedule is registered |
-| `paperglean daily [--force \| --extra [--quota <interest\|explore>.<venue>=N [--topic ID]]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train the Membership Models, screen each topic's unread Members one at a time by coverage for Interest cards, screen Explore candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one venue's Interest or Explore queue, `--topic` to one topic for Interest) |
+| `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and the topics' counts that use them, profile, seeds, OpenReview login (a warning only), and whether the daily schedule is registered |
+| `paperglean daily [--force \| --extra [--quota interest.<published\|feed id>=N [--topic ID] \| --quota explore.<venue>=N]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train the Membership Models, screen each topic's unread Members one at a time by coverage for Interest cards (each daily feed's count on its own, and the published count from all the topic's listed venues together), screen Explore candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one queue: Interest's published papers or one feed, or one Explore venue; `--topic` to one topic for Interest) |
 | `paperglean web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
 | `paperglean cards [--date D \| --unread]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |

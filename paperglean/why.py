@@ -84,7 +84,9 @@ class Evidence:
         return neighbors
 
 
-def _coverage(selection: Mapping[str, Any]) -> dict[str, Any]:
+def _coverage(selection: Mapping[str, Any], queue: str) -> dict[str, Any]:
+    """The pick's recorded scores, with `queue`, the slot it filled after its path: a feed id or `published` (all the
+    topic's published venues together) for Interest, a venue for Explore."""
     nearest = selection.get("nearest_covered")
     fields = (
         "tier", "tier_size", "score", "coverage_gain", "fallback", "pre_quality", "interest", "membership", "covered",
@@ -93,7 +95,10 @@ def _coverage(selection: Mapping[str, Any]) -> dict[str, Any]:
     )
     return {
         key: selection[key] for key in fields if key in selection
-    } | {"nearest_covered": {"title": nearest["title"], "similarity": nearest["similarity"]} if nearest else None}
+    } | {
+        "queue": queue.split(".", 1)[-1],
+        "nearest_covered": {"title": nearest["title"], "similarity": nearest["similarity"]} if nearest else None,
+    }
 
 
 def _embedding_model(db: Database) -> tuple[str, int] | None:
@@ -175,7 +180,7 @@ class WhyReader:
             "select": {key: selection[key] for key in ("score", "factors", "quality", "interest")}
             if selection["method"] == "select" else None,
             # The shared pick score, or the original Interest coverage score for older Cards.
-            "coverage": _coverage(selection) if selection["method"] == "coverage" else None,
+            "coverage": _coverage(selection, row["queue"]) if selection["method"] == "coverage" else None,
             "screening": {
                 "topic_id": screened_topic,
                 "topic": self.names[screened_topic] if screened_topic else "Other",
