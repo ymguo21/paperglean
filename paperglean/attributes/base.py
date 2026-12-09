@@ -104,9 +104,10 @@ class Interest(Attribute):
         values = self.values(ctx, topic_id, paper_ids)
         return {paper_id: InterestScore(value, 0.5, 0.0) for paper_id, value in values.items()}
 
-    def within_topic_auc(self, ctx: RunContext) -> float | None:
-        """The validated within-Topic AUC, or None when the path uses its prior."""
-        return None
+    def ranked_topics(self, ctx: RunContext) -> frozenset[str]:
+        """The active Topics whose Slots rank by Interest, each validated on the Cards its own Slots picked; the other
+        Topics use untiered picks."""
+        return frozenset()
 
     def explore_auc(self, ctx: RunContext) -> float | None:
         """How well Interest ranks Explore Cards within a held-out fold."""

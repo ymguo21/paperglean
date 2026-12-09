@@ -39,7 +39,7 @@ def test_the_defaults_are_neutral():
         assert ScreeningScore().values(ctx, "t", [paper_id, 999]) == {paper_id: 4.0}
         assert ConstantInterest().values(ctx, "t", [paper_id, 999]) == {paper_id: NEUTRAL_INTEREST, 999: 0.5}
         # A constant Interest ranks nothing, so the Interest loop never draws tiers by it.
-        assert ConstantInterest().within_topic_auc(ctx) is None
+        assert ConstantInterest().ranked_topics(ctx) == frozenset()
         assert json.dumps(ScreeningScore().update(ctx)) == "{}"
 
 

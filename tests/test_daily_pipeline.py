@@ -15,7 +15,7 @@ from paperglean.check import run_check
 from paperglean.config import ConfigError, load_settings
 from paperglean import daily
 from paperglean.daily import FILLED_NOTICE, run_daily
-from paperglean.attributes import RunContext
+from paperglean.attributes import Attributes, Interest, RunContext
 from paperglean.attributes.interest import InterestModel, interest_status
 from paperglean.feedback import write_feedback
 from paperglean.membership import explore_auc, membership_status
@@ -24,6 +24,7 @@ from paperglean.models import Path as PathKind
 from paperglean.papers.errors import SourceError
 from paperglean.paths import RESOURCES, shared_paths, user_paths
 from paperglean.profile import InterestQuota, Schedule, load_profile
+from paperglean.quality import ScreenedQuality
 from paperglean.review import quality_review, status_report
 from paperglean.schedule import render_units
 from paperglean.select import RoundQuota
@@ -381,6 +382,44 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
     assert low.id not in {card["paper_id"] for card in cards}
 
 
+class _RanksOnly(Interest):
+    """Interest that ranks papers by id and has validated only the given Topics."""
+
+    def __init__(self, topics):
+        self.topics = frozenset(topics)
+
+    def values(self, ctx, topic_id, paper_ids):
+        return {paper_id: paper_id / 1000 for paper_id in paper_ids}
+
+    def ranked_topics(self, ctx):
+        return self.topics
+
+
+def test_each_topic_draws_interest_tiers_only_when_it_ranks_by_interest(inputs, monkeypatch, tmp_path):
+    settings, profile = inputs
+    topic, = profile.active_topics
+    profile = _set_interest(replace(profile, topics=(topic, _second_topic(topic))), {"arxiv": 2})
+    output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
+    monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id: Extraction(
+        paper_id=paper_id, method=ExtractionMethod.HTML))
+    monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, _extraction, active, _settings: Screening(
+        paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=output))
+    monkeypatch.setattr("paperglean.daily.load_attributes", lambda _settings: Attributes(
+        quality=ScreenedQuality(), interest=_RanksOnly({"t_icl"})))
+    with Database(":memory:") as db:
+        for number in range(4):
+            db.upsert_paper(_record(f"arXiv {number}"))
+            db.upsert_paper(_record(f"Second arXiv {number}"))
+        _background(db)
+        stats = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
+        tiers = {card["title"]: card["why"]["coverage"]["tier"] for card in read_cards(db, profile, DAY)["cards"]}
+    assert (stats["topics"]["t_icl"]["tiered"], stats["topics"]["t_second"]["tiered"]) == (True, False)
+    assert sum(stats["topics"]["t_icl"]["tiers"].values()) == 2 and stats["topics"]["t_second"]["tiers"] == {}
+    assert {title.startswith("Second") for title, tier in tiers.items() if tier is None} == {True}
+    assert len(tiers) == 4
+
+
 def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
     topic, = profile.active_topics
@@ -505,9 +544,15 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
         assert {topic_id: entry["covered"] for topic_id, entry in status["topics"].items()} == {
             "t_icl": 2, "t_second": 2,
         }
+        unvalidated = {
+            "ranked": False, "cv_auc": None, "examples": {"positive": 0, "weak_negative": 0, "negative": 0},
+            "reason": "needs 10 engaged and 10 not-engaged cards (has 0 and 0)",
+        }
         assert status["interest_tiers"] == {
-            "enabled": False, "within_topic_auc": None, "min_interest_auc": settings.select.min_interest_auc,
-            "note": "Interest Slots use untiered picks while there are too few feedback Cards for validation.",
+            "enabled": False, "topics": {"t_icl": unvalidated, "t_second": unvalidated},
+            "within_topic_auc": None, "min_interest_auc": settings.select.min_interest_auc,
+            "note": "No Topic has passed its own Interest validation yet, so Interest Slots are untiered; "
+                    "`topics` says why.",
             "explore_enabled": False, "explore_auc": None,
         }
         assert status_report(db, DAY, gate_dir, profile=profile)["interest_tiers"] is None

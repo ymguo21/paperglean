@@ -1,6 +1,7 @@
 """`paperglean health`: attention items, selection outcomes and rejection hotspots over the coverage window."""
 
 import json
+from dataclasses import replace
 import shutil
 from datetime import date, timedelta
 from pathlib import Path
@@ -9,10 +10,11 @@ import pytest
 
 from paperglean.cli import main
 from paperglean.config import load_settings
-from paperglean.health import health_report
+from paperglean.health import _attention, health_report
 from paperglean.models import Bucket, SourceRecord
 from paperglean.paths import user_paths
 from paperglean.profile import load_profile
+from paperglean.review import tier_status
 from paperglean.store.db import Database
 
 DAY = date(2026, 12, 8)
@@ -107,3 +109,36 @@ def test_health_command_and_retiring_commands(isolated_home, capsys):
         assert json.loads(captured.out)
         assert f"`paperglean {command}` is retiring" in captured.err
         assert f"`{section}` section" in captured.err
+
+
+def test_attention_names_each_topic_that_does_not_rank_by_interest():
+    settings = load_settings(credentials=False)
+    report = {
+        "explore_state": "ready", "explore_cv_auc": 0.9, "cv_auc_within_topic": 0.62, "by_topic": {
+            "t_ranked": {"examples": {"positive": 12, "weak_negative": 10, "negative": 2}, "cv_auc": 0.8,
+                         "ranked": True, "reason": None},
+            "t_poor": {"examples": {"positive": 11, "weak_negative": 20, "negative": 1}, "cv_auc": 0.41,
+                       "ranked": False, "reason": None},
+            "t_new": {"examples": {"positive": 0, "weak_negative": 3, "negative": 0}, "cv_auc": None,
+                      "ranked": False, "reason": None},
+        },
+    }
+    tiers = tier_status(settings, report)
+    assert tiers["enabled"] is True and tiers["explore_enabled"] is True
+    assert {topic: entry["ranked"] for topic, entry in tiers["topics"].items()} == {
+        "t_ranked": True, "t_poor": False, "t_new": False,
+    }
+    assert tiers["note"].startswith("Interest tiers are on for t_ranked")
+    quality = {"tau_q": {"suggested": 3.0, "negative_count": 1, "positive_count": 1}}
+    items = [item for item in _attention({}, [], tiers, quality, [], "in the last 14 days")
+             if item["kind"] == "interest_unranked"]
+    assert [(item["path"], item["topic_id"], item["problem"]) for item in items] == [
+        ("interest", "t_poor",
+         "t_poor does not rank by Interest: it has a validation AUC of 0.410, under select.min_interest_auc 0.65"),
+        ("interest", "t_new",
+         "t_new does not rank by Interest: it needs 10 engaged and 10 not-engaged cards (has 0 and 3)"),
+    ]
+    # A stricter threshold applies at once, without a new validation.
+    strict = replace(settings, select=replace(settings.select, min_interest_auc=0.85))
+    assert tier_status(strict, report)["enabled"] is False
+
