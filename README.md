@@ -167,7 +167,8 @@ name them under `deep_read` in `user/<user_id>/settings.yaml`.
 - Choose **Map** to see what your recent Cards cover across your Interest Topics and Explore venues:
   each Topic's covered shares of its Members, of its top Quality percentiles and of its top Interest, and
   a tree of its Cards and Members in which every line has its true length at one scale (points without a
-  line between them are not placed by distance). Hover a point for its values, drag it to turn it around its
+  line between them are not placed by distance). Explore shows each Cluster's Interest, Quality share and
+  covered share, on the map or on a Quality-by-Interest plot. Hover a point for its values, drag it to turn it around its
   Card, select it for details, or follow the **Map** link from a Card.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
 

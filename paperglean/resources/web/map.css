@@ -233,6 +233,16 @@
 }
 
 .map-relayout[hidden] { display: none; }
+
+.map-arrange { position: absolute; top: 11px; left: 11px; background: var(--surface); }
+.map-arrange[hidden] { display: none; }
+
+.map-progress.selectable > .map-metric { cursor: pointer; transition: box-shadow .15s, background .15s; }
+.map-progress.selectable > .map-metric:hover { background: var(--surface-2); }
+.map-progress.selectable > .map-metric[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--map-coverage) 7%, var(--surface));
+  box-shadow: inset 0 -2px 0 var(--map-coverage);
+}
 .map-relayout:hover { border-color: var(--border-strong); }
 
 .map-key {
@@ -260,6 +270,7 @@
 .map-key i { display: inline-block; flex: none; width: 8px; height: 8px; }
 .card-key { border-radius: 2px; background: var(--text); }
 .card-key.unread { background: color-mix(in srgb, var(--muted) 45%, var(--surface)); }
+.card-key.borrowed { outline: 1.2px dashed var(--map-coverage); outline-offset: 1.5px; }
 .seed-key { width: 7px; height: 7px; border: 1.3px solid var(--map-quality); transform: rotate(45deg); }
 .map-key .member-key {
   width: 10px;
@@ -270,6 +281,15 @@
 }
 .map-key .member-key.prior { border: 1.2px dashed var(--muted); background: var(--surface); }
 .map-key .line-key { width: 16px; height: 2px; background: var(--map-coverage); }
+.map-key .member-key.size { width: 14px; height: 14px; border-color: var(--muted); background: var(--surface); }
+.map-key .arc-key {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--map-coverage);
+  border-left-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 50%;
+}
 
 .map-tooltip {
   position: absolute;

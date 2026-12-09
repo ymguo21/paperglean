@@ -15,6 +15,10 @@ const qualityText = value => value == null ? "—" : String(Math.round(value * 1
 const plural = (count, word) => `${number.format(count)} ${count === 1 ? word : `${word}s`}`;
 const QUALITY_HINT = "Quality percentile: the paper’s estimated percentile among accepted ICLR, ICML and NeurIPS "
   + "papers (ML conference calibration)";
+// The principles plot's Quality-share axis runs from 0 to this; Clusters above it sit at its edge.
+const QUALITY_AXIS = .5;
+// Besides Clusters with Interest evidence, label this many of the highest Quality shares.
+const LABELED_QUALITY = 8;
 // Backbone links between Cards less similar than this are drawn fainter; they still hold the layout together.
 const WEAK_BRIDGE = .35;
 const PRIOR_HINT = "prior: less than one Card’s worth of your feedback is near it, so Interest is the prior";
@@ -48,6 +52,7 @@ function external(url, text = "Open ↗") {
 
 function metric(attribute, { label = names[attribute], scope, value, text, note, glyph, title, footnote, bar = true }) {
   const row = el("div", `map-metric ${attribute}`);
+  row.dataset.attribute = attribute;
   if (title) row.title = title;
   const head = el("div", "map-metric-head");
   const name = el("span", "map-metric-name", label);
@@ -77,7 +82,7 @@ function progressRows(progress, meta, { glyphs = false, unit = "Member", brief =
   const counted = ({ covered, count }) => `${number.format(Math.round(covered * 10) / 10)} of ${plural(count, unit)}`
     + " covered: a Card in the coverage window reaches the similarity cap for them";
   return attributes.map(attribute => {
-    const glyph = !glyphs ? null : attribute !== "coverage" ? attribute : state.path === "explore" ? "card" : "line";
+    const glyph = !glyphs ? null : attribute !== "coverage" ? attribute : state.path === "explore" ? "arc" : "line";
     const item = progress[attribute];
     if (attribute === "coverage") {
       return metric(attribute, { scope: `All ${unit}s`, value: item.share, glyph, title: counted(item) });
@@ -111,6 +116,9 @@ function scopeParams() {
 }
 
 let state = scopeParams();
+// Explore: which covered share the arcs show (the selected top row), and how the Clusters are arranged.
+let arcMode = "coverage";
+let arrangement = "map";
 let view;
 let selection;
 let run = 0;
@@ -207,6 +215,8 @@ async function load() {
       glyphs: true, unit: explore ? "paper" : "Member",
     }));
     $("map-progress").hidden = false;
+    $("map-progress").classList.toggle("selectable", explore);
+    if (explore) arcSwitch();
     status("");
 
     if (explore) {
@@ -214,7 +224,7 @@ async function load() {
       if (!overview.has_map) return status("The Research Map has not been built yet.");
       if (!meta.clusters.length) return status("No Explore papers have been placed on the Research Map.");
       const points = meta.clusters.map(item => point(item, "cluster", [item.x, item.y]));
-      view = { points, edges: [], seedEdges: [], cardEdges: [], data, explore };
+      view = { points, edges: [], seedEdges: [], cardEdges: [], data, explore, anchors: meta.anchors };
       showPlot(points.find(item => String(item.data.id) === scope.cluster && scope.cluster));
     } else if (scope.topic) {
       const points = [
@@ -230,6 +240,28 @@ async function load() {
     }
   } catch {
     if (revision === run) status("Could not load the map. Try Refresh.");
+  }
+}
+
+// The three Explore rows choose which covered share the Cluster arcs show.
+function arcSwitch() {
+  for (const row of $("map-progress").children) {
+    const attribute = row.dataset.attribute;
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.setAttribute("aria-pressed", String(attribute === arcMode));
+    row.title = `${row.title ? `${row.title}. ` : ""}Show this covered share as the arcs around the Clusters`;
+    const pick = () => {
+      arcMode = attribute;
+      for (const other of $("map-progress").children) other.setAttribute("aria-pressed", String(other === row));
+      graph.schedule();
+    };
+    row.addEventListener("click", pick);
+    row.addEventListener("keydown", event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      pick();
+    });
   }
 }
 
@@ -266,6 +298,7 @@ function parentKey(item) {
 function showPlot(initial) {
   $("map-topic-key").hidden = view.explore;
   $("map-explore-key").hidden = !view.explore;
+  $("map-arrange").hidden = !view.explore;
   $("map-split").hidden = false;
   graph.load();
   choose(initial ?? null, false);
@@ -303,7 +336,7 @@ function pills(...labels) {
 
 function cardOrigin(data) {
   if (data.in_topic !== false) return null;
-  return data.path === "explore" ? "Explore Card" : "Card from another Topic";
+  return `Borrowed from ${data.source ?? (data.path === "explore" ? "Explore" : "another Topic")}: it covers a Member here`;
 }
 
 function interestMetric(value, prior) {
@@ -395,14 +428,20 @@ function renderCluster(panel, data) {
     label: "Cards", text: `${number.format(read)} read · ${number.format(unread)} unread`, bar: false,
     title: "Cards in this Cluster within the coverage window, from either path",
   }));
+  metrics.append(metric("quality", {
+    label: "Quality share", value: data.quality_share, title: qualityShareText(data),
+    text: data.quality_share == null ? "—" : percent(data.quality_share),
+  }));
   if (data.count) {
+    const top = `Top ${percent(data.top_fraction)}`;
     metrics.append(
       interestMetric(data.interest, data.interest_prior),
-      qualityMetric(data.quality, "Quality percentile, mean"),
       metric("coverage", {
-        label: "Covered", value: data.covered.share,
+        label: "Covered", scope: "All candidates", value: data.coverage.coverage,
         title: `${number.format(data.covered.covered)} of ${plural(data.covered.count, "paper")} covered`,
       }),
+      metric("coverage", { label: "Covered", scope: `${top} by Quality percentile`, value: data.coverage.quality }),
+      metric("coverage", { label: "Covered", scope: `${top} by Interest`, value: data.coverage.interest }),
       metric("coverage", { label: "Coverage gain, mean", value: data.gain, text: exact(data.gain) }),
     );
   }
@@ -432,18 +471,30 @@ function renderCluster(panel, data) {
 // MEMBER_RADIUS, SEED_RADIUS, CANVAS_PADDING); change them together.
 function radius(item) {
   const { data, kind } = item;
-  if (kind === "cluster") return 7 + 12 * (data.quality ?? .5);
+  // A Cluster's area is proportional to its Quality share; one without a share takes the smallest size.
+  if (kind === "cluster") return data.quality_share == null ? 4 : Math.max(4, 30 * Math.sqrt(data.quality_share));
   if (kind === "member") return 3.5 + 7.5 * data.quality;
   if (kind === "card") return data.in_topic === false ? 5 : 6;
   return 5;
 }
 
+function qualityShareText(data) {
+  const papers = plural(data.quality_papers, "ICLR, ICML or NeurIPS paper");
+  return data.quality_share == null
+    ? `Quality share not computed: ${papers} with an edition percentile, fewer than 20`
+    : `Quality share ${percent(data.quality_share)}: of its ${papers} with an edition percentile, `
+      + "the share in the top 30% by Quality percentile";
+}
+
 function tooltipLines(item) {
   const { data, kind } = item;
   if (kind === "cluster") {
-    return [data.label, `${plural(data.count, "paper")} · ${data.kind}`,
-      `Interest ${interestText(data.interest, data.interest_prior)} · Quality percentile ${qualityText(data.quality)}`,
-      `Cards: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`];
+    const share = value => value == null ? "—" : percent(value);
+    return [data.label, `Interest ${interestText(data.interest, data.interest_prior)}`, qualityShareText(data),
+      `Covered: ${share(data.coverage.coverage)} of candidates · ${share(data.coverage.quality)} of the top by Quality`
+        + ` percentile · ${share(data.coverage.interest)} of the top by Interest`,
+      `Cards in the window: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`,
+      `${plural(data.count, "candidate")} · ${data.kind}`];
   }
   const hanging = data.similarity == null ? null : `Similarity ${exact(data.similarity)} to the Card it hangs from`;
   if (kind === "seed") return [data.title, `Seed · ${data.venue}`, hanging].filter(Boolean);
@@ -496,11 +547,14 @@ function coversPoint(box, point) {
   return dx * dx + dy * dy < (point.clearance + 3) ** 2;
 }
 
-function shortenLabel(pen, label, width) {
-  if (pen.measureText(label).width <= width) return label;
-  const characters = Array.from(label);
-  while (characters.length > 1 && pen.measureText(`${characters.join("").trimEnd()}…`).width > width) characters.pop();
-  return `${characters.join("").trimEnd()}…`;
+function shortName(label) {
+  const first = label.split(" / ")[0];
+  return first.length > 26 ? `${first.slice(0, 25)}…` : first;
+}
+
+// Ease in and out, as the Explore arrangement switches.
+function ease(t) {
+  return t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 }
 
 class Scatterplot {
@@ -515,6 +569,7 @@ class Scatterplot {
     this.drag = null;
     this.hovered = null;
     this.opacity = new Map();
+    this.blend = this.blendTarget = 0;
     this.reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     canvas.addEventListener("wheel", event => {
       event.preventDefault();
@@ -797,9 +852,11 @@ class Scatterplot {
       this.bounds = { minX, minY, maxX, maxY, points };
     }
     const { width, height, zoom } = this;
-    if (this.geometry?.width === width && this.geometry.height === height && this.geometry.zoom === zoom) {
+    if (this.geometry?.width === width && this.geometry.height === height && this.geometry.zoom === zoom
+      && this.geometry.blend === this.blend) {
       return this.geometry;
     }
+    if (view.explore) return this.exploreGeometry();
     const { minX, minY, maxX, maxY, points } = this.bounds;
     const plotPadding = view.explore ? .17 : .12;
     const padX = Math.min(160, width * plotPadding), padY = Math.min(100, height * plotPadding);
@@ -808,13 +865,9 @@ class Scatterplot {
       maxY > minY ? (height - padY) / (maxY - minY) : Infinity,
     );
     const fit = Number.isFinite(scale) ? scale * zoom : zoom;
-    // Give dense Cluster maps room for labels while retaining relative Quality sizes.
-    const areaPerPoint = width * height / Math.max(1, points.length);
-    const clusterScale = Math.max(.60, Math.min(1, Math.sqrt(areaPerPoint / 4200)));
     const cx = (maxX + minX) / 2, cy = (maxY + minY) / 2;
     const nodes = points.map(item => {
-      const cluster = item.kind === "cluster";
-      const r = radius(item) * (cluster ? clusterScale : 1);
+      const r = radius(item);
       const clearance = item.kind === "card" ? r * Math.SQRT2 : r;
       // One scale for every point, so each line keeps its true length relative to the others.
       const [px, py] = this.live?.get(item.key) ?? item.position;
@@ -837,6 +890,95 @@ class Scatterplot {
     }
     this.geometry = { width, height, zoom, fit, cx, cy, nodes, coverage, seeds, backbone };
     return this.geometry;
+  }
+
+  // Explore: the stress-MDS map, or the principles plot (x Quality share, y Interest), blended during the switch.
+  exploreGeometry() {
+    const { width, height, zoom, blend } = this;
+    const { minX, minY, maxX, maxY, points } = this.bounds;
+    const padX = Math.min(160, width * .17), padY = Math.min(100, height * .17);
+    const scale = Math.min(
+      maxX > minX ? (width - padX) / (maxX - minX) : Infinity,
+      maxY > minY ? (height - padY) / (maxY - minY) : Infinity,
+    );
+    const fit = (Number.isFinite(scale) ? scale : 1) * zoom;
+    const cx = (maxX + minX) / 2, cy = (maxY + minY) / 2;
+    const axes = this.principlesAxes(points);
+    const nodes = points.map(item => {
+      const r = radius(item);
+      const mapX = (item.position[0] - cx) * fit + width / 2, mapY = (item.position[1] - cy) * fit + height / 2;
+      const [plotX, plotY] = axes.place(item.data);
+      const t = ease(blend);
+      return { item, r, clearance: r + 4, x: mapX + (plotX - mapX) * t, y: mapY + (plotY - mapY) * t };
+    });
+    this.geometry = { width, height, zoom, blend, fit, cx, cy, nodes, axes, coverage: [], seeds: [], backbone: [] };
+    return this.geometry;
+  }
+
+  // The principles frame on the canvas, zoomed about its centre like the map.
+  principlesAxes(points) {
+    const { width, height, zoom } = this;
+    const frame = { left: 62, right: width - 34, top: 30, bottom: height - 52 };
+    const scores = points.map(item => 1 + 4 * (item.data.interest ?? 0));
+    const low = Math.floor(Math.min(...scores) * 2) / 2, high = Math.max(low + .5, Math.ceil(Math.max(...scores) * 2) / 2);
+    const zoomed = (x, y) => [(x - width / 2) * zoom + width / 2, (y - height / 2) * zoom + height / 2];
+    const at = (share, score) => zoomed(
+      frame.left + Math.min(Math.max(share, 0), QUALITY_AXIS) / QUALITY_AXIS * (frame.right - frame.left),
+      frame.bottom - (score - low) / (high - low) * (frame.bottom - frame.top),
+    );
+    return { frame, low, high, at, place: data => at(data.quality_share ?? 0, 1 + 4 * (data.interest ?? 0)) };
+  }
+
+  drawAxes(axes, palette, opacity) {
+    const pen = this.pen;
+    const { low, high, at } = axes;
+    pen.save();
+    pen.globalAlpha = opacity;
+    pen.strokeStyle = palette["border-strong"];
+    pen.fillStyle = palette.muted;
+    pen.lineWidth = 1;
+    pen.font = "10.5px system-ui";
+    for (let share = 0; share <= QUALITY_AXIS + 1e-9; share += .1) {
+      const [x, top] = at(share, high), [, bottom] = at(share, low);
+      pen.globalAlpha = opacity * .5;
+      pen.beginPath(); pen.moveTo(x, top); pen.lineTo(x, bottom); pen.stroke();
+      pen.globalAlpha = opacity;
+      pen.textAlign = "center"; pen.textBaseline = "top";
+      pen.fillText(percent(share), x, bottom + 6);
+    }
+    for (let score = low; score <= high + 1e-9; score += .5) {
+      const [left, y] = at(0, score), [right] = at(QUALITY_AXIS, score);
+      pen.globalAlpha = opacity * .5;
+      pen.beginPath(); pen.moveTo(left, y); pen.lineTo(right, y); pen.stroke();
+      pen.globalAlpha = opacity;
+      pen.textAlign = "right"; pen.textBaseline = "middle";
+      pen.fillText(score.toFixed(1), left - 8, y);
+    }
+    const [left, bottom] = at(0, low), [right, top] = at(QUALITY_AXIS, high);
+    pen.fillStyle = palette.text;
+    pen.font = "600 11.5px system-ui";
+    pen.textAlign = "center"; pen.textBaseline = "top";
+    pen.fillText("Quality share: papers in the top 30% by Quality percentile →", (left + right) / 2, bottom + 22);
+    pen.translate(left - 40, (top + bottom) / 2);
+    pen.rotate(-Math.PI / 2);
+    pen.textBaseline = "bottom";
+    pen.fillText("Interest (1–5) →", 0, 0);
+    pen.restore();
+  }
+
+  // Switch the Explore arrangement with an eased transition of about 800 ms.
+  arrange(next) {
+    const target = next === "principles" ? 1 : 0;
+    const from = this.blend, start = performance.now();
+    this.blendTarget = target;
+    const step = now => {
+      if (this.blendTarget !== target) return;
+      const t = this.reducedMotion.matches ? 1 : Math.min(1, (now - start) / 800);
+      this.blend = from + (target - from) * t;
+      this.schedule();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   alpha(key, target) {
@@ -865,16 +1007,17 @@ class Scatterplot {
     pen.clearRect(0, 0, width, height);
     const style = getComputedStyle(this.canvas);
     const palette = Object.fromEntries(attributes.map(key => [key, style.getPropertyValue(`--map-${key}`).trim()]));
-    for (const key of ["surface", "text", "muted", "faint", "border-strong"]) {
+    for (const key of ["surface", "text", "text-2", "muted", "faint", "border-strong"]) {
       palette[key] = style.getPropertyValue(`--${key}`).trim();
     }
-    const { nodes, coverage, seeds, backbone } = this.positions();
+    const { nodes, coverage, seeds, backbone, axes } = this.positions();
     this.layout = nodes.map(point => ({ ...point, x: point.x + this.x, y: point.y + this.y }));
     this.labels = [];
     const focus = [this.hovered, selection].find(item => item?.kind === "card" || item?.kind === "member");
     const neighbors = new Set(focus ? [focus] : []);
     pen.save();
     pen.translate(this.x, this.y);
+    if (axes && this.blend > 0) this.drawAxes(axes, palette, ease(this.blend));
     // Lines are straight, so each one's drawn length is its true distance at the map's one scale.
     // Each Member's line to its nearest Card: opacity and width grow with its coverage, min(1, similarity / tau).
     for (const edge of coverage) {
@@ -919,7 +1062,8 @@ class Scatterplot {
       pen.stroke();
     }
     const order = { cluster: 0, member: 0, seed: 1, card: 2 };
-    for (const point of [...nodes].sort((a, b) => order[a.item.kind] - order[b.item.kind])) {
+    // Larger Clusters first, so smaller ones stay visible on top of them.
+    for (const point of [...nodes].sort((a, b) => order[a.item.kind] - order[b.item.kind] || b.r - a.r)) {
       const { item } = point;
       const dimCluster = item.kind === "cluster" && item.data.count === 0;
       const opacity = dimCluster ? (item === selection ? .56 : .25)
@@ -928,7 +1072,7 @@ class Scatterplot {
       this.drawPoint(point, palette);
     }
     pen.restore();
-    if (view.explore) this.drawLabels(palette);
+    if (view.explore && (this.blend === 0 || this.blend === 1)) this.drawLabels(palette);
   }
 
   connected(edge, focus, neighbors) {
@@ -989,6 +1133,17 @@ class Scatterplot {
     const pen = this.pen;
     if (kind === "card") {
       this.drawCardShape(x, y, r, data.read, colors);
+      // A Card borrowed from another Topic or Explore, drawn because it covers a Member here: a dashed frame.
+      if (data.in_topic === false) {
+        pen.save();
+        pen.setLineDash([2.5, 2]);
+        pen.strokeStyle = colors.coverage;
+        pen.lineWidth = 1.2;
+        pen.beginPath();
+        pen.roundRect(x - r - 2.5, y - r - 2.5, 2 * r + 5, 2 * r + 5, 3);
+        pen.stroke();
+        pen.restore();
+      }
       if (data.reader_interest != null && r >= 6) {
         pen.fillStyle = data.read ? colors.surface : colors.text;
         pen.textAlign = "center";
@@ -1007,7 +1162,7 @@ class Scatterplot {
       pen.stroke();
     } else {
       this.drawDial(x, y, r, data.interest, data.interest_prior, colors);
-      if (kind === "cluster") this.drawCardCounts(x, y, r, data.cards, colors);
+      if (kind === "cluster") this.drawCoverageArc(x, y, r, data.coverage[arcMode], colors);
     }
     if (item === selection) {
       pen.beginPath();
@@ -1018,122 +1173,68 @@ class Scatterplot {
     }
   }
 
-  // A Cluster's Cards in the coverage window: a dark square counts the read ones, a light square the unread ones.
-  drawCardCounts(x, y, r, cards, colors) {
+  // The covered share the selected top row counts, as a blue arc around the Cluster from twelve o'clock.
+  drawCoverageArc(x, y, r, share, colors) {
+    if (!share) return;
     const pen = this.pen;
-    const size = 11;
-    let left = x + r * .62;
-    const top = y - r * .62 - size;
-    for (const [read, count] of [[true, cards.read], [false, cards.unread]]) {
-      if (!count) continue;
-      const box = Math.max(size, 5 + 6 * String(count).length);
-      const half = box / 2;
-      this.drawCardShape(left + half, top + size / 2, half, read, colors);
-      pen.fillStyle = read ? colors.surface : colors.text;
-      pen.textAlign = "center";
-      pen.textBaseline = "middle";
-      pen.font = "650 8.5px system-ui";
-      pen.fillText(count, left + half, top + size / 2 + .25);
-      left += box + 2;
-    }
-  }
-
-  labelPosition(point, important, controls) {
-    const { width, height, pen } = this;
-    const { x, y, clearance, item } = point;
-    const font = `${important ? 650 : 500} 12px system-ui`;
-    pen.font = font;
-    const longest = Math.min(162, width * .43);
-    const widths = important ? [longest, 116, 92, 68] : [longest, 106];
-    const measured = new Map();
-    for (const limit of widths) {
-      const text = shortenLabel(pen, item.data.label, Math.min(longest, limit));
-      measured.set(text, Math.ceil(pen.measureText(text).width) + 14);
-    }
-    const gap = clearance + 7, h = 22;
-    const offsets = important ? [0, 11, 24, 40, 59, 76] : [0, 10, 20];
-    for (const offset of offsets) {
-      const distance = gap + offset;
-      for (const [text, w] of measured) {
-        const options = [
-          [x + distance, y - h / 2], [x - distance - w, y - h / 2],
-          [x - w / 2, y + distance], [x - w / 2, y - distance - h],
-          [x + distance * .67, y + distance * .73], [x - distance * .67 - w, y + distance * .73],
-          [x + distance * .67, y - distance * .73 - h], [x - distance * .67 - w, y - distance * .73 - h],
-        ];
-        for (const [left, top] of options) {
-          if (left < 8 || top < 8 || left + w > width - 8 || top + h > height - 8) continue;
-          const box = { x: left, y: top, w, h, point, text, font };
-          if (overlapsBox(box, controls, 4) || this.labels.some(label => overlapsBox(box, label, 8))) continue;
-          if (this.layout.some(node => coversPoint(box, node))) continue;
-          return box;
-        }
-      }
-    }
-    return null;
-  }
-
-  drawLabelLeader(box, colors) {
-    const { point } = box;
-    const x = Math.max(box.x, Math.min(point.x, box.x + box.w));
-    const y = Math.max(box.y, Math.min(point.y, box.y + box.h));
-    const dx = x - point.x, dy = y - point.y, length = Math.hypot(dx, dy);
-    if (length < point.clearance + 18) return;
-    const pen = this.pen;
-    const start = (point.clearance + 3) / length;
-    pen.globalAlpha = .28;
-    pen.strokeStyle = point.item.data.emerging ? colors.interest : colors.muted;
-    pen.lineWidth = .8;
     pen.beginPath();
-    pen.moveTo(point.x + dx * start, point.y + dy * start);
-    pen.lineTo(x, y);
+    pen.arc(x, y, r + 2.8, dialStart, dialStart + circle * Math.min(1, share));
+    pen.lineWidth = 2.4;
+    pen.lineCap = "round";
+    pen.strokeStyle = colors.coverage;
     pen.stroke();
-    pen.globalAlpha = 1;
   }
 
+  // Explore labels: each active Topic as "◆ name" by the Cluster holding most of its Members (map only, always
+  // shown), then Clusters with Interest evidence and the highest Quality shares. A label avoids other labels and
+  // pie glyphs; hollow glyphs may sit under it.
   drawLabels(colors) {
-    const { width, height, zoom } = this;
-    const visible = this.layout.filter(point => point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height);
-    const priority = point => point.item === selection ? 2 : Number(point.item.data.emerging);
-    const cards = data => data.cards.read + data.cards.unread;
-    visible.sort((a, b) => priority(b) - priority(a) || cards(b.item.data) - cards(a.item.data)
-      || b.item.data.count - a.item.data.count || a.item.data.id - b.item.data.id);
-    const budget = Math.max(5, Math.floor(width * height / 14500 * Math.min(2, Math.sqrt(zoom))));
+    const { width, height, pen } = this;
     const controls = { x: width - 52, y: 0, w: 52, h: 52 };
-    for (const point of visible) {
-      const important = priority(point) > 0;
-      if (!important && (!point.item.data.count || this.labels.length >= budget)) continue;
-      const box = this.labelPosition(point, important, controls);
-      if (box) this.labels.push(box);
-    }
-    for (const box of this.labels) this.drawLabelLeader(box, colors);
-    const pen = this.pen;
-    for (const box of this.labels) {
-      const { w, h, point, text, font } = box;
-      const { item } = point;
-      const { count, emerging } = item.data;
-      pen.globalAlpha = count || item === selection ? 1 : .55;
-      pen.beginPath();
-      pen.roundRect(box.x, box.y, w, h, 5);
-      pen.fillStyle = colors.surface;
-      pen.fill();
-      if (emerging) {
-        pen.save();
-        pen.globalAlpha *= .10;
-        pen.fillStyle = colors.interest;
-        pen.fill();
-        pen.restore();
-        pen.strokeStyle = colors.interest;
-        pen.lineWidth = 1;
-        pen.stroke();
+    const solid = this.layout.filter(point => !point.item.data.interest_prior);
+    const byId = new Map(this.layout.map(point => [point.item.data.id, point]));
+    const free = (box, own) => box.x > 2 && box.y > 2 && box.x + box.w < width - 2 && box.y + box.h < height - 2
+      && !overlapsBox(box, controls, 2) && !this.labels.some(label => overlapsBox(box, label, 2))
+      && !solid.some(point => point !== own && coversPoint(box, point));
+    const place = (point, text, strong) => {
+      pen.font = strong ? "650 11.5px system-ui" : "500 11px system-ui";
+      const w = Math.ceil(pen.measureText(text).width) + 2, h = 14, gap = point.r + 5;
+      const { x, y } = point;
+      const options = [[x + gap, y - h / 2], [x - gap - w, y - h / 2], [x - w / 2, y - gap - h], [x - w / 2, y + gap]];
+      for (const [left, top] of options) {
+        const box = { x: left, y: top, w, h, point, text, strong };
+        if (free(box, point)) return this.labels.push(box);
       }
-      pen.fillStyle = emerging ? colors.interest : colors.text;
-      pen.font = font;
+      if (strong) {
+        const [left, top] = options[0];
+        this.labels.push({ x: left, y: top, w, h, point, text, strong });
+      }
+    };
+    if (this.blend === 0) {
+      for (const anchor of view.anchors ?? []) {
+        const point = byId.get(anchor.cluster);
+        if (point) place(point, `◆ ${anchor.name}`, true);
+      }
+    }
+    const shares = this.layout.map(point => point.item.data.quality_share ?? 0).sort((a, b) => b - a);
+    const highQuality = shares[Math.min(shares.length, LABELED_QUALITY) - 1] ?? 1;
+    const named = this.layout
+      .filter(point => point.item === selection || !point.item.data.interest_prior
+        || (point.item.data.quality_share ?? 0) >= highQuality)
+      .sort((a, b) => Number(b.item === selection) - Number(a.item === selection)
+        || b.item.data.interest - a.item.data.interest || a.item.data.id - b.item.data.id);
+    for (const point of named) place(point, shortName(point.item.data.label), false);
+    for (const { x, y, h, text, strong } of this.labels) {
+      pen.font = strong ? "650 11.5px system-ui" : "500 11px system-ui";
       pen.textAlign = "left";
       pen.textBaseline = "middle";
-      pen.fillText(text, box.x + 7, box.y + h / 2);
+      pen.lineJoin = "round";
+      pen.lineWidth = 3;
+      pen.strokeStyle = colors.surface;
+      pen.strokeText(text, x + 1, y + h / 2);
+      pen.fillStyle = strong ? colors.text : colors["text-2"] || colors.muted;
+      pen.fillText(text, x + 1, y + h / 2);
     }
-    pen.globalAlpha = 1;
   }
 }
 
@@ -1144,6 +1245,15 @@ $("map-path").addEventListener("click", event => {
 });
 $("map-reset").addEventListener("click", () => graph.reset());
 $("map-relayout").addEventListener("click", () => graph.restoreLayout());
+$("map-arrange").addEventListener("click", event => {
+  const next = event.target.closest("button")?.dataset.arrange;
+  if (!next || next === arrangement) return;
+  arrangement = next;
+  for (const control of $("map-arrange").querySelectorAll("button")) {
+    control.setAttribute("aria-pressed", String(control.dataset.arrange === arrangement));
+  }
+  graph.arrange(arrangement);
+});
 $("map-refresh").addEventListener("click", () => {
   requests.clear();
   load();

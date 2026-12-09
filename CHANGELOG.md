@@ -15,15 +15,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   similarity cap tau for it): of its Members, of its top 30% by Quality percentile, and of its top 30% by
   Interest, or, while the Interest path does not rank by Interest, its engagement on rated Cards and why
   ranking is off. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
-  its own Cards, and every Member and Seed hung from its nearest Card, the Member's line as dark as its coverage.
+  its own Cards, and every Member and Seed hung from its nearest own Card, or from a Card that covers it (a Card
+  from another Topic or Explore appears only then, framed), each line as dark as its similarity over tau.
   Each line is drawn at its true cosine distance at one scale, laid out by repulsion between rods of fixed
   length, then rods are turned until no glyphs overlap on the canvas the map opens at (720×520) where they
   fit; the distance between two points without a line means nothing. Dragging a paper turns it around
   the Card it hangs from (a root moves its whole tree), and **Restore layout** puts the computed layout
   back. Members are sized by Quality percentile and filled to their Interest (hollow while Interest is only
-  its prior). Explore Clusters sit at metric (stress) MDS positions of their centroids and show their
-  Interest, Quality percentile and Cards in the window. Card links open the corresponding Topic or
-  Cluster.
+  its prior). An Explore Cluster shows Interest as its pie, its Quality share (of its ICLR, ICML and NeurIPS
+  papers, the share in the top 30% by Quality percentile) as its area, and as a blue arc the covered share
+  chosen by clicking one of the three Explore rows. Clusters switch between the stress-MDS map of their
+  centroids, with each Topic labeled by the Cluster holding most of its Members, and a principles plot
+  (Quality share across, Interest up). Card links open the corresponding Topic or Cluster.
 - `paperglean health` prints one report: `attention` lists actionable problems with what to do (a high
   Interest or Explore rejection rate and its main reason, Membership Model flags, a path that does not
   rank by Interest and why, no low Quality ratings for a `tau_q` suggestion, rejection hotspots);

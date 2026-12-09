@@ -4,8 +4,10 @@
    The **Map** tab shows what the Cards of the coverage window (`select.window_days`), read or not, cover by
    Interest Topic and Explore venue. A Card's **Map** link opens its Topic or Cluster when available.
    A Topic is drawn as a tree: Cards joined by their minimum spanning tree, every Member and Seed hung from
-   its nearest Card, and each line at its true distance at one scale; two points without a line between them
-   are not placed by their distance, so do not read anything into it.
+   its nearest own Card or a Card that covers it, and each line at its true distance at one scale; two points
+   without a line between them are not placed by their distance, so do not read anything into it. In Explore,
+   a Cluster's pie is its Interest, its size its Quality share (of its ICLR, ICML and NeurIPS papers, the share
+   in the top 30%), and its blue arc the covered share of the Explore row the reader selected.
    On the page, **Interest** (1–5, marked "prior" while less than one Card's worth of feedback is near the paper) is
    the model's chance the reader engages; **Quality** is the Screening's 1–5 score, on the reader's own Quality scale;
    **Quality percentile** is pre-read quality q × 100, calibrated against accepted ICLR, ICML and NeurIPS papers;

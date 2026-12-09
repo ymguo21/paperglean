@@ -15,11 +15,11 @@ from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
 from paperglean.map_view import (
     CARD_RADIUS, MapCache, MapNotFound, MapView, canvas_scale, card_backbone, classical_mds, declutter, glyph_overlaps,
-    project, rooted_tree, stress_projection, top_covered, tree_layout,
+    QUALITY_SHARE_MINIMUM, hang_leaves, project, quality_shares, rooted_tree, stress_projection, top_covered, tree_layout,
 )
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
-from paperglean.pipeline.coverage import unit
+from paperglean.pipeline.coverage import VenueFacts, unit
 from paperglean.pipeline.selection import SelectionDiversity, covering_cards, pre_read_quality
 from paperglean.select_settings import TIERS
 from paperglean.profile import load_profile
@@ -198,7 +198,7 @@ def test_covered_set_is_every_window_card_drawn_read_or_unread(research_map):
     assert updated["edges"] == payload["edges"] and updated["progress"]["coverage"] == payload["progress"]["coverage"]
 
 
-def test_topic_nodes_hang_each_member_from_its_nearest_card_at_its_coverage(research_map):
+def test_topic_nodes_hang_each_member_from_its_nearest_own_card_or_a_covering_card(research_map):
     view, ids = research_map
     payload = view.topic(TOPIC)
     ctx = view.ctx
@@ -218,6 +218,8 @@ def test_topic_nodes_hang_each_member_from_its_nearest_card_at_its_coverage(rese
     tau = universe.coverage.tau
     assert payload["tau"] == tau > 0
     cards = [paper_id for paper_id in covering_cards(ctx) if paper_id in universe.vectors]
+    own = np.array([paper_id in view.topic_cards[TOPIC] for paper_id in cards])
+    assert own.any() and not own.all()
     similarity = universe.rows(open_members) @ universe.rows(cards).T
     covered = covered_by_window(view, universe)
     quality = pre_read_quality(ctx, open_members)
@@ -226,13 +228,17 @@ def test_topic_nodes_hang_each_member_from_its_nearest_card_at_its_coverage(rese
     expected_edges = []
     for row, paper_id in zip(similarity, open_members, strict=True):
         member = members[paper_id]
-        # Every Member hangs from its nearest Card, however weakly it is covered.
-        nearest = cards[int(row.argmax())]
-        coverage = min(1.0, max(float(row.max()), 0) / tau)
-        expected_edges.append({"member": paper_id, "card": nearest, "similarity": pytest.approx(row.max()),
-                               "coverage": pytest.approx(coverage)})
-        assert (member["covering_card"], member["similarity"]) == (nearest, pytest.approx(row.max()))
-        assert member["coverage"] == pytest.approx(coverage)
+        # A covered Member hangs from a Card that covers it, own first; any other from its nearest own Card.
+        covering = row >= tau - 1e-6
+        allowed = covering & own if (covering & own).any() else covering if covering.any() else own
+        index = int(np.where(allowed, row, -np.inf).argmax())
+        nearest, line = cards[index], float(row[index])
+        # The line's darkness describes the same pair as its length.
+        darkness = min(1.0, max(line, 0) / tau)
+        expected_edges.append({"member": paper_id, "card": nearest, "similarity": pytest.approx(line),
+                               "coverage": pytest.approx(darkness)})
+        assert (member["covering_card"], member["similarity"]) == (nearest, pytest.approx(line))
+        assert member["coverage"] == pytest.approx(min(1.0, max(float(row.max()), 0) / tau))
         assert member["covered"] == (paper_id in covered)
         assert member["quality"] == quality[paper_id]
         assert member["interest"] == interest[paper_id].value
@@ -254,10 +260,12 @@ def test_topic_nodes_hang_each_member_from_its_nearest_card_at_its_coverage(rese
     joined = {key for edge in payload["card_edges"] for key in (edge["source"], edge["target"])}
     assert joined == set(embedded_cards)
     seed = next(seed for seed in payload["seeds"] if seed["id"] == ids["Fake Seed: In-Context Induction"])
-    row = universe.rows([seed["id"]]) @ universe.rows(cards).T
-    assert payload["seed_edges"] == [{"seed": seed["id"], "card": cards[int(row.argmax())],
-                                      "similarity": pytest.approx(row.max())}]
-    assert (seed["parent"], seed["similarity"]) == (cards[int(row.argmax())], pytest.approx(row.max()))
+    row = (universe.rows([seed["id"]]) @ universe.rows(cards).T)[0]
+    covering = row >= tau - 1e-6
+    allowed = covering & own if (covering & own).any() else covering if covering.any() else own
+    index = int(np.where(allowed, row, -np.inf).argmax())
+    assert payload["seed_edges"] == [{"seed": seed["id"], "card": cards[index], "similarity": pytest.approx(row[index])}]
+    assert (seed["parent"], seed["similarity"]) == (cards[index], pytest.approx(row[index]))
 
 
 def drawn_lines(payload):
@@ -432,10 +440,25 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     assert clusters[1]["kind"] == cluster_states(view.db, view.profile, ctx.models)[1].kind
     members = iclr + jmlr[:1]
     scores = InterestModel.from_context(ctx).scores(members)
-    quality = pre_read_quality(ctx, members)
     assert clusters[1]["interest"] == pytest.approx(np.mean([scores[key].value for key in members]))
     assert clusters[1]["interest_prior"] == (np.median([scores[key].evidence_weight for key in members]) < 1)
-    assert clusters[1]["quality"] == pytest.approx(np.mean([quality[key] for key in members]))
+    # The fixture's ICLR edition has 9 papers, fewer than the 20 a Quality share needs.
+    assert (clusters[1]["quality_share"], clusters[1]["quality_papers"]) == (None, 7)
+    assert "quality" not in clusters[1]
+    # Covered shares of the Cluster's candidates: all, top 30% by Quality percentile, top 30% by Interest.
+    quality = pre_read_quality(ctx, members)
+    interest = {key: scores[key].value for key in members}
+    universe = SelectionDiversity(ctx).universe(None)
+    reached = {key for key, value in zip(universe.ids, universe.coverage.cover, strict=True)
+               if value >= universe.coverage.tau - 1e-6} | set(covering_cards(ctx))
+    covered_members = reached & set(members)
+    assert clusters[1]["coverage"] == {
+        "coverage": pytest.approx(len(covered_members) / 4),
+        "quality": pytest.approx(top_covered(quality, covered_members, .3)[0] / 2),
+        "interest": pytest.approx(top_covered(interest, covered_members, .3)[0] / 2),
+    }
+    anchors = view.overview()["explore"]["anchors"]
+    assert [(anchor["id"], anchor["cluster"]) for anchor in anchors] == [(TOPIC, 1)]
     assert not {"progress", "avg_coverage", "avg_diversity"} & clusters[1].keys()
 
     universe = SelectionDiversity(ctx).universe(None)
@@ -638,3 +661,54 @@ def test_declutter_turns_rods_until_glyphs_part_and_keeps_every_length():
     assert np.array_equal(parted, declutter(laid, distances, parents, order, radii))
     # Only rods turn: a layout without overlaps is left as it is.
     assert np.array_equal(declutter(parted, distances, parents, order, radii * 0), parted)
+
+
+def test_hang_leaves_borrows_a_card_only_when_it_covers_and_prefers_own_covering_cards():
+    tau = .5
+    own = np.array([True, True, False, False])
+    similarity = np.array([
+        [.30, .20, .45, .10],  # Covered by nothing: its nearest own Card, though a borrowed one is nearer.
+        [.30, .20, .70, .10],  # Covered only by a borrowed Card: that one.
+        [.55, .20, .90, .80],  # Covered by an own Card: the own one, though a borrowed Card covers it more.
+        [.10, .60, .20, .95],  # Two own Cards? Only one covers: it.
+    ])
+    assert hang_leaves(similarity, own, tau).tolist() == [0, 2, 0, 1]
+    # A Topic without its own Cards hangs uncovered leaves from their nearest Card.
+    assert hang_leaves(similarity[:1], np.zeros(4, dtype=bool), tau).tolist() == [2]
+    # With tau zero nothing counts as covered.
+    assert hang_leaves(similarity, own, 0.0).tolist() == [0, 0, 0, 1]
+
+
+def test_cards_from_elsewhere_are_drawn_only_where_they_cover_and_name_their_source(research_map):
+    view, ids = research_map
+    payload = view.topic(TOPIC)
+    tau = payload["tau"]
+    lines = {card["id"]: [edge["similarity"] for edge in payload["edges"] if edge["card"] == card["id"]]
+             + [edge["similarity"] for edge in payload["seed_edges"] if edge["card"] == card["id"]]
+             for card in payload["cards"]}
+    for card in payload["cards"]:
+        if not card["in_topic"]:
+            assert lines[card["id"]] and all(value >= tau - 1e-6 for value in lines[card["id"]])
+    assert {card["source"] for card in payload["cards"] if card["in_topic"]} == {"In-Context Learning"}
+    # Every covered Member hangs from a Card that covers it.
+    for member in payload["members"]:
+        if member["covered"]:
+            assert member["similarity"] >= tau - 1e-6
+    # The explore Card covers no ICL Member in this fixture, so it is not drawn.
+    assert ids["Structure in reinforcement learning"] not in {card["id"] for card in payload["cards"]}
+
+
+def test_quality_share_counts_calibration_conference_papers_with_an_edition_percentile():
+    # An ICLR edition of 30 rated posters: percentiles (rank - 0.5) / 30, so ranks 22 to 30 reach 0.7.
+    pool = [VenueFacts(paper_id, "iclr", 2026, float(paper_id), "poster") for paper_id in range(1, 31)]
+    # A JMLR volume and a COLT edition without in-venue signal never count.
+    pool += [VenueFacts(paper_id, "jmlr", 2026, None, None) for paper_id in range(31, 61)]
+    pool += [VenueFacts(paper_id, "colt", 2026, None, None) for paper_id in range(61, 91)]
+    clusters = dict.fromkeys(range(1, 31), 1) | dict.fromkeys(range(31, 91), 1)
+    clusters |= {paper_id: 2 for paper_id in range(1, 11)}  # A Cluster with only 10 counted papers.
+    shares = quality_shares(pool, clusters, .3)
+    assert shares[1] == (pytest.approx(9 / 20), 20)  # Papers 11 to 30; 22 to 30 are in the top 30%.
+    assert shares[2] == (None, 10)  # Fewer than QUALITY_SHARE_MINIMUM: not computed.
+    assert QUALITY_SHARE_MINIMUM == 20
+    # Every paper of the edition still sets the percentiles, even outside any Cluster.
+    assert quality_shares(pool, {paper_id: 3 for paper_id in range(11, 31)}, .3)[3] == (pytest.approx(9 / 20), 20)

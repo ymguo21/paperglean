@@ -1,7 +1,7 @@
 """Read the current selection spaces for the local Research Map."""
 
-from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
@@ -22,11 +22,11 @@ from paperglean.discovery import emerging_summary, has_map
 from paperglean.membership import load_models, members, profile_seed_ids, topic_seed_ids
 from paperglean.models import Path as CardPath
 from paperglean.paths import UserPaths
-from paperglean.pipeline.coverage import interest_ranks, tier_windows, unit
+from paperglean.pipeline.coverage import VenueFacts, edition_percentiles, interest_ranks, tier_windows, unit
 from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.profile import Profile, load_profile
 from paperglean.read import placed_topics
-from paperglean.select import explore_candidates, explore_venues
+from paperglean.select import explore_candidates, explore_venues, venue_pool
 from paperglean.select_settings import TIERS, SelectSettings
 from paperglean.sources import registry
 from paperglean.store.db import Database, decode_vector
@@ -52,6 +52,10 @@ MEMBER_RADIUS_RANGE = 7.5
 DECLUTTER_GAP = 1.5
 DECLUTTER_TOLERANCE = 0.3
 DECLUTTER_ROUNDS = 300
+# A Cluster's Quality share counts its papers from the conferences Quality percentiles are calibrated against, in
+# editions with in-venue signal; with fewer such papers than the minimum it is not computed.
+CALIBRATION_VENUES = frozenset({"iclr", "icml", "neurips"})
+QUALITY_SHARE_MINIMUM = 20
 # A paper is covered when some Card reaches the universe's cap tau for it; float32 rounding stays inside this.
 COVERED_TOLERANCE = 1e-6
 
@@ -168,6 +172,21 @@ def card_backbone(ids: list[int], rows: np.ndarray) -> list[dict]:
         best[improved] = similarity[node, improved]
         parents[improved] = node
     return edges
+
+
+def hang_leaves(similarity: np.ndarray, own: np.ndarray, tau: float) -> np.ndarray:
+    """The Card each leaf hangs from, by column of `similarity` (leaves by Cards of the window).
+
+    A covered leaf hangs from a Card that covers it (similarity at least tau): the nearest such own Card, or else
+    the nearest such Card from elsewhere. Any other leaf hangs from its nearest own Card, or its nearest Card when
+    the Topic has none. So a Card from elsewhere is drawn only when it covers something.
+    """
+    covering = similarity >= tau - COVERED_TOLERANCE if tau > 0 else np.zeros_like(similarity, dtype=bool)
+    candidates = np.where(
+        (covering & own).any(axis=1, keepdims=True), covering & own,
+        np.where(covering.any(axis=1, keepdims=True), covering, own if own.any() else True),
+    )
+    return np.where(candidates, similarity, -np.inf).argmax(axis=1)
 
 
 def rooted_tree(
@@ -305,6 +324,24 @@ def declutter(
         positions += 0.5 * (positions * push.sum(axis=1)[:, None] - push @ positions)
         rods.place(positions)
     return positions
+
+
+def quality_shares(
+    pool: Sequence[VenueFacts], clusters: Mapping[int, int], top_fraction: float,
+) -> dict[int, tuple[float | None, int]]:
+    """Each Cluster's Quality share and the papers it rests on: of its ICLR, ICML and NeurIPS papers in editions with
+    in-venue signal, the share whose Quality percentile is in the top `top_fraction`. None below
+    `QUALITY_SHARE_MINIMUM` papers. Every paper counts, not only the Explore candidates, which all passed its gate."""
+    percentiles = edition_percentiles([facts for facts in pool if facts.venue in CALIBRATION_VENUES])
+    cut = round(1 - top_fraction, 12)
+    found = defaultdict(list)
+    for paper_id, value in percentiles.items():
+        if (cluster_id := clusters.get(paper_id)) is not None:
+            found[cluster_id].append(round(value, 12) >= cut)
+    return {
+        cluster_id: (sum(top) / len(top) if len(top) >= QUALITY_SHARE_MINIMUM else None, len(top))
+        for cluster_id, top in found.items()
+    }
 
 
 def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[float, int]:
@@ -615,6 +652,9 @@ class MapView:
                         "id": cluster_id, "label": label or " / ".join(keywords[:2]) or f"Cluster {cluster_id}",
                         "kind": self.ctx.cluster_kinds[cluster_id], "emerging": cluster_id in emerging,
                     }
+                shares = quality_shares(venue_pool(self.db), self.ctx.clusters, self.settings.select.tier_reach[1])
+                for cluster_id, node in nodes.items():
+                    node["quality_share"], node["quality_papers"] = shares.get(cluster_id, (None, 0))
                 positions = stress_projection(np.stack(list(centroids.values())))
                 for node, position in zip(nodes.values(), positions, strict=True):
                     node["x"], node["y"] = position.tolist()
@@ -650,16 +690,37 @@ class MapView:
         count = len(papers)
         cards = [self.cards[paper_id] for paper_id in self.cluster_cards.get(cluster_id, ())]
         read = sum(bool(card["read"]) for card in cards)
+        cohort = _Cohort(papers, self.settings.select)
+        top_quality, top_interest = cohort.top("quality"), cohort.top("interest")
         summary = {
             **explore.nodes[cluster_id], "count": count,
             "interest": sum(score.interest for score in papers.values()) / count if count else None,
             # A Cluster rests on its prior when the median paper has less than one Card's worth of evidence.
             "interest_prior": median(explore.evidence[paper_id] for paper_id in papers) < PRIOR_EVIDENCE
             if count else True,
-            "quality": sum(score.quality for score in papers.values()) / count if count else None,
+            # Covered shares of its candidates, as the Topic rows count them: all, top by Quality percentile, top by
+            # Interest.
+            "coverage": {
+                "coverage": len(cohort.covered) / count if count else None,
+                "quality": top_quality[0] / top_quality[1] if top_quality[1] else None,
+                "interest": top_interest[0] / top_interest[1] if top_interest[1] else None,
+            },
             "cards": {"read": read, "unread": len(cards) - read},
         }
         return summary, list(papers)
+
+    def _anchors(self, explore: _Explore) -> list[dict]:
+        """Each active Topic, by the Explore Cluster that holds most of its Members."""
+        anchors = []
+        for key, name in self.topics.items():
+            homes = Counter(
+                cluster_id for paper_id in self.ctx.members.get(key, {})
+                if (cluster_id := self.ctx.clusters.get(paper_id)) in explore.nodes
+            )
+            if homes:
+                cluster_id = min(homes, key=lambda cluster: (-homes[cluster], cluster))
+                anchors.append({"id": key, "name": name, "cluster": cluster_id, "members": homes[cluster_id]})
+        return anchors
 
     def _common(self, path: str) -> dict:
         return {"top_fraction": self.settings.select.tier_reach[1], "ranking": self.rankings[path].payload()}
@@ -687,6 +748,7 @@ class MapView:
                 **self._common("explore"), "enabled": bool(self.venues), "venue": venue,
                 "venues": [{"id": key, "name": registry.get(key).name} for key in self.venues],
                 "progress": _progress(cohorts, self.rankings["explore"], self._engagement("explore", [None])),
+                "anchors": self._anchors(explore),
                 "count": sum(len(cohort.scores) for cohort in cohorts),
                 "clusters": [self._cluster_view(explore, key, venue)[0] for key in explore.nodes],
             },
@@ -702,18 +764,18 @@ class MapView:
         member_ids = list(cohort.scores)
         seed_ids = sorted(topic_seed_ids(self.db, self.profile)[topic_id])
         own_cards = set(self.topic_cards[topic_id])
-        # Every Member that is not a Card, and every Seed, hangs from the Card of S nearest to it, which may come from
-        # elsewhere; the Cards drawn are the Topic's own and those.
+        # Every Member that is not a Card, and every Seed, hangs from its nearest own Card, or from a Card that covers
+        # it (`hang_leaves`); the Cards drawn are the Topic's own and the Cards from elsewhere that cover something.
         window = [paper_id for paper_id in self.cards if paper_id in universe.vectors]
         leaves = [paper_id for paper_id in member_ids if paper_id not in self.cards]
         leaves += [paper_id for paper_id in seed_ids if paper_id in universe.vectors and paper_id not in self.cards]
         hung: dict[int, tuple[int, float]] = {}
         if window and leaves:
             similarity = universe.rows(leaves) @ universe.rows(window).T
-            nearest = similarity.argmax(axis=1)
+            chosen = hang_leaves(similarity, np.array([paper_id in own_cards for paper_id in window]), tau)
             hung = {
                 paper_id: (window[index], float(similarity[row, index]))
-                for row, (paper_id, index) in enumerate(zip(leaves, nearest, strict=True))
+                for row, (paper_id, index) in enumerate(zip(leaves, chosen, strict=True))
             }
         parent_cards = {card for card, _ in hung.values()}
         card_ids = [paper_id for paper_id in self.cards if paper_id in own_cards or paper_id in parent_cards]
@@ -765,13 +827,21 @@ class MapView:
             "root": next((card for card, (parent, _) in card_parents.items() if parent is None), None),
             "cards": [
                 {**_card(self.cards[paper_id], papers[paper_id]), "position": points.get(paper_id),
-                 "covers": covers[paper_id], "in_topic": paper_id in own_cards,
+                 "covers": covers[paper_id], "in_topic": paper_id in own_cards, "source": self._source(paper_id),
                  "parent": card_parents.get(paper_id, (None, None))[0],
                  "similarity": card_parents.get(paper_id, (None, None))[1]}
                 for paper_id in card_ids
             ],
             "seeds": seeds_out,
         }
+
+    def _source(self, paper_id: int) -> str:
+        """Where a Card comes from: the active Topic it was screened under or is a Member of, Explore, or Other."""
+        card = self.cards[paper_id]
+        if card["path"] == "explore":
+            return "Explore"
+        topic = card["topic_id"] if card["topic_id"] in self.topics else self.selection.membership.get(paper_id)
+        return self.topics.get(topic, "Other")
 
     def _tree(
         self, universe: Universe, cards: list[int], leaves: list[int], hung: Mapping[int, tuple[int, float]],
