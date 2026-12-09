@@ -428,6 +428,8 @@ function renderCluster(panel, data) {
   }
 }
 
+// The server declutters Topic layouts with these radii and the Topic padding below (map_view.py: CARD_RADIUS,
+// MEMBER_RADIUS, SEED_RADIUS, CANVAS_PADDING); change them together.
 function radius(item) {
   const { data, kind } = item;
   if (kind === "cluster") return 7 + 12 * (data.quality ?? .5);

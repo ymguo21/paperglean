@@ -14,8 +14,8 @@ from paperglean.discovery import cluster_states
 from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
 from paperglean.map_view import (
-    MapCache, MapNotFound, MapView, card_backbone, classical_mds, project, rooted_tree, stress_projection, top_covered,
-    tree_layout,
+    CARD_RADIUS, MapCache, MapNotFound, MapView, canvas_scale, card_backbone, classical_mds, declutter, glyph_overlaps,
+    project, rooted_tree, stress_projection, top_covered, tree_layout,
 )
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
@@ -281,8 +281,9 @@ def test_topic_lines_have_their_true_length_at_one_scale_from_the_medoid_card(re
         # The layout's unit is the cosine distance itself, so the common scale is 1.
         assert np.linalg.norm(points[one] - points[other]) == pytest.approx(true, rel=1e-6)
     cards = [card["id"] for card in payload["cards"] if card["position"] is not None]
-    rows = universe.rows(cards)
-    medoid = cards[int(np.clip(1 - rows @ rows.T, 0, 2).sum(axis=1).argmin())]
+    own = [card["id"] for card in payload["cards"] if card["position"] is not None and card["in_topic"]]
+    rows = universe.rows(own)
+    medoid = own[int(np.clip(1 - rows @ rows.T, 0, 2).sum(axis=1).argmin())]  # Among the Topic's own Cards.
     assert payload["root"] == medoid
     assert next(card for card in payload["cards"] if card["id"] == medoid)["parent"] is None
     assert all(card["parent"] in cards for card in payload["cards"] if card["id"] != medoid and card["id"] in cards)
@@ -313,6 +314,10 @@ def test_tree_layout_without_cards_or_with_one_card():
     parents, order = rooted_tree(distances, 4, [(0, 1), (1, 2), (2, 3)])
     assert order[0] == int(distances[:4, :4].sum(axis=1).argmin())
     assert sorted(order) == [0, 1, 2, 3] and (parents[4:] == -1).all()
+    # With the Topic's own Cards named, the root is their medoid.
+    own = [1, 3]
+    parents, order = rooted_tree(distances, 4, [(0, 1), (1, 2), (2, 3)], own)
+    assert order[0] == own[int(distances[np.ix_(own, own)].sum(axis=1).argmin())] and parents[order[0]] == -1
 
 
 def test_topic_without_cards_keeps_classical_positions_and_draws_no_lines(research_map, monkeypatch):
@@ -582,3 +587,54 @@ def test_cache_reuses_a_generation_and_invalidates_on_wal_model_and_local_day(mo
         assert calibrated is not updated
         today += timedelta(days=1)
         assert cache.get("/api/map", None, None) is not calibrated
+
+
+def glyph_radii(payload):
+    """Each drawn paper's glyph radius in pixels as map.js draws it, by paper id."""
+    radii = {card["id"]: (6 if card["in_topic"] else 5) * np.sqrt(2) for card in payload["cards"]}
+    radii |= {member["id"]: 3.5 + 7.5 * member["quality"] for member in payload["members"]}
+    radii |= {seed["id"]: 5.0 for seed in payload["seeds"] if seed["parent"] != seed["id"]}
+    return radii
+
+
+def test_topic_glyphs_overlap_only_where_a_line_is_shorter_than_its_glyphs(research_map):
+    view, ids = research_map
+    payload = view.topic(TOPIC)
+    radii = glyph_radii(payload)
+    items = {item["id"]: item for item in payload["members"] + payload["cards"] + payload["seeds"]
+             if item["position"] is not None and item["id"] in radii}
+    keys = sorted(items)
+    positions = np.array([items[key]["position"] for key in keys])
+    scale = canvas_scale(positions)
+    parents = {key: items[key].get("covering_card", items[key].get("parent")) for key in keys}
+    overlapping = []
+    for left, right in zip(*np.triu_indices(len(keys), 1), strict=True):
+        if np.linalg.norm(positions[left] - positions[right]) * scale < radii[keys[left]] + radii[keys[right]]:
+            overlapping.append((keys[left], keys[right]))
+    # The two near-identical prompting Cards are joined by a line about 1 px long at this scale: no turn parts them.
+    assert overlapping == [(ids["In-context induction"], ids["Prompt representations"])]
+    one, other = overlapping[0]
+    assert parents[other] == one or parents[one] == other
+
+
+def test_declutter_turns_rods_until_glyphs_part_and_keeps_every_length():
+    rng = np.random.default_rng(11)
+    cards = unit(rng.normal(size=(3, 6)))
+    leaves = unit(np.repeat(cards, 12, axis=0) + rng.normal(scale=.35, size=(36, 6)))
+    rows = np.vstack([cards, leaves])
+    distances = np.clip(1 - rows @ rows.T, 0, 2)
+    np.fill_diagonal(distances, 0)
+    edges = [(edge["source"], edge["target"]) for edge in card_backbone([0, 1, 2], cards)]
+    parents, order = rooted_tree(distances, 3, edges)
+    parents[3:] = (leaves @ cards.T).argmax(axis=1)
+    laid = tree_layout(distances, parents, order, classical_mds(rows))
+    radii = np.array([CARD_RADIUS] * 3 + [3.5 + 7.5 * value for value in rng.uniform(size=36)])
+    assert glyph_overlaps(laid, radii) > 0
+    parted = declutter(laid, distances, parents, order, radii)
+    assert glyph_overlaps(parted, radii) == 0
+    children = np.flatnonzero(parents >= 0)
+    shown = np.linalg.norm(parted[children] - parted[parents[children]], axis=1)
+    assert np.allclose(shown, distances[children, parents[children]], rtol=1e-6, atol=0)
+    assert np.array_equal(parted, declutter(laid, distances, parents, order, radii))
+    # Only rods turn: a layout without overlaps is left as it is.
+    assert np.array_equal(declutter(parted, distances, parents, order, radii * 0), parted)

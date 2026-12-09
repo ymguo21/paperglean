@@ -39,6 +39,19 @@ LANDMARK_COUNT = 250
 LAYOUT_ROUNDS = 600
 LAYOUT_STRENGTH = 0.02
 LAYOUT_MOMENTUM = 0.6
+# The canvas a Topic map opens at, and the share of it map.js leaves as padding when it fits the positions.
+NOMINAL_CANVAS = (720, 520)
+CANVAS_PADDING = 0.12
+# Glyph radii in pixels as map.js draws them: Card squares (half their diagonal), Seeds, and Members by Quality.
+CARD_RADIUS = 6 * np.sqrt(2)
+BORROWED_CARD_RADIUS = 5 * np.sqrt(2)
+SEED_RADIUS = 5.0
+MEMBER_RADIUS = 3.5
+MEMBER_RADIUS_RANGE = 7.5
+# Decluttering: the gap kept between glyphs, the largest overlap left in pixels, and the most rounds.
+DECLUTTER_GAP = 1.5
+DECLUTTER_TOLERANCE = 0.3
+DECLUTTER_ROUNDS = 300
 # A paper is covered when some Card reaches the universe's cap tau for it; float32 rounding stays inside this.
 COVERED_TOLERANCE = 1e-6
 
@@ -157,11 +170,14 @@ def card_backbone(ids: list[int], rows: np.ndarray) -> list[dict]:
     return edges
 
 
-def rooted_tree(distances: np.ndarray, cards: int, edges: Iterable[tuple[int, int]]) -> tuple[np.ndarray, list[int]]:
+def rooted_tree(
+    distances: np.ndarray, cards: int, edges: Iterable[tuple[int, int]], own: Collection[int] | None = None,
+) -> tuple[np.ndarray, list[int]]:
     """Each node's parent (-1 for the root) and the breadth-first order from the medoid Card.
 
     Nodes `0..cards-1` are Cards joined by `edges`; every later node is a leaf whose parent is already set to its
-    nearest Card by the caller and is kept.
+    nearest Card by the caller and is kept. The root is the medoid of the Topic's own Cards (`own`, indices), the
+    one with the smallest sum of distances to the others, or of all Cards when it has none of its own.
     """
     parents = np.full(len(distances), -1)
     if not cards:
@@ -170,7 +186,8 @@ def rooted_tree(distances: np.ndarray, cards: int, edges: Iterable[tuple[int, in
     for left, right in edges:
         neighbours[left].append(right)
         neighbours[right].append(left)
-    root = int(distances[:cards, :cards].sum(axis=1).argmin())
+    candidates = sorted(own) if own else list(range(cards))
+    root = candidates[int(distances[np.ix_(candidates, candidates)].sum(axis=1).argmin())]
     order, seen = [root], {root}
     for node in order:
         for other in neighbours[node]:
@@ -181,6 +198,43 @@ def rooted_tree(distances: np.ndarray, cards: int, edges: Iterable[tuple[int, in
     return parents, order
 
 
+class _Rods:
+    """A tree of rods: each child is put back at exactly its true distance from its parent, in the direction it
+    has, parents before children. Nodes `order` lists come first, then the leaves hanging from them."""
+
+    def __init__(self, distances: np.ndarray, parents: np.ndarray, order: list[int]):
+        count = len(distances)
+        self.parents = parents
+        self.rng = np.random.default_rng(0)
+        visited = set(order)
+        children = [node for node in order if parents[node] >= 0]
+        children += [node for node in range(count) if parents[node] >= 0 and node not in visited]
+        depth = np.zeros(count, dtype=int)
+        for node in children:
+            depth[node] = depth[parents[node]] + 1
+        # Children of one depth are placed together, after their parents.
+        self.levels = [
+            np.array([node for node in children if depth[node] == level]) for level in range(1, depth.max(initial=0) + 1)
+        ]
+        self.lengths = [distances[level, parents[level]] for level in self.levels]
+
+    def place(self, positions: np.ndarray) -> None:
+        for level, length in zip(self.levels, self.lengths, strict=True):
+            offset = positions[level] - positions[self.parents[level]]
+            norm = np.hypot(offset[:, 0], offset[:, 1])
+            stuck = norm < 1e-9
+            if stuck.any():
+                angle = self.rng.uniform(0, 2 * np.pi, int(stuck.sum()))
+                offset[stuck] = np.column_stack((np.cos(angle), np.sin(angle)))
+                norm[stuck] = 1.0
+            positions[level] = positions[self.parents[level]] + offset * (length / norm)[:, None]
+
+
+def _pairwise(positions: np.ndarray) -> np.ndarray:
+    norms = (positions ** 2).sum(axis=1)
+    return np.maximum(norms[:, None] + norms[None, :] - 2 * positions @ positions.T, 0)
+
+
 def tree_layout(distances: np.ndarray, parents: np.ndarray, order: list[int], start: np.ndarray) -> np.ndarray:
     """Positions in which every node sits at exactly its true distance from its parent, the rods turned apart by
     repulsion between all nodes. Pairs that no rod joins have no rest length, and nothing pulls to the centre."""
@@ -188,45 +242,68 @@ def tree_layout(distances: np.ndarray, parents: np.ndarray, order: list[int], st
     positions = start.astype(np.float64).copy()
     if count < 2 or not order:
         return positions
-    rng = np.random.default_rng(0)
-    # The Cards in breadth-first order, then the leaves hanging from them.
-    visited = set(order)
-    children = [node for node in order if parents[node] >= 0]
-    children += [node for node in range(count) if parents[node] >= 0 and node not in visited]
-    depth = np.zeros(count, dtype=int)
-    for node in children:
-        depth[node] = depth[parents[node]] + 1
-    # Children of one depth are placed together, after their parents.
-    levels = [np.array([node for node in children if depth[node] == level]) for level in range(1, depth.max() + 1)]
-    level_rods = [distances[level, parents[level]] for level in levels]
-
-    def place() -> None:
-        for level, length in zip(levels, level_rods, strict=True):
-            offset = positions[level] - positions[parents[level]]
-            norm = np.hypot(offset[:, 0], offset[:, 1])
-            stuck = norm < 1e-9
-            if stuck.any():
-                angle = rng.uniform(0, 2 * np.pi, int(stuck.sum()))
-                offset[stuck] = np.column_stack((np.cos(angle), np.sin(angle)))
-                norm[stuck] = 1.0
-            positions[level] = positions[parents[level]] + offset * (length / norm)[:, None]
-
-    place()
+    rods = _Rods(distances, parents, order)
+    rods.place(positions)
     strength = LAYOUT_STRENGTH / count
     velocity = np.zeros_like(positions)
     for step in range(LAYOUT_ROUNDS):
         alpha = 0.001 ** (step / LAYOUT_ROUNDS)
         # Sum over j of (x_i - x_j) / |x_i - x_j|^2, as x_i * sum(w) - w @ x with w = 1 / |x_i - x_j|^2.
-        norms = (positions ** 2).sum(axis=1)
-        squared = norms[:, None] + norms[None, :] - 2 * positions @ positions.T
-        np.maximum(squared, 1e-6, out=squared)
-        weights = 1 / squared
+        weights = 1 / np.maximum(_pairwise(positions), 1e-6)
         np.fill_diagonal(weights, 0)
         force = strength * (positions * weights.sum(axis=1)[:, None] - weights @ positions)
         previous = positions.copy()
         positions += LAYOUT_MOMENTUM * velocity + alpha * force
-        place()
+        rods.place(positions)
         velocity = positions - previous
+    return positions
+
+
+def canvas_scale(positions: np.ndarray, canvas: tuple[float, float] = NOMINAL_CANVAS) -> float:
+    """Pixels per layout unit when the map first fits these positions to the canvas, as map.js does for a Topic."""
+    width, height = canvas
+    span = np.ptp(positions, axis=0) if len(positions) else np.zeros(2)
+    room = (width - min(160, width * CANVAS_PADDING), height - min(100, height * CANVAS_PADDING))
+    scales = [side / extent for side, extent in zip(room, span, strict=True) if extent > 1e-12]
+    return min(scales) if scales else 1.0
+
+
+def glyph_overlaps(positions: np.ndarray, radii: np.ndarray, canvas: tuple[float, float] = NOMINAL_CANVAS) -> int:
+    """Nodes whose glyph overlaps another's on the canvas: centres closer than the sum of their radii in pixels."""
+    if len(positions) < 2:
+        return 0
+    shown = np.sqrt(_pairwise(positions)) * canvas_scale(positions, canvas)
+    np.fill_diagonal(shown, np.inf)
+    return int((shown < radii[:, None] + radii[None, :]).any(axis=1).sum())
+
+
+def declutter(
+    positions: np.ndarray, distances: np.ndarray, parents: np.ndarray, order: list[int], radii: np.ndarray,
+    canvas: tuple[float, float] = NOMINAL_CANVAS,
+) -> np.ndarray:
+    """Turn rods until no two glyphs overlap on the canvas the map opens with, keeping every rod's length.
+
+    Each round pushes every overlapping pair apart along the line between their centres, each by half the overlap
+    (glyph radii in pixels plus a small gap), then puts the rods back from the root. It stops when the largest
+    overlap is under `DECLUTTER_TOLERANCE` pixels or after `DECLUTTER_ROUNDS` rounds; where a Card has more
+    leaves at nearly one distance than fit around it, some overlaps remain for zoom to resolve.
+    """
+    positions = positions.astype(np.float64).copy()
+    if len(positions) < 2 or not order:
+        return positions
+    rods = _Rods(distances, parents, order)
+    need_pixels = radii[:, None] + radii[None, :] + DECLUTTER_GAP
+    for _ in range(DECLUTTER_ROUNDS):
+        scale = canvas_scale(positions, canvas)
+        shown = np.sqrt(_pairwise(positions))
+        np.fill_diagonal(shown, np.inf)
+        overlap = np.clip(need_pixels / scale - shown, 0, None)
+        if overlap.max() * scale < DECLUTTER_TOLERANCE:
+            break
+        # Sum over j of overlap_ij * (x_i - x_j) / |x_i - x_j|; coincident pairs have no direction and stay.
+        push = np.divide(overlap, shown, out=np.zeros_like(overlap), where=np.isfinite(shown) & (shown > 1e-9))
+        positions += 0.5 * (positions * push.sum(axis=1)[:, None] - push @ positions)
+        rods.place(positions)
     return positions
 
 
@@ -642,7 +719,12 @@ class MapView:
         card_ids = [paper_id for paper_id in self.cards if paper_id in own_cards or paper_id in parent_cards]
         drawn = [paper_id for paper_id in card_ids if paper_id in universe.vectors]
         backbone = card_backbone(drawn, universe.rows(drawn))
-        points, card_parents = self._tree(universe, drawn, leaves, hung, backbone)
+        radii = np.array(
+            [CARD_RADIUS if paper_id in own_cards else BORROWED_CARD_RADIUS for paper_id in drawn]
+            + [MEMBER_RADIUS + MEMBER_RADIUS_RANGE * cohort.scores[paper_id].quality if paper_id in cohort.scores
+               else SEED_RADIUS for paper_id in leaves]
+        )
+        points, card_parents = self._tree(universe, drawn, leaves, hung, backbone, radii, own_cards)
         papers = self.db.map_paper_rows(sorted(set(member_ids + card_ids + seed_ids)))
         tiers = cohort.tiers() if ranking.ranked else {}
         gains = dict(zip(member_ids, universe.scores(member_ids), strict=True))
@@ -693,12 +775,13 @@ class MapView:
 
     def _tree(
         self, universe: Universe, cards: list[int], leaves: list[int], hung: Mapping[int, tuple[int, float]],
-        backbone: list[dict],
+        backbone: list[dict], radii: np.ndarray, own: Collection[int],
     ) -> tuple[dict[int, list[float]], dict[int, tuple[int | None, float | None]]]:
         """Positions of the drawn Cards and leaves, and each Card's parent with their similarity (None for the root).
 
-        With Cards, every line (backbone edge or leaf to its Card) is drawn at its true cosine distance at one scale;
-        without any, the papers keep their classical MDS positions.
+        With Cards, every line (backbone edge or leaf to its Card) is drawn at its true cosine distance at one scale,
+        and its rods are turned until no glyphs overlap on the nominal canvas where they fit; without any, the papers
+        keep their classical MDS positions.
         """
         ids = cards + leaves
         if not ids:
@@ -711,10 +794,11 @@ class MapView:
             return dict(zip(ids, start.tolist(), strict=True)), {}
         index = {paper_id: position for position, paper_id in enumerate(ids)}
         edges = [(index[edge["source"]], index[edge["target"]]) for edge in backbone]
-        parents, order = rooted_tree(distances, len(cards), edges)
+        own_index = [position for position, paper_id in enumerate(cards) if paper_id in own]
+        parents, order = rooted_tree(distances, len(cards), edges, own_index)
         for paper_id in leaves:
             parents[index[paper_id]] = index[hung[paper_id][0]]
-        positions = tree_layout(distances, parents, order, start)
+        positions = declutter(tree_layout(distances, parents, order, start), distances, parents, order, radii)
         similarity = {(edge["source"], edge["target"]): edge["similarity"] for edge in backbone}
         card_parents = {}
         for paper_id in cards:

@@ -14,10 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unread ones light. Each Topic shows three covered shares (a paper is covered when a Card reaches the
   similarity cap tau for it): of its Members, of its top 30% by Quality percentile, and of its top 30% by
   Interest, or, while the Interest path does not rank by Interest, its engagement on rated Cards and why
-  ranking is off. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid
-  Card, and every Member and Seed hung from its nearest Card, the Member's line as dark as its coverage.
+  ranking is off. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid of
+  its own Cards, and every Member and Seed hung from its nearest Card, the Member's line as dark as its coverage.
   Each line is drawn at its true cosine distance at one scale, laid out by repulsion between rods of fixed
-  length; the distance between two points without a line means nothing. Dragging a paper turns it around
+  length, then rods are turned until no glyphs overlap on the canvas the map opens at (720×520) where they
+  fit; the distance between two points without a line means nothing. Dragging a paper turns it around
   the Card it hangs from (a root moves its whole tree), and **Restore layout** puts the computed layout
   back. Members are sized by Quality percentile and filled to their Interest (hollow while Interest is only
   its prior). Explore Clusters sit at metric (stress) MDS positions of their centroids and show their
