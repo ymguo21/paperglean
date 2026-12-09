@@ -170,9 +170,19 @@ its candidate pool.
    0.85, Nature Machine Intelligence 0.9; 0.5 for any venue it does not name). Within one Slot a constant venue
    quality does not change the pick; it changes q on Cards and comparisons across venues. Paper date plays no part.
    The ordering and the bands are fixed in code (`edition_percentiles`, `edition_bands`) and have no settings.
-4. **Pick score.** Weighted mode scores `(1 − λ) * d + λ * q` using `select.quality_weight` for λ. Weighted
-   and diversity modes break score ties by q. Diversity mode sets λ to zero. Quality mode sets λ to one,
-   places zero-gain papers last, and breaks ties by d. The final tiebreaker is the lower paper id.
+4. **Pick score.** Both signals are ranked within the drawn window's candidates before they are weighted.
+   `d_rank` is the mid-rank percentile, `(rank - 0.5) / n` with ties sharing their average rank, of each
+   candidate's coverage gain, or of its novelty `1 - max over S of K(i, s)` when the window fell back to
+   novelty; `q_rank` is the same percentile of q. A single candidate, or a window whose values are all equal
+   (such as a journal Slot's q), ranks 0.5, so that signal does not change the pick. Weighted mode scores
+   `(1 − λ) * d_rank + λ * q_rank` using `select.quality_weight` for λ and breaks score ties by raw q.
+   Diversity mode sets λ to zero: the highest gain, with ties broken by q. Quality mode sets λ to one,
+   places zero-gain papers last, and breaks ties by d. The final tiebreaker is the lower paper id. Ranking
+   both makes λ mean the same trade on both paths: d alone is divided by the universe's G and q is
+   absolute, so on raw values Explore's q (its candidates all sit near the top of their editions) barely
+   moved the pick while the Interest path's q outweighed d. An offline replay of two readers over 14 days
+   found that at λ 0.5 ranking both keeps 82% of the quality gain and 84% of the novelty on Explore, and 73% and
+   62% on the Interest path, against 18% and 52%, and 88% and 54%, on raw values.
 5. **Screening.** The pick leaves the Slot's pool and counts a try. An extraction failure counts
    `extract_failed`, plus `permanent_extract_failed` when the paper became `extract_failed`. A non-transient
    Screening error increments `screen_failed` and marks the paper `screen_failed`. A provider outage
@@ -184,7 +194,9 @@ its candidate pool.
 
 Each pick records `selection_json` with `method: coverage`, path, venue, drawn tier, mode, λ, d, q, I and its
 prior and evidence weight, score, gain, G, tau, novelty fallback, S size, the nearest covered Card with its
-similarity and the nearest Seeds and rated Cards. `tier_size` counts the papers still in the drawn window
+similarity and the nearest Seeds and rated Cards. `diversity` (d normalised by G, or by the window's largest
+novelty) and `pre_quality` (q) keep their meanings; `score` is the rank-based score, and `diversity_rank` and
+`quality_rank` are the window ranks it was made of (missing on Cards picked before they were recorded). `tier_size` counts the papers still in the drawn window
 at pick time. It is zero when the window widened and null for an untiered pick.
 Explore records Cluster id and kind for labelling and hit
 rates. Interest Cards count toward the Membership Slot that picked them and keep the Screening's own Topic

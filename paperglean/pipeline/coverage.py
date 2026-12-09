@@ -6,6 +6,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from random import Random
+from typing import NamedTuple
 
 import numpy as np
 from scipy.stats import rankdata
@@ -133,21 +134,46 @@ def diversity_scores(rows: np.ndarray, coverage: Coverage, initial_max: float) -
     ]
 
 
+def window_ranks(values: Sequence[float]) -> list[float]:
+    """Mid-rank percentile of each value within the window: ties share their average rank, one value gets 0.5."""
+    if not len(values):
+        return []
+    ranks = rankdata([round(float(value), 12) for value in values], method="average")
+    return [float(rank) for rank in (ranks - 0.5) / len(values)]
+
+
+class Pick(NamedTuple):
+    """The chosen index in the drawn window, its score and the window ranks the score was made of."""
+
+    index: int
+    score: float
+    diversity_rank: float
+    quality_rank: float
+
+
 def best(
     paper_ids: Sequence[int], diversity: Sequence[Diversity], quality: Sequence[float], config: SelectSettings,
-) -> tuple[int, float]:
-    """Index and score of the best paper in the drawn tier."""
+) -> Pick:
+    """The best paper in the drawn window.
+
+    Coverage gain (or novelty, when the window fell back to it) and pre-read quality are each ranked within the
+    window, and the score is `(1 - λ) * d_rank + λ * q_rank`. Diversity mode (λ 0) takes the highest gain, breaking
+    ties by q; quality mode (λ 1) puts zero-gain papers last and breaks ties by d; weighted mode breaks score ties
+    by raw q. The lower paper id decides last.
+    """
     weight = config.quality_share
-    scores = [(1 - weight) * d.value + weight * q for d, q in zip(diversity, quality, strict=True)]
+    d_ranks = window_ranks([1 - d.similarity if d.fallback else d.gain for d in diversity])
+    q_ranks = window_ranks(quality)
+    scores = [(1 - weight) * d + weight * q for d, q in zip(d_ranks, q_ranks, strict=True)]
 
     def order(index: int) -> tuple:
         d = diversity[index]
         if config.mode == "quality":
-            return d.gain > EPSILON, scores[index], round(d.value, 12), -paper_ids[index]
+            return d.gain > EPSILON, round(scores[index], 12), round(d_ranks[index], 12), -paper_ids[index]
         return round(scores[index], 12), quality[index], -paper_ids[index]
 
     chosen = max(range(len(paper_ids)), key=order)
-    return chosen, scores[chosen]
+    return Pick(chosen, scores[chosen], d_ranks[chosen], q_ranks[chosen])
 
 
 @dataclass(frozen=True)

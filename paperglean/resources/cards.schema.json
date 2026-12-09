@@ -93,6 +93,8 @@
             "mode": {"enum": ["weighted", "diversity", "quality"]},
             "quality_weight": {"type": "number", "minimum": 0, "maximum": 1},
             "diversity": {"type": "number", "minimum": 0, "maximum": 1},
+            "diversity_rank": {"type": "number", "minimum": 0, "maximum": 1},
+            "quality_rank": {"type": "number", "minimum": 0, "maximum": 1},
             "interest_prior": {"type": "number", "minimum": 0, "maximum": 1},
             "interest_evidence": {"type": "number", "minimum": 0},
             "initial_max_gain": {"type": "number", "minimum": 0},

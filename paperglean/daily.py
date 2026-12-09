@@ -32,7 +32,7 @@ from paperglean.membership import (
 )
 from paperglean.models import Candidate, Decision, Paper, Path as QueuePath, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
-from paperglean.pipeline.coverage import Diversity, best, draw_tier, interest_ranks, tier_candidates, tier_windows
+from paperglean.pipeline.coverage import Diversity, Pick, best, draw_tier, interest_ranks, tier_candidates, tier_windows
 from paperglean.pipeline.queues import QueuePlan, carried_queues, open_queues, plan_queues
 from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.pipeline.state import RunStats, TopicStats
@@ -316,7 +316,7 @@ def _open_slots(
 
 def _candidate(
     run: DailyRun, ctx: RunContext, slot: _Slot, paper_id: int, tier: str | None, tier_size: int | None,
-    diversity: Diversity, universe: Universe, covered: int, quality: float, score: float, evidence: Evidence,
+    diversity: Diversity, universe: Universe, covered: int, quality: float, pick: Pick, evidence: Evidence,
 ) -> Candidate:
     if slot.topic is None:
         topic_scores = topic_probabilities(run.db, run.settings, ctx.models, [paper_id]).get(paper_id, {})
@@ -337,13 +337,14 @@ def _candidate(
         "tier_size": tier_size,
         "topics": [{"id": best_topic, "score": round(gate_score, 4), "rank": None}] if best_topic else [],
         "mode": run.settings.select.mode, "quality_weight": run.settings.select.quality_share,
-        "score": round(score, 4), "diversity": round(diversity.value, 4), "pre_quality": round(quality, 4),
+        "score": round(pick.score, 4), "diversity": round(diversity.value, 4), "pre_quality": round(quality, 4),
         "interest": round(interest.value, 4), "interest_prior": round(interest.prior, 4),
         "interest_evidence": round(interest.evidence_weight, 4), "coverage_gain": round(diversity.gain, 4),
         "initial_max_gain": round(universe.initial_max, 4), "tau": round(universe.coverage.tau, 4),
         "membership": round(gate_score, 4) if slot.topic is not None else None,
         "fallback": diversity.fallback, "nearest_covered": nearest, "covered": covered,
         "neighbors": evidence.nearest(paper_id, topic=slot.topic),
+        "diversity_rank": round(pick.diversity_rank, 4), "quality_rank": round(pick.quality_rank, 4),
     }
     if slot.path == QueuePath.EXPLORE:
         cluster_id = ctx.clusters.get(paper_id)
@@ -384,11 +385,12 @@ def screen_slots(run: DailyRun, attributes: Attributes, ctx: RunContext, plan: Q
                     ids, tier_size = tier_candidates(slot.pool, slot.ranks, slot.windows, tier)
                 universe = diversity.universe(slot.topic)
                 scores = universe.scores(ids)
-                chosen, score = best(ids, scores, [priors[paper_id] for paper_id in ids], settings.select)
+                pick = best(ids, scores, [priors[paper_id] for paper_id in ids], settings.select)
+                chosen = pick.index
                 paper_id = ids[chosen]
                 candidate = _candidate(
                     run, ctx, slot, paper_id, tier, tier_size, scores[chosen], universe, diversity.covered_count,
-                    priors[paper_id], score, evidence,
+                    priors[paper_id], pick, evidence,
                 )
                 slot.pool.remove(paper_id)
                 slot.tries -= 1
