@@ -1,4 +1,4 @@
-"""Interest from similar Cards on both paths, validated separately for each path."""
+"""Interest from similar Cards on both paths: validated for each Interest Topic on its own, and for Explore as a whole."""
 
 import json
 from collections import defaultdict
@@ -14,6 +14,7 @@ from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
 from paperglean.attributes.base import Interest, InterestScore, RunContext
+from paperglean.interest_settings import InterestSettings
 from paperglean.models import Path as CardPath
 from paperglean.paths import user_paths
 from paperglean.store.encoding import utc_now
@@ -60,6 +61,29 @@ def card_outcome(*, read: bool, interest: int | None, deep_marked: bool) -> Outc
 
 def _group(kind: str | None) -> str:
     return "near" if kind in ("core", "adjacent") else "far"
+
+
+def topic_gate(counts: Mapping[str, int], auc: float | None, config: InterestSettings, gate: float) -> str | None:
+    """Why a Topic's Slots do not rank by Interest, as a phrase that follows the Topic ("the Topic needs ..."), or None
+    when they do.
+
+    `counts` are the outcomes of the Cards the Topic's Slots picked (`positive`, `weak_negative`, `negative`); `auc` is
+    its own cross-validated within-Topic AUC. It needs `min_examples` Cards of each class and an AUC of `gate` or more.
+    """
+    engaged = counts.get(Outcome.POSITIVE, 0)
+    not_engaged = sum(counts.values()) - engaged
+    if not config.enabled:
+        return "is not ranked while interest.enabled is false"
+    if min(engaged, not_engaged) < config.min_examples:
+        return (
+            f"needs {config.min_examples} engaged and {config.min_examples} not-engaged cards "
+            f"(has {engaged} and {not_engaged})"
+        )
+    if auc is None:
+        return "has no cross-validated AUC yet"
+    if auc < gate:
+        return f"has a validation AUC of {auc:.3f}, under select.min_interest_auc {gate:g}"
+    return None
 
 
 def _examples(ctx: RunContext, kinds: Mapping[int, str]) -> list[Example]:
@@ -161,8 +185,9 @@ class InterestModel:
             scores.update(zip(ids, values, strict=True))
         return scores
 
-    def _cv_auc(self, path: CardPath) -> tuple[float | None, float | None]:
-        """Pooled and same-fold, same-group AUC. Each fold keeps all Cards of the other path."""
+    def _cv_auc(self, path: CardPath) -> tuple[float | None, float | None, dict[str | None, float]]:
+        """Pooled and same-fold, same-group AUC, and for Interest each group's own same-fold AUC. Each fold keeps all
+        Cards of the other path."""
         items = self.evidence.examples
         own = np.flatnonzero(self.evidence.interest == (path == CardPath.INTEREST))
         other = np.flatnonzero(self.evidence.interest != (path == CardPath.INTEREST))
@@ -170,9 +195,10 @@ class InterestModel:
         engaged = int(labels.sum())
         folds = min(CV_FOLDS, engaged, len(own) - engaged)
         if folds < 2:
-            return None, None
+            return None, None, {}
         rows = self._card_rows[own]
         overall, concordant, pairs = [], 0.0, 0
+        by_group: dict[str | None, list[float]] = defaultdict(lambda: [0.0, 0])
         for repeat in range(CV_REPEATS):
             predictions = np.empty(len(own))
             splitter = StratifiedKFold(folds, shuffle=True, random_state=repeat)
@@ -186,15 +212,38 @@ class InterestModel:
                 for group, indices in groups.items():
                     values = evidence.predict_rows(rows[indices], card_rows, path, group)
                     predictions[indices] = [score.value for score in values]
-                comparison_groups = groups.values() if path == CardPath.INTEREST else [test]
-                for group in comparison_groups:
-                    indices = np.asarray(group)
+                comparisons = groups.items() if path == CardPath.INTEREST else [(None, test)]
+                for group, members in comparisons:
+                    indices = np.asarray(members)
                     pos = predictions[indices[labels[indices] == 1]]
                     neg = predictions[indices[labels[indices] == 0]]
-                    concordant += (pos[:, None] > neg).sum() + 0.5 * (pos[:, None] == neg).sum()
+                    agree = float((pos[:, None] > neg).sum() + 0.5 * (pos[:, None] == neg).sum())
+                    concordant += agree
                     pairs += len(pos) * len(neg)
+                    if path == CardPath.INTEREST:
+                        by_group[group][0] += agree
+                        by_group[group][1] += len(pos) * len(neg)
             overall.append(roc_auc_score(labels, predictions))
-        return float(np.mean(overall)), float(concordant / pairs) if pairs else None
+        return float(np.mean(overall)), float(concordant / pairs) if pairs else None, {
+            group: c / p for group, (c, p) in by_group.items() if p
+        }
+
+    def _topic_report(self, ctx: RunContext, items: Sequence[Example], aucs: Mapping[str | None, float]) -> dict:
+        """Each active Topic's own validation: the outcomes of the Cards its Slots picked, its same-fold AUC, whether its
+        Slots rank by Interest (`ranked`) and, when not, why."""
+        gate = ctx.settings.select.min_interest_auc
+        if ctx.profile is not None:
+            topics = [topic.id for topic in ctx.profile.active_topics]
+        else:
+            topics = sorted({item.group for item in items if item.group is not None})
+        result = {}
+        for topic_id in topics:
+            own = [item for item in items if item.group == topic_id]
+            counts = {outcome.value: sum(item.outcome == outcome for item in own) for outcome in Outcome}
+            auc = aucs.get(topic_id)
+            reason = topic_gate(counts, auc, ctx.settings.interest, gate)
+            result[topic_id] = {"examples": counts, "cv_auc": auc, "ranked": reason is None, "reason": reason}
+        return result
 
     def report(self, ctx: RunContext) -> dict[str, Any]:
         """Interest and Explore validation and the older statistics keys consumed by status."""
@@ -206,7 +255,7 @@ class InterestModel:
             engaged = counts[Outcome.POSITIVE]
             not_engaged = len(items) - engaged
             enough = min(engaged, not_engaged) >= config.min_examples
-            overall, within = self._cv_auc(path)
+            overall, within, by_group = self._cv_auc(path)
             if not config.enabled:
                 reason = "interest.enabled is false"
             elif not enough:
@@ -222,11 +271,16 @@ class InterestModel:
                 f"{prefix}examples": {**counts, "without_vector": sum(item.paper_id not in self.rows for item in items)},
                 f"{prefix}reason": reason,
                 f"{prefix}cv_auc": overall if path == CardPath.INTEREST else within,
-                f"{prefix}validated": reason is None and within is not None and within >= ctx.settings.select.min_interest_auc,
             })
             if path == CardPath.INTEREST:
+                # The pooled figures describe the whole path; each Topic is ranked by Interest on its own (`by_topic`).
                 report["cv_auc_within_topic"] = within
                 report["topics"] = len({item.group for item in items if item.group is not None})
+                report["by_topic"] = self._topic_report(ctx, items, by_group)
+            else:
+                report["explore_validated"] = (
+                    reason is None and within is not None and within >= ctx.settings.select.min_interest_auc
+                )
         return {
             **report, "min_examples": config.min_examples,
             "weights": {outcome.value: getattr(config, outcome.value) for outcome in Outcome},
@@ -283,8 +337,10 @@ class ReaderInterest(Interest):
     def values(self, ctx: RunContext, topic_id: str | None, paper_ids: Sequence[int]) -> dict[int, float]:
         return {paper_id: score.value for paper_id, score in self.scores(ctx, topic_id, paper_ids).items()}
 
-    def within_topic_auc(self, ctx: RunContext) -> float | None:
-        return self._report["cv_auc_within_topic"] if self._ctx is ctx and self._report["validated"] else None
+    def ranked_topics(self, ctx: RunContext) -> frozenset[str]:
+        if self._ctx is not ctx:
+            return frozenset()
+        return frozenset(topic for topic, entry in self._report.get("by_topic", {}).items() if entry["ranked"])
 
     def explore_auc(self, ctx: RunContext) -> float | None:
         return self._report["explore_cv_auc"] if self._ctx is ctx and self._report["explore_validated"] else None

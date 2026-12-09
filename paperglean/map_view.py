@@ -15,7 +15,7 @@ from scipy.linalg import eigh
 from sklearn.manifold import MDS
 
 from paperglean.attributes.base import PRIOR_EVIDENCE, RunContext
-from paperglean.attributes.interest import InterestModel, interest_status
+from paperglean.attributes.interest import InterestModel, interest_status, topic_gate
 from paperglean.cards import local_date
 from paperglean.config import Settings, load_settings
 from paperglean.discovery import emerging_summary, has_map
@@ -525,34 +525,54 @@ class MapView:
         return InterestModel.from_context(self.ctx)
 
     @cached_property
-    def rankings(self) -> dict[str, _Ranking]:
+    def rankings(self) -> dict[str, Any]:
+        """Whether Explore ranks by Interest (`explore`), whether each Topic does on its own validation (`topics`), and
+        the Interest path as a whole (`interest`: ranked when any Topic is)."""
         def build():
             report = interest_status(self.paths.interest_model) or {}
             config = self.settings.interest
             minimum = self.settings.select.min_interest_auc
-            result = {}
-            for path, prefix, auc_key, label in (
-                ("interest", "", "cv_auc_within_topic", "within-Topic AUC"),
-                ("explore", "explore_", "explore_cv_auc", "Explore AUC"),
-            ):
-                auc = report.get(auc_key)
-                measured = isinstance(auc, (int, float))
+            auc = report.get("explore_cv_auc")
+            if not config.enabled:
+                reason = "interest.enabled is false"
+            elif not report:
+                reason = "the Interest model has not been validated yet"
+            elif report.get("explore_reason"):
+                reason = f"the Interest model {report['explore_reason']}"
+            elif not isinstance(auc, (int, float)):
+                reason = "no Explore AUC yet"
+            elif auc < minimum:
+                reason = f"Explore AUC {auc:.2f} < select.min_interest_auc {minimum:g}"
+            elif report.get("explore_validated") is not True:
+                reason = "the Interest model did not pass validation"
+            else:
+                reason = None
+            by_topic = report.get("by_topic") or {}
+            topics = {}
+            for topic_id in self.topics:
+                entry = by_topic.get(topic_id)
                 if not config.enabled:
-                    reason = "interest.enabled is false"
+                    why = "interest.enabled is false"
                 elif not report:
-                    reason = "the Interest model has not been validated yet"
-                elif report.get(f"{prefix}reason"):
-                    reason = f"the Interest model {report[f'{prefix}reason']}"
-                elif not measured:
-                    reason = f"no {label} yet"
-                elif auc < minimum:
-                    reason = f"{label} {auc:.2f} < select.min_interest_auc {minimum:g}"
-                elif report.get(f"{prefix}validated") is not True:
-                    reason = "the Interest model did not pass validation"
+                    why = "the Interest model has not been validated yet"
+                elif entry is None:
+                    why = "this Topic's Interest has not been validated yet"
                 else:
-                    reason = None
-                result[path] = _Ranking(reason is None, reason)
-            return result
+                    gate = topic_gate(entry["examples"], entry["cv_auc"], config, minimum)
+                    why = f"the Topic {gate}" if gate else None
+                topics[topic_id] = _Ranking(why is None, why)
+            ranked = any(ranking.ranked for ranking in topics.values())
+            if ranked:
+                path_reason = None
+            elif not config.enabled or not report:
+                path_reason = "interest.enabled is false" if not config.enabled else (
+                    "the Interest model has not been validated yet")
+            else:
+                path_reason = "no Topic has passed its own Interest validation"
+            return {
+                "explore": _Ranking(reason is None, reason), "topics": topics,
+                "interest": _Ranking(ranked, path_reason),
+            }
 
         return self._cached(("rankings",), build)
 
@@ -692,8 +712,9 @@ class MapView:
         }
         return summary, list(papers)
 
-    def _common(self, path: str) -> dict:
-        return {"top_fraction": self.settings.select.tier_reach[1], "ranking": self.rankings[path].payload()}
+    def _common(self, path: str, ranking: _Ranking | None = None) -> dict:
+        ranking = self.rankings[path] if ranking is None else ranking
+        return {"top_fraction": self.settings.select.tier_reach[1], "ranking": ranking.payload()}
 
     def overview(self, venue: str | None = None) -> dict:
         self._check_venue(venue)
@@ -708,7 +729,7 @@ class MapView:
                 "progress": _progress((topic.cohort for topic in topics.values()), ranking),
                 "topics": [
                     {"id": key, "name": topic.name, "count": len(topic.cohort.scores),
-                     "progress": _progress([topic.cohort], ranking)}
+                     "progress": _progress([topic.cohort], self.rankings["topics"][key])}
                     for key, topic in topics.items()
                 ],
             },
@@ -726,7 +747,7 @@ class MapView:
             raise MapNotFound("Active Topic not found")
         topic = self._topic(topic_id)
         universe, cohort = topic.universe, topic.cohort
-        ranking = self.rankings["interest"]
+        ranking = self.rankings["topics"][topic_id]
         tau = universe.coverage.tau
         member_ids = list(cohort.scores)
         seed_ids = sorted(topic_seed_ids(self.db, self.profile)[topic_id])
@@ -785,7 +806,7 @@ class MapView:
             seeds_out.append({**_paper(papers[key]), "position": points.get(key), "parent": card,
                               "similarity": similarity})
         return {
-            **self._common("interest"), "id": topic_id, "name": topic.name, "tau": tau,
+            **self._common("interest", ranking), "id": topic_id, "name": topic.name, "tau": tau,
             "progress": _progress([cohort], ranking),
             "members": members_out, "edges": edges, "seed_edges": seed_edges,
             "card_edges": [

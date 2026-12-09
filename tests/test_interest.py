@@ -151,15 +151,51 @@ def test_validation_is_per_path_and_requires_enough_examples(settings):
         assert report == model.report(ctx)
         assert report["cv_auc_within_topic"] > 0.65
         assert report["explore_cv_auc"] is not None
-        assert report["validated"] is True
+        assert {topic: entry["ranked"] for topic, entry in report["by_topic"].items()} == {"t1": True, "t2": True}
+        assert report["by_topic"]["t1"]["examples"] == {"positive": 12, "weak_negative": 6, "negative": 6}
         assert report["explore_validated"] is False
         assert report["explore_examples"]["negative"] == 3
         assert report["examples"]["weak_negative"] == 12
         disabled = replace(settings, interest=replace(settings.interest, enabled=False))
-        assert model.report(_context(db, disabled))["validated"] is False
+        assert {entry["reason"] for entry in model.report(_context(db, disabled))["by_topic"].values()} == {
+            "is not ranked while interest.enabled is false",
+        }
         strict = replace(settings, select=replace(settings.select, min_interest_auc=1.0))
         below = model.report(_context(db, strict))
-        assert below["validated"] is (below["cv_auc_within_topic"] == 1.0)
+        assert all(entry["ranked"] is (entry["cv_auc"] == 1.0) for entry in below["by_topic"].values())
+
+
+def test_each_topic_is_validated_on_the_cards_its_slots_picked(settings, tmp_path):
+    with Database(":memory:") as db:
+        pool = Pool(db, settings)
+        pool.background()
+        pool.reading(topics=("t1",))
+        # t2's ratings run against what every other Card teaches, so Interest from similar Cards ranks them poorly.
+        for _ in range(6):
+            pool.card(pool.direction(False), topic="t2", deep=True)
+            pool.card(pool.direction(False), topic="t2", interest=5)
+            pool.card(pool.direction(True), topic="t2")
+            pool.card(pool.direction(True), topic="t2", interest=1)
+        # t3 has too few Cards of either kind.
+        pool.card(pool.direction(True), topic="t3", interest=5)
+        pool.card(pool.direction(False), topic="t3")
+        ctx = _context(db, settings)
+        need = settings.interest.min_examples
+        reader = ReaderInterest(tmp_path / "interest.json")
+        by_topic = reader.update(ctx)["by_topic"]
+        assert by_topic["t1"]["ranked"] is True and by_topic["t1"]["cv_auc"] >= 0.65
+        assert by_topic["t2"]["ranked"] is False and by_topic["t2"]["cv_auc"] < 0.65
+        assert by_topic["t2"]["reason"] == (
+            f"has a validation AUC of {by_topic['t2']['cv_auc']:.3f}, under select.min_interest_auc 0.65"
+        )
+        assert by_topic["t3"] == {
+            "examples": {"positive": 1, "weak_negative": 1, "negative": 0}, "cv_auc": None, "ranked": False,
+            "reason": f"needs {need} engaged and {need} not-engaged cards (has 1 and 1)",
+        }
+        assert reader.ranked_topics(ctx) == {"t1"}
+        # Only the run that validated may use the result.
+        assert reader.ranked_topics(_context(db, settings)) == frozenset()
+        assert interest_status(tmp_path / "interest.json")["by_topic"]["t1"]["ranked"] is True
 
 
 def test_scores_and_report_use_feedback_and_old_stored_models_are_ignored(settings, tmp_path):
@@ -182,7 +218,7 @@ def test_scores_and_report_use_feedback_and_old_stored_models_are_ignored(settin
         assert scores[likes].value > scores[misses].value
         assert scores[unembedded].value == scores[unembedded].prior == pytest.approx(2 / 3)
         assert scores[unembedded].evidence_weight == 0
-        assert reader.within_topic_auc(ctx) is reader.explore_auc(ctx) is None
+        assert reader.ranked_topics(ctx) == frozenset() and reader.explore_auc(ctx) is None
         assert "trained_at" not in report
         assert interest_status(path)["cv_auc_within_topic"] is None
         assert isinstance(load_attributes(settings).interest, ReaderInterest)

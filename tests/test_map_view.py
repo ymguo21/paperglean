@@ -32,16 +32,20 @@ FIXTURES = Path(__file__).with_name("fixtures")
 
 
 def save_calibration(paths, *, interest=True, explore=True):
+    """A stored validation: the Topic passes its own (AUC 0.83) or not (0.52); Explore passes or not."""
     paths.data_dir.mkdir(parents=True, exist_ok=True)
     paths.interest_model.write_text(json.dumps({
         "version": STORE_VERSION,
         "report": {
-            "validated": interest,
             "explore_validated": explore,
             "cv_auc_within_topic": .83,
             "explore_cv_auc": .88,
-            "examples": {"positive": 4, "negative": 3, "weak_negative": 5},
+            "examples": {"positive": 12, "negative": 4, "weak_negative": 8},
             "explore_examples": {"positive": 6, "negative": 4, "weak_negative": 7},
+            "by_topic": {TOPIC: {
+                "examples": {"positive": 12, "weak_negative": 8, "negative": 4}, "cv_auc": .83 if interest else .52,
+                "ranked": interest, "reason": None,
+            }},
         },
     }))
 
@@ -377,14 +381,16 @@ def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_in
         assert isinstance(row["covered"], int) and row["share"] == found / len(top)
     assert (progress["interest"]["ranked"], progress["interest"]["reason"]) == (True, None)
 
-    # While the Interest path does not rank by Interest, High Interest still covers its top by Interest scores,
-    # and the row says why ranking is off.
+    # While the Topic does not rank by Interest, High Interest still covers its top by Interest scores, and the row
+    # says why ranking is off.
     save_calibration(view.paths, interest=False)
     unranked = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)["progress"]["interest"]
     assert {key: unranked[key] for key in ("covered", "count", "share")} == {
         key: progress["interest"][key] for key in ("covered", "count", "share")
     }
-    assert (unranked["ranked"], unranked["reason"]) == (False, "the Interest model did not pass validation")
+    assert (unranked["ranked"], unranked["reason"]) == (
+        False, "the Topic has a validation AUC of 0.520, under select.min_interest_auc 0.65",
+    )
     assert "engaged" not in unranked and "rated" not in unranked
 
 
@@ -415,12 +421,17 @@ def test_ranking_reasons_and_no_calibration_display(research_map):
     assert "calibration" not in response["interest"] and "calibration" not in view.topic(TOPIC)
     stricter = replace(view.settings, select=replace(view.settings.select, min_interest_auc=.85))
     strict = MapView(view.db, stricter, view.profile, view.paths).overview()
+    # Each Topic ranks on its own validation; the Interest path ranks when any Topic does.
     assert strict["interest"]["ranking"] == {
-        "ranked": False, "reason": "within-Topic AUC 0.83 < select.min_interest_auc 0.85",
+        "ranked": False, "reason": "no Topic has passed its own Interest validation",
     }
+    assert strict["interest"]["topics"][0]["progress"]["interest"]["reason"] == (
+        "the Topic has a validation AUC of 0.830, under select.min_interest_auc 0.85"
+    )
     assert strict["explore"]["ranking"]["ranked"]
     assert strict["interest"]["progress"]["interest"]["ranked"] is False
     strict_topic = MapView(view.db, stricter, view.profile, view.paths).topic(TOPIC)
+    assert strict_topic["ranking"]["ranked"] is False
     assert all(member["tier"] is None for member in strict_topic["members"])
     disabled = replace(view.settings, interest=replace(view.settings.interest, enabled=False))
     assert MapView(view.db, disabled, view.profile, view.paths).overview()["explore"]["ranking"] == {

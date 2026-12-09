@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from scipy.stats import spearmanr
 
-from paperglean.attributes.interest import interest_status
+from paperglean.attributes.interest import interest_status, topic_gate
 from paperglean.config import Settings
 from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
@@ -254,26 +254,37 @@ def status_report(
 
 
 def tier_status(settings: Settings | None, report: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The last validation for both paths at the current AUC threshold."""
+    """The last validation at the current thresholds: each Topic's own (`topics`), and Explore's as a whole.
+
+    `enabled` is whether any Topic's Slots draw Interest tiers; `within_topic_auc` is the pooled figure for the whole
+    Interest path, for reference only.
+    """
     if settings is None:
         return None
     gate = settings.select.min_interest_auc
     auc = report.get("cv_auc_within_topic") if report else None
     explore_auc = report.get("explore_cv_auc") if report else None
-    enabled = settings.interest.enabled and report is not None and report["state"] == "ready"
     explore_enabled = settings.interest.enabled and report is not None and report["explore_state"] == "ready"
+    topics = {}
+    for topic_id, entry in ((report or {}).get("by_topic") or {}).items():
+        reason = topic_gate(entry["examples"], entry["cv_auc"], settings.interest, gate)
+        topics[topic_id] = {
+            "ranked": reason is None, "cv_auc": entry["cv_auc"], "examples": entry["examples"], "reason": reason,
+        }
+    ranked = [topic_id for topic_id, entry in topics.items() if entry["ranked"]]
     if not settings.interest.enabled:
         note = "Interest ranking is disabled. Interest Slots are untiered and Explore Slots rank by their priors."
     elif report is None:
         note = "Interest validation will run with the next daily round."
-    elif auc is None or not enabled:
-        note = "Interest Slots use untiered picks while there are too few feedback Cards for validation."
-    elif auc < gate:
-        note = f"The Interest model's within-topic AUC {auc:.3f} is under {gate:g}, so there are no tiers."
+    elif not topics:
+        note = "Each Topic's own Interest validation will run with the next daily round; until then no tiers."
+    elif ranked:
+        note = (f"Interest tiers are on for {', '.join(ranked)}: picks there draw an Interest tier. "
+                "Other Topics use untiered picks; `topics` says why.")
     else:
-        note = f"The Interest model's within-topic AUC {auc:.3f} reaches {gate:g}: each pick draws an Interest tier."
+        note = "No Topic has passed its own Interest validation yet, so Interest Slots are untiered; `topics` says why."
     return {
-        "enabled": enabled and auc is not None and auc >= gate,
+        "enabled": bool(ranked), "topics": topics,
         "within_topic_auc": auc, "min_interest_auc": gate, "note": note,
         "explore_enabled": explore_enabled and explore_auc is not None and explore_auc >= gate,
         "explore_auc": explore_auc,

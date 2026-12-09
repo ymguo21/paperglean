@@ -24,7 +24,8 @@ ratings and notes stay on your machine.
    by the same three principles:
    - **Interest.** Your ratings on either path teach PaperGlean what you enjoy. It leans toward
      papers like the ones you rated highly while keeping room for the rest, and it checks its
-     predictions against your own ratings before relying on them. Ratings never shrink a topic.
+     predictions against your own ratings, topic by topic, before relying on them. Ratings never
+     shrink a topic.
    - **Diversity.** Each pick is the paper that best covers what your recent cards, from either
      path, leave out, so you don't get one more of a line you have just seen.
    - **Quality.** Before reading anything, PaperGlean ranks each paper within its conference
