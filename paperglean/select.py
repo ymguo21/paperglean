@@ -4,6 +4,8 @@ import re
 from collections import defaultdict
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
+from datetime import date
+from itertools import chain
 
 from paperglean.models import Bucket, Path, Status
 from paperglean.pipeline.coverage import VenueFacts, edition_percentiles
@@ -97,18 +99,22 @@ def venue_pool(db: Database) -> list[VenueFacts]:
 
 def explore_candidates(
     db: Database, venues: Collection[str], *, excluded: Collection[int], min_percentile: float,
+    screened_through: date | None = None,
 ) -> dict[str, list[int]]:
     """Unscreened embedded non-Members at Explore venues, after feed age-out, by venue.
 
     A conference paper whose edition has in-venue signal (decision bands or ratings) qualifies at an edition
     percentile of `min_percentile` or more; every paper of an edition without signal, and every journal paper,
-    qualifies.
+    qualifies. The map also includes eligible Explore screenings through `screened_through`.
     """
     screened = db.screened_paper_ids()
     percentiles = edition_percentiles(venue_pool(db))
+    prior = db.explore_screened_paper_ids(screened_through) if screened_through is not None else set()
+    unread = (paper for paper in db.iter_papers(status=Status.EMBEDDED) if paper.id not in screened)
+    history = (db.get_paper(paper_id) for paper_id in sorted(prior))
     pools: dict[str, list[int]] = defaultdict(list)
-    for paper in db.iter_papers(status=Status.EMBEDDED):
-        if paper.id in screened or paper.id in excluded:
+    for paper in chain(unread, history):
+        if paper is None or paper.id in excluded:
             continue
         venue = venue_id(paper)
         if venue not in venues or paper.bucket == Bucket.FEED:

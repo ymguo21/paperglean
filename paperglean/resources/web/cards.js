@@ -7,22 +7,12 @@ const ADJACENT_LABEL = { en: "Adjacent", zh: "相邻" }[language];
 const $ = id => document.getElementById(id);
 const elements = {
   previous: $("previous"), next: $("next"), viewDate: $("view-date"), viewCount: $("view-count"),
-  refresh: $("refresh"), themeToggle: $("theme-toggle"), themeLabel: $("theme-label"),
+  refresh: $("refresh"),
   shortcutsToggle: $("shortcuts-toggle"), shortcutsDialog: $("shortcuts-dialog"), shortcutsClose: $("shortcuts-close"),
   queue: $("queue"), topic: $("topic"), unread: $("unread"),
   notice: $("notice"), cards: $("cards"), panel: $("panel"), panelFold: $("panel-fold"),
 };
 const OTHER = "__other__";
-const THEME_KEY = "paperglean-theme";
-const THEMES = ["system", "light", "sage", "warm", "dark"];
-const THEME_LABELS = { system: "Auto", light: "Light", sage: "Sage", warm: "Warm", dark: "Dark" };
-const THEME_DESCRIPTIONS = {
-  system: "Auto (follows system)",
-  light: "Light (soft daylight)",
-  sage: "Sage (soft green paper)",
-  warm: "Warm (linen paper, low glare)",
-  dark: "Dark (soft night)",
-};
 const MILESTONES = [10, 25, 50, 100, 250, 500, 1000];
 const DEEP_MILESTONES = [5, 10, 25, 50, 100, 250, 500];
 const RATING_HINTS = {
@@ -40,8 +30,8 @@ const openReasons = new Set();
 const openWhy = new Set();
 let chosenDate = initialView.get("date");
 let unread = initialView.get("unread") === "1";
-let queue = "";
-let topicFilter = "";
+let queue = ["interest", "explore"].includes(initialView.get("queue")) ? initialView.get("queue") : "";
+let topicFilter = initialView.get("topic") || "";
 let payload = null;
 let summary = null;
 let dates = [];
@@ -49,7 +39,6 @@ let requestNumber = 0;
 let saveRevision = 0;
 let rendering = false;
 let activeRef = null;
-let themeMode = "system";
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -171,39 +160,6 @@ function topicKey(card) {
 
 /* Theme management */
 
-function loadTheme() {
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (THEMES.includes(saved)) return saved;
-  } catch {}
-  return "system";
-}
-
-function applyTheme(mode, persist = false) {
-  themeMode = THEMES.includes(mode) ? mode : "system";
-  if (themeMode === "system") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", themeMode);
-  }
-  if (persist) {
-    try { localStorage.setItem(THEME_KEY, themeMode); } catch {}
-  }
-  const next = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
-  elements.themeLabel.textContent = THEME_LABELS[themeMode];
-  elements.themeToggle.setAttribute("aria-label", `Theme: ${THEME_DESCRIPTIONS[themeMode]}. Switch to ${THEME_LABELS[next]}`);
-  elements.themeToggle.title = `Theme: ${THEME_DESCRIPTIONS[themeMode]} · Click or press t for ${THEME_LABELS[next]}`;
-  for (const name of THEMES) {
-    const icon = elements.themeToggle.querySelector(`.icon-${name}`);
-    if (icon) icon.hidden = name !== themeMode;
-  }
-}
-
-function cycleTheme() {
-  const next = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
-  applyTheme(next, true);
-}
-
 /* Active card tracking & keyboard navigation */
 
 function cardElements() {
@@ -293,6 +249,7 @@ function updateQueueButtons() {
 function setTopicFilter(value) {
   topicFilter = value;
   elements.topic.value = value;
+  updateUrl();
   renderList();
   renderSummary();
 }
@@ -327,6 +284,7 @@ async function refresh() {
     updateNavigation();
     updateTopicOptions();
     updateQueueButtons();
+    updateUrl();
     renderList();
     renderSummary();
   } catch (error) {
@@ -354,9 +312,28 @@ async function refreshSummary() {
   } catch {}
 }
 
-function updateUrl() {
+// The page's own address: the date or unread view, plus the queue and Topic filters.
+function pageQuery() {
   const query = viewQuery();
+  if (queue) query.set("queue", queue);
+  if (topicFilter) query.set("topic", topicFilter);
+  return query;
+}
+
+function updateUrl() {
+  const query = pageQuery();
   history.replaceState(null, "", query.size ? `/?${query}` : "/");
+  updateMapLink();
+}
+
+// Map opens on the same path or Topic, and remembers this date so its Cards link comes back here.
+function updateMapLink() {
+  const query = new URLSearchParams();
+  if (topicFilter && topicFilter !== OTHER) query.set("path", "interest"), query.set("topic", topicFilter);
+  else query.set("path", queue || "interest");
+  if (unread) query.set("unread", "1");
+  else if (chosenDate) query.set("date", chosenDate);
+  $("nav-map").href = `/map?${query}`;
 }
 
 /* Card list */
@@ -440,10 +417,16 @@ function renderCard(card) {
 
   const scores = node("div", "scores");
   const interest = button("score interest-toggle");
-  interest.title = "Show why this paper was recommended (i)";
+  interest.title = "Interest: how likely you are to engage with this paper, on 1–5. "
+    + "Show why this paper was recommended (i)";
   interest.append("Interest", node("strong", "", card.interest?.toFixed(1) ?? "—"));
+  if (card.interest_prior) {
+    interest.append(node("span", "score-prior", "prior"));
+    interest.title = "Interest rests on its prior: less than one Card’s worth of your feedback is near this paper. "
+      + "Show why this paper was recommended (i)";
+  }
   const quality = button("score quality-toggle");
-  quality.title = "Show why the screening gave this quality score (r)";
+  quality.title = "Quality from the screening, on the same 1–5 scale as your Quality rating. Show the rationale (r)";
   quality.append("Quality", node("strong", "", formatQuality(card.quality)));
   scores.append(interest, quality);
   top.append(badge, divider, chips, scores);
@@ -458,6 +441,14 @@ function renderCard(card) {
     card.date ? formatDate(card.date, longDate) : null,
   ]) {
     if (label) meta.append(node("li", "", label));
+  }
+  if (card.map_url?.startsWith("/map?")) {
+    const link = node("a", "card-map-link", "Map");
+    link.href = card.map_url;
+    link.title = "View this Card on the Research Map";
+    const entry = node("li");
+    entry.append(link);
+    meta.append(entry);
   }
 
   main.append(top, heading);
@@ -514,6 +505,19 @@ function clusterName(cluster) {
   return cluster.label || cluster.keywords.slice(0, 3).join(", ") || `Cluster ${cluster.id}`;
 }
 
+const QUALITY_PERCENTILE_HINT = "Quality percentile: the paper’s estimated percentile among accepted ICLR, ICML "
+  + "and NeurIPS papers (ML conference calibration), from its decision and reviewer ratings within its edition, "
+  + "or its venue’s typical value (select.venue_quality).";
+
+function qualityPercentile(value) {
+  return `Quality percentile ${Math.round(value * 100)}`;
+}
+
+// Interest is recorded as a probability; cards show it on 1–5, marked "prior" under one Card's worth of evidence.
+function interestValue(value, evidence) {
+  return `${(1 + 4 * value).toFixed(1)}${evidence != null && evidence < 1 ? " (prior)" : ""}`;
+}
+
 // Quality is composed from sub-scores in half points; show 4 as "4" and 3.5 as "3.5".
 function formatQuality(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -558,9 +562,24 @@ function whyPanel(card) {
     const size = picked.tier_size == null ? "" : picked.tier_size === 0 ? " (widened)" : ` (${picked.tier_size} available)`;
     const tier = picked.tier ? `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} Interest tier${size} · ` : "";
     const score = row("Picked", `${tier}${picked.mode} score ${picked.score.toFixed(2)}`);
-    score.append(node("span", "why-muted",
-      ` · ${picked.fallback ? "Novelty" : "Diversity"} ${picked.diversity.toFixed(2)}`
-      + ` · Pre-read quality ${picked.pre_quality.toFixed(2)} · Interest ${picked.interest.toFixed(2)}`));
+    const gainName = picked.fallback ? "Novelty" : "Coverage gain";
+    const values = node("span", "why-muted",
+      ` · ${gainName} ${picked.diversity.toFixed(2)} · ${qualityPercentile(picked.pre_quality)}`
+      + ` · Interest ${interestValue(picked.interest, picked.interest_evidence)}`);
+    values.title = `${gainName}: ${picked.fallback
+      ? "how unlike your recent Cards the paper is; nothing in the window gained coverage. "
+      : "how much of the pool this paper covers that your recent Cards do not, against the largest gain. "}`
+      + QUALITY_PERCENTILE_HINT + " Interest: how likely you are to engage with it, on 1–5.";
+    score.append(values);
+    if (picked.diversity_rank != null && picked.quality_rank != null) {
+      const weight = picked.quality_weight ?? 0;
+      const rule = row("Score", `(1 − λ) × ${gainName} rank + λ × Quality percentile rank`);
+      rule.append(node("span", "why-muted", ` = ${(1 - weight).toFixed(2)} × ${picked.diversity_rank.toFixed(2)}`
+        + ` + ${weight.toFixed(2)} × ${picked.quality_rank.toFixed(2)}`));
+      rule.title = "Within the drawn window, each candidate is ranked by coverage gain (or novelty) and by Quality "
+        + "percentile, as mid-rank percentiles from 0 to 1, and the two ranks are weighted by λ "
+        + "(select.quality_weight; 0 in diversity mode, 1 in quality mode)";
+    }
     const nearest = picked.nearest_covered;
     const covered = row("Nearest card", nearest ? node("span", "why-title", nearest.title) : "No recent Card with an embedding");
     if (nearest) {
@@ -583,16 +602,15 @@ function whyPanel(card) {
       score.title = "Your Interest model ranks the topic's unread Members well enough to split them into high, "
         + "medium and low tiers; each pick draws a tier and takes the best-scoring Member in it";
     }
-    const parts = node("span", "why-muted", picked.fallback
-      ? ` · score ${picked.score.toFixed(2)} = distance ${(1 - (picked.nearest_covered?.similarity ?? 0)).toFixed(2)}`
-        + ` × prior ${picked.pre_quality.toFixed(2)}`
-      : ` · score ${picked.score.toFixed(2)} = coverage gain ${picked.coverage_gain.toFixed(2)}`
-        + ` × prior ${picked.pre_quality.toFixed(2)}`);
+    const parts = node("span", "why-muted", ` · score ${picked.score.toFixed(2)} · `
+      + `${picked.fallback ? "Novelty" : "Coverage gain"} ${(picked.fallback
+        ? 1 - (picked.nearest_covered?.similarity ?? 0) : picked.coverage_gain).toFixed(2)}`);
     parts.title = (picked.fallback
       ? "Your recent cards already cover this topic, so the pick is the Member least like any of them. "
       : "Coverage gain: how much of the topic, weighted by membership, this paper covers that your recent cards "
         + "in it do not. ")
-      + "Prior: what the venue says before reading (rating and decision, or recency), from 0.6 to 1";
+      + "This Card was picked by an earlier rule. Cards are now scored within the drawn window as "
+      + "(1 − λ) × Coverage gain rank + λ × Quality percentile rank";
     score.append(parts);
     const nearest = picked.nearest_covered;
     const covered = row("Nearest card", nearest
@@ -1286,11 +1304,11 @@ elements.queue.addEventListener("click", event => {
   if (!control || control.disabled) return;
   queue = control.dataset.value;
   updateQueueButtons();
+  updateUrl();
   renderList();
 });
 elements.topic.addEventListener("change", () => setTopicFilter(elements.topic.value));
 elements.refresh.addEventListener("click", refresh);
-elements.themeToggle.addEventListener("click", cycleTheme);
 elements.shortcutsToggle.addEventListener("click", toggleShortcutsDialog);
 elements.shortcutsClose.addEventListener("click", () => elements.shortcutsDialog.close());
 elements.shortcutsDialog.addEventListener("click", event => {
@@ -1304,6 +1322,6 @@ const narrow = matchMedia("(max-width: 980px)");
 const syncFold = () => { elements.panelFold.open = !narrow.matches; };
 narrow.addEventListener("change", syncFold);
 syncFold();
-applyTheme(loadTheme());
 updateQueueButtons();
+updateMapLink();
 refresh();

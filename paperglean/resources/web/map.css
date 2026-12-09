@@ -1,0 +1,528 @@
+/* Research Map colours, per theme, drawn from the Cards page palette (cards.css) and kept soft. In every theme the
+   Interest pie, and the three progress colours (Coverage, Quality, Interest ring) stay distinct from one another. */
+:root,
+:root[data-theme="light"] {
+  --map-interest: #c06a52;
+  --map-interest-ring: #8a63b8;
+  --map-coverage: #4f7cc4;
+  --map-quality: #b8862a;
+  --map-card-read: #4c5668;
+  --map-card-unread: #cdd3dd;
+  --map-line: #b3bccb;
+  --map-seed: #3f9a78;
+}
+
+:root[data-theme="sage"] {
+  --map-interest: #ad634e;
+  --map-interest-ring: #7b5c9b;
+  --map-coverage: #2f6f80;
+  --map-quality: #9c7a24;
+  --map-card-read: #48594e;
+  --map-card-unread: #bccabf;
+  --map-line: #a2b4a7;
+  --map-seed: #3c7e55;
+}
+
+:root[data-theme="warm"] {
+  --map-interest: #b05a3b;
+  --map-interest-ring: #7e5b8e;
+  --map-coverage: #41678f;
+  --map-quality: #96781f;
+  --map-card-read: #5b4d41;
+  --map-card-unread: #d4c7b4;
+  --map-line: #bcad96;
+  --map-seed: #4f7d58;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="sage"]):not([data-theme="warm"]) {
+    --map-interest: #e0957d;
+    --map-interest-ring: #b89be6;
+    --map-coverage: #7ea8ee;
+    --map-quality: #dfb35b;
+    --map-card-read: #a9b5c7;
+    --map-card-unread: #3b475b;
+    --map-line: #4a586f;
+    --map-seed: #5fbf95;
+  }
+}
+
+:root[data-theme="dark"] {
+  --map-interest: #e0957d;
+  --map-interest-ring: #b89be6;
+  --map-coverage: #7ea8ee;
+  --map-quality: #dfb35b;
+  --map-card-read: #a9b5c7;
+  --map-card-unread: #3b475b;
+  --map-line: #4a586f;
+  --map-seed: #5fbf95;
+}
+
+.map-page {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.map-page .topbar { flex: 0 0 auto; }
+
+.map-shell {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 16px;
+  width: min(100%, 1200px);
+  min-height: 0;
+  flex: 1;
+  margin: 0 auto;
+  padding: 16px 24px 24px;
+}
+
+.map-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 35px;
+  padding: 2px;
+  overflow: auto hidden;
+}
+
+.map-filters button {
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.map-filters button:hover { background: var(--surface-2); color: var(--text); }
+
+.map-filters button[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.map-progress {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.map-progress-row.coverage, .map-metric.coverage { --metric-color: var(--map-coverage); }
+.map-progress-row.quality, .map-metric.quality { --metric-color: var(--map-quality); }
+/* The Interest progress colour differs from the Interest pie, so its ring is never read as the pie. */
+.map-progress-row.interest { --metric-color: var(--map-interest-ring); }
+.map-metric.interest, .map-palette-interest { --metric-color: var(--map-interest); }
+
+.map-progress-row { min-width: 0; padding: 12px 16px 14px; }
+.map-progress > .map-progress-row + .map-progress-row { border-left: 1px solid var(--border); }
+.map-progress-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; }
+.map-progress-name { color: var(--text); font-size: 12.5px; font-weight: 600; }
+.map-progress-scope {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-progress-figures { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 3px 0 8px; }
+.map-progress-value {
+  color: var(--metric-color);
+  font: 650 26px/1.1 var(--display);
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.map-progress-count { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.map-progress-bar {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--metric-color) 14%, var(--surface-2));
+  overflow: hidden;
+}
+.map-progress-bar::-webkit-progress-bar { background: transparent; }
+.map-progress-bar::-webkit-progress-value { background: var(--metric-color); border-radius: 8px; }
+.map-progress-bar::-moz-progress-bar { background: var(--metric-color); border-radius: 8px; }
+
+/* A Topic card on the overview repeats the rows, more compactly. */
+.map-topic .map-progress-row { padding: 0; }
+.map-topic .map-progress-value { font-size: 20px; }
+.map-topic .map-progress-figures { margin: 1px 0 5px; }
+
+.map-metric-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  margin-bottom: 7px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.map-metric-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.map-metric-value { margin-left: auto; color: var(--metric-color); font-weight: 600; }
+.map-metric-value, .map-pill, .map-topic-count { font-variant-numeric: tabular-nums; }
+
+.map-metric progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--metric-color) 13%, var(--surface));
+  overflow: hidden;
+}
+
+.map-metric progress::-webkit-progress-bar { background: transparent; }
+.map-metric progress::-webkit-progress-value { background: var(--metric-color); border-radius: 4px; }
+.map-metric progress::-moz-progress-bar { background: var(--metric-color); border-radius: 4px; }
+
+.map-workspace {
+  position: relative;
+  grid-row: 3;
+  min-height: 0;
+}
+
+.map-topics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  align-content: start;
+  gap: 14px;
+  height: 100%;
+  padding: 3px;
+  margin: -3px;
+  overflow: auto;
+}
+
+.map-topic {
+  display: grid;
+  gap: 13px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color .16s, box-shadow .16s;
+}
+
+.map-topic:hover { border-color: var(--border-strong); box-shadow: var(--shadow-hover); }
+
+.map-topic-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+}
+
+.map-topic-name { font: 650 16px/1.35 var(--display); letter-spacing: -.02em; }
+.map-topic-count { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+
+.map-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(255px, 310px);
+  gap: 14px;
+  height: 100%;
+}
+
+.map-plot, .map-detail, .map-empty {
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.map-plot {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.map-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+#research-map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+#research-map:focus-visible { outline-offset: -3px; border-radius: var(--radius); }
+#research-map[data-dragging] { cursor: grabbing; }
+#research-map[data-hit] { cursor: pointer; }
+
+.map-reset { position: absolute; top: 11px; right: 11px; border-color: var(--border); background: var(--surface); }
+
+.map-relayout {
+  position: absolute;
+  top: 11px;
+  right: 56px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.map-relayout[hidden] { display: none; }
+
+.map-arrange { position: absolute; top: 11px; left: 11px; background: var(--surface); }
+.map-arrange[hidden] { display: none; }
+
+.map-progress.selectable > .map-progress-row { cursor: pointer; transition: box-shadow .15s, background .15s; }
+.map-progress.selectable > .map-progress-row:hover { background: var(--surface-2); }
+/* The selected row is marked in its own colour, the colour the Cluster rings take. */
+.map-progress.selectable > .map-progress-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--metric-color) 8%, var(--surface));
+  box-shadow: inset 0 -3px 0 var(--metric-color);
+}
+.map-relayout:hover { border-color: var(--border-strong); }
+
+/* The legend sits in a solid strip under the plot, so it stays readable at any width. Its two groups keep their
+   own rows; a row may wrap within itself on a narrow screen. */
+.map-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 14px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.map-key[hidden] { display: none; }
+.map-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.map-key-help {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: help;
+}
+.map-key-help:hover, .map-key-help:focus-visible { border-color: var(--accent-border); color: var(--accent-strong); }
+
+/* The one in-page explanation box (the Orca browser shows no native title tooltips). */
+.map-help {
+  position: fixed;
+  z-index: 50;
+  padding: 8px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-hover);
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.map-help[hidden] { display: none; }
+[data-help] { cursor: help; }
+.map-progress.selectable > .map-progress-row[data-help] { cursor: pointer; }
+.map-canvas button[data-help] { cursor: pointer; }
+
+/* A Cluster's Coverage rows in the side panel, stacked. */
+.map-progress-list {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.map-progress-list > .map-progress-row { padding: 9px 12px 11px; }
+.map-progress-list > .map-progress-row + .map-progress-row { border-top: 1px solid var(--border); }
+.map-progress-list .map-progress-value { font-size: 20px; }
+
+/* A Card's feedback in the side panel, with the Cards page's rating and note controls. */
+.map-feedback { display: grid; gap: 10px; }
+.map-rating { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.map-rating .rating-label { min-width: 52px; }
+.map-model-value { color: var(--muted); font-size: 11.5px; }
+.map-model-value.yours { color: var(--text-2); }
+.map-feedback .note textarea { width: 100%; }
+.map-feedback .save-status { min-height: 1.2em; margin: 0; color: var(--muted); font-size: 12px; }
+.map-feedback .save-status.error { color: var(--danger); }
+.map-key span { display: inline-flex; align-items: center; gap: 7px; }
+.key-glyph { flex: none; width: 16px; height: 16px; overflow: visible; }
+.key-glyph.wide { width: 34px; }
+.k-pie-edge { fill: var(--surface); stroke: var(--map-interest); stroke-width: 1.3; }
+.k-pie { fill: var(--map-interest); }
+.k-hollow { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 2.5 2; }
+.k-size { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
+.k-card { fill: var(--map-card-read); }
+.k-card.unread { fill: var(--map-card-unread); }
+.k-borrowed { fill: none; stroke: var(--map-coverage); stroke-width: 1.2; stroke-dasharray: 2.5 2; }
+.k-seed { fill: var(--surface); stroke: var(--map-seed); stroke-width: 1.5; }
+.k-line { stroke: var(--map-coverage); stroke-width: 2.4; stroke-linecap: round; }
+.k-line.faint { opacity: .3; stroke-width: 1.2; }
+.k-ring { fill: none; stroke: var(--map-coverage); stroke-width: 2.2; stroke-linecap: round; }
+/* The legend's ring takes the selected row's colour, as the Cluster rings do. */
+.map-key[data-ring="quality"] .k-ring { stroke: var(--map-quality); }
+.map-key[data-ring="interest"] .k-ring { stroke: var(--map-interest-ring); }
+
+.map-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: grid;
+  gap: 2px;
+  max-width: min(340px, 70%);
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.map-tooltip[hidden] { display: none; }
+.map-tooltip strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+
+.map-card-list { display: grid; gap: 7px; margin: 4px 0 0; padding: 0; list-style: none; }
+.map-card-list li { display: grid; gap: 1px; padding-left: 9px; border-left: 3px solid var(--text); }
+.map-card-list li.unread { border-left-color: color-mix(in srgb, var(--muted) 45%, var(--surface)); }
+.map-card-list .map-caption { margin: 0; }
+
+.map-detail {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  gap: 15px;
+  max-height: 100%;
+  padding: 17px 16px;
+  overflow: auto;
+  box-shadow: var(--shadow);
+}
+/* The panel scrolls when its content is taller than the plot. Nothing in it may shrink to make room: a block
+   that clips, such as a Cluster's Coverage rows, would otherwise collapse to an empty box. */
+.map-detail > * { flex-shrink: 0; }
+
+.map-detail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 11px;
+}
+
+.map-detail h2 {
+  margin: 0;
+  font: 650 17px/1.36 var(--display);
+  letter-spacing: -.016em;
+  overflow-wrap: anywhere;
+}
+
+.map-link {
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--accent-border);
+  white-space: nowrap;
+}
+
+.map-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+
+.map-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.map-pill.map-palette-interest {
+  color: var(--map-interest);
+  background: color-mix(in srgb, var(--map-interest) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--map-interest) 35%, var(--surface));
+}
+
+.map-pill.map-covered { color: var(--map-coverage); }
+.map-detail-metrics { display: grid; gap: 12px; }
+.map-detail-foot { padding-top: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.map-caption { margin: 0 0 3px; color: var(--muted); font-size: 11.5px; }
+.map-detail-foot p:last-child { margin-bottom: 0; }
+.map-paper-title { margin: 0; color: var(--text); font-weight: 550; line-height: 1.4; }
+
+.map-focus {
+  margin-top: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.map-note { margin: 0; color: var(--muted); font-size: 13px; }
+.map-empty { display: grid; min-height: 86px; place-items: center; padding: 20px; text-align: center; }
+
+@media (max-width: 760px) {
+  .map-shell { padding-inline: 12px; gap: 12px; }
+  .map-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 55dvh) auto; }
+  .map-progress-row { padding: 10px 10px 12px; }
+  .map-key { gap: 5px 14px; padding: 8px 10px 9px; }
+  .map-progress-value { font-size: 22px; }
+  .map-page { height: auto; min-height: 100dvh; overflow: visible; }
+  .map-detail { max-height: none; }
+}
+
+@media (max-width: 460px) {
+  .map-page .topbar-leading { gap: 6px; }
+  .map-path button { padding: 0 7px; }
+  .map-page .topbar-actions { gap: 0; }
+  .map-progress-scope { white-space: normal; }
+}

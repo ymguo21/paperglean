@@ -76,11 +76,19 @@ class Quality(Attribute):
         raise NotImplementedError
 
 
+# Interest rests on its prior while a paper has less than one Card's worth of evidence.
+PRIOR_EVIDENCE = 1.0
+
+
 @dataclass(frozen=True)
 class InterestScore:
     value: float
     prior: float
     evidence_weight: float
+
+    @property
+    def on_prior(self) -> bool:
+        return self.evidence_weight < PRIOR_EVIDENCE
 
 
 class Interest(Attribute):
