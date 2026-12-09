@@ -99,6 +99,9 @@ def test_schedule_actions_only_touch_selected_users_units(system, isolated_home,
     assert alice_unit.exists() and bob_unit.exists()
     assert alice.logs_dir.exists() and bob.logs_dir.exists()
     assert schedule_action("status", REPO_ROOT, system=system, paths=alice)["registered"]
+    bob_service = bob_unit.with_suffix(".service") if system == "Linux" else bob_unit
+    assert "run paperglean --user bob daily" in bob_service.read_text()
+    assert str(bob.home) in bob_service.read_text()
 
     command.reset_mock()
     assert not schedule_action("remove", REPO_ROOT, system=system, paths=alice)["registered"]

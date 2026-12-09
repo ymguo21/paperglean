@@ -73,6 +73,8 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `paperglean.plugins` entry points | Plugins from installed packages, loaded after the plugin files |
 | `paperglean/resources/plugins/*.py` | Example plugins to copy, and the AI4Science contribution profile (`ai4science.py`) |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
+| `user/shared/venues.sqlite3` | Shared conference and journal records, reused by readers running `paperglean ingest` |
+| `user/shared/venue-locks/` | Per-venue locks for filling the shared venue cache |
 | `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
@@ -106,7 +108,7 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |
 | `paperglean deep-read done <ref>` | Agent | Mark that a deep-reading conversation started |
 | `paperglean deep-read score <ref> <1-5> [--by agent\|reader] [--reason TEXT]` | Agent | Record the quality score a deep read ended with (the reader's own with `--by reader`); it calibrates Quality |
-| `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool |
+| `paperglean ingest <id> [--year Y \| --since D] [--limit N] [--dry-run] [--refresh]` | Agent | Add to the pool one conference edition (built-in: iclr, icml, neurips, colt; `--year`, default newest; the latest five are supported), new journal articles (built-in: jmlr, natmi; `--since`, default where the last ingest stopped), or a feed's recent papers outside the daily run (`--since`, default the recency window). `--dry-run` previews records without touching the pool. `--refresh` fetches conference or journal records again |
 | `paperglean paper search\|show\|citations\|references\|similar\|fetch` | Agent | Search, look up, and fetch papers (see [Paper tools](#paper-tools)) |
 | `paperglean status` | Agent | Show recent runs, pool counts, ingested venues with paper counts and last ingest times (`ingested_sources`), each topic's Members, unread Members, covering cards and what the latest run screened and published (`topics`, with empty slots and why), whether the Interest loop draws Interest tiers and the Interest model's within-topic AUC (`interest_tiers`), and processing diagnostics |
 | `paperglean gate-status` | Agent | Show each topic's Membership Model (seeds, background, Member count, seed recovery, screening agreement, `attention` flags), the research map, and Explore hit rates by selection method, cluster kind (core, adjacent, far) and interest tier (high, medium, low) |
