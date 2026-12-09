@@ -14,10 +14,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unread ones light. Each Topic shows three covered shares (a paper is covered when a Card reaches the
   similarity cap tau for it): of its Members, of its top 30% by Quality percentile, and of its top 30% by
   Interest, or, while the Interest path does not rank by Interest, its engagement on rated Cards and why
-  ranking is off. A Topic opens as a graph on classical-MDS positions of the true distances: its Cards joined
-  by their minimum spanning tree, each Member linked to its nearest Card at its coverage, sized by Quality
-  percentile and filled to its Interest (hollow while Interest is only its prior). Explore Clusters show
-  their Interest, Quality percentile and Cards in the window. Card links open the corresponding Topic or
+  ranking is off. A Topic opens as a tree: its Cards joined by their minimum spanning tree from the medoid
+  Card, and every Member and Seed hung from its nearest Card, the Member's line as dark as its coverage.
+  Each line is drawn at its true cosine distance at one scale, laid out by repulsion between rods of fixed
+  length; the distance between two points without a line means nothing. Dragging a paper turns it around
+  the Card it hangs from (a root moves its whole tree), and **Restore layout** puts the computed layout
+  back. Members are sized by Quality percentile and filled to their Interest (hollow while Interest is only
+  its prior). Explore Clusters sit at metric (stress) MDS positions of their centroids and show their
+  Interest, Quality percentile and Cards in the window. Card links open the corresponding Topic or
   Cluster.
 - `paperglean health` prints one report: `attention` lists actionable problems with what to do (a high
   Interest or Explore rejection rate and its main reason, Membership Model flags, a path that does not

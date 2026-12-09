@@ -74,12 +74,18 @@
           <canvas id="research-map" tabindex="0" aria-label="Research map" aria-describedby="map-keys">
             A map of papers or research clusters.
           </canvas>
-          <span class="visually-hidden" id="map-keys">Use arrow keys to select a point, plus or minus to zoom, and Home to reset.</span>
+          <span class="visually-hidden" id="map-keys">
+            Use arrow keys to select a point, plus or minus to zoom, and Home to reset. In a Topic, each line’s
+            length is the true distance between its papers, at one scale; the distance between two points without a
+            line means nothing.
+          </span>
           <button type="button" class="icon-button map-reset" id="map-reset" aria-label="Reset view" title="Reset view">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="M3.5 7V3.5H7m6 0h3.5V7m0 6v3.5H13m-6 0H3.5V13M10 9.9v.2"/>
             </svg>
           </button>
+          <button type="button" class="map-relayout" id="map-relayout" hidden
+                  title="Put every paper back where the layout placed it">Restore layout</button>
           <div class="map-tooltip" id="map-tooltip" role="tooltip" hidden></div>
           <div class="map-key" id="map-topic-key" aria-hidden="true">
             <span><i class="card-key"></i>Read Card</span>
@@ -88,6 +94,10 @@
             <span><i class="member-key prior"></i>Interest prior only</span>
             <span><i class="seed-key"></i>Seed</span>
             <span><i class="line-key"></i>To the nearest Card, darker = more covered</span>
+            <span>
+              Each line’s length is the true distance, at one scale; points without a line between them are not
+              placed by distance. Drag a paper to turn it around the Card it hangs from.
+            </span>
           </div>
           <div class="map-key" id="map-explore-key" aria-hidden="true" hidden>
             <span><i class="member-key"></i>Cluster: pie = Interest, size = Quality percentile</span>

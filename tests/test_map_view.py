@@ -13,7 +13,10 @@ from paperglean.config import load_settings
 from paperglean.discovery import cluster_states
 from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
-from paperglean.map_view import MapCache, MapNotFound, MapView, card_backbone, classical_mds, project, top_covered
+from paperglean.map_view import (
+    MapCache, MapNotFound, MapView, card_backbone, classical_mds, project, rooted_tree, stress_projection, top_covered,
+    tree_layout,
+)
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
 from paperglean.pipeline.coverage import unit
@@ -195,7 +198,7 @@ def test_covered_set_is_every_window_card_drawn_read_or_unread(research_map):
     assert updated["edges"] == payload["edges"] and updated["progress"]["coverage"] == payload["progress"]["coverage"]
 
 
-def test_topic_nodes_join_each_member_to_its_nearest_card_at_its_coverage(research_map):
+def test_topic_nodes_hang_each_member_from_its_nearest_card_at_its_coverage(research_map):
     view, ids = research_map
     payload = view.topic(TOPIC)
     ctx = view.ctx
@@ -215,7 +218,7 @@ def test_topic_nodes_join_each_member_to_its_nearest_card_at_its_coverage(resear
     tau = universe.coverage.tau
     assert payload["tau"] == tau > 0
     cards = [paper_id for paper_id in covering_cards(ctx) if paper_id in universe.vectors]
-    similarity = np.clip(universe.rows(open_members) @ universe.rows(cards).T, 0, 1)
+    similarity = universe.rows(open_members) @ universe.rows(cards).T
     covered = covered_by_window(view, universe)
     quality = pre_read_quality(ctx, open_members)
     interest = InterestModel.from_context(ctx).scores(universe.ids, TOPIC)
@@ -223,13 +226,12 @@ def test_topic_nodes_join_each_member_to_its_nearest_card_at_its_coverage(resear
     expected_edges = []
     for row, paper_id in zip(similarity, open_members, strict=True):
         member = members[paper_id]
-        # A Member no Card is similar to at all has no line; every other Member has one, to its nearest Card.
-        nearest = cards[int(row.argmax())] if row.max() > 0 else None
-        coverage = min(1.0, float(row.max()) / tau)
-        if nearest is not None:
-            expected_edges.append({"member": paper_id, "card": nearest, "similarity": pytest.approx(row.max()),
-                                   "coverage": pytest.approx(coverage)})
-        assert member["covering_card"] == nearest
+        # Every Member hangs from its nearest Card, however weakly it is covered.
+        nearest = cards[int(row.argmax())]
+        coverage = min(1.0, max(float(row.max()), 0) / tau)
+        expected_edges.append({"member": paper_id, "card": nearest, "similarity": pytest.approx(row.max()),
+                               "coverage": pytest.approx(coverage)})
+        assert (member["covering_card"], member["similarity"]) == (nearest, pytest.approx(row.max()))
         assert member["coverage"] == pytest.approx(coverage)
         assert member["covered"] == (paper_id in covered)
         assert member["quality"] == quality[paper_id]
@@ -237,7 +239,7 @@ def test_topic_nodes_join_each_member_to_its_nearest_card_at_its_coverage(resear
         assert member["interest_prior"] == (interest[paper_id].evidence_weight < 1)
         assert member["gain"] == gains[paper_id].value
         assert member["tier"] in TIERS  # The fixture's Interest path validates.
-    assert 0 < len(expected_edges) < len(open_members)
+    assert min(edge["coverage"] for edge in payload["edges"]) == 0  # A Member no Card is similar to keeps its line.
     assert payload["edges"] == expected_edges
     covers = {card["id"]: card["covers"] for card in payload["cards"]}
     assert all(covers[key] == sum(edge["card"] == key for edge in expected_edges) for key in covers)
@@ -247,11 +249,96 @@ def test_topic_nodes_join_each_member_to_its_nearest_card_at_its_coverage(resear
     drawn = sorted(points)
     expected = set(universe.ids) | {card["id"] for card in payload["cards"]} | {ids["Fake Seed: In-Context Induction"]}
     assert drawn == sorted(expected - {ids["Unembedded Card"]})
-    assert np.allclose([points[key] for key in drawn], classical_mds(universe.rows(drawn)))
     embedded_cards = [card["id"] for card in payload["cards"] if card["position"] is not None]
     assert len(payload["card_edges"]) == len(embedded_cards) - 1
     joined = {key for edge in payload["card_edges"] for key in (edge["source"], edge["target"])}
     assert joined == set(embedded_cards)
+    seed = next(seed for seed in payload["seeds"] if seed["id"] == ids["Fake Seed: In-Context Induction"])
+    row = universe.rows([seed["id"]]) @ universe.rows(cards).T
+    assert payload["seed_edges"] == [{"seed": seed["id"], "card": cards[int(row.argmax())],
+                                      "similarity": pytest.approx(row.max())}]
+    assert (seed["parent"], seed["similarity"]) == (cards[int(row.argmax())], pytest.approx(row.max()))
+
+
+def drawn_lines(payload):
+    """Every drawn line as (one end, other end, similarity), by paper id."""
+    return [(edge["source"], edge["target"], edge["similarity"]) for edge in payload["card_edges"]] + [
+        (edge["card"], edge["member"], edge["similarity"]) for edge in payload["edges"]
+    ] + [(edge["card"], edge["seed"], edge["similarity"]) for edge in payload["seed_edges"]]
+
+
+def test_topic_lines_have_their_true_length_at_one_scale_from_the_medoid_card(research_map):
+    view, ids = research_map
+    payload = view.topic(TOPIC)
+    universe = view._topic(TOPIC).universe
+    points = {item["id"]: np.array(item["position"])
+              for item in payload["members"] + payload["cards"] + payload["seeds"] if item["position"] is not None}
+    lines = drawn_lines(payload)
+    assert len(lines) == len(points) - 1  # A tree over every drawn paper.
+    for one, other, similarity in lines:
+        true = 1 - float(universe.rows([one])[0] @ universe.rows([other])[0])
+        assert true == pytest.approx(1 - similarity)
+        # The layout's unit is the cosine distance itself, so the common scale is 1.
+        assert np.linalg.norm(points[one] - points[other]) == pytest.approx(true, rel=1e-6)
+    cards = [card["id"] for card in payload["cards"] if card["position"] is not None]
+    rows = universe.rows(cards)
+    medoid = cards[int(np.clip(1 - rows @ rows.T, 0, 2).sum(axis=1).argmin())]
+    assert payload["root"] == medoid
+    assert next(card for card in payload["cards"] if card["id"] == medoid)["parent"] is None
+    assert all(card["parent"] in cards for card in payload["cards"] if card["id"] != medoid and card["id"] in cards)
+    # The same input gives the same positions.
+    again = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)
+    assert [item["position"] for item in again["members"] + again["cards"]] == [
+        item["position"] for item in payload["members"] + payload["cards"]
+    ]
+
+
+def test_tree_layout_without_cards_or_with_one_card():
+    rows = unit(np.random.default_rng(5).normal(size=(9, 4)))
+    distances = np.clip(1 - rows @ rows.T, 0, 2)
+    np.fill_diagonal(distances, 0)
+    start = classical_mds(rows)
+    # No Card: no tree, and the papers keep their classical MDS positions.
+    parents, order = rooted_tree(distances, 0, [])
+    assert order == [] and (parents == -1).all()
+    assert np.array_equal(tree_layout(distances, parents, order, start), start)
+    # One Card: everything hangs from it at its true distance.
+    parents, order = rooted_tree(distances, 1, [])
+    assert order == [0]
+    parents[1:] = 0
+    positions = tree_layout(distances, parents, order, start)
+    assert np.allclose(np.linalg.norm(positions[1:] - positions[0], axis=1), distances[0, 1:], rtol=1e-6)
+    assert np.array_equal(positions, tree_layout(distances, parents, order, start))
+    # Several Cards: the root is the medoid Card, and the tree is breadth-first from it.
+    parents, order = rooted_tree(distances, 4, [(0, 1), (1, 2), (2, 3)])
+    assert order[0] == int(distances[:4, :4].sum(axis=1).argmin())
+    assert sorted(order) == [0, 1, 2, 3] and (parents[4:] == -1).all()
+
+
+def test_topic_without_cards_keeps_classical_positions_and_draws_no_lines(research_map, monkeypatch):
+    view, _ = research_map
+    later = DAY + timedelta(days=view.settings.select.window_days + 1)
+    monkeypatch.setattr(map_view, "local_date", lambda profile: later)
+    payload = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)
+    universe = view._topic(TOPIC).universe
+    assert not payload["cards"] and payload["root"] is None and not drawn_lines(payload)
+    drawn = [item for item in payload["members"] + payload["seeds"] if item["position"] is not None]
+    expected = classical_mds(universe.rows([item["id"] for item in drawn]))
+    assert np.allclose([item["position"] for item in drawn], expected)
+
+
+def test_topic_with_one_card_hangs_everything_from_it(research_map):
+    view, ids = research_map
+    only = ids["In-context induction"]
+    for paper_id in list(view.cards):
+        if paper_id != only:
+            view.db.conn.execute("UPDATE screenings SET passed = 0, card_no = NULL WHERE paper_id = ?", (paper_id,))
+    payload = MapView(view.db, view.settings, view.profile, view.paths).topic(TOPIC)
+    assert [card["id"] for card in payload["cards"]] == [only] and payload["root"] == only
+    assert payload["card_edges"] == []
+    lines = drawn_lines(payload)
+    assert {one for one, _, _ in lines} == {only}
+    assert len(lines) == len(payload["members"]) + sum(seed["position"] is not None for seed in payload["seeds"])
 
 
 def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_interest(research_map):
@@ -366,6 +453,8 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     filtered = view.overview("iclr")["explore"]
     assert [(item["id"], item["count"]) for item in filtered["clusters"]] == [(1, 3), (2, 0)]
     assert [(item["x"], item["y"]) for item in filtered["clusters"]] == [(item["x"], item["y"]) for item in clusters.values()]
+    centroids = np.stack([view._explore().centroids[key] for key in clusters])
+    assert np.allclose([(item["x"], item["y"]) for item in clusters.values()], stress_projection(centroids))
     assert default_view.overview("iclr")["explore"]["count"] == 1
     with pytest.raises(MapNotFound, match="Cluster"):
         view.cluster(3, None)
@@ -450,7 +539,22 @@ def test_classical_mds_keeps_distances_without_moving_points():
     # The orientation is fixed: each axis has its largest coordinate positive.
     assert all(positions[np.abs(positions[:, axis]).argmax(), axis] > 0 for axis in range(2))
 
+    # Explore Clusters use deterministic stress MDS, which fits the distances more closely than classical MDS.
+    rows = unit(np.random.default_rng(6).normal(size=(30, 8)))
+    distances = np.clip(1 - rows @ rows.T, 0, 2)
+    np.fill_diagonal(distances, 0)
+
+    def stress(points):
+        shown = np.linalg.norm(points[:, None] - points, axis=-1)
+        return float(((shown - distances) ** 2).sum())
+
+    stressed = stress_projection(rows)
+    assert np.array_equal(stressed, stress_projection(rows))
+    assert stress(stressed) < stress(classical_mds(rows))
+    assert stress_projection(np.eye(2)).tolist() == [[-.5, 0], [.5, 0]]
+
     rows = np.repeat(np.eye(2), 415, axis=0)
+    assert np.array_equal(stress_projection(rows), project(rows))  # Landmarks above LANDMARK_THRESHOLD.
     landmarks = project(rows)
     assert landmarks.shape == (len(rows), 2)
     assert np.isfinite(landmarks).all()

@@ -15,6 +15,8 @@ const qualityText = value => value == null ? "—" : String(Math.round(value * 1
 const plural = (count, word) => `${number.format(count)} ${count === 1 ? word : `${word}s`}`;
 const QUALITY_HINT = "Quality percentile: the paper’s estimated percentile among accepted ICLR, ICML and NeurIPS "
   + "papers (ML conference calibration)";
+// Backbone links between Cards less similar than this are drawn fainter; they still hold the layout together.
+const WEAK_BRIDGE = .35;
 const PRIOR_HINT = "prior: less than one Card’s worth of your feedback is near it, so Interest is the prior";
 
 function el(tag, className, text) {
@@ -212,7 +214,7 @@ async function load() {
       if (!overview.has_map) return status("The Research Map has not been built yet.");
       if (!meta.clusters.length) return status("No Explore papers have been placed on the Research Map.");
       const points = meta.clusters.map(item => point(item, "cluster", [item.x, item.y]));
-      view = { points, edges: [], cardEdges: [], data, explore };
+      view = { points, edges: [], seedEdges: [], cardEdges: [], data, explore };
       showPlot(points.find(item => String(item.data.id) === scope.cluster && scope.cluster));
     } else if (scope.topic) {
       const points = [
@@ -221,7 +223,7 @@ async function load() {
         ...data.cards.map(item => point(item, "card")),
       ];
       if (!points.length) return status("No papers are available for this Topic.");
-      view = { points, edges: data.edges, cardEdges: data.card_edges, data, explore };
+      view = { points, edges: data.edges, seedEdges: data.seed_edges, cardEdges: data.card_edges, data, explore };
       showPlot(points.find(item => item.kind === "card" && item.data.ref === scope.card));
     } else {
       renderTopics(meta);
@@ -254,11 +256,18 @@ function point(data, kind, position = data.position) {
   return { data, kind, position, key: `${kind}-${data.id}` };
 }
 
+// The Card a Topic paper hangs from in the layout's tree: a Member's nearest Card, a Seed's, or a Card's parent
+// in the Cards' spanning tree. Null for the root and for Explore Clusters.
+function parentKey(item) {
+  const id = item.kind === "member" ? item.data.covering_card : item.data.parent;
+  return id == null ? null : `card-${id}`;
+}
+
 function showPlot(initial) {
   $("map-topic-key").hidden = view.explore;
   $("map-explore-key").hidden = !view.explore;
   $("map-split").hidden = false;
-  graph.reset();
+  graph.load();
   choose(initial ?? null, false);
 }
 
@@ -434,15 +443,18 @@ function tooltipLines(item) {
       `Interest ${interestText(data.interest, data.interest_prior)} · Quality percentile ${qualityText(data.quality)}`,
       `Cards: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`];
   }
-  if (kind === "seed") return [data.title, `Seed · ${data.venue}`];
+  const hanging = data.similarity == null ? null : `Similarity ${exact(data.similarity)} to the Card it hangs from`;
+  if (kind === "seed") return [data.title, `Seed · ${data.venue}`, hanging].filter(Boolean);
   if (kind === "card") {
     const rating = data.reader_interest == null ? "" : ` · your Interest ${data.reader_interest}`;
     const label = [data.read ? "Read Card" : "Unread Card", cardOrigin(data), data.date].filter(Boolean).join(" · ");
     return [data.title, label,
-      `Quality ${data.screened_quality}${rating} · covers ${plural(data.covers, "Member")}`];
+      `Quality ${data.screened_quality}${rating} · covers ${plural(data.covers, "Member")}`,
+      data.parent == null ? "Root of the Card tree: the Card nearest to all others" : hanging];
   }
-  return [data.title, `Interest ${interestText(data.interest, data.interest_prior)}`
-    + ` · Quality percentile ${qualityText(data.quality)} · Coverage ${percent(data.coverage)}`];
+  const values = `Interest ${interestText(data.interest, data.interest_prior)}`
+    + ` · Quality percentile ${qualityText(data.quality)} · Coverage ${percent(data.coverage)}`;
+  return [data.title, values, hanging].filter(Boolean);
 }
 
 function crossing(first, second) {
@@ -520,6 +532,106 @@ class Scatterplot {
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.schedule());
   }
 
+  // A new view: the computed layout, the tree its lines form, and each line's length in layout units.
+  load() {
+    const placed = view.points.filter(item => item.position !== null);
+    this.home = new Map(placed.map(item => [item.key, item.position]));
+    this.parent = new Map();
+    const children = new Map();
+    for (const item of placed) {
+      const parent = parentKey(item);
+      if (!parent || !this.home.has(parent)) continue;
+      this.parent.set(item.key, parent);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(item.key);
+    }
+    // Breadth-first from each root, so every parent is placed before its children.
+    this.order = [...this.home.keys()].filter(key => !this.parent.has(key));
+    for (let index = 0; index < this.order.length; index++) this.order.push(...children.get(this.order[index]) ?? []);
+    this.children = children;
+    this.rods = new Map([...this.parent].map(([key, parent]) => {
+      const [x, y] = this.home.get(key), [px, py] = this.home.get(parent);
+      return [key, Math.hypot(x - px, y - py)];
+    }));
+    this.restoreLayout(false);
+    this.reset();
+  }
+
+  restoreLayout(draw = true) {
+    this.live = new Map([...this.home].map(([key, [x, y]]) => [key, [x, y]]));
+    this.moving = null;
+    this.geometry = null;
+    $("map-relayout").hidden = true;
+    if (draw) this.schedule();
+  }
+
+  subtree(key) {
+    const keys = [key];
+    for (let index = 0; index < keys.length; index++) keys.push(...this.children.get(keys[index]) ?? []);
+    return new Set(keys);
+  }
+
+  // Put every child back at its line's length from its parent, in the direction it has now.
+  projectRods(pinned) {
+    for (const [index, key] of this.order.entries()) {
+      const parent = this.parent.get(key);
+      if (!parent || key === pinned) continue;
+      const [px, py] = this.live.get(parent);
+      let [dx, dy] = this.live.get(key);
+      dx -= px;
+      dy -= py;
+      let distance = Math.hypot(dx, dy);
+      if (distance < 1e-9) [dx, dy, distance] = [Math.cos(index), Math.sin(index), 1];
+      const length = this.rods.get(key);
+      this.live.set(key, [px + dx / distance * length, py + dy / distance * length]);
+    }
+  }
+
+  // The moving branch pushes aside only the glyphs it touches, never the dragged node's own ancestors.
+  collide(key, geometry) {
+    const clearance = new Map(geometry.nodes.map(point => [point.item.key, point.clearance]));
+    const ancestors = new Set();
+    for (let parent = this.parent.get(key); parent; parent = this.parent.get(parent)) ancestors.add(parent);
+    const moving = [...this.moving.keys];
+    for (const [other, [ox, oy]] of this.live) {
+      if (this.moving.keys.has(other) || ancestors.has(other)) continue;
+      for (const mover of moving) {
+        const [mx, my] = this.live.get(mover);
+        const dx = ox - mx, dy = oy - my, distance = Math.hypot(dx, dy) || 1e-6;
+        const gap = ((clearance.get(mover) ?? 5) + (clearance.get(other) ?? 5) + 2) / geometry.fit - distance;
+        if (gap <= 0) continue;
+        const [x, y] = this.live.get(other);
+        this.live.set(other, [x + dx / distance * gap * .5, y + dy / distance * gap * .5]);
+      }
+    }
+  }
+
+  // A dragged node turns around its parent at its line's length; a dragged root moves its whole tree.
+  dragNode(key, x, y) {
+    const geometry = this.positions();
+    const target = [(x - this.x - geometry.width / 2) / geometry.fit + geometry.cx,
+      (y - this.y - geometry.height / 2) / geometry.fit + geometry.cy];
+    if (this.moving?.key !== key) this.moving = { key, keys: this.subtree(key) };
+    const parent = this.parent.get(key);
+    if (parent) {
+      const [px, py] = this.live.get(parent);
+      const dx = target[0] - px, dy = target[1] - py, distance = Math.hypot(dx, dy) || 1;
+      const length = this.rods.get(key);
+      this.live.set(key, [px + dx / distance * length, py + dy / distance * length]);
+    } else {
+      const [kx, ky] = this.live.get(key);
+      for (const moved of this.moving.keys) {
+        const [mx, my] = this.live.get(moved);
+        this.live.set(moved, [mx + target[0] - kx, my + target[1] - ky]);
+      }
+    }
+    this.collide(key, geometry);
+    this.projectRods(key);
+    this.geometry = null;
+    $("map-relayout").hidden = false;
+    this.schedule();
+  }
+
   reset() {
     this.zoom = 1;
     this.x = this.y = 0;
@@ -560,10 +672,13 @@ class Scatterplot {
     return [event.clientX - box.left, event.clientY - box.top];
   }
 
+  // A drag that starts on a Topic paper moves that paper; one that starts on the background pans.
   start(event) {
     if (event.button !== 0 || this.drag) return;
     const [x, y] = this.pointer(event);
-    this.drag = { id: event.pointerId, x, y, originX: this.x, originY: this.y, moved: false };
+    const target = this.hit(x, y);
+    const node = !view.explore && target && this.live.has(target.key) ? target : null;
+    this.drag = { id: event.pointerId, x, y, originX: this.x, originY: this.y, moved: false, node };
     this.canvas.setPointerCapture(event.pointerId);
   }
 
@@ -579,6 +694,10 @@ class Scatterplot {
     this.drag.moved = true;
     this.canvas.dataset.dragging = "";
     this.hover(null);
+    if (this.drag.node) {
+      this.dragNode(this.drag.node.key, x, y);
+      return;
+    }
     this.x = this.drag.originX + dx;
     this.y = this.drag.originY + dy;
     this.schedule();
@@ -590,8 +709,10 @@ class Scatterplot {
     this.release();
   }
 
+  // A dropped node stays where it is; its lines keep their lengths.
   release() {
     this.drag = null;
+    this.moving = null;
     delete this.canvas.dataset.dragging;
   }
 
@@ -688,27 +809,31 @@ class Scatterplot {
     // Give dense Cluster maps room for labels while retaining relative Quality sizes.
     const areaPerPoint = width * height / Math.max(1, points.length);
     const clusterScale = Math.max(.60, Math.min(1, Math.sqrt(areaPerPoint / 4200)));
+    const cx = (maxX + minX) / 2, cy = (maxY + minY) / 2;
     const nodes = points.map(item => {
       const cluster = item.kind === "cluster";
       const r = radius(item) * (cluster ? clusterScale : 1);
       const clearance = item.kind === "card" ? r * Math.SQRT2 : r;
-      const x = (item.position[0] - (maxX + minX) / 2) * fit + width / 2;
-      const y = (item.position[1] - (maxY + minY) / 2) * fit + height / 2;
-      return { item, r, clearance, x, y };
+      // One scale for every point, so each line keeps its true length relative to the others.
+      const [px, py] = this.live?.get(item.key) ?? item.position;
+      return { item, r, clearance, x: (px - cx) * fit + width / 2, y: (py - cy) * fit + height / 2 };
     });
     const byKey = new Map(nodes.map(point => [point.item.key, point]));
     const coverage = view.edges.map(edge => ({
       from: byKey.get(`card-${edge.card}`), to: byKey.get(`member-${edge.member}`), amount: edge.coverage,
     })).filter(edge => edge.from && edge.to);
+    const seeds = view.seedEdges.map(edge => ({
+      from: byKey.get(`card-${edge.card}`), to: byKey.get(`seed-${edge.seed}`),
+    })).filter(edge => edge.from && edge.to);
     const backbone = [];
     for (const edge of view.cardEdges) {
       const from = byKey.get(`card-${edge.source}`), to = byKey.get(`card-${edge.target}`);
       if (!from || !to) continue;
-      const connection = { from, to };
+      const connection = { from, to, weak: edge.similarity < WEAK_BRIDGE };
       connection.segments = backboneSegments(connection, backbone);
       backbone.push(connection);
     }
-    this.geometry = { width, height, zoom, nodes, coverage, backbone };
+    this.geometry = { width, height, zoom, fit, cx, cy, nodes, coverage, seeds, backbone };
     return this.geometry;
   }
 
@@ -741,13 +866,14 @@ class Scatterplot {
     for (const key of ["surface", "text", "muted", "faint", "border-strong"]) {
       palette[key] = style.getPropertyValue(`--${key}`).trim();
     }
-    const { nodes, coverage, backbone } = this.positions();
+    const { nodes, coverage, seeds, backbone } = this.positions();
     this.layout = nodes.map(point => ({ ...point, x: point.x + this.x, y: point.y + this.y }));
     this.labels = [];
     const focus = [this.hovered, selection].find(item => item?.kind === "card" || item?.kind === "member");
     const neighbors = new Set(focus ? [focus] : []);
     pen.save();
     pen.translate(this.x, this.y);
+    // Lines are straight, so each one's drawn length is its true distance at the map's one scale.
     // Each Member's line to its nearest Card: opacity and width grow with its coverage, min(1, similarity / tau).
     for (const edge of coverage) {
       const { from, to, amount } = edge;
@@ -758,16 +884,28 @@ class Scatterplot {
       pen.lineWidth = .5 + 1.7 * amount;
       pen.beginPath();
       pen.moveTo(from.x, from.y);
-      const dx = to.x - from.x, dy = to.y - from.y;
-      const bend = Math.min(.11, 16 / (Math.hypot(dx, dy) || 1));
-      pen.quadraticCurveTo((from.x + to.x) / 2 - dy * bend, (from.y + to.y) / 2 + dx * bend, to.x, to.y);
+      pen.lineTo(to.x, to.y);
       pen.stroke();
+    }
+    for (const edge of seeds) {
+      const { from, to } = edge;
+      pen.globalAlpha = this.alpha(`seed-${from.item.key}-${to.item.key}`, focus ? .12 : .35);
+      pen.strokeStyle = palette.quality;
+      pen.lineWidth = .9;
+      pen.save();
+      pen.setLineDash([3, 3]);
+      pen.beginPath();
+      pen.moveTo(from.x, from.y);
+      pen.lineTo(to.x, to.y);
+      pen.stroke();
+      pen.restore();
     }
     // The Cards' minimum spanning tree over their cosine distances.
     for (const edge of backbone) {
-      const { from, to, segments } = edge;
+      const { from, to, segments, weak } = edge;
       const strong = this.connected(edge, focus, neighbors);
-      pen.globalAlpha = this.alpha(`backbone-${from.item.key}-${to.item.key}`, focus && !strong ? .25 : .62);
+      const opacity = focus && !strong ? .25 : weak ? .3 : .62;
+      pen.globalAlpha = this.alpha(`backbone-${from.item.key}-${to.item.key}`, opacity);
       pen.strokeStyle = palette.text;
       pen.lineWidth = 1.8;
       pen.lineCap = "round";
@@ -1003,6 +1141,7 @@ $("map-path").addEventListener("click", event => {
   if (path && path !== state.path) setScope({ path });
 });
 $("map-reset").addEventListener("click", () => graph.reset());
+$("map-relayout").addEventListener("click", () => graph.restoreLayout());
 $("map-refresh").addEventListener("click", () => {
   requests.clear();
   load();

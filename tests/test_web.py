@@ -267,9 +267,10 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     topic = json.loads(body)
     assert status == 200
     assert set(topic) == {
-        "id", "name", "members", "cards", "seeds", "edges", "card_edges", "progress", "ranking", "top_fraction", "tau",
+        "id", "name", "members", "cards", "seeds", "edges", "seed_edges", "card_edges", "root", "progress", "ranking",
+        "top_fraction", "tau",
     }
-    assert topic["members"] == topic["seeds"] == topic["edges"] == topic["card_edges"] == []
+    assert topic["members"] == topic["seeds"] == topic["edges"] == topic["seed_edges"] == topic["card_edges"] == []
     # Every Card of the coverage window covers, read or not.
     assert [(card["ref"], card["read"]) for card in topic["cards"]] == [(REF, False)]
     assert topic["progress"] == progress

@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 from scipy.linalg import eigh
+from sklearn.manifold import MDS
 
 from paperglean.attributes.base import PRIOR_EVIDENCE, RunContext
 from paperglean.attributes.interest import InterestModel, Outcome, interest_status
@@ -33,6 +34,11 @@ from paperglean.venues import venue_id_for
 
 LANDMARK_THRESHOLD = 800
 LANDMARK_COUNT = 250
+# The Topic tree layout: rounds of repulsion between rods of fixed length, their strength (divided by the node
+# count) and the share of the last step each round keeps.
+LAYOUT_ROUNDS = 600
+LAYOUT_STRENGTH = 0.02
+LAYOUT_MOMENTUM = 0.6
 # A paper is covered when some Card reaches the universe's cap tau for it; float32 rounding stays inside this.
 COVERED_TOLERANCE = 1e-6
 
@@ -99,7 +105,7 @@ def _landmark_projection(rows: np.ndarray) -> np.ndarray:
 
 def project(rows: np.ndarray) -> np.ndarray:
     """Project cosine distances from unit-space rows by classical MDS, exactly for two points and through
-    landmarks for large sets. Points are never moved apart afterwards: overlaps are left to zoom and hover."""
+    landmarks for large sets."""
     count = len(rows)
     if count < 2:
         return np.zeros((count, 2))
@@ -109,6 +115,25 @@ def project(rows: np.ndarray) -> np.ndarray:
     if count > LANDMARK_THRESHOLD:
         return _landmark_projection(rows.astype(np.float32))
     return classical_mds(rows)
+
+
+def stress_projection(rows: np.ndarray) -> np.ndarray:
+    """Project cosine distances by deterministic metric (stress) MDS, exactly for two points and through classical
+    landmarks for large sets. On Explore Cluster centroids it keeps rank order and neighbours better than
+    classical MDS."""
+    count = len(rows)
+    if count <= 2 or count > LANDMARK_THRESHOLD:
+        return project(rows)
+    distances = _distances(rows, rows)
+    np.fill_diagonal(distances, 0)
+    if distances.max() <= 1e-7:
+        return np.zeros((count, 2))
+    # scikit-learn renamed the metric-MDS switch and the precomputed-distance argument.
+    options = (
+        {"metric_mds": True, "metric": "precomputed", "init": "random"}
+        if hasattr(MDS(), "metric_mds") else {"metric": True, "dissimilarity": "precomputed"}
+    )
+    return MDS(n_components=2, random_state=0, normalized_stress="auto", n_init=1, **options).fit_transform(distances)
 
 
 def card_backbone(ids: list[int], rows: np.ndarray) -> list[dict]:
@@ -130,6 +155,79 @@ def card_backbone(ids: list[int], rows: np.ndarray) -> list[dict]:
         best[improved] = similarity[node, improved]
         parents[improved] = node
     return edges
+
+
+def rooted_tree(distances: np.ndarray, cards: int, edges: Iterable[tuple[int, int]]) -> tuple[np.ndarray, list[int]]:
+    """Each node's parent (-1 for the root) and the breadth-first order from the medoid Card.
+
+    Nodes `0..cards-1` are Cards joined by `edges`; every later node is a leaf whose parent is already set to its
+    nearest Card by the caller and is kept.
+    """
+    parents = np.full(len(distances), -1)
+    if not cards:
+        return parents, []
+    neighbours = defaultdict(list)
+    for left, right in edges:
+        neighbours[left].append(right)
+        neighbours[right].append(left)
+    root = int(distances[:cards, :cards].sum(axis=1).argmin())
+    order, seen = [root], {root}
+    for node in order:
+        for other in neighbours[node]:
+            if other not in seen:
+                seen.add(other)
+                parents[other] = node
+                order.append(other)
+    return parents, order
+
+
+def tree_layout(distances: np.ndarray, parents: np.ndarray, order: list[int], start: np.ndarray) -> np.ndarray:
+    """Positions in which every node sits at exactly its true distance from its parent, the rods turned apart by
+    repulsion between all nodes. Pairs that no rod joins have no rest length, and nothing pulls to the centre."""
+    count = len(distances)
+    positions = start.astype(np.float64).copy()
+    if count < 2 or not order:
+        return positions
+    rng = np.random.default_rng(0)
+    # The Cards in breadth-first order, then the leaves hanging from them.
+    visited = set(order)
+    children = [node for node in order if parents[node] >= 0]
+    children += [node for node in range(count) if parents[node] >= 0 and node not in visited]
+    depth = np.zeros(count, dtype=int)
+    for node in children:
+        depth[node] = depth[parents[node]] + 1
+    # Children of one depth are placed together, after their parents.
+    levels = [np.array([node for node in children if depth[node] == level]) for level in range(1, depth.max() + 1)]
+    level_rods = [distances[level, parents[level]] for level in levels]
+
+    def place() -> None:
+        for level, length in zip(levels, level_rods, strict=True):
+            offset = positions[level] - positions[parents[level]]
+            norm = np.hypot(offset[:, 0], offset[:, 1])
+            stuck = norm < 1e-9
+            if stuck.any():
+                angle = rng.uniform(0, 2 * np.pi, int(stuck.sum()))
+                offset[stuck] = np.column_stack((np.cos(angle), np.sin(angle)))
+                norm[stuck] = 1.0
+            positions[level] = positions[parents[level]] + offset * (length / norm)[:, None]
+
+    place()
+    strength = LAYOUT_STRENGTH / count
+    velocity = np.zeros_like(positions)
+    for step in range(LAYOUT_ROUNDS):
+        alpha = 0.001 ** (step / LAYOUT_ROUNDS)
+        # Sum over j of (x_i - x_j) / |x_i - x_j|^2, as x_i * sum(w) - w @ x with w = 1 / |x_i - x_j|^2.
+        norms = (positions ** 2).sum(axis=1)
+        squared = norms[:, None] + norms[None, :] - 2 * positions @ positions.T
+        np.maximum(squared, 1e-6, out=squared)
+        weights = 1 / squared
+        np.fill_diagonal(weights, 0)
+        force = strength * (positions * weights.sum(axis=1)[:, None] - weights @ positions)
+        previous = positions.copy()
+        positions += LAYOUT_MOMENTUM * velocity + alpha * force
+        place()
+        velocity = positions - previous
+    return positions
 
 
 def top_covered(values: Mapping[int, float], covered: Collection[int], fraction: float) -> tuple[float, int]:
@@ -440,7 +538,8 @@ class MapView:
                         "id": cluster_id, "label": label or " / ".join(keywords[:2]) or f"Cluster {cluster_id}",
                         "kind": self.ctx.cluster_kinds[cluster_id], "emerging": cluster_id in emerging,
                     }
-                for node, position in zip(nodes.values(), project(np.stack(list(centroids.values()))), strict=True):
+                positions = stress_projection(np.stack(list(centroids.values())))
+                for node, position in zip(nodes.values(), positions, strict=True):
                     node["x"], node["y"] = position.tolist()
             diversity = {paper_id: score.value for paper_id, score in zip(ids, universe.scores(ids), strict=True)}
             evidence = {paper_id: score.evidence_weight for paper_id, score in self.interest.scores(ids).items()}
@@ -526,51 +625,106 @@ class MapView:
         member_ids = list(cohort.scores)
         seed_ids = sorted(topic_seed_ids(self.db, self.profile)[topic_id])
         own_cards = set(self.topic_cards[topic_id])
-        # Each Member that is not a Card joins the Card of S nearest to it, which may come from elsewhere; a Member
-        # no Card is similar to at all has no line.
-        open_members = [paper_id for paper_id in member_ids if paper_id not in self.cards]
-        gains = dict(zip(member_ids, universe.scores(member_ids), strict=True))
-        nearest = {
-            paper_id: gains[paper_id].nearest for paper_id in open_members
-            if gains[paper_id].nearest is not None and gains[paper_id].similarity > 0
-        }
-        card_ids = [paper_id for paper_id in self.cards if paper_id in own_cards or paper_id in nearest.values()]
-        ids = sorted(set(member_ids + card_ids + seed_ids))
-        embedded = [paper_id for paper_id in ids if paper_id in universe.vectors]
-        points = dict(zip(embedded, project(universe.rows(embedded)).tolist(), strict=True))
-        embedded_cards = [paper_id for paper_id in card_ids if paper_id in points]
-        papers = self.db.map_paper_rows(ids)
+        # Every Member that is not a Card, and every Seed, hangs from the Card of S nearest to it, which may come from
+        # elsewhere; the Cards drawn are the Topic's own and those.
+        window = [paper_id for paper_id in self.cards if paper_id in universe.vectors]
+        leaves = [paper_id for paper_id in member_ids if paper_id not in self.cards]
+        leaves += [paper_id for paper_id in seed_ids if paper_id in universe.vectors and paper_id not in self.cards]
+        hung: dict[int, tuple[int, float]] = {}
+        if window and leaves:
+            similarity = universe.rows(leaves) @ universe.rows(window).T
+            nearest = similarity.argmax(axis=1)
+            hung = {
+                paper_id: (window[index], float(similarity[row, index]))
+                for row, (paper_id, index) in enumerate(zip(leaves, nearest, strict=True))
+            }
+        parent_cards = {card for card, _ in hung.values()}
+        card_ids = [paper_id for paper_id in self.cards if paper_id in own_cards or paper_id in parent_cards]
+        drawn = [paper_id for paper_id in card_ids if paper_id in universe.vectors]
+        backbone = card_backbone(drawn, universe.rows(drawn))
+        points, card_parents = self._tree(universe, drawn, leaves, hung, backbone)
+        papers = self.db.map_paper_rows(sorted(set(member_ids + card_ids + seed_ids)))
         tiers = cohort.tiers() if ranking.ranked else {}
-        members_out, edges = [], []
+        gains = dict(zip(member_ids, universe.scores(member_ids), strict=True))
+        members_out, edges, seed_edges = [], [], []
         covers = defaultdict(int)
-        for paper_id in open_members:
+        for paper_id in leaves:
+            card, similarity = hung.get(paper_id, (None, None))
+            if paper_id not in cohort.scores:
+                if card is not None:
+                    seed_edges.append({"seed": paper_id, "card": card, "similarity": similarity})
+                continue
             score = cohort.scores[paper_id]
-            card = nearest.get(paper_id)
             if card is not None:
-                similarity = gains[paper_id].similarity
                 edges.append({
                     "member": paper_id, "card": card, "similarity": similarity,
-                    "coverage": min(1.0, similarity / tau) if tau > 0 else 0.0,
+                    "coverage": min(1.0, max(similarity, 0.0) / tau) if tau > 0 else 0.0,
                 })
                 covers[card] += 1
             members_out.append({
                 **_paper(papers[paper_id]), "position": points[paper_id],
                 "interest": score.interest, "interest_prior": score.prior, "quality": score.quality,
                 "coverage": score.coverage, "covered": score.covered, "gain": gains[paper_id].value,
-                "tier": tiers.get(paper_id), "covering_card": card,
+                "tier": tiers.get(paper_id), "covering_card": card, "similarity": similarity,
             })
+        seeds_out = []
+        for key in seed_ids:
+            card, similarity = hung.get(key, (key, 1.0) if key in points and key in card_parents else (None, None))
+            seeds_out.append({**_paper(papers[key]), "position": points.get(key), "parent": card,
+                              "similarity": similarity})
         return {
             **self._common("interest"), "id": topic_id, "name": topic.name, "tau": tau,
             "progress": _progress([cohort], ranking, self._engagement("interest", [topic_id])),
-            "members": members_out, "edges": edges,
-            "card_edges": card_backbone(embedded_cards, universe.rows(embedded_cards)),
+            "members": members_out, "edges": edges, "seed_edges": seed_edges,
+            "card_edges": [
+                {"source": parent, "target": child, "similarity": similarity}
+                for child, (parent, similarity) in card_parents.items() if parent is not None
+            ],
+            "root": next((card for card, (parent, _) in card_parents.items() if parent is None), None),
             "cards": [
                 {**_card(self.cards[paper_id], papers[paper_id]), "position": points.get(paper_id),
-                 "covers": covers[paper_id], "in_topic": paper_id in own_cards}
+                 "covers": covers[paper_id], "in_topic": paper_id in own_cards,
+                 "parent": card_parents.get(paper_id, (None, None))[0],
+                 "similarity": card_parents.get(paper_id, (None, None))[1]}
                 for paper_id in card_ids
             ],
-            "seeds": [{**_paper(papers[key]), "position": points.get(key)} for key in seed_ids],
+            "seeds": seeds_out,
         }
+
+    def _tree(
+        self, universe: Universe, cards: list[int], leaves: list[int], hung: Mapping[int, tuple[int, float]],
+        backbone: list[dict],
+    ) -> tuple[dict[int, list[float]], dict[int, tuple[int | None, float | None]]]:
+        """Positions of the drawn Cards and leaves, and each Card's parent with their similarity (None for the root).
+
+        With Cards, every line (backbone edge or leaf to its Card) is drawn at its true cosine distance at one scale;
+        without any, the papers keep their classical MDS positions.
+        """
+        ids = cards + leaves
+        if not ids:
+            return {}, {}
+        rows = universe.rows(ids)
+        distances = _distances(rows, rows)
+        np.fill_diagonal(distances, 0)
+        start = project(rows)
+        if not cards:
+            return dict(zip(ids, start.tolist(), strict=True)), {}
+        index = {paper_id: position for position, paper_id in enumerate(ids)}
+        edges = [(index[edge["source"]], index[edge["target"]]) for edge in backbone]
+        parents, order = rooted_tree(distances, len(cards), edges)
+        for paper_id in leaves:
+            parents[index[paper_id]] = index[hung[paper_id][0]]
+        positions = tree_layout(distances, parents, order, start)
+        similarity = {(edge["source"], edge["target"]): edge["similarity"] for edge in backbone}
+        card_parents = {}
+        for paper_id in cards:
+            parent = parents[index[paper_id]]
+            if parent < 0:
+                card_parents[paper_id] = (None, None)
+            else:
+                key = ids[parent]
+                card_parents[paper_id] = (key, similarity.get((key, paper_id), similarity.get((paper_id, key))))
+        return dict(zip(ids, positions.tolist(), strict=True)), card_parents
 
     def cluster(self, cluster_id: int, venue: str | None) -> dict:
         self._check_venue(venue)
