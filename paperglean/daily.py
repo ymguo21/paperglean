@@ -28,7 +28,7 @@ from paperglean.embed.service import embed_pending
 from paperglean.extract.sections import extract_paper
 from paperglean.membership import (
     MembershipModels, group_members, membership_probabilities, profile_seed_ids, resolve_profile_seeds,
-    topic_probabilities, train_membership,
+    topic_probabilities, topic_seed_ids, train_membership,
 )
 from paperglean.models import Candidate, Decision, Paper, Path as QueuePath, Screening, SourceRecord, Status
 from paperglean.paths import shared_paths, user_paths
@@ -216,6 +216,38 @@ def find_members(run: DailyRun, models: MembershipModels | None) -> Members:
         topic.id: TopicStats(members=len(found.get(topic.id, {}))) for topic in run.profile.active_topics
     } if run.profile.paths["interest"] or (run.quota and run.quota.path == QueuePath.INTEREST) else {}
     return found
+
+
+def relabel_other_cards(run: DailyRun, models: MembershipModels | None, found: Members) -> None:
+    """Move to each topic activated for the first time the Cards shown as Other that its Membership Model takes.
+
+    A topic counts as activated the first time a run trains its Membership Model while it is active, and is recorded
+    then (`topic_activations`); a topic recorded before, including every topic a Screening named before topics were
+    recorded, never moves Cards again, even when it is deactivated and activated again. Its Cards are the passed
+    Screenings shown as Other whose paper is now its Member (`found`), so a paper several topics accept goes to the
+    one Membership gives it, or one of its own Seeds, which are nobody's Members (a topic proposed by `discover`
+    often takes its Seeds from such Cards). No LLM is called. The Screening's own topic is kept; the move only
+    changes the topic a Card is shown under (`SHOWN_TOPIC`), on the Cards page, in `discover` and in the reports.
+    """
+    if models is None or not models.topics:
+        return
+    active = tuple(topic.id for topic in run.profile.active_topics)
+    new = sorted(set(models.topics).intersection(active) - run.db.activated_topics())
+    if not new:
+        return
+    seeds = topic_seed_ids(run.db, run.profile)
+    other = run.db.other_cards(active)
+    moved, taken = {}, set()
+    with run.db.transaction():
+        for topic_id in new:
+            belongs = found.get(topic_id, {}).keys() | seeds.get(topic_id, frozenset())
+            ids = [paper_id for paper_id in other if paper_id in belongs and paper_id not in taken]
+            taken.update(ids)
+            run.db.relabel_cards(ids, topic_id)
+            run.db.record_activation(topic_id, run.run_date, len(ids))
+            moved[topic_id] = len(ids)
+    run.stats.relabeled = moved
+
 
 def update_research_map(run: DailyRun) -> None:
     """Keep the Research Map current for both paths."""
@@ -545,6 +577,7 @@ def _run(
         embed_new_papers(run, client)
         models = train_membership_models(run, client, seed_resolver, gate_dir, seeds)
         found = find_members(run, models)
+        relabel_other_cards(run, models, found)
         update_research_map(run)
         attributes = load_attributes(settings)
         ctx = update_attributes(run, attributes, found, models)

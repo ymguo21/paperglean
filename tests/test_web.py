@@ -21,6 +21,7 @@ from paperglean.feedback import CardNotFound, write_feedback
 from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.paths import RESOURCES, user_paths
 from paperglean.profile import load_profile
+from paperglean.review import quality_review
 from paperglean.store.db import Database, encode_vector
 from paperglean.summary import read_summary
 
@@ -194,6 +195,33 @@ def test_cards_use_active_topic_names_and_other(server):
     assert (card["topic_id"], card["topic"]) == (None, "Other")
     # Placed under a topic that is no longer active: still adjacent to the queue's topic.
     assert card["why"]["screening"]["adjacent"] is True
+
+
+def test_a_card_moved_to_a_new_topic_shows_under_it_and_keeps_its_screening(server, cards_db):
+    paths, settings, profile = cards_db
+    ref = f"{DAY}/2"
+    with Database(paths.db) as db:
+        moved = db.card_paper_id(ref)
+        write_feedback(db, ref, interest=5, quality=4)
+        assert [row["paper_id"] for row in db.engaged_outside_topics(("t_icl",))] == [moved]
+        assert [card["ref"] for card in quality_review(db, settings, profile)["new_topic_candidates"]] == [ref]
+        db.relabel_cards([moved], "t_icl")
+        # discover and the quality review no longer count it outside your topics; the summary counts it under t_icl.
+        assert db.engaged_outside_topics(("t_icl",)) == []
+        assert quality_review(db, settings, profile)["new_topic_candidates"] == []
+        counts = db.reading_counts_by_topic(("t_icl",), "2026-01-01", "2027-01-01")
+        assert {row["topic"]: row["cards"] for row in counts} == {"t_icl": 2, None: 1}
+        assert db.map_card_rows([moved])[moved]["topic_id"] == "t_icl"
+    status, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    assert status == 200
+    payload = json.loads(body)
+    Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text())).validate(payload)
+    cards = payload["cards"]
+    assert [(card["topic_id"], card["topic"]) for card in cards] == [("t_icl", "In-Context Learning")] * 2
+    # The Screening's own verdict stays, with the topic the Card was moved to.
+    screening = cards[1]["why"]["screening"]
+    assert (screening["topic_id"], screening["topic"], screening["adjacent"]) == (None, "Other", True)
+    assert screening["relabeled_to"] == "In-Context Learning" and cards[0]["why"]["screening"]["relabeled_to"] is None
 
 
 @pytest.mark.parametrize(("path", "media"), [

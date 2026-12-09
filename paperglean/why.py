@@ -191,5 +191,8 @@ class WhyReader:
                 "adjacent": matches is False and selection["method"] == "interest",
                 "queue_topic_id": queue_topic,
                 "queue_topic": self.names.get(queue_topic, queue_topic) if queue_topic else None,
+                # The active topic a Card the Screening left outside your topics was moved to when that topic was first
+                # activated, because its Membership Model takes the paper; None otherwise.
+                "relabeled_to": self.names[row["relabeled_topic"]] if row["relabeled_topic"] in self.active else None,
             },
         }
