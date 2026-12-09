@@ -12,9 +12,10 @@ server's listing, and enable it for a user:
         api_url: https://preprints.example.org/api/new
         subjects: [bioinformatics]
 
-    # user/<user_id>/profile.yaml: Interest quotas per active topic (feeds have no Explore queue)
-    quotas:
-      interest: { arxiv: 3, example_feed: 1 }
+    # user/<user_id>/profile.yaml: each active topic's Interest count (feeds have no Explore queue)
+    topics:
+      - id: t_example
+        interest: { arxiv: 3, example_feed: 1 }
 
 Then try it without changing the pool:
 

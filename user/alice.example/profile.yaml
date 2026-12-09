@@ -9,13 +9,17 @@ paths:
   interest: true
   explore: true
 quotas:                          # built-in venue IDs: arxiv iclr icml neurips colt jmlr natmi (plus any you add)
-  interest: { arxiv: 3, iclr: 1, neurips: 1, jmlr: 1 }   # per active topic
-  explore: { iclr: 2, neurips: 2, jmlr: 1 }              # per venue; arxiv not allowed
+  explore: { iclr: 2, neurips: 2, jmlr: 1 }              # cards a day per venue; arxiv not allowed
 tau_q: 3
 
 topics:
   - id: t_icl
     name: "In-Context Learning"
+    interest:                    # this topic's Interest cards a day
+      arxiv: 3                   # from the daily arXiv feed
+      published:                 # published papers, picked from these venues together
+        count: 3
+        venues: [iclr, neurips, jmlr]
     description: |
       How and why models learn from examples or instructions in the prompt without
       weight updates: mechanisms, theory, emergence, capabilities and limits.
@@ -28,7 +32,9 @@ topics:
       - title: "Prior Forgetting and In-Context Overfitting"
   - id: t_sc_perturbation
     name: "Single-Cell Perturbation Prediction"
-    quota: { arxiv: 1, natmi: 3 }  # Replaces the Interest defaults. Unlisted venues have zero quota.
+    interest:
+      arxiv: 1
+      published: { count: 3, venues: [natmi] }
     description: |
       Predicting cellular responses to genetic or chemical perturbations from
       single-cell data, including generalization to unseen perturbations, cell

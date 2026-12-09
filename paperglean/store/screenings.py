@@ -79,11 +79,15 @@ class ScreeningQueries(StoreBase):
             "SELECT paper_id FROM screenings WHERE path = 'explore' AND run_date <= ?", (until.isoformat(),),
         )}
 
-    def interest_placements(self) -> dict[int, tuple[str | None, str]]:
-        """Paper id: (the topic its Screening placed it under, its queue) for every Interest-path screening."""
+    def interest_placements(self) -> dict[int, tuple[str | None, str, str | None, str | None]]:
+        """Paper id: (the topic its Screening placed it under, its queue, the paper's bucket and venue name) for every
+        Interest-path screening."""
         return {
-            row["paper_id"]: (row["topic_id"], row["queue"]) for row in self.conn.execute(
-                "SELECT paper_id, topic_id, queue FROM screenings WHERE path = 'interest'",
+            row["paper_id"]: (row["topic_id"], row["queue"], row["bucket"], row["venue"]) for row in self.conn.execute(
+                """
+                SELECT s.paper_id, s.topic_id, s.queue, p.bucket, p.venue
+                FROM screenings s JOIN papers p ON p.id = s.paper_id WHERE s.path = 'interest'
+                """,
             )
         }
 
@@ -111,11 +115,11 @@ class ScreeningQueries(StoreBase):
         return [dict(row) for row in self.conn.execute(query + " ORDER BY s.run_date, s.paper_id", params)]
 
     def window_screenings(self, *, after: date | None, until: date) -> list[dict[str, Any]]:
-        """Screenings dated after `after` and through `until`, oldest first: paper_id, title, run_date, path, queue,
-        passed, reject_reason, quality, card_no, output_json and selection_json."""
+        """Screenings dated after `after` and through `until`, oldest first: paper_id, title, the paper's bucket and
+        venue, run_date, path, queue, passed, reject_reason, quality, card_no, output_json and selection_json."""
         query = """
-            SELECT s.paper_id, p.title, s.run_date, s.path, s.queue, s.passed, s.reject_reason, s.quality, s.card_no,
-                   s.output_json, s.selection_json
+            SELECT s.paper_id, p.title, p.bucket, p.venue, s.run_date, s.path, s.queue, s.passed, s.reject_reason,
+                   s.quality, s.card_no, s.output_json, s.selection_json
             FROM screenings s JOIN papers p ON p.id = s.paper_id WHERE s.run_date <= ?
         """
         params: tuple = (until.isoformat(),)

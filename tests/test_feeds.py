@@ -20,7 +20,7 @@ from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.papers.errors import SourceError
 from paperglean.paths import RESOURCES, shared_paths, user_paths
 from paperglean.plugin import Record, VenueSpec, feed, register
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 from paperglean.review import status_report
 from paperglean.select import quota_queues
 from paperglean.sources import registry
@@ -86,10 +86,8 @@ def inputs(monkeypatch):
     settings = load_settings()
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
-    profile = replace(
-        loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
-        quotas={"interest": {"arxiv": 2, "preprints": 1}, "explore": {}},
-    )
+    topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"arxiv": 2, "preprints": 1}))
+    profile = replace(loaded, topics=(topic,), paths={"interest": True, "explore": False}, quotas={"explore": {}})
     monkeypatch.setattr("paperglean.daily.resolve_seed", lambda ref, **_: _paper(ref.partition(":")[2].strip()))
     monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
     return settings, profile
@@ -332,12 +330,19 @@ def test_feed_quotas_work_for_interest_and_never_for_explore(tmp_path):
     path = tmp_path / "profile.yaml"
     with plugin_scope():
         _register_preprints([])
-        raw["quotas"] = {"interest": {"arxiv": 1, "preprints": 2}, "explore": {"jmlr": 1}}
+        raw["quotas"] = {"explore": {"jmlr": 1}}
+        raw["topics"][0]["interest"] = {"arxiv": 1, "preprints": 2}
         path.write_text(yaml.safe_dump(raw))
         profile = load_profile(path, gate)
         assert ("interest.preprints", {topic.id: 2 for topic in profile.active_topics}) in [
             (queue, quotas) for _, _, queue, quotas in quota_queues(profile)
         ]
+        # A feed takes a count of its own; it is never one of the published venues.
+        raw["topics"][0]["interest"] = {"published": {"count": 1, "venues": ["jmlr", "preprints"]}}
+        path.write_text(yaml.safe_dump(raw))
+        with pytest.raises(ConfigError, match="'preprints' is a daily feed; give it its own count beside published"):
+            load_profile(path, gate)
+        raw["topics"][0]["interest"] = {"arxiv": 1, "preprints": 2}
         for venue in ("arxiv", "preprints"):
             raw["quotas"]["explore"] = {venue: 1}
             path.write_text(yaml.safe_dump(raw))
@@ -358,7 +363,8 @@ def test_check_warns_about_feeds_without_quotas_and_quotas_without_feeds(inputs)
         assert [(name, passed, warning) for name, passed, warning, _ in warnings] == [("Feed preprints", False, True)]
         assert "does not enable it" in warnings[0][3]
         warnings.clear()
-        quiet = replace(profile, quotas={"interest": {"jmlr": 1}, "explore": {}})
+        journal_only = InterestQuota(counts={"published": 1}, venues=("jmlr",))
+        quiet = replace(profile, topics=tuple(replace(topic, interest=journal_only) for topic in profile.topics))
         _report_feeds(replace(settings, feeds=("arxiv",)), quiet, report)
         assert [name for name, *_ in warnings] == ["Feed arxiv"] and "never become cards" in warnings[0][3]
         warnings.clear()

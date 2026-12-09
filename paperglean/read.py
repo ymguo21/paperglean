@@ -1,26 +1,35 @@
 """The unread Members the Interest loop chooses from (the loop itself is in `paperglean/daily.py`).
 
-An unread Member is a Member of an active topic, embedded, never screened, and published at a venue where the topic
-has an Interest quota (a paper at any other venue could never become a card). A feed paper must be inside
-`arxiv_window_days`; older ones age out as before. Every Member is screened at most once. `unread_counts` counts
-what the next run would find, for `paperglean status`.
+An unread Member is a Member of an active topic, embedded, never screened, and at a venue one of the topic's Interest
+queues picks from: a daily feed with a positive count, or a published venue when the published count is positive (a
+paper at any other venue could never become a card). A feed paper must be inside `arxiv_window_days`; older ones age
+out as before. Every Member is screened at most once. `unread_counts` counts what the next run would find, for
+`paperglean status`.
 """
 
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from paperglean.config import Settings
 from paperglean.membership import group_members, load_models, membership_probabilities, profile_seed_ids
-from paperglean.models import Bucket, Paper, Status
+from paperglean.models import PUBLISHED, Bucket, Paper, Status
 from paperglean.profile import Profile
-from paperglean.select import RoundQuota
+from paperglean.select import RoundQuota, round_topics
 from paperglean.sources import registry
 from paperglean.store.db import Database
-from paperglean.venues import venue_id
+from paperglean.venues import venue_id, venue_id_for
 
 # Each active topic's Members: paper id -> membership probability.
 Members = dict[str, dict[int, float]]
+
+
+class InterestQueue(NamedTuple):
+    """One of a topic's Interest queues in a round: its cards and the venue ids it picks from."""
+
+    quota: int
+    venues: frozenset[str]
 
 
 def _window_start(settings: Settings, run_date: date) -> date:
@@ -61,7 +70,7 @@ def unread_members(
     screened = db.screened_paper_ids()
     result: dict[str, list[tuple[Paper, str]]] = {}
     for topic in profile.active_topics:
-        venues = set(interest_quotas(profile, topic.id, only))
+        venues = set().union(*(queue.venues for queue in interest_queues(profile, topic.id, only).values()))
         found = []
         for paper_id in members.get(topic.id, {}):
             if paper_id in screened:
@@ -76,21 +85,29 @@ def unread_members(
     return result
 
 
-def placed_topic(profile: Profile, topic_id: str | None, venue: str) -> str | None:
-    """The topic a Screening placed a paper under, when it may decide the paper's topic: an active topic with an
-    Interest quota at the paper's venue (any other could never show it). None otherwise."""
-    active = {topic.id: topic for topic in profile.active_topics}
-    if topic_id not in active or profile.topic_quota(active[topic_id]).get(venue, 0) <= 0:
+def placed_topic(profile: Profile, topic_id: str | None, venue: str | None) -> str | None:
+    """The topic a Screening placed a paper under, when it may decide the paper's topic: an active topic whose Interest
+    queues pick from the paper's venue (any other could never show it). None otherwise."""
+    if topic_id not in {topic.id for topic in profile.active_topics}:
+        return None
+    if not any(venue in queue.venues for queue in interest_queues(profile, topic_id).values()):
         return None
     return topic_id
+
+
+def screened_venue(queue: str, bucket: str | None, venue: str | None) -> str | None:
+    """The venue a Screening's paper was picked at: its queue's (`interest.arxiv`, `explore.iclr`, or an older
+    `interest.iclr`), or the paper's own for `interest.published`, which picks from several venues."""
+    name = queue.split(".", 1)[-1]
+    return venue_id_for(bucket, venue) if name == PUBLISHED else name
 
 
 def placed_topics(db: Database, profile: Profile) -> dict[int, str]:
     """Each screened Interest paper's topic, when its Screening may decide it (`placed_topic`): the topic
     `find_members` prefers for it among those that accept it."""
     return {
-        paper_id: topic_id for paper_id, (placed, queue) in db.interest_placements().items()
-        if (topic_id := placed_topic(profile, placed, queue.split(".", 1)[-1])) is not None
+        paper_id: topic_id for paper_id, (placed, queue, bucket, venue) in db.interest_placements().items()
+        if (topic_id := placed_topic(profile, placed, screened_venue(queue, bucket, venue))) is not None
     }
 
 
@@ -118,10 +135,14 @@ def unread_counts(
     }
 
 
-def interest_quotas(profile: Profile, topic_id: str, only: RoundQuota | None = None) -> dict[str, int]:
-    """Venue: quota of a topic's Interest slots this round, in the profile's order; an extra round's one queue
-    (`only`) replaces the profile's quotas, as it does for the slots."""
-    if only is not None:
-        return {only.venue: only.quota} if only.path == "interest" and only.topic in (None, topic_id) else {}
+def interest_queues(profile: Profile, topic_id: str, only: RoundQuota | None = None) -> dict[str, InterestQueue]:
+    """A topic's Interest queues this round, by name (a feed id or `published`) in the profile's order; an extra
+    round's one queue (`only`) replaces the profile's quotas, as it does for the slots."""
     topic = next(item for item in profile.active_topics if item.id == topic_id)
-    return {venue: count for venue, count in profile.topic_quota(topic).items() if count > 0}
+    if only is None:
+        counts = topic.interest.queues()
+    elif only.path == "interest" and topic_id in round_topics(profile, only):
+        counts = {only.name: only.quota}
+    else:
+        counts = {}
+    return {name: InterestQueue(count, topic.interest.venues_of(name)) for name, count in counts.items()}

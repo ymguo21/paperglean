@@ -21,7 +21,7 @@ from paperglean.models import Bucket, Candidate, Extraction, ExtractionMethod, P
 from paperglean.models import Path as QueuePath
 from paperglean.paths import user_paths
 from paperglean.plugin import Rubric
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 from paperglean.quality import (
     ScreenedQuality,
     load_calibration,
@@ -534,8 +534,9 @@ def test_a_daily_run_floors_the_quality_module_and_refits_its_calibration(monkey
     settings = load_settings()
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(FIXTURES / "profile_with_seeds.yaml", settings.gate)
-    profile = replace(loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
-                      quotas={"interest": {"arxiv": 1}, "explore": {}}, tau_q=2.0)
+    topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"arxiv": 1}))
+    profile = replace(loaded, topics=(topic,), paths={"interest": True, "explore": False},
+                      quotas={"explore": {}}, tau_q=2.0)
     ratings = {"Paper strong": (5, 4), "Paper middle": (3, 3), "Paper weak": (2, 1)}
 
     def record(title, bucket=Bucket.ARXIV, **metadata):

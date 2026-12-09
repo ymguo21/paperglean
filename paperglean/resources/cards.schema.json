@@ -92,6 +92,7 @@
             "covered": {"type": "integer", "minimum": 0},
             "path": {"enum": ["interest", "explore"]},
             "venue": {"type": "string"},
+            "queue": {"type": "string"},
             "mode": {"enum": ["weighted", "diversity", "quality"]},
             "quality_weight": {"type": "number", "minimum": 0, "maximum": 1},
             "diversity": {"type": "number", "minimum": 0, "maximum": 1},

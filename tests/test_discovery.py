@@ -28,7 +28,7 @@ from paperglean.feedback import write_feedback
 from paperglean.membership import MembershipModels, _TopicModel, load_models
 from paperglean.models import Bucket, DecisionType, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.paths import RESOURCES
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 from paperglean.store.db import Database, encode_vector
 from paperglean.why import Evidence
 
@@ -487,9 +487,9 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = _settings()
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"published": 1}, venues=("iclr",)))
     profile = replace(
-        loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": True},
-        quotas={"interest": {"iclr": 1}, "explore": {"iclr": 3}},
+        loaded, topics=(topic,), paths={"interest": True, "explore": True}, quotas={"explore": {"iclr": 3}},
     )
     seed_rng = np.random.default_rng(5)
 
@@ -529,7 +529,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         # Screening places every paper outside the topics; Membership decides, so the Interest card fills its slot.
         assert len(interest) == 1 and len(explore) == 3
         assert not interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
-        assert stats["queues"]["interest.iclr/t_icl"]["cards"] == 1
+        assert stats["queues"]["interest.published/t_icl"]["cards"] == 1
         assert interest[0]["recorded"] and interest[0]["method"] == "coverage" and interest[0]["topics"][0]["id"] == "t_icl"
         assert interest[0]["coverage"]["tier"] is None and interest[0]["coverage"]["nearest_covered"] is None
         assert interest[0]["topics"][0]["score"] >= 0.5 and interest[0]["pool"] >= 1
@@ -624,7 +624,7 @@ def test_provider_outages_leave_papers_eligible_and_fail_the_run(monkeypatch, tm
     settings = _settings(papers_per_cluster=1000)
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(
-        loaded, topics=(), paths={"interest": False, "explore": True}, quotas={"interest": {}, "explore": {"iclr": 5}},
+        loaded, topics=(), paths={"interest": False, "explore": True}, quotas={"explore": {"iclr": 5}},
     )
     calls = []
 

@@ -83,8 +83,10 @@ much as the Seeds. No reader feedback enters it. A paper is a Member at probabil
 topic has no Members; Seeds are nobody's Members. A paper several models accept belongs to one
 topic (`membership.choose_topic`): a paper not screened yet to the topic with the highest probability;
 a paper the Interest path screened to the topic its Screening placed it under (`screenings.topic_id`) when
-that topic is active, accepts the paper and has an Interest quota at the paper's venue (any other topic could
-never show it), and otherwise to the highest probability. `find_members` recomputes the Members
+that topic is active, accepts the paper and has an Interest queue that picks from the paper's venue (any other
+topic could never show it), and otherwise to the highest probability. The venue is the Screening's queue's
+(`interest.arxiv`, or `interest.iclr` from before the published queue), or for `interest.published` the paper's
+own (`read.screened_venue`). `find_members` recomputes the Members
 every run, keeping every accepting topic's probability in `run.accepted`. Screened Members stay Members: they
 are not screened again, but they count in the topic's coverage (below).
 
@@ -112,8 +114,12 @@ stage stores `regated` and checkpoints in the same transaction as its writes.
 ### The pick loop
 
 `screen_slots` ages out feed papers past `arxiv_window_days`, then opens Interest Slots in profile Topic order
-and each Topic's venue order, followed by Explore Slots in profile venue order. Interest Slots draw from unread
-Members eligible at their venue. Explore Slots draw from embedded papers that have never been screened and
+and the order of each Topic's `interest` (`read.interest_queues`), followed by Explore Slots in profile venue
+order. A Topic has one Interest Slot per daily feed with a positive count (`interest.arxiv/<topic_id>`), drawing
+from its unread Members at that feed, and one for its published papers (`interest.published/<topic_id>`) while its
+published count is positive, drawing from its unread Members at every venue in `published.venues` as one pool:
+no venue has a share, the pick below ranks the whole pool, and each pick's `selection.venue` records its paper's
+venue. Explore Slots draw from embedded papers that have never been screened and
 are outside the Topics' Members and Seeds. A conference paper whose edition has in-venue signal enters when its
 edition percentile (step 3) is at least `select.explore_min_percentile` (0.9); every paper of an edition without
 in-venue signal (such as COLT) and every journal paper enters. Daily feeds have Interest Slots only.
@@ -214,10 +220,12 @@ The database keeps the historical Reserve and Diversity tables. A Reserve paper 
   (the CLI prints "Daily already completed"). `--force` runs the daily pass again.
 - `--extra` is an extra round only once today's daily run has succeeded; before that it runs as
   the daily run (`job = 'daily'`).
-- `--extra --quota <interest|explore>.<venue>=N [--topic ID]` (a `RoundQuota`, validated by
-  `select.round_quota`) is an extra round that opens only that queue's slots instead of the
-  profile's: `explore.<venue>`, or `interest.<venue>/<topic_id>` for `--topic` or else for each active
-  topic, each with quota N. It does not depend on `paths`. Before today's daily run has succeeded it
+- `--extra --quota interest.<published|feed id>=N [--topic ID]` or `--extra --quota explore.<venue>=N`
+  (a `RoundQuota`, validated by `select.round_quota`) is an extra round that opens only that queue's
+  slots instead of the profile's: `explore.<venue>`, or `interest.<name>/<topic_id>` for `--topic` or else
+  for each active topic (`select.round_topics`; for `published`, each one that lists published venues, which
+  it picks from even when its published count is 0), each with quota N. An Interest round for a single
+  conference or journal is refused. It does not depend on `paths`. Before today's daily run has succeeded it
   fails without writing a row, rather than running as the daily run. Its statistics list only its
   slots, so the next run of the day carries failure counts over only for those.
 - Every run (daily, forced or extra) closes every other `running` row of job `daily` or `extra`,
@@ -295,7 +303,7 @@ second daily or extra run fails at once with "A daily run is already active".
 | `embedded` | int | Papers embedded in this run |
 | `embedding_cache_hits` | int | Of those, vectors reused from the shared cache |
 | `embedding_retries` | int | Retries the embedding client made |
-| `queues` | object | One entry per slot (`interest.<venue>/<topic_id>` or `explore.<venue>`), see below |
+| `queues` | object | One entry per slot (`interest.<feed id>/<topic_id>`, `interest.published/<topic_id>` or `explore.<venue>`; runs before the published queue have `interest.<venue>/<topic_id>`), see below |
 | `discovery` | object | `map`: the research map update (`status` is `rebuilt`, `current`, `too_small` or `failed`, with counts or `error`); `labels`: `{labeled, failed}` cluster labels. Each appears once its stage ran |
 | `llm` | object | `calls`, `tokens_in`, `tokens_cached`, `tokens_out` for screening and labels |
 | `llm_first_call` | object, optional | `tokens_in`, `tokens_cached`, `tokens_out` of the first attempt of the run's first screening that made an LLM call; set once |

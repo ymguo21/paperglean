@@ -8,11 +8,11 @@
    | Field | Default |
    |---|---|
    | `output_language` | `en` (English) or `zh` (Simplified Chinese): the language of card text and deep reads only; topics, constraints and cluster labels stay in English |
-   | `quotas.interest` | `{arxiv: 3, iclr: 1, neurips: 1, jmlr: 1}` per topic |
+   | each topic's `interest` | `{arxiv: 3, published: {count: 3, venues: [iclr, neurips, jmlr]}}` |
    | `quotas.explore` | `{iclr: 2, neurips: 2, jmlr: 1}` |
    | `tau_q` | 3 out of 5 |
 
-   Ask whether each topic should use the Interest defaults or its own `quota` mapping. A topic's mapping replaces the defaults in full. Unlisted venues have zero quota.
+   For each topic, ask how many arXiv papers and how many published papers it should bring a day, and which conferences and journals the published ones may come from. The published papers are picked from those venues together, with no share per venue. Every active topic needs its own `interest` while the Interest path is on.
 5. Recommend `arxiv_categories` from the agreed topics and explain each choice. For ML and learning theory, start with `cs.LG`, `cs.AI`, and `stat.ML` (cross-lists included). For single-cell topics, note that relevant cross-listed `q-bio` papers are already included, and suggest adding a `q-bio` category if the user wants papers outside those cross-lists.
 6. Ask when the user wants cards and in what time zone. arXiv normally announces at 20:00 US Eastern, Sunday–Thursday ([arXiv announcement schedule](https://info.arxiv.org/help/availability.html#announcement-schedule)). Convert to the user's time zone with a buffer and set `schedule.daily_at` (`HH:MM`) and `schedule.timezone` (IANA). Default if no preference: `09:00` in `America/Los_Angeles`.
 7. Run [Seed research](seed-research.md) for every topic using the draft descriptions and preferences. Write proposals to `user/<user_id>/seed-proposals/<topic_id>.md`, verify references, check cross-topic overlap, and review borderline papers or boundary changes with the user.
@@ -22,7 +22,7 @@
    - For any unresolved seed, verify its identifier or exact title, confirm a new diff for any replacement, write, and rerun `paperglean check`.
 9. Run `paperglean daily`, open and summarize the cards via [Cards](cards.md), and inspect each topic's Membership Model per [Seed research](seed-research.md).
    - On failure: run `paperglean check`, fix the cause, and check `paperglean status` for run/queue details.
-   - If no cards appear, check run completion and candidate availability. Use [Add a venue](add-venue.md) to import papers for journal and conference quotas.
+   - If no cards appear, check run completion and candidate availability. Use [Add a venue](add-venue.md) to import papers for the topics' published venues and the Explore quotas.
 10. After the first run and card review, run `paperglean schedule install`, then `paperglean check`. Verify that the Schedule line reports it registered and give the configured time and time zone.
     - On failure: run `paperglean check`, then inspect the scheduler error. On Linux hosts that must run without an active login, check whether systemd lingering is enabled.
     - Whenever the schedule changes: confirm the profile diff, run `paperglean check`, and reinstall the schedule.

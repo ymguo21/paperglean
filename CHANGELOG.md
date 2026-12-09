@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** each active topic sets its own Interest cards a day under `interest` in `profile.yaml`: a
+  count per daily feed, and the published papers it wants with the conferences and journals to pick them
+  from, as in `interest: {arxiv: 1, published: {count: 3, venues: [iclr, icml, neurips]}}`. The published
+  papers are picked from all the listed venues together, by the same coverage and pre-read quality as
+  before, with no share per venue, so one venue may supply all of them on a day. Feed and published counts
+  do not fill each other's shortfall. `quotas.interest` and a topic's `quota` are gone: a profile that
+  still has them, or an active topic without `interest` while the Interest path is on, fails to load with
+  a message giving the new form. To keep a day's volume, give each topic its feed counts as before and,
+  as its published count, the sum of its old conference and journal quotas, listing those venues.
+- A topic's published papers fill one queue, `interest.published/<topic_id>`, in run statistics and
+  Screenings (`interest.<venue>/<topic_id>` before); each pick records its paper's venue in
+  `selection.venue`, and `paperglean health` still reports by venue. Within that queue a journal's
+  `select.venue_quality` now decides how its papers compare with the conferences' edition percentiles.
+- `paperglean daily --extra --quota` takes `interest.published=N` (from each topic's own venues, for
+  every active topic that lists published venues, even with a published count of 0) or
+  `interest.<feed id>=N`; an Interest round for one conference or journal is refused. Explore rounds
+  are unchanged (`explore.<venue>=N`).
+- `published` is reserved and cannot be a plugin's venue id.
+
 ## [1.5.1] - 2026-12-09
 
 ### Added

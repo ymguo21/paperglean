@@ -23,7 +23,7 @@ from paperglean.config import load_settings
 from paperglean.daily import run_daily
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.papers.errors import SourceError
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 from paperglean.screen.llm import ScreeningError
 from paperglean.store.db import Database
 
@@ -85,9 +85,9 @@ def setup(monkeypatch, tmp_path):
     settings = load_settings()
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=2))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"arxiv": 2}))
     profile = replace(
-        loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": True},
-        quotas={"interest": {"arxiv": 2}, "explore": {"jmlr": 1}},
+        loaded, topics=(topic,), paths={"interest": True, "explore": True}, quotas={"explore": {"jmlr": 1}},
     )
 
     def resolve(ref, **_kwargs):
@@ -130,7 +130,9 @@ def _extra(db, settings, profile, gate_dir, monkeypatch):
 
 def _failures(db, settings, profile, gate_dir, monkeypatch):
     """A feed error, extraction and screening failures and outages; the next day's run stops after three outages."""
-    profile = replace(profile, quotas={"interest": {"arxiv": 3}, "explore": {"jmlr": 1}})
+    profile = replace(profile, topics=tuple(
+        replace(topic, interest=InterestQuota(counts={"arxiv": 3})) for topic in profile.topics
+    ))
     _feed(monkeypatch, ["Feed paper 0", "Feed paper 1"], error="incomplete results page — retry")
     for title in ("Permanent", "Retryable", "Paper 2", "Paper 3", "Paper 4", "Paper 5", "Paper 6", "Paper 7"):
         db.upsert_paper(_record(title))
