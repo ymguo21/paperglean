@@ -156,7 +156,7 @@ each one required (registration fails otherwise):
 The two ratings must be integer scales from 1 to 5 (an `enum` of 1–5 or `"type": "integer"` with
 `minimum` 1 and `maximum` 5). The model computes no total score: PaperGlean composes Quality from
 these fields (see [How Quality is composed](#how-quality-is-composed)). `quality.originality`,
-`quality.significance` and `quality.presentation` are also shown in quality-review disagreements.
+`quality.significance` and `quality.presentation` are also shown in the quality disagreements of `paperglean health`.
 Other fields are stored but not read.
 
 Whatever the rubric, PaperGlean validates every reply against the filled schema, checks that the
@@ -185,7 +185,7 @@ against its field's top journals. Earlier the line read "score 4 = solid contrib
 venue"; since almost every paper in a pool of conference papers is one, 4 was the expected answer
 and ratings fell on 3 and 4. A paper screened under the new line therefore gets a lower rating than
 it would have before, and the two are not comparable: review `tau_q` with `paperglean
-quality-review` once papers have been screened under it. A plugin profile's own calibration line is
+health` (its `quality` section) once papers have been screened under it. A plugin profile's own calibration line is
 not changed; write it relative to the papers its field's pool holds, for the same reason.
 
 ## How Quality is composed
@@ -212,7 +212,7 @@ hold the offset at 0 and the slope at 1, keeps the slope between 0.5 and 2 so Qu
 composed value, and clips to 1–5. With no scores Quality is the composed value; n scores that agree
 move it by about n / (n + 10) of their difference; an unscored paper is corrected by its composed
 value, so papers with similar sub-scores get similar corrections. The card shows the composed value
-and its sub-scores; `paperglean quality-review` reports the calibration.
+and its sub-scores; `paperglean health` reports the calibration under `quality`.
 
 ## Test offline
 

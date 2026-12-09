@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -11,13 +11,14 @@ import pytest
 from paperglean.attributes import ConstantInterest, RunContext, load_attributes
 from paperglean.attributes.base import InterestScore
 from paperglean.config import load_settings
-from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, screen_slots
+from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, regate_rejections, screen_slots
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
 from paperglean.pipeline.state import QueueStats, RunStats, TopicStats
 from paperglean.profile import load_profile
 from paperglean.screen.llm import ScreeningError
 from paperglean.store.db import Database
+from paperglean.store.papers import InvalidStatusTransition
 
 DAY = date(2026, 11, 21)
 ROOT = Path(__file__).resolve().parents[1]
@@ -423,3 +424,63 @@ def test_forced_run_on_a_done_day_points_to_an_extra_round(inputs, caplog, selec
     assert run.stats.queues[SLOT].cards == selected
     assert plan.done(SLOT, run.stats.queues[SLOT]) is notice
     assert any(record.getMessage() == FILLED_NOTICE for record in caplog.records) is notice
+
+
+def _rejected(db, title, day, *, reason="low_quality", output=OUTPUT):
+    paper_id = db.upsert_paper(_record(title))
+    db.set_status(paper_id, Status.EMBEDDED)
+    db.insert_screening(
+        paper_id=paper_id, run_date=day, path="explore", queue="explore.jmlr", queue_topic=None, queue_pos=1,
+        gate_score=None, gate_topic_id=None, llm_model="offline", profile_hash="hash", output=output, quality=2,
+        score_capped=False, topic_id=None, suggested_topic=None, passed=reason is None, reject_reason=reason,
+        tokens_in=0, tokens_cached=0, tokens_out=0, selection=None,
+    )
+    db.set_status(paper_id, Status.REJECTED if reason else Status.CARDED, reason)
+    return paper_id
+
+
+def test_regating_publishes_low_quality_rejections_of_the_window_that_pass_the_current_floor(inputs):
+    settings, profile = inputs
+    profile = replace(profile, tau_q=3.0)
+    weak = {**OUTPUT, "quality": {
+        **OUTPUT["quality"], "originality": {**OUTPUT["quality"]["originality"], "rating": 2},
+        "significance": {**OUTPUT["quality"]["significance"], "rating": 2},
+        "soundness": {**OUTPUT["quality"]["soundness"], "rating": "major_concerns"},
+    }}
+    earlier = DAY - timedelta(days=2)
+    with Database(":memory:") as db:
+        card = _rejected(db, "Earlier card", earlier, reason=None)
+        db.set_card_number(card, 1)
+        passes = _rejected(db, "Passes now", earlier)
+        today = _rejected(db, "Passes today", DAY)
+        still_weak = _rejected(db, "Still weak", earlier, output=weak)
+        negative = _rejected(db, "Negative", earlier, reason="negative")
+        too_old = _rejected(db, "Outside the window", DAY - timedelta(days=settings.select.window_days))
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+        regate_rejections(run)
+        assert run.stats.regated == {
+            "checked": 3, "carded": 2, "cards": [f"{earlier.isoformat()}/2", f"{DAY.isoformat()}/1"],
+        }
+        assert _stored(db, run)["regated"] == run.stats.regated
+        statuses = {paper_id: db.get_paper(paper_id).status for paper_id in (passes, today, still_weak, negative)}
+        assert statuses == {passes: Status.CARDED, today: Status.CARDED, still_weak: Status.REJECTED,
+                            negative: Status.REJECTED}
+        assert db.get_paper(too_old).status == Status.REJECTED
+        row = db.conn.execute("SELECT passed, reject_reason FROM screenings WHERE paper_id = ?", (passes,)).fetchone()
+        assert tuple(row) == (1, None)
+        # The new Cards cover the pool like any other Card.
+        assert {passes, today} <= set(db.covering_cards(after=None, until=DAY))
+        # Lowering the floor is the only way out of `rejected`.
+        with pytest.raises(InvalidStatusTransition):
+            db.set_status(still_weak, Status.CARDED)
+
+
+def test_regating_never_unpublishes_a_card_when_the_floor_rises(inputs):
+    settings, profile = inputs
+    with Database(":memory:") as db:
+        card = _rejected(db, "Card", DAY, reason=None)
+        db.set_card_number(card, 1)
+        run = open_run(db, settings, replace(profile, tau_q=5.0), DAY, force=False, extra=False)
+        regate_rejections(run)
+        assert run.stats.regated == {"checked": 0, "carded": 0, "cards": []}
+        assert db.get_paper(card).status == Status.CARDED

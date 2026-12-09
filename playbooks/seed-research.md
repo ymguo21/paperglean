@@ -73,7 +73,7 @@ Show the proposed diff and get confirmation before writing seeds to `user/<user_
 
 After writing the approved profile diff, run `paperglean check` to resolve and embed seeds immediately. Confirm >=5 seeds resolve per active topic; investigate unresolved seeds, confirm any replacement diff before writing, and rerun `paperglean check`.
 
-Review the trained Membership Models via `paperglean gate-status` and `user/<user_id>/data/gate/<topic_id>.yaml`: for the latest training including these seeds, verify every `seeds` entry has `status: ok`, `members` is plausible for the topic, and >=7 titles in `metrics.pool_top10` (its unread Members it scores highest) fit the topic. Check the topic's `seed_median_rank` and `attention`: `seeds_poorly_recovered` means the seeds do not describe one coherent area, so add seeds for the part the user cares about or split the topic (see [Manage topics](topics.md)). If membership misses, propose seed or description edits and confirm before modifying the profile.
+Review the trained Membership Models via `paperglean health` (`topics.membership_status`) and `user/<user_id>/data/gate/<topic_id>.yaml`: for the latest training including these seeds, verify every `seeds` entry has `status: ok`, `members` is plausible for the topic, and >=7 titles in `metrics.pool_top10` (its unread Members it scores highest) fit the topic. Check the topic's `seed_median_rank` and `attention`: `seeds_poorly_recovered` means the seeds do not describe one coherent area, so add seeds for the part the user cares about or split the topic (see [Manage topics](topics.md)). If membership misses, propose seed or description edits and confirm before modifying the profile.
 
 ## 8. Constraints
 

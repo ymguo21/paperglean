@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 from random import Random
@@ -21,7 +21,7 @@ from paperglean.attributes import Attributes, RunContext, load_attributes
 from paperglean.attributes.base import InterestScore
 from paperglean.cards import assign_card_numbers
 from paperglean.config import Settings
-from paperglean.decide import decide
+from paperglean.decide import decide, reject_reason
 from paperglean.discovery import card_cluster_ids, ensure_map, label_clusters
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_pending
@@ -292,7 +292,10 @@ def _open_slots(
                 slots.append(_Slot(QueuePath.INTEREST, venue, topic_id, pool, plan.remaining[key]))
     venues = explore_venues(run.profile, run.quota)
     if venues:
-        explore = explore_candidates(run.db, venues, excluded=seeds | diversity.membership.keys())
+        explore = explore_candidates(
+            run.db, venues, excluded=seeds | diversity.membership.keys(),
+            min_percentile=config.explore_min_percentile,
+        )
         for venue in venues:
             pool = [paper_id for paper_id in explore.get(venue, []) if paper_id in ctx.vectors]
             slots.append(_Slot(QueuePath.EXPLORE, venue, None, pool, plan.remaining[f"explore.{venue}"]))
@@ -460,6 +463,40 @@ def _record_short_slots(stats: RunStats, plan: QueuePlan, slots: list[_Slot]) ->
             "missing": plan.targets[slot.key] - entry.on_topic, "reason": reason,
         }
 
+def regate_rejections(run: DailyRun) -> None:
+    """Publish the low-Quality rejections of the coverage window that the current floor now passes.
+
+    Each Screening rejected for `low_quality` from the last `select.window_days` days through the run date is decided
+    again with the current `tau_q`, quality settings and calibration. One that passes becomes a Card numbered under its
+    own run date and joins the covered set; negative-constraint rejections stay, and no Card is ever unpublished.
+    """
+    db, settings = run.db, run.settings
+    days = settings.select.window_days
+    rows = db.low_quality_rejections(after=run.run_date - timedelta(days=days) if days else None, until=run.run_date)
+    quality, calibration = quality_settings(settings), load_calibration(db)
+    passed = []
+    for row in rows:
+        output = json.loads(row["output_json"])
+        try:
+            value = calibration.apply(compose(output, quality).value)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if reject_reason(output, run.profile.tau_q, value) is None:
+            passed.append(row)
+    with db.transaction():
+        for row in passed:
+            db.pass_screening(row["paper_id"])
+            db.card_rejected_paper(row["paper_id"])
+        for day in sorted({row["run_date"] for row in passed}):
+            assign_card_numbers(db, date.fromisoformat(day))
+        refs = db.card_refs(row["paper_id"] for row in passed)
+        run.stats.regated = {
+            "checked": len(rows), "carded": len(passed),
+            "cards": [refs[row["paper_id"]] for row in passed if row["paper_id"] in refs],
+        }
+        run.checkpoint()
+
+
 def plan_round(run: DailyRun) -> QueuePlan:
     """Count today's screenings per slot, then set each slot's card target and try budget.
 
@@ -506,6 +543,7 @@ def _run(
         update_research_map(run)
         attributes = load_attributes(settings)
         ctx = update_attributes(run, attributes, found, models)
+        regate_rejections(run)
         plan = plan_round(run)
         screen_slots(run, attributes, ctx, plan)
         label_new_clusters(run)

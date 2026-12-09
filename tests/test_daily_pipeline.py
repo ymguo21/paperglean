@@ -872,6 +872,31 @@ def test_journal_backfill_and_since_after_success(inputs, tmp_path, monkeypatch)
     assert dates == [date(2023, 11, 21), last + timedelta(days=1)]
 
 
+def test_journal_ingest_applies_venue_and_edition_decision_overrides(inputs, tmp_path, monkeypatch):
+    settings, _ = inputs
+    settings = replace(settings, decision_overrides={
+        "jmlr": {"Featured": DecisionType.SPOTLIGHT, "*": DecisionType.POSTER},
+        "jmlr-2025": {"Featured": DecisionType.ORAL},
+    })
+    records = [
+        _record("Featured 2025", Bucket.JOURNAL, venue="JMLR", venue_year=2025, decision_raw="Featured"),
+        _record("Featured 2024", Bucket.JOURNAL, venue="JMLR", venue_year=2024, decision_raw="Featured"),
+        _record("Regular 2025", Bucket.JOURNAL, venue="JMLR", venue_year=2025, decision_raw="Regular"),
+    ]
+
+    class Adapter:
+        def fetch(self, *, since, limit):
+            return iter(records)
+
+    monkeypatch.setattr("paperglean.sources.jmlr.JmlrAdapter", Adapter)
+    with Database(tmp_path / "db.sqlite") as db:
+        ingest(db, settings, Embeddings(), "jmlr", today=DAY)
+        tiers = {title: db.find_paper_by_title(title).decision_type for title in (record.title for record in records)}
+    # The edition's label replaces the venue's; other labels fall back to the venue's `*`.
+    assert tiers == {"Featured 2025": DecisionType.ORAL, "Featured 2024": DecisionType.SPOTLIGHT,
+                     "Regular 2025": DecisionType.POSTER}
+
+
 @pytest.mark.parametrize(("fail_openreview", "missing_model"), [(False, False), (True, False), (False, True)])
 def test_check_warns_for_unregistered_schedule_but_only_fails_for_failed_probes(
     inputs, monkeypatch, capsys, fail_openreview, missing_model,

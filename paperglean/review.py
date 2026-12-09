@@ -248,12 +248,12 @@ def status_report(
         "queues_last_7_days": daily_queues, "llm_last_7_days": tokens,
         "major_concerns_caps_last_7_days": capped, "missing_seeds": missing_seeds,
         "topics": _topic_status(db, gate_dir, profile, last_topics or {}, unread, settings, today),
-        "interest_tiers": _tier_status(settings, interest),
+        "interest_tiers": tier_status(settings, interest),
         "interest": interest,
     }
 
 
-def _tier_status(settings: Settings | None, report: dict[str, Any] | None) -> dict[str, Any] | None:
+def tier_status(settings: Settings | None, report: dict[str, Any] | None) -> dict[str, Any] | None:
     """The last validation for both paths at the current AUC threshold."""
     if settings is None:
         return None

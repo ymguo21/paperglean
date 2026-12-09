@@ -13,11 +13,12 @@ from typing import Any
 from paperglean.config import Settings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
-from paperglean.models import Bucket, SourceRecord, Status
+from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import shared_paths
 from paperglean.profile import Profile
 from paperglean.sources import registry
 from paperglean.sources.registry import IngestContext, VenueSpec
+from paperglean.sources.settings import edition_overrides
 from paperglean.store.db import Database, normalize_title
 from paperglean.store.venue_cache import VenueCache, decode_record, encode_record, open_venue_cache
 from paperglean.venues import venue_id_for
@@ -212,6 +213,8 @@ def _edition(
 ) -> str:
     spec = ctx.venue
     if spec.bucket != Bucket.CONFERENCE:
+        # A journal's records span years, so its venue-level labels are the ones known before fetching.
+        ctx.decision_overrides = edition_overrides(settings.decision_overrides, spec.id, None)
         return spec.id
     snapshot = cache.lookup("editions", configuration, fresh_after) if cache is not None else None
     if snapshot is None:
@@ -233,7 +236,7 @@ def _edition(
         )
     ctx.year = year
     edition = f"{spec.id}-{year}"
-    ctx.decision_overrides = settings.decision_overrides.get(edition, {})
+    ctx.decision_overrides = edition_overrides(settings.decision_overrides, spec.id, year)
     return edition
 
 
@@ -245,8 +248,19 @@ def _source_records(ctx: IngestContext) -> Iterator[SourceRecord]:
     return records if ctx.limit is None else islice(records, ctx.limit)
 
 
+def _journal_overrides(
+    records: Iterator[SourceRecord], overrides: Mapping[str, Mapping[str, DecisionType]], venue: str,
+) -> Iterator[SourceRecord]:
+    """Apply a journal's decision overrides to each record by the record's own year."""
+    for record in records:
+        yield from registry.apply_decision_overrides(
+            iter([record]), edition_overrides(overrides, venue, record.venue_year),
+        )
+
+
 def _ingest_records(
     ctx: IngestContext, cache: VenueCache | None, configuration: str, fresh_after: float,
+    overrides: Mapping[str, Mapping[str, DecisionType]],
 ) -> Iterator[SourceRecord]:
     spec = ctx.venue
     if cache is None:
@@ -276,6 +290,8 @@ def _ingest_records(
             records = iter(list(_source_records(ctx)))
     if spec.bucket == Bucket.CONFERENCE:
         records = registry.apply_decision_overrides(records, ctx.decision_overrides)
+    elif spec.bucket == Bucket.JOURNAL and any(key == spec.id or key.startswith(f"{spec.id}-") for key in overrides):
+        records = _journal_overrides(records, overrides, spec.id)
     return records
 
 
@@ -318,7 +334,7 @@ def ingest(
                 edition = _edition(ctx, settings, year, cache, configuration or "", fresh_after)
                 if not dry_run:
                     run_id = db.start_run(f"ingest:{edition}")
-                records = _ingest_records(ctx, cache, configuration or "", fresh_after)
+                records = _ingest_records(ctx, cache, configuration or "", fresh_after, settings.decision_overrides)
             if dry_run:
                 return _preview(ctx, edition, list(records))
             ids = collect(db, records, stats)

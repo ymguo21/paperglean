@@ -7,6 +7,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `paperglean health` prints one report: `attention` lists actionable problems with what to do (a high
+  Interest or Explore rejection rate and its main reason, Membership Model flags, a path that does not
+  rank by Interest and why, no low Quality ratings for a `tau_q` suggestion, rejection hotspots);
+  `topics` and `quality` hold what `gate-status` and `quality-review` printed; `selection` reports, over
+  `select.window_days`, each path's and venue's pass rate, rejections by reason and tries per card,
+  draws and cards per Interest tier, distinct research-map clusters per card, the novelty-fallback rate
+  and how well pre-read quality agreed with Quality by venue; `rejections` lists the clusters with two
+  or more rejections, with titles.
+- Lowering `tau_q` now takes effect on recent rejections: each daily or extra run decides the papers
+  rejected for low Quality within `select.window_days` again with the current floor, quality settings
+  and calibration, and publishes those that pass as cards under their original dates. Negative-constraint
+  rejections stay rejected, and raising the floor never removes a card. Runs record it under `regated`.
+- `select.venue_quality` sets the pre-read quality of a venue without decisions or ratings: the
+  percentile among accepted ICLR, ICML and NeurIPS papers that a typical paper of the venue matches.
+  Bundled defaults: JMLR 0.85, Nature Machine Intelligence 0.9, any other venue (COLT, arXiv, plugin
+  venues) 0.5. It never changes the ranking of a conference with decisions or ratings, and within one
+  slot it does not change which paper is picked; it changes the pre-read quality shown on cards.
+- `decision_overrides` accepts journal venue ids and venue-level keys (`iclr`, `jmlr`) as well as
+  editions (`iclr-2026`, `jmlr-2026`); an edition's labels replace the same labels of its venue. A
+  journal record is mapped by its own year.
+
+### Changed
+
+- Pre-read quality is the paper's percentile within its venue edition in the pool, ranked by decision
+  first (oral, then spotlight, then everything else) and then reviewer rating. Each decision band spans
+  its share of the edition, and ratings spread papers inside it by mid-rank; an unrated paper takes its
+  band's midpoint. A NeurIPS 2026 oral now has at least 0.986 and an ICML 2026 poster 0.458 (before:
+  ratings blended 70/30 with fixed tier values, 0.125 for an unrated poster). Venues without decisions
+  or ratings use `select.venue_quality` instead of 0.5.
+- Explore admits a conference paper when its edition percentile reaches `select.explore_min_percentile`
+  (default 0.9) instead of when it is an oral, spotlight or untiered paper, so the top-rated posters
+  now qualify (on the 2026 pool: ICLR 224 → 498 papers, NeurIPS 404 → 767, ICML 536 unchanged).
+  Journals and conferences without decisions or ratings (COLT) stay fully eligible.
+
+### Deprecated
+
+- `paperglean gate-status` and `paperglean quality-review` print a notice on stderr pointing to
+  `paperglean health` and keep their output for one more release.
+
 ## [1.5.0] - 2026-12-08
 
 ### Fixed

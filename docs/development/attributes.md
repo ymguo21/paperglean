@@ -1,8 +1,11 @@
 # Quality and Interest
 
 The [pick loop](pipeline.md#the-pick-loop) draws tiers using Interest before Screening. The
-calibrated Quality from Screening supplies the floor `tau_q`. Pre-read quality q comes from venue
-ratings and decisions and is available before Screening.
+calibrated Quality from Screening supplies the floor `tau_q`. Pre-read quality q is the paper's
+percentile within its venue edition, by decision first and then reviewer rating, or the venue's quality
+(`select.venue_quality`) for a venue without decisions or ratings; it is available before Screening
+([the pick loop](pipeline.md#the-pick-loop), step 3). Lowering `tau_q` lets the next run
+[re-gate](pipeline.md#re-gating) the window's low-Quality rejections.
 
 `load_attributes(settings)` wires `ScreenedQuality` and `ReaderInterest` into the daily run.
 Each attribute's `update(ctx)` runs once, in Quality then Interest order. Its results go under

@@ -16,8 +16,11 @@ from paperglean.select_settings import TIERS, SelectSettings
 EPSILON = 1e-9
 TAU_SAMPLE = 3000
 KERNEL_ENTRIES = 4_000_000
-RATED_TIER = {DecisionType.ORAL: 1.0, DecisionType.SPOTLIGHT: 0.5, DecisionType.POSTER: 0.0}
-DECISION_PRIOR = {DecisionType.ORAL: 1.0, DecisionType.SPOTLIGHT: 0.625, DecisionType.POSTER: 0.125}
+# Decision bands of an edition, bottom to top: everything else (poster, untiered, none), then spotlight, then oral.
+BANDS = ("base", "spotlight", "oral")
+_BAND = {DecisionType.ORAL: "oral", DecisionType.SPOTLIGHT: "spotlight"}
+# Pre-read quality of a venue without in-venue signal when `select.venue_quality` does not name it.
+DEFAULT_VENUE_QUALITY = 0.5
 
 
 def unit(matrix: np.ndarray) -> np.ndarray:
@@ -156,35 +159,108 @@ class VenueFacts:
     decision: str | None
 
 
-def pre_quality(*, rating_percentile: float | None, decision: str | None) -> float:
-    """Pre-read quality q, on 0–1."""
-    if rating_percentile is None:
-        return DECISION_PRIOR.get(decision, 0.5)
-    tier = RATED_TIER.get(decision)
-    return rating_percentile if tier is None else 0.7 * rating_percentile + 0.3 * tier
+def decision_band(decision: str | None) -> str:
+    return _BAND.get(decision, "base")
 
 
-def pre_qualities(pool: Sequence[VenueFacts], wanted: Collection[int]) -> dict[int, float]:
-    """Each wanted paper's q, with rating mid-ranks computed over its whole venue edition."""
-    ratings: dict[tuple, dict[int, float]] = defaultdict(dict)
+@dataclass(frozen=True)
+class Band:
+    """One decision band of an edition: its percentile interval and how many of its papers have a rating."""
+
+    lower: float
+    width: float
+    papers: int
+    rated: int
+
+    @property
+    def upper(self) -> float:
+        return self.lower + self.width
+
+    def to_json(self) -> dict:
+        return {"lower": round(self.lower, 4), "upper": round(self.upper, 4), "papers": self.papers,
+                "rated": self.rated}
+
+
+@dataclass(frozen=True)
+class Edition:
+    """The papers of one venue edition (venue, year) in the pool, stacked into decision bands."""
+
+    venue: str | None
+    year: int | None
+    bands: dict[str, Band]
+    signal: bool  # more than one band or any rating; without it, papers take the venue's quality
+
+
+def _editions(pool: Sequence[VenueFacts]) -> dict[tuple, list[VenueFacts]]:
+    editions: dict[tuple, list[VenueFacts]] = defaultdict(list)
     for facts in pool:
-        if facts.rating is not None:
-            ratings[(facts.venue, facts.year)][facts.paper_id] = facts.rating
-    percentiles = {}
-    result = {}
-    for facts in pool:
-        if facts.paper_id not in wanted:
-            continue
-        rating = None
-        if facts.rating is not None:
-            edition = (facts.venue, facts.year)
-            if edition not in percentiles:
-                values = ratings[edition]
-                ranks = rankdata(list(values.values()), method="average")
-                percentiles[edition] = dict(zip(values, (ranks - 0.5) / len(values), strict=True))
-            rating = float(percentiles[edition][facts.paper_id])
-        result[facts.paper_id] = pre_quality(rating_percentile=rating, decision=facts.decision)
+        editions[(facts.venue, facts.year)].append(facts)
+    return editions
+
+
+def _bands(papers: Sequence[VenueFacts]) -> dict[str, list[VenueFacts]]:
+    bands: dict[str, list[VenueFacts]] = {}
+    for band in BANDS:
+        members = [facts for facts in papers if decision_band(facts.decision) == band]
+        if members:
+            bands[band] = members
+    return bands
+
+
+def edition_bands(pool: Sequence[VenueFacts]) -> list[Edition]:
+    """Every edition in the pool with its band intervals, in (venue, year) order."""
+    result = []
+    for (venue, year), papers in sorted(_editions(pool).items(), key=lambda item: (str(item[0][0]), item[0][1] or 0)):
+        bands, lower = {}, 0.0
+        for band, members in _bands(papers).items():
+            width = len(members) / len(papers)
+            bands[band] = Band(lower, width, len(members), sum(facts.rating is not None for facts in members))
+            lower += width
+        signal = len(bands) > 1 or any(band.rated for band in bands.values())
+        result.append(Edition(venue, year, bands, signal))
     return result
+
+
+def edition_percentiles(pool: Sequence[VenueFacts], wanted: Collection[int] | None = None) -> dict[int, float]:
+    """Each paper's estimated percentile within its venue edition, for editions with in-venue signal only.
+
+    An edition stacks its decision bands from the bottom (everything else, spotlight, oral), each as wide as its share
+    of the edition. Inside a band, rated papers spread by `rating_mean` mid-rank and unrated ones take its midpoint.
+    `wanted` limits the result to some papers; the bands still count every paper of their edition.
+    """
+    result = {}
+    for papers in _editions(pool).values():
+        if wanted is not None and not any(facts.paper_id in wanted for facts in papers):
+            continue
+        bands = _bands(papers)
+        rated = [facts for facts in papers if facts.rating is not None]
+        if len(bands) < 2 and not rated:
+            continue
+        lower = 0.0
+        for members in bands.values():
+            width = len(members) / len(papers)
+            ratings = [facts for facts in members if facts.rating is not None]
+            ranks = rankdata([facts.rating for facts in ratings], method="average") if ratings else []
+            spread = {facts.paper_id: lower + width * (rank - 0.5) / len(ratings)
+                      for facts, rank in zip(ratings, ranks, strict=True)}
+            for facts in members:
+                if wanted is None or facts.paper_id in wanted:
+                    result[facts.paper_id] = float(spread.get(facts.paper_id, lower + width / 2))
+            lower += width
+    return result
+
+
+def pre_qualities(
+    pool: Sequence[VenueFacts], wanted: Collection[int], venue_quality: Mapping[str, float] | None = None,
+) -> dict[int, float]:
+    """Each wanted paper's pre-read quality q on 0–1: its edition percentile, or its venue's quality when the edition
+    has no in-venue signal (`select.venue_quality`, 0.5 for a venue it does not name)."""
+    venue_quality = venue_quality or {}
+    percentiles = edition_percentiles(pool, wanted)
+    return {
+        facts.paper_id: percentiles.get(facts.paper_id, venue_quality.get(facts.venue, DEFAULT_VENUE_QUALITY))
+        for facts in pool if facts.paper_id in wanted
+    }
 
 
 def tier_windows(count: int, reach: Sequence[float], step: int) -> dict[str, int]:

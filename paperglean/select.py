@@ -5,13 +5,12 @@ from collections import defaultdict
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
-from paperglean.models import Bucket, DecisionType, Path, Status
+from paperglean.models import Bucket, Path, Status
+from paperglean.pipeline.coverage import VenueFacts, edition_percentiles
 from paperglean.profile import Profile
 from paperglean.store.db import Database
 from paperglean.sources import registry
-from paperglean.venues import venue_id
-
-_EXPLORE_TIERS = {DecisionType.ORAL, DecisionType.UNTIERED, DecisionType.SPOTLIGHT}
+from paperglean.venues import venue_id, venue_id_for
 
 
 def slot_key(queue: str, queue_topic: str | None) -> str:
@@ -87,18 +86,34 @@ def explore_venues(profile: Profile, only: RoundQuota | None = None) -> dict[str
     return {venue: quota for venue, quota in profile.quotas["explore"].items() if quota > 0}
 
 
+def venue_pool(db: Database) -> list[VenueFacts]:
+    """Every paper's venue edition, rating and decision, by id: the pool that edition percentiles rank against."""
+    return [
+        VenueFacts(row["id"], venue_id_for(row["bucket"], row["venue"]), row["venue_year"],
+                   row["rating_mean"], row["decision_type"])
+        for row in db.venue_facts()
+    ]
+
+
 def explore_candidates(
-    db: Database, venues: Collection[str], *, excluded: Collection[int],
+    db: Database, venues: Collection[str], *, excluded: Collection[int], min_percentile: float,
 ) -> dict[str, list[int]]:
-    """Unscreened embedded non-Members at Explore venues, after feed age-out, by venue."""
+    """Unscreened embedded non-Members at Explore venues, after feed age-out, by venue.
+
+    A conference paper whose edition has in-venue signal (decision bands or ratings) qualifies at an edition
+    percentile of `min_percentile` or more; every paper of an edition without signal, and every journal paper,
+    qualifies.
+    """
     screened = db.screened_paper_ids()
+    percentiles = edition_percentiles(venue_pool(db))
     pools: dict[str, list[int]] = defaultdict(list)
     for paper in db.iter_papers(status=Status.EMBEDDED):
         if paper.id in screened or paper.id in excluded:
             continue
         venue = venue_id(paper)
-        if venue in venues and (
-            paper.bucket == Bucket.JOURNAL or paper.bucket == Bucket.CONFERENCE and paper.decision_type in _EXPLORE_TIERS
-        ):
-            pools[venue].append(paper.id)
+        if venue not in venues or paper.bucket == Bucket.FEED:
+            continue
+        if paper.bucket == Bucket.CONFERENCE and percentiles.get(paper.id, 1.0) < min_percentile:
+            continue
+        pools[venue].append(paper.id)
     return pools

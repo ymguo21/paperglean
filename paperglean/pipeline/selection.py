@@ -12,8 +12,9 @@ from paperglean.attributes.base import InterestScore, RunContext
 from paperglean.attributes.interest import InterestModel
 from paperglean.membership import topic_seed_ids
 from paperglean.pipeline.coverage import (
-    Coverage, Diversity, VenueFacts, coverage_tau, diversity_scores, pre_qualities, unit,
+    Coverage, Diversity, coverage_tau, diversity_scores, pre_qualities, unit,
 )
+from paperglean.select import venue_pool
 from paperglean.venues import venue_id_for
 
 
@@ -114,12 +115,8 @@ class SelectionDiversity:
 
 
 def pre_read_quality(ctx: RunContext, paper_ids: Sequence[int]) -> dict[int, float]:
-    pool = [
-        VenueFacts(row["id"], venue_id_for(row["bucket"], row["venue"]), row["venue_year"],
-                   row["rating_mean"], row["decision_type"])
-        for row in ctx.db.venue_facts()
-    ]
-    return pre_qualities(pool, set(paper_ids))
+    """Each paper's q: its edition percentile, or its venue's quality for an edition without in-venue signal."""
+    return pre_qualities(venue_pool(ctx.db), set(paper_ids), ctx.settings.select.venue_quality)
 
 
 @dataclass(frozen=True)

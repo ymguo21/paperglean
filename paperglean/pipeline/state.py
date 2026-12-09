@@ -144,6 +144,8 @@ class RunStats:
     # The Interest path per active topic (`TopicStats`), and each attribute's `update` statistics by name.
     topics: dict[str, TopicStats] = field(default_factory=dict)
     attributes: dict[str, dict[str, Any]] | None = None
+    # Low-Quality rejections of the coverage window decided again (`checked`) and published (`carded`, `cards`).
+    regated: dict[str, Any] | None = None
     # Stored statistics list `llm_unavailable` first when an outage came before any LLM call was counted.
     _unavailable_first: bool = field(default=False, repr=False)
 
@@ -202,4 +204,6 @@ class RunStats:
             data["topics"] = {topic_id: entry.to_json() for topic_id, entry in self.topics.items()}
         if self.attributes is not None:
             data["attributes"] = self.attributes
+        if self.regated is not None:
+            data["regated"] = self.regated
         return data

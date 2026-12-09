@@ -13,10 +13,10 @@ The main modules are:
 | `paperglean/pipeline/queues.py` | `open_queues` and `plan_queues`: per-slot counters, card targets and try budgets |
 | `paperglean/membership.py` | Each topic's Membership Model and its Members (`members`, `assign_members`) |
 | `paperglean/read.py` | Each topic's unread Members at its Interest venues, and the age-out of old feed papers |
-| `paperglean/pipeline/coverage.py` | Centring, capped coverage, pre-read quality and Interest tiers |
+| `paperglean/pipeline/coverage.py` | Centring, capped coverage, pre-read quality (edition bands and percentiles) and Interest tiers |
 | `paperglean/pipeline/selection.py` | Scoring universes, the shared covered set and the read-only `paper_scores` entry point |
 | `paperglean/attributes/` | The Quality and Interest modules both paths use ([attributes.md](attributes.md)) |
-| `paperglean/select.py` | The round's queues (`quota_queues`) and the Explore candidates |
+| `paperglean/select.py` | The round's queues (`quota_queues`), the venue pool (`venue_pool`) and the Explore candidates |
 
 Stages are plain functions. Each takes the `DailyRun` (database, settings, profile, run date,
 whether it is an extra round, its row id in `runs` and its `RunStats`) and the values earlier
@@ -36,6 +36,7 @@ try:
     update_research_map(run)
     attributes = load_attributes(settings)
     ctx = update_attributes(run, attributes, found, models)
+    regate_rejections(run)
     plan = plan_round(run)
     screen_slots(run, attributes, ctx, plan)
     label_new_clusters(run)
@@ -66,10 +67,11 @@ names.
 | 5 | `find_members` | `embeddings`, Membership Models, `screenings` (where each screened paper was placed) | Stats: `topics.<id>.members` | Each topic's Members and their probabilities |
 | 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
 | 7 | `update_attributes` | Feedback, embeddings, Cluster kinds and Quality scores | `data/interest.json` validation report and Quality calibration. Stats `attributes.<name>`, `llm` | `RunContext` with Members and Membership Models |
-| 8 | `plan_round` | Screenings of the run date | Per-Slot counters under `queues.<slot>` | `QueuePlan` |
-| 9 | `screen_slots` | Members, venue facts, covered Cards, embeddings, attributes and plan. Full text and the Screening provider | Screenings and selection records, extractions and paper statuses. Stats `topics.<id>`, `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
-| 10 | `label_new_clusters` | Clusters behind today's Explore Cards | Cluster labels. Stats `cluster_labels`, `llm` | — |
-| 11 | `publish_cards` | Passed Screenings of the run date | Card numbers and `carded` status. Finishes the run as `succeeded` | — |
+| 8 | `regate_rejections` | Screenings rejected for `low_quality` in the coverage window; the Quality calibration | `screenings` (`passed`, `reject_reason`, `card_no`), `papers.status` (`rejected` → `carded`). Stats `regated` | — |
+| 9 | `plan_round` | Screenings of the run date | Per-Slot counters under `queues.<slot>` | `QueuePlan` |
+| 10 | `screen_slots` | Members, venue facts, covered Cards, embeddings, attributes and plan. Full text and the Screening provider | Screenings and selection records, extractions and paper statuses. Stats `topics.<id>`, `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
+| 11 | `label_new_clusters` | Clusters behind today's Explore Cards | Cluster labels. Stats `cluster_labels`, `llm` | — |
+| 12 | `publish_cards` | Passed Screenings of the run date | Card numbers and `carded` status. Finishes the run as `succeeded` | — |
 
 ### Members
 
@@ -93,13 +95,28 @@ Screening. Interest computes from feedback on both paths and validates each path
 under `attributes.<name>` with the report fields described in [Attributes](attributes.md). `attributes.diversity`
 remains a skipped entry with zero LLM usage for readers of stored statistics.
 
+### Re-gating
+
+`regate_rejections` runs once per daily or extra run, after the attributes and before the pick loop. It takes
+every Screening rejected for `low_quality` whose run date falls in the coverage window (the last `select.window_days`
+calendar days through the run date; every date when it is zero) and whose paper is still `rejected`, composes its
+Quality with the current `quality` settings, applies the calibration `update_attributes` just refitted, and decides it
+again with the profile's current `tau_q` by the same rule as `paperglean/decide.py` (`reject_reason`). A Screening
+that now passes becomes a Card: `passed = 1`, `reject_reason` cleared, numbered under its own run date after that
+date's existing Cards (`assign_card_numbers`), and its paper moves from `rejected` to `carded`
+(`Database.card_rejected_paper`, the only way out of `rejected`; `STATUS_TRANSITIONS` keeps it terminal). The new
+Cards are in the covered set S of the pick loop that follows, and a re-gated Card of the run date counts toward its
+Slot like any other. Negative-constraint rejections stay rejected, and a raised floor never unpublishes a Card. The
+stage stores `regated` and checkpoints in the same transaction as its writes.
+
 ### The pick loop
 
 `screen_slots` ages out feed papers past `arxiv_window_days`, then opens Interest Slots in profile Topic order
 and each Topic's venue order, followed by Explore Slots in profile venue order. Interest Slots draw from unread
 Members eligible at their venue. Explore Slots draw from embedded papers that have never been screened and
-are outside the Topics' Members and Seeds. Conferences offer oral, spotlight and untiered papers, and journals
-offer all decisions. Daily feeds have Interest Slots only.
+are outside the Topics' Members and Seeds. A conference paper whose edition has in-venue signal enters when its
+edition percentile (step 3) is at least `select.explore_min_percentile` (0.9); every paper of an edition without
+in-venue signal (such as COLT) and every journal paper enters. Daily feeds have Interest Slots only.
 
 Each Slot takes one pick per round in that order until it fills its target, spends its try budget or exhausts
 its candidate pool.
@@ -139,10 +156,20 @@ its candidate pool.
    the window's maximum novelty. A zero maximum novelty gives zero diversity. `paper_scores` evaluates a list
    for a run date without network calls or database writes. It uses the same scoring functions as the loop.
    Novelty normalisation uses the requested embedded papers in each universe when called outside the loop.
-3. **Pre-read quality (q).** Use a rating's mid-rank percentile within its venue edition. Blend it at 70%
-   with 30% decision tier (oral 1, spotlight 0.5, poster 0), or use the full percentile for an untiered
-   paper. With a decision alone, q is 1 for oral, 0.625 for spotlight and 0.125 for poster. With neither
-   signal, q is 0.5. Paper date plays no part.
+3. **Pre-read quality (q).** q is the paper's estimated percentile among the papers of its venue edition
+   (venue, year) in the pool, on 0–1. The edition is ranked by decision first, then reviewer rating. Its decision
+   bands are oral, spotlight and a base band holding everything else (poster, untiered, none). Each band covers a
+   percentile interval as wide as its share of the edition, counting every paper of the edition, stacked from the
+   bottom: base, spotlight, oral. Inside a band, rated papers spread by `rating_mean` mid-rank,
+   `lower + width * (rank - 0.5) / n_rated`; a paper without a rating takes the band's midpoint, and so does every
+   paper of a band without ratings. NeurIPS 2026 with 113 orals, 291 spotlights and 7,492 posters gives oral
+   [0.986, 1], spotlight [0.949, 0.986] and poster [0, 0.949]; ICML 2026 has no ratings, so its spotlights have
+   0.958 and its posters 0.458. An edition whose papers all share one band and have no rating (journals, COLT, the
+   arXiv feed) has no in-venue signal: its papers take the venue's quality from `select.venue_quality`, the
+   percentile among accepted ICLR, ICML and NeurIPS papers that a typical paper of the venue matches (bundled: JMLR
+   0.85, Nature Machine Intelligence 0.9; 0.5 for any venue it does not name). Within one Slot a constant venue
+   quality does not change the pick; it changes q on Cards and comparisons across venues. Paper date plays no part.
+   The ordering and the bands are fixed in code (`edition_percentiles`, `edition_bands`) and have no settings.
 4. **Pick score.** Weighted mode scores `(1 − λ) * d + λ * q` using `select.quality_weight` for λ. Weighted
    and diversity modes break score ties by q. Diversity mode sets λ to zero. Quality mode sets λ to one,
    places zero-gain papers last, and breaks ties by d. The final tiebreaker is the lower paper id.
@@ -230,6 +257,7 @@ statistics.
 | After each provider outage, before the run stops on the third | — |
 | After each non-transient screening error | the paper's `screen_failed` status |
 | After the attributes' updates | — |
+| After re-gating | the re-gated Screenings, their card numbers and `carded` statuses |
 | After each recorded Interest or Explore screening | the screening row and its `rejected` status |
 | At the end (`finish_run`, status `succeeded`) | the day's card numbers |
 | On any exception, including Ctrl-C (`finish_run`, status `failed`, `error` set) | — |
@@ -260,6 +288,7 @@ second daily or extra run fails at once with "A daily run is already active".
 | `llm_unavailable` | int, optional | Screenings the provider could not serve. Listed before `llm_first_call` when the first outage came before any counted call |
 | `topics` | object, optional | One entry per active topic while the Interest path is on, see below |
 | `attributes` | object, optional | Each attribute's `update` statistics by name (`quality`, `interest`), after `diversity`, which is always `{skipped, llm}` with no calls since Diversity labels were retired |
+| `regated` | object, optional | [Re-gating](#re-gating): `checked` (low-Quality rejections of the window decided again), `carded` (of those, now Cards) and `cards` (their refs `YYYY-MM-DD/N`). Missing from runs stored before it was added |
 
 A `topics` entry, in stored order:
 
@@ -324,9 +353,11 @@ venue's expired windows. arXiv and other feeds are fetched per reader using thei
 A per-venue lock under `user/shared/venue-locks/` covers lookup, fetching and publication of complete
 listings. Readers waiting for the same listing can reuse the result. Source requests still use the
 shared pacing locks. SQLite commits each completed listing atomically. The venue lock is released
-before the caller upserts papers and uses the shared embedding cache. Built-in conference decisions are
-mapped using each reader's overrides after cache lookup. For plugin conferences, overrides are also
-part of the cache key because adapters can read them while fetching.
+before the caller upserts papers and uses the shared embedding cache. Built-in conference and journal decisions are
+mapped using each reader's `decision_overrides` after cache lookup: a conference by its edition's labels (the
+venue's `<venue>` labels with the edition's `<venue>-<year>` labels replacing the same ones), a journal record by its
+own year the same way. For plugin venues, overrides are also part of the cache key because adapters can read them
+while fetching.
 
 Use `paperglean ingest <id> --refresh` to bypass previous listings for the selected edition or journal
 window. Use `--since` to specify a different window. A `--dry-run` or `--limit` request can read a
