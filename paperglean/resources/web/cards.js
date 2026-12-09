@@ -322,7 +322,7 @@ function pageQuery() {
 
 function updateUrl() {
   const query = pageQuery();
-  history.replaceState(null, "", query.size ? `/?${query}` : "/");
+  history.replaceState(null, "", query.size ? `/card?${query}` : "/card");
   updateMapLink();
 }
 

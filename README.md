@@ -164,12 +164,16 @@ name them under `deep_read` in `user/<user_id>/settings.yaml`.
 
 ### Using the reading page directly
 
-- Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
+- Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day. Cards
+  are at `/card` and the map at `/map`; `/` opens Cards for now and is kept for a reader's intro page.
 - Choose **Map** to see what your recent Cards cover across your Interest Topics and Explore venues:
   each Topic's Coverage of All Members, of its High Quality and of its High Interest papers (the top 30%), and
-  a tree of its Cards and Members in which every line has its true length at one scale (points without a
-  line between them are not placed by distance). Explore shows each Cluster's Interest, Quality share and
-  covered share, on the map or on a Quality-by-Interest plot. Hover a point for its values, drag it to turn it around its
+  a tree of its Cards and Members in which a line joins each covered Member to the Card that covers it, every
+  line at its true length at one scale. A Member without a line is not covered yet; it sits at its true
+  distance from its nearest Card (other points without a line between them are not placed by distance). Click
+  a Topic's High Quality or High Interest row to show only those Members. Explore shows each Cluster's
+  Interest, High Quality probability (the chance that one of its papers is in the top 30% by Quality
+  percentile) and covered share, on the map or on a Quality-by-Interest plot. Hover a point for its values, drag it to turn it around its
   Card, select it for details (a Card's panel takes your Interest, Quality and note), or follow the **Map** link
   from a Card. Hover, focus or click a row or the legend's "?" for its explanation.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.

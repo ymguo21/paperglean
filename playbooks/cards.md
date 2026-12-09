@@ -5,10 +5,13 @@
    Interest Topic and Explore venue. A Card's **Map** link opens its Topic or Cluster when available.
    A Topic is drawn as a tree: Cards joined by their minimum spanning tree, every Member and Seed hung from
    its nearest own Card or a Card that covers it, and each line at its true distance at one scale; two points
-   without a line between them are not placed by their distance, so do not read anything into it. In Explore,
-   a Cluster's pie is its Interest, its size its Quality share (of its ICLR, ICML and NeurIPS papers, the share
-   in the top 30%), and its ring the Coverage row the reader selected. The three Coverage rows are All
-   Members (All papers on Explore), High Quality and High Interest: the papers whose Quality percentile, or
+   without a line between them are not placed by their distance, so do not read anything into it. Only a
+   covered Member's line is drawn: a Member without a line is not covered yet, though it still sits at its true
+   distance from its nearest Card. Choosing a Topic's High Quality or High Interest row shows only those Members,
+   with the Cards. In Explore, a Cluster's pie is its Interest, its size its High Quality probability (the chance
+   that one of its papers is in the top 30% by Quality percentile, from its ICLR, ICML and NeurIPS papers), and
+   its ring the Coverage row the reader selected. The three Coverage rows are All
+   Members (All papers on Explore), High Quality (Top 30%) and High Interest (Top 30%): the papers whose Quality percentile, or
    Interest, is in the top 30% of their Topic (of their venue on Explore). It is a cut by score, so papers tied
    at the cut all count and a row can hold more than 30% of the papers. A Cluster's rows count the papers of
    those groups that fall in the Cluster. Feedback the reader gives in a Card's Map panel is the same as on
