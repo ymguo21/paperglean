@@ -192,8 +192,12 @@ the local files.
   optional `notion.json` for Notion archiving, and `data/` for the database, the Membership Model
   and Interest reports, and logs.
 - `user/shared/` holds provider credentials in `.env`, the OpenReview token
-  cache, the embedding cache, shared pacing locks for paper sources, and
-  `plugins/` for your own plugins.
+  cache, the embedding cache, `venues.sqlite3` for conference and journal
+  records, shared pacing locks for paper sources, and `plugins/` for your own
+  plugins. Each reader ingests into their own paper pool. Readers can reuse
+  conference records and edition lookups for 24 hours and matching journal
+  searches for 6 hours. Use `paperglean ingest <id> --refresh` to fetch again.
+  arXiv and other feeds are fetched separately for each reader.
 
 Select a user with `--user <user_id>` or set `PAPERGLEAN_USER`. The option takes
 precedence, and PaperGlean selects the only user automatically when neither is

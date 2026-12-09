@@ -1,22 +1,30 @@
 """Collect the daily feeds and embed on-demand venue, journal and feed additions."""
 
+import json
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import nullcontext
 from datetime import date, timedelta
+from hashlib import sha256
 from itertools import islice
+from time import time
 from typing import Any
 
 from paperglean.config import Settings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
 from paperglean.models import Bucket, SourceRecord, Status
+from paperglean.paths import shared_paths
 from paperglean.profile import Profile
 from paperglean.sources import registry
 from paperglean.sources.registry import IngestContext, VenueSpec
 from paperglean.store.db import Database, normalize_title
+from paperglean.store.venue_cache import VenueCache, decode_record, encode_record, open_venue_cache
 from paperglean.venues import venue_id_for
 
 DRY_RUN_LIMIT = 5
+CONFERENCE_CACHE_SECONDS = 24 * 60 * 60
+JOURNAL_CACHE_SECONDS = 6 * 60 * 60
 
 
 def collect(db: Database, records: Iterable[SourceRecord], stats: dict) -> set[int]:
@@ -103,7 +111,7 @@ def collect_feed(
 
 def _feed_records(ctx: IngestContext) -> Iterator[SourceRecord]:
     """A feed's records published from `ctx.since` to `ctx.today`."""
-    for record in _records(ctx):
+    for record in _source_records(ctx):
         if record.paper_date is None or ctx.since <= record.paper_date:
             yield record
 
@@ -162,82 +170,158 @@ def _guarded_records(spec: VenueSpec, records: Iterable[SourceRecord]) -> Iterat
 
 
 def _context(
-    db: Database, settings: Settings, venue_id: str,
-    *, today: date, year: int | None, since: date | None, limit: int | None, profile: Profile | None = None,
-) -> tuple[IngestContext, str]:
-    """Resolve the venue, edition or start date; return the context and the run's id."""
-    spec = venue_spec(venue_id, year=year, since=since)
+    db: Database, settings: Settings, spec: VenueSpec,
+    *, today: date, since: date | None, limit: int | None, profile: Profile | None,
+) -> IngestContext:
+    """Resolve the reader's fetch options and the start date for a journal or feed."""
     if spec.bucket == Bucket.FEED:
+        since = since or today - timedelta(days=settings.arxiv_window_days)
         options = feed_options(spec, settings, profile)
     else:
         options = settings.sources.get(spec.id)
         if options is None:
             options = spec.validate_options(None)
-    ctx = IngestContext(
+    if spec.bucket == Bucket.JOURNAL and since is None:
+        previous = db.last_successful_run(f"ingest:{spec.id}")
+        since = (
+            date.fromisoformat(previous["finished_at"][:10]) + timedelta(days=1) if previous
+            else _backfill_start(today, settings.ingest.journal_backfill_years)
+        )
+    return IngestContext(
         venue=spec, today=today, since=since, limit=limit, options=options, env=settings.env,
     )
-    if spec.bucket == Bucket.CONFERENCE:
+
+
+def _cache_configuration(ctx: IngestContext) -> str | None:
+    """Identify queries with the same source options without storing option or credential values."""
+    spec = ctx.venue
+    inputs = [spec.name, spec.bucket, spec.origin, dict(ctx.options)]
+    if spec.origin != "builtin":
+        inputs.extend((ctx.today.isoformat(), {name: ctx.env.get(name) for name in spec.env}))
+    try:
+        encoded = json.dumps(inputs, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        # Plugin validators can return objects with no stable JSON representation.
+        return None
+    return sha256(encoded.encode()).hexdigest()
+
+
+def _edition(
+    ctx: IngestContext, settings: Settings, year: int | None,
+    cache: VenueCache | None, configuration: str, fresh_after: float,
+) -> str:
+    spec = ctx.venue
+    if spec.bucket != Bucket.CONFERENCE:
+        return spec.id
+    snapshot = cache.lookup("editions", configuration, fresh_after) if cache is not None else None
+    if snapshot is None:
         found = _guarded(spec, lambda: list(spec.editions(ctx)))
         if not found:
             raise ValueError(f"{spec.name} has no published editions")
-        latest = max(found)
-        year = latest if year is None else year
-        window = registry.SUPPORTED_EDITIONS
-        if not latest - window < year <= latest:
-            raise ValueError(
-                f"{spec.name} {year} has no accepted papers yet; the newest is {latest}" if year > latest
-                else f"{spec.name} ingest supports {latest - window + 1}–{latest}"
-            )
-        ctx.year = year
-        ctx.decision_overrides = settings.decision_overrides.get(f"{spec.id}-{year}", {})
-        return ctx, f"{spec.id}-{year}"
-    if spec.bucket == Bucket.FEED:
-        # A trial or backfill outside the daily run: by default the papers the daily run could still screen.
-        ctx.since = since or today - timedelta(days=settings.arxiv_window_days)
-        return ctx, spec.id
-    if since is None:
-        previous = db.last_successful_run(f"ingest:{spec.id}")
-        if previous:
-            ctx.since = date.fromisoformat(previous["finished_at"][:10]) + timedelta(days=1)
-        else:
-            ctx.since = _backfill_start(today, settings.ingest.journal_backfill_years)
-    return ctx, spec.id
+        if cache is not None and ctx.limit is None:
+            cache.save("editions", configuration, time(), found, ctx.stats)
+    else:
+        found, stats = snapshot
+        ctx.stats.update(stats)
+    latest = max(found)
+    year = latest if year is None else year
+    window = registry.SUPPORTED_EDITIONS
+    if not latest - window < year <= latest:
+        raise ValueError(
+            f"{spec.name} {year} has no accepted papers yet; the newest is {latest}" if year > latest
+            else f"{spec.name} ingest supports {latest - window + 1}–{latest}"
+        )
+    ctx.year = year
+    edition = f"{spec.id}-{year}"
+    ctx.decision_overrides = settings.decision_overrides.get(edition, {})
+    return edition
 
 
-def _records(ctx: IngestContext) -> Iterator[SourceRecord]:
+def _source_records(ctx: IngestContext) -> Iterator[SourceRecord]:
     spec = ctx.venue
     records = _guarded_records(spec, _guarded(spec, lambda: spec.fetch(ctx)))
     if spec.bucket == Bucket.FEED:
         records = (record for record in records if record.paper_date is None or record.paper_date <= ctx.today)
+    return records if ctx.limit is None else islice(records, ctx.limit)
+
+
+def _ingest_records(
+    ctx: IngestContext, cache: VenueCache | None, configuration: str, fresh_after: float,
+) -> Iterator[SourceRecord]:
+    spec = ctx.venue
+    if cache is None:
+        records = _source_records(ctx)
+    else:
+        scope = f"year:{ctx.year}" if spec.bucket == Bucket.CONFERENCE else f"since:{ctx.since.isoformat()}"
+        if spec.origin != "builtin" and ctx.decision_overrides:
+            # Plugins may read the overrides while fetching. Built-in adapters apply them only after lookup.
+            overrides = json.dumps(dict(ctx.decision_overrides), sort_keys=True)
+            configuration = sha256(f"{configuration}/{overrides}".encode()).hexdigest()
+        snapshot = cache.lookup(scope, configuration, fresh_after)
+        if snapshot is not None:
+            stored, stats = snapshot
+            if ctx.limit is None:
+                ctx.stats.update(stats)
+            records = map(decode_record, islice(stored, ctx.limit))
+        elif ctx.limit is None:
+            complete = list(_source_records(ctx))
+            fetched_at = time()
+            cache.save(
+                scope, configuration, fetched_at, [encode_record(record) for record in complete], ctx.stats,
+                prune_before=fetched_at - JOURNAL_CACHE_SECONDS if spec.bucket == Bucket.JOURNAL else None,
+            )
+            records = iter(complete)
+        else:
+            # Keep the venue locked until a sampled fetch has used the source.
+            records = iter(list(_source_records(ctx)))
     if spec.bucket == Bucket.CONFERENCE:
         records = registry.apply_decision_overrides(records, ctx.decision_overrides)
-    return records if ctx.limit is None else islice(records, ctx.limit)
+    return records
 
 
 def ingest(
     db: Database, settings: Settings, client: EmbeddingClient | None, source_id: str,
     *, today: date, year: int | None = None, since: date | None = None, limit: int | None = None,
-    dry_run: bool = False, profile: Profile | None = None,
+    dry_run: bool = False, refresh: bool = False, profile: Profile | None = None,
 ) -> dict[str, Any]:
     """Add one conference edition, new journal articles or a feed's recent papers to the pool and embed them.
 
     A feed starts at `since` (default: the recency window) and leaves the daily run's progress alone;
     `profile` supplies arXiv's categories. With `dry_run`, fetch at most `limit` (default 5) records
-    and return them with their decision counts, without writing to the database or embedding.
+    and return them with their decision counts, without updating the pool or embedding. With
+    `refresh`, fetch a venue snapshot unless another ingest already refreshed it during this call.
     """
-    if dry_run:
-        return _dry_run(db, settings, source_id, today=today, year=year, since=since,
-                        limit=DRY_RUN_LIMIT if limit is None else limit, profile=profile)
-    ctx, edition = _context(db, settings, source_id, today=today, year=year, since=since, limit=limit,
-                            profile=profile)
-    run_id = db.start_run(f"ingest:{edition}")
+    spec = venue_spec(source_id, year=year, since=since)
+    if refresh and spec.bucket == Bucket.FEED:
+        raise ValueError("--refresh applies to conferences and journals; feeds always fetch from the source")
+    if dry_run and limit is None:
+        limit = DRY_RUN_LIMIT
+    ctx = _context(db, settings, spec, today=today, since=since, limit=limit, profile=profile)
+    configuration = _cache_configuration(ctx) if spec.bucket != Bucket.FEED else None
+    cache_path = shared_paths().venue_records
+    # A cold sample goes directly to the source and leaves the shared cache alone.
+    cache_scope = (
+        open_venue_cache(cache_path, spec.id)
+        if configuration is not None and (limit is None or cache_path.is_file()) else nullcontext()
+    )
+    requested_at = time()
+    ttl = JOURNAL_CACHE_SECONDS if spec.bucket == Bucket.JOURNAL else CONFERENCE_CACHE_SECONDS
+    run_id = None
     stats = {
         "since": ctx.since.isoformat() if ctx.since else None, "embedded": 0,
         "embedding_cache_hits": 0, "embedding_retries": 0,
     }
     try:
         try:
-            ids = collect(db, _records(ctx), stats)
+            with cache_scope as cache:
+                fresh_after = requested_at if refresh else time() - ttl
+                edition = _edition(ctx, settings, year, cache, configuration or "", fresh_after)
+                if not dry_run:
+                    run_id = db.start_run(f"ingest:{edition}")
+                records = _ingest_records(ctx, cache, configuration or "", fresh_after)
+            if dry_run:
+                return _preview(ctx, edition, list(records))
+            ids = collect(db, records, stats)
         finally:
             ctx.close()
             stats.update(ctx.stats)
@@ -247,22 +331,14 @@ def ingest(
         if stats["embedded"] < len(papers):
             raise RuntimeError(f"Embedding incomplete for {len(papers) - stats['embedded']} papers")
     except Exception as exc:
-        db.finish_run(run_id, stats=stats, error=str(exc))
+        if run_id is not None:
+            db.finish_run(run_id, stats=stats, error=str(exc))
         raise
     db.finish_run(run_id, stats=stats)
     return stats
 
 
-def _dry_run(
-    db: Database, settings: Settings, source_id: str,
-    *, today: date, year: int | None, since: date | None, limit: int, profile: Profile | None = None,
-) -> dict[str, Any]:
-    ctx, edition = _context(db, settings, source_id, today=today, year=year, since=since, limit=limit,
-                            profile=profile)
-    try:
-        records = list(_records(ctx))
-    finally:
-        ctx.close()
+def _preview(ctx: IngestContext, edition: str, records: list[SourceRecord]) -> dict[str, Any]:
     return {
         "id": edition,
         "origin": ctx.venue.origin,

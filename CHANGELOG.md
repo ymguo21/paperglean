@@ -7,8 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `--user` applies throughout the selected command, including where daily runs write their Interest
+  report. Scheduled runs use the reader named in the systemd or launchd configuration.
+
 ### Changed
 
+- Conference and journal ingestion reuse recent listings across readers in `user/shared/venues.sqlite3`.
+  Use `paperglean ingest <id> --refresh` to fetch the selected edition or journal window again. The cache
+  fills on the next full ingest. Daily feeds such as arXiv still fetch separately for each reader.
 - Screening rates on a re-anchored scale. The `ml` profile's calibration line now reads: against papers
   accepted at top ML venues, 3 is a typical accepted paper, 4 clearly stronger than typical (about the
   top quarter), 5 among the best few percent, and 1–2 below what such venues accept; the bundled

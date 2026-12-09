@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-from paperglean.paths import REPO_ROOT, UserPaths, user_paths
+from paperglean.paths import REPO_ROOT, UserPaths, use_user, user_paths
 
 
 def _date_arg(value: str) -> date:
@@ -60,6 +60,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ingestion.add_argument("--limit", type=_limit)
     ingestion.add_argument("--dry-run", action="store_true",
                            help="Print a few fetched records (default --limit 5) without changing the pool")
+    ingestion.add_argument("--refresh", action="store_true",
+                           help="Refetch conference or journal records from the source")
     cards = commands.add_parser("cards", help="Print published cards as JSON")
     card_filter = cards.add_mutually_exclusive_group()
     card_filter.add_argument("--date", type=_date_arg)
@@ -133,56 +135,66 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"OpenReview login complete. Cached access token expires {expiry:%Y-%m-%d %H:%M UTC}.")
         return 0
-    from paperglean.config import load_settings
-    from paperglean.profile import load_profile
-    from paperglean.store.db import Database
     from httpx import HTTPError
 
-    root = REPO_ROOT
     try:
-        from paperglean.sources import registry
-
-        # Load plugin files and installed plugin packages before settings validate ids, fetch order and env.
-        registry.load_plugins()
-        if args.command == "paper":
-            return paper_cli.run(args)
-        if args.command == "user":
-            from paperglean.users import add_user, list_users
-
-            _print_json(add_user(args.id) if args.user_action == "add" else list_users())
-            return 0
-        paths = user_paths(args.user)
-        profile_path = paths.profile
-        try:
-            settings = load_settings(credentials=args.command not in {"web", "cards", "deep-read"}, paths=paths)
-        except ValueError as exc:
-            if args.command == "check":
-                from paperglean.check import report_plugins
-
-                report_plugins()
-                print(f"FAIL Settings — {exc}", flush=True)
-                return 1
-            raise
-        if args.command == "web":
-            from paperglean.web import open_web
-
-            open_web(settings.web_port, paths, day=args.date, unread=args.unread)
-            return 0
-        if args.command == "schedule":
-            from paperglean.schedule import schedule_action
-
-            profile = load_profile(profile_path, settings.gate) if args.action == "install" or profile_path.exists() else None
-            _print_json(schedule_action(args.action, root, profile.schedule if profile else None, paths=paths))
-            return 0
-        with Database(paths.db) as db:
-            if args.command == "check":
-                from paperglean.check import run_check
-
-                return 0 if run_check(db, settings, paths, root) else 1
-            return _run_command(args, db, settings, paths)
+        needs_user = args.command != "user" and (args.command != "paper" or args.user is not None)
+        paths = user_paths(args.user) if needs_user else None
+        with use_user(paths):
+            return _dispatch(args, paths)
     except (RuntimeError, ValueError, OSError, OverflowError, HTTPError) as exc:
         print(f"paperglean: {exc}", file=sys.stderr)
         return 1
+
+
+def _dispatch(args, paths: UserPaths | None) -> int:
+    from paperglean.sources import registry
+
+    # Load plugin files and installed plugin packages before settings validate ids, fetch order and env.
+    registry.load_plugins()
+    if args.command == "paper":
+        from paperglean import paper_cli
+
+        return paper_cli.run(args)
+    if args.command == "user":
+        from paperglean.users import add_user, list_users
+
+        _print_json(add_user(args.id) if args.user_action == "add" else list_users())
+        return 0
+    assert paths is not None
+
+    from paperglean.config import load_settings
+    from paperglean.profile import load_profile
+    from paperglean.store.db import Database
+
+    profile_path = paths.profile
+    try:
+        settings = load_settings(credentials=args.command not in {"web", "cards", "deep-read"}, paths=paths)
+    except ValueError as exc:
+        if args.command != "check":
+            raise
+        from paperglean.check import report_plugins
+
+        report_plugins()
+        print(f"FAIL Settings — {exc}", flush=True)
+        return 1
+    if args.command == "web":
+        from paperglean.web import open_web
+
+        open_web(settings.web_port, paths, day=args.date, unread=args.unread)
+        return 0
+    if args.command == "schedule":
+        from paperglean.schedule import schedule_action
+
+        profile = load_profile(profile_path, settings.gate) if args.action == "install" or profile_path.exists() else None
+        _print_json(schedule_action(args.action, REPO_ROOT, profile.schedule if profile else None, paths=paths))
+        return 0
+    with Database(paths.db) as db:
+        if args.command == "check":
+            from paperglean.check import run_check
+
+            return 0 if run_check(db, settings, paths, REPO_ROOT) else 1
+        return _run_command(args, db, settings, paths)
 
 
 def _run_command(args, db, settings, paths: UserPaths) -> int:
@@ -201,7 +213,7 @@ def _run_command(args, db, settings, paths: UserPaths) -> int:
         profile = load_profile(paths.profile, settings.gate) if feed and paths.profile.exists() else None
         client = None if args.dry_run else create_embedding_client(settings)
         _print_json(ingest(db, settings, client, args.id, today=date.today(), year=args.year, since=args.since,
-                           limit=args.limit, dry_run=args.dry_run, profile=profile))
+                           limit=args.limit, dry_run=args.dry_run, refresh=args.refresh, profile=profile))
         return 0
     if command == "gate-status":
         from paperglean.discovery import discovery_report

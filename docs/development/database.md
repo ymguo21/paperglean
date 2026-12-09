@@ -1,13 +1,14 @@
 # Database schema and migrations
 
-PaperGlean keeps two SQLite files with versioned schemas:
+PaperGlean keeps three SQLite files with versioned schemas:
 
 | File | Latest schema | Steps |
 |---|---|---|
 | `user/<user_id>/data/paperglean.sqlite3` | `paperglean/resources/schema.sql` | `MIGRATIONS` in `paperglean/store/migrations/database.py` |
 | `user/shared/embeddings.sqlite3` | `EMBEDDING_CACHE.create` in `paperglean/store/embedding_cache.py` | `EMBEDDING_CACHE.migrations` |
+| `user/shared/venues.sqlite3` | `VENUE_CACHE.create` in `paperglean/store/venue_cache.py` | `VENUE_CACHE.migrations` |
 
-Every query on either file lives under `paperglean/store/`; see [Where queries live](#where-queries-live).
+Every query on these files lives under `paperglean/store/`. See [Where queries live](#where-queries-live).
 
 The version is SQLite's `PRAGMA user_version`. Version 0 means the file was written before
 versioning. Every normal open runs `migrate()` (`paperglean/store/migrations/engine.py`):
@@ -113,7 +114,7 @@ shape to the latest schema, so a new step that breaks an old shape fails there.
 
 ## Where queries live
 
-All SQL on the user database and the shared embedding cache lives under `paperglean/store/`.
+All SQL on the user database and the shared caches lives under `paperglean/store/`.
 Other modules call named `Database` methods and never touch `db.conn` or open a connection of their
 own, the daily run included. `tests/test_store_boundary.py` fails when a module outside the store
 runs SQL; its one exception is the `oneoff/` repair scripts, which copy the SQL they need.
@@ -131,6 +132,7 @@ schema, so every query reads as `db.<method>()`:
 | `store/runs.py` | `RunQueries` | `runs`: run bookkeeping, daily-run checkpoints and the progress feeds record in their stats |
 | `store/research_map.py` | `ResearchMapQueries` | `research_map`, `clusters`, `paper_clusters` |
 | `store/embedding_cache.py` | `EmbeddingCache` | the shared cache file, opened with `open_embedding_cache()` |
+| `store/venue_cache.py` | `VenueCache` | `venue_snapshots` in the shared venue cache, opened with `open_venue_cache()` |
 
 A query that joins several tables goes in the module of the table it is about: the rows it
 returns, or the table a later change to it would most likely touch. Every statement that reads

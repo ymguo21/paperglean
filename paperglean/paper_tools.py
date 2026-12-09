@@ -3,17 +3,15 @@
 paperglean/__init__.py registers PaperGlean as the paper tools' host.
 """
 
-import os
-
 from paperglean.config import Settings, load_settings
 from paperglean.papers.refs import Ref
 from paperglean.papers.service import PaperService
-from paperglean.paths import paperglean_home, user_ids, user_paths
+from paperglean.paths import paperglean_home, selected_user_id, user_ids, user_paths
 
 
 def settings_for(user: str | None, refs: list[Ref]) -> Settings:
     """Use a user's settings when one is selected or a card ref needs a pool; otherwise shared settings."""
-    if user is not None or os.environ.get("PAPERGLEAN_USER") is not None or any(ref.kind == "card" for ref in refs):
+    if user is not None or selected_user_id() is not None or any(ref.kind == "card" for ref in refs):
         return load_settings(paths=user_paths(user))
     if len(user_ids(paperglean_home())) == 1:
         return load_settings(paths=user_paths())

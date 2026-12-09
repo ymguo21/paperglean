@@ -2,6 +2,9 @@
 
 import os
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -29,6 +32,10 @@ class SharedPaths:
     @property
     def embeddings(self) -> Path:
         return self.directory / "embeddings.sqlite3"
+
+    @property
+    def venue_records(self) -> Path:
+        return self.directory / "venues.sqlite3"
 
     @property
     def plugins(self) -> Path:
@@ -84,6 +91,24 @@ class UserPaths:
         return self.data_dir / "logs"
 
 
+_active_user: ContextVar[UserPaths | None] = ContextVar("paperglean_user", default=None)
+
+
+@contextmanager
+def use_user(paths: UserPaths | None) -> Iterator[None]:
+    """Bind the CLI's resolved reader for calls that do not pass one explicitly."""
+    token = _active_user.set(paths)
+    try:
+        yield
+    finally:
+        _active_user.reset(token)
+
+
+def selected_user_id() -> str | None:
+    active = _active_user.get()
+    return active.user_id if active is not None else os.environ.get("PAPERGLEAN_USER")
+
+
 def paperglean_home() -> Path:
     override = os.environ.get("PAPERGLEAN_HOME")
     return REPO_ROOT / "user" if override is None else Path(override).expanduser().resolve()
@@ -110,6 +135,9 @@ def user_ids(home: Path) -> list[str]:
 
 
 def user_paths(user_id: str | None = None) -> UserPaths:
+    active = _active_user.get()
+    if active is not None and (user_id is None or user_id == active.user_id):
+        return active
     home = paperglean_home()
     ids = user_ids(home)
     selected = os.environ.get("PAPERGLEAN_USER") if user_id is None else user_id

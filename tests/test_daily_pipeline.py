@@ -145,6 +145,43 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
         assert saved_stats["embedding_cache_hits"] == papers
 
 
+def test_explicit_cli_user_binds_daily_extra_and_status(inputs, isolated_home, monkeypatch, capsys):
+    from paperglean.cli import main
+
+    monkeypatch.delenv("PAPERGLEAN_USER")
+    (isolated_home / "bob").mkdir()
+    reader = user_paths("bob")
+    other = user_paths("alice")
+    shutil.copyfile(ROOT / "tests/fixtures/profile_with_seeds.yaml", reader.profile)
+    reader.user_settings.write_text("embedding: {dimensions: 2}\n")
+
+    def collect(db, *_):
+        assert user_paths() == reader
+        assert load_settings().embedding.dimensions == 2
+        db.upsert_paper(_record("Selected reader paper"))
+        _background(db)
+
+    monkeypatch.setattr("paperglean.embed.create_embedding_client", lambda _: Embeddings())
+    monkeypatch.setattr("paperglean.cards.local_date", lambda _: DAY)
+    monkeypatch.setattr("paperglean.daily.collect_feed", collect)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+    for options in ([], ["--extra"]):
+        assert main(["--user", "bob", "daily", *options]) == 0
+        assert "run_date" in json.loads(capsys.readouterr().out)
+    assert main(["--user", "bob", "status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert [(run["job"], run["status"]) for run in status["recent_runs"]] == [
+        ("extra", "succeeded"), ("daily", "succeeded"),
+    ]
+    assert json.loads(reader.interest_model.read_text())["report"] == status["interest"]
+    assert (reader.gate_dir / "t_icl.yaml").is_file()
+    with Database.read_only(reader.db) as db:
+        assert db.find_paper_by_title("Selected reader paper").status == Status.EMBEDDED
+    assert not list(other.directory.iterdir())
+    with pytest.raises(ValueError, match="Select a PaperGlean user"):
+        user_paths()
+
+
 def test_daily_continues_and_revisits_the_arxiv_window_after_a_partial_fetch(inputs, monkeypatch, tmp_path, caplog):
     settings, profile = inputs
     requested = {}
