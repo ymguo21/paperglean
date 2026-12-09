@@ -184,7 +184,7 @@ async function load() {
       if (!overview.has_map) return status("The Research Map has not been built yet.");
       if (!meta.clusters.length) return status("No Explore papers have been placed on the Research Map.");
       const points = meta.clusters.map(item => point(item, "cluster", [item.x, item.y]));
-      view = { points, edges: [], data, explore };
+      view = { points, edges: [], cardEdges: [], data, explore };
       showPlot(points.find(item => String(item.data.id) === scope.cluster && scope.cluster));
     } else if (scope.topic) {
       const points = [
@@ -193,7 +193,7 @@ async function load() {
         ...data.cards.map(item => point(item, "card")),
       ];
       if (!points.length) return status("No papers are available for this Topic.");
-      view = { points, edges: data.edges, data, explore };
+      view = { points, edges: data.edges, cardEdges: data.card_edges, data, explore };
       showPlot(points.find(item => item.kind === "card" && item.data.ref === scope.card));
     } else {
       renderTopics(meta);
@@ -244,7 +244,8 @@ function choose(item, updateUrl = true) {
   }
   const prompt = view.explore
     ? (state.cluster ? "This cluster is unavailable." : "Select a cluster")
-    : (state.card ? "This Card is unavailable in this Topic’s coverage window." : "Select a paper");
+    : (state.card ? "This map shows read Cards in the current coverage window."
+      : view.data.cards.length ? "Select a paper" : "No read Cards in this Topic’s coverage window.");
   $("map-selection").textContent = item?.data.title ?? item?.data.label ?? "";
   renderDetail(item, prompt);
   graph.schedule();
@@ -346,6 +347,99 @@ function renderCluster(panel, data) {
   }
 }
 
+function radius(item) {
+  const { data, kind } = item;
+  if (kind === "cluster") return 7 + 12 * (data.avg_quality ?? .5);
+  if (kind === "member") return 5.5 + 7 * data.quality;
+  if (kind === "card") return data.reader_interest == null ? 6.5 : 8.5;
+  return 5;
+}
+
+function nudge(point, dx, dy, limit) {
+  const x = point.x + dx - point.originX, y = point.y + dy - point.originY;
+  const distanceSquared = x * x + y * y;
+  const scale = distanceSquared > limit * limit ? limit / Math.sqrt(distanceSquared) : 1;
+  point.x = point.originX + x * scale;
+  point.y = point.originY + y * scale;
+}
+
+function separateOverlaps(points, limit, rounds) {
+  const gap = 2;
+  const cellSize = 2 * points.reduce((largest, point) => Math.max(largest, point.clearance), 1) + gap;
+  for (let round = 0; round < rounds; round++) {
+    const buckets = new Map();
+    let moved = false;
+    for (const [index, point] of points.entries()) {
+      const col = Math.floor(point.x / cellSize), row = Math.floor(point.y / cellSize);
+      for (let y = row - 1; y <= row + 1; y++) {
+        for (let x = col - 1; x <= col + 1; x++) {
+          for (const other of buckets.get(`${x}:${y}`) ?? []) {
+            const dx = point.x - other.x, dy = point.y - other.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            const overlap = point.clearance + other.clearance + gap - distance;
+            if (overlap < .15) continue;
+            // Coincident glyphs use a fixed direction from their order in the map.
+            const directionX = distance > 1e-5 ? dx / distance : Math.cos(index * 2.399963);
+            const directionY = distance > 1e-5 ? dy / distance : Math.sin(index * 2.399963);
+            const stepX = directionX * overlap / 2, stepY = directionY * overlap / 2;
+            nudge(point, stepX, stepY, limit);
+            nudge(other, -stepX, -stepY, limit);
+            moved = true;
+          }
+        }
+      }
+      const cell = `${Math.floor(point.x / cellSize)}:${Math.floor(point.y / cellSize)}`;
+      if (!buckets.has(cell)) buckets.set(cell, []);
+      buckets.get(cell).push(point);
+    }
+    if (!moved) break;
+  }
+}
+
+function crossing(first, second) {
+  const ax = first.to.x - first.from.x, ay = first.to.y - first.from.y;
+  const bx = second.to.x - second.from.x, by = second.to.y - second.from.y;
+  const dx = second.from.x - first.from.x, dy = second.from.y - first.from.y;
+  const determinant = ax * by - ay * bx;
+  if (Math.abs(determinant) < 1e-5) return null;
+  const t = (dx * by - dy * bx) / determinant;
+  const u = (dx * ay - dy * ax) / determinant;
+  return t > .001 && t < .999 && u > .001 && u < .999 ? t : null;
+}
+
+function backboneSegments(edge, earlier) {
+  const length = Math.hypot(edge.to.x - edge.from.x, edge.to.y - edge.from.y);
+  const gap = Math.min(.15, 4 / length);
+  const crossings = earlier.map(other => crossing(edge, other)).filter(value => value !== null).sort((a, b) => a - b);
+  // Leave a small gap where projection places two semantic links across one another.
+  const segments = [];
+  let start = 0;
+  for (const position of crossings) {
+    if (position - gap > start) segments.push([start, position - gap]);
+    start = Math.max(start, position + gap);
+  }
+  if (start < 1) segments.push([start, 1]);
+  return segments;
+}
+
+function overlapsBox(a, b, padding = 0) {
+  return a.x < b.x + b.w + padding && a.x + a.w + padding > b.x
+    && a.y < b.y + b.h + padding && a.y + a.h + padding > b.y;
+}
+
+function coversPoint(box, point) {
+  const dx = point.x - Math.max(box.x, Math.min(point.x, box.x + box.w));
+  const dy = point.y - Math.max(box.y, Math.min(point.y, box.y + box.h));
+  return dx * dx + dy * dy < (point.clearance + 3) ** 2;
+}
+
+function shortenLabel(pen, label, width) {
+  if (pen.measureText(label).width <= width) return label;
+  const characters = Array.from(label);
+  while (characters.length > 1 && pen.measureText(`${characters.join("").trimEnd()}…`).width > width) characters.pop();
+  return `${characters.join("").trimEnd()}…`;
+}
+
 class Scatterplot {
   constructor(canvas) {
     this.canvas = canvas;
@@ -356,6 +450,9 @@ class Scatterplot {
     this.zoom = 1;
     this.x = this.y = 0;
     this.drag = null;
+    this.hovered = null;
+    this.opacity = new Map();
+    this.reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     canvas.addEventListener("wheel", event => {
       event.preventDefault();
       this.magnify(Math.exp(-Math.max(-300, Math.min(300, event.deltaY * (event.deltaMode ? 16 : 1))) * .002),
@@ -366,7 +463,7 @@ class Scatterplot {
     canvas.addEventListener("pointerup", event => this.end(event));
     canvas.addEventListener("pointercancel", () => this.release());
     canvas.addEventListener("lostpointercapture", () => this.release());
-    canvas.addEventListener("pointerleave", () => delete canvas.dataset.hit);
+    canvas.addEventListener("pointerleave", () => this.hover(null));
     canvas.addEventListener("dblclick", () => this.reset());
     canvas.addEventListener("keydown", event => this.keydown(event));
     new ResizeObserver(() => this.schedule()).observe(canvas);
@@ -378,14 +475,16 @@ class Scatterplot {
     this.zoom = 1;
     this.x = this.y = 0;
     this.bounds = null;
-    delete this.canvas.dataset.hit;
+    this.geometry = null;
+    this.opacity.clear();
+    this.hover(null);
     this.schedule();
   }
 
   schedule() {
-    if (!this.frame) this.frame = requestAnimationFrame(() => {
+    if (!this.frame) this.frame = requestAnimationFrame(now => {
       this.frame = 0;
-      this.draw();
+      this.draw(now);
     });
   }
 
@@ -395,6 +494,14 @@ class Scatterplot {
     this.x += (ratio - 1) * (this.x + this.width / 2 - x);
     this.y += (ratio - 1) * (this.y + this.height / 2 - y);
     this.zoom = zoom;
+    this.hover(null);
+    this.schedule();
+  }
+
+  hover(item) {
+    if (item === this.hovered) return;
+    this.hovered = item;
+    this.canvas.toggleAttribute("data-hit", Boolean(item));
     this.schedule();
   }
 
@@ -413,7 +520,7 @@ class Scatterplot {
   move(event) {
     const [x, y] = this.pointer(event);
     if (!this.drag) {
-      this.canvas.toggleAttribute("data-hit", Boolean(this.hit(x, y)));
+      this.hover(this.hit(x, y));
       return;
     }
     if (event.pointerId !== this.drag.id) return;
@@ -421,7 +528,7 @@ class Scatterplot {
     if (!this.drag.moved && Math.hypot(dx, dy) < 4) return;
     this.drag.moved = true;
     this.canvas.dataset.dragging = "";
-    delete this.canvas.dataset.hit;
+    this.hover(null);
     this.x = this.drag.originX + dx;
     this.y = this.drag.originY + dy;
     this.schedule();
@@ -444,7 +551,7 @@ class Scatterplot {
     let target = null, best = Infinity;
     for (const point of this.layout) {
       const distance = Math.hypot(point.x - x, point.y - y);
-      if (distance <= Math.max(9, point.r + 3) && distance <= best) {
+      if (distance <= Math.max(9, point.clearance + 3) && distance <= best) {
         target = point.item;
         best = distance;
       }
@@ -484,48 +591,80 @@ class Scatterplot {
       }
       if (best) { choose(best.item); this.reveal(best.item); }
     }
+    this.hover(null);
     event.preventDefault();
   }
 
   positions() {
-    const points = view.points.filter(item => item.position !== null);
     if (!this.bounds) {
+      const points = view.points.filter(item => item.position !== null);
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      const overlap = new Set(points.filter(item => item.kind === "member" || item.kind === "seed").map(item => item.data.id));
       for (const item of points) {
         const [x, y] = item.position;
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
       }
-      this.bounds = { minX, minY, maxX, maxY, overlap };
+      this.bounds = { minX, minY, maxX, maxY, points };
     }
-    const { minX, minY, maxX, maxY, overlap } = this.bounds;
-    const padX = Math.min(180, this.width * .27), padY = Math.min(100, this.height * .24);
+    const { width, height, zoom } = this;
+    if (this.geometry?.width === width && this.geometry.height === height && this.geometry.zoom === zoom) {
+      return this.geometry;
+    }
+    const { minX, minY, maxX, maxY, points } = this.bounds;
+    const plotPadding = view.explore ? .17 : .24;
+    const padX = Math.min(160, width * plotPadding), padY = Math.min(100, height * plotPadding);
     const scale = Math.min(
-      maxX > minX ? (this.width - padX) / (maxX - minX) : Infinity,
-      maxY > minY ? (this.height - padY) / (maxY - minY) : Infinity,
+      maxX > minX ? (width - padX) / (maxX - minX) : Infinity,
+      maxY > minY ? (height - padY) / (maxY - minY) : Infinity,
     );
-    const fit = Number.isFinite(scale) ? scale * this.zoom : this.zoom;
-    return points.map(item => {
-      const data = item.data;
-      const [x, y] = item.position;
-      const quality = item.kind === "cluster" ? data.avg_quality : data.quality;
-      const r = item.kind === "cluster" ? 7 + 12 * (quality ?? .5)
-        : item.kind === "member" ? 2.8 + 5.2 * quality : item.kind === "card" && data.reader_interest != null ? 8 : 5;
-      const offset = item.kind === "card" && overlap.has(data.id) ? r + 5 : 0;
-      return {
-        item, r, x: (x - (maxX + minX) / 2) * fit + this.width / 2 + this.x + offset,
-        y: (y - (maxY + minY) / 2) * fit + this.height / 2 + this.y - offset,
-      };
+    const fit = Number.isFinite(scale) ? scale * zoom : zoom;
+    // Give dense Cluster maps room for labels while retaining relative Quality sizes.
+    const areaPerPoint = width * height / Math.max(1, points.length);
+    const clusterScale = Math.max(.60, Math.min(1, Math.sqrt(areaPerPoint / 4200)));
+    const nodes = points.map(item => {
+      const cluster = item.kind === "cluster";
+      const r = radius(item) * (cluster ? clusterScale : 1);
+      const arcGap = cluster ? 4.5 * clusterScale : 0;
+      const clearance = cluster ? r + arcGap + 1 : item.kind === "card" ? r * Math.SQRT2 : r;
+      const x = (item.position[0] - (maxX + minX) / 2) * fit + width / 2;
+      const y = (item.position[1] - (maxY + minY) / 2) * fit + height / 2;
+      return { item, r, arcGap, clearance, x, y, originX: x, originY: y };
     });
+    const compactTopic = !view.explore && nodes.length <= 250;
+    separateOverlaps(nodes, view.explore ? 16 : 40, compactTopic ? 24 : 10);
+    const byKey = new Map(nodes.map(point => [point.item.key, point]));
+    const coverage = view.edges.map(edge => ({
+      from: byKey.get(`card-${edge.card}`), to: byKey.get(`member-${edge.member}`), amount: (edge.coverage - .5) * 2,
+    })).filter(edge => edge.from && edge.to);
+    const backbone = [];
+    for (const edge of view.cardEdges) {
+      const from = byKey.get(`card-${edge.source}`), to = byKey.get(`card-${edge.target}`);
+      if (!from || !to) continue;
+      const connection = { from, to, amount: edge.similarity };
+      connection.segments = backboneSegments(connection, backbone);
+      backbone.push(connection);
+    }
+    this.geometry = { width, height, zoom, nodes, coverage, backbone };
+    return this.geometry;
   }
 
-  draw() {
+  alpha(key, target) {
+    const previous = this.opacity.get(key) ?? target;
+    const value = Math.abs(target - previous) < .01 ? target : previous + (target - previous) * this.fade;
+    this.opacity.set(key, value);
+    if (value !== target) this.schedule();
+    return value;
+  }
+
+  draw(now) {
     if (!view || $("map-split").hidden || !this.pen) return;
     const { width, height } = this.canvas.getBoundingClientRect();
     if (width < 1 || height < 1) return;
     this.width = width;
     this.height = height;
+    const elapsed = Math.min(33, Math.max(16, now - (this.lastDraw ?? now)));
+    this.fade = this.reducedMotion.matches ? 1 : 1 - Math.exp(-elapsed / 65);
+    this.lastDraw = now;
     const ratio = window.devicePixelRatio || 1;
     const pixels = [Math.round(width * ratio), Math.round(height * ratio)];
     if (this.canvas.width !== pixels[0]) this.canvas.width = pixels[0];
@@ -536,46 +675,79 @@ class Scatterplot {
     const style = getComputedStyle(this.canvas);
     const palette = Object.fromEntries(attributes.map(key => [key, style.getPropertyValue(`--map-${key}`).trim()]));
     for (const key of ["surface", "text", "muted", "border-strong"]) palette[key] = style.getPropertyValue(`--${key}`).trim();
-    this.layout = this.positions();
+    const { nodes, coverage, backbone } = this.positions();
+    this.layout = nodes.map(point => ({ ...point, x: point.x + this.x, y: point.y + this.y }));
     this.labels = [];
-    const byKey = new Map(this.layout.map(point => [point.item.key, point]));
-    const activeCard = selection?.kind === "card" ? selection.data.id : null;
-    const coveredMembers = new Set();
-    for (const edge of view.edges) {
-      const member = byKey.get(`member-${edge.member}`), card = byKey.get(`card-${edge.card}`);
-      if (!member || !card) continue;
-      const strong = edge.card === activeCard;
-      if (strong) coveredMembers.add(edge.member);
-      const amount = (edge.coverage - .5) * 2;
-      pen.globalAlpha = activeCard === null ? .11 + .36 * amount : strong ? .59 + .4 * amount : .055;
-      pen.strokeStyle = palette.coverage;
-      pen.lineWidth = .6 + 1.35 * amount + (strong ? .4 : 0);
+    const focus = [this.hovered, selection].find(item => item?.kind === "card" || item?.kind === "member");
+    const neighbors = new Set(focus ? [focus] : []);
+    pen.save();
+    pen.translate(this.x, this.y);
+    for (const edge of backbone) {
+      const { from, to, amount, segments } = edge;
+      const strong = this.connected(edge, focus, neighbors);
+      const opacity = focus ? (strong ? .45 + .24 * amount : .07) : .18 + .15 * amount;
+      pen.globalAlpha = this.alpha(`backbone-${from.item.key}-${to.item.key}`, opacity);
+      pen.strokeStyle = palette.muted;
+      pen.lineWidth = 1.05;
       pen.beginPath();
-      pen.moveTo(member.x, member.y);
-      pen.lineTo(card.x, card.y);
+      for (const [start, end] of segments) {
+        pen.moveTo(from.x + (to.x - from.x) * start, from.y + (to.y - from.y) * start);
+        pen.lineTo(from.x + (to.x - from.x) * end, from.y + (to.y - from.y) * end);
+      }
       pen.stroke();
     }
-    for (const point of this.layout) {
+    for (const edge of coverage) {
+      const { from, to, amount } = edge;
+      const strong = this.connected(edge, focus, neighbors);
+      const opacity = focus ? (strong ? .52 + .37 * amount : .035) : .08 + .22 * amount;
+      pen.globalAlpha = this.alpha(`coverage-${from.item.key}-${to.item.key}`, opacity);
+      pen.strokeStyle = palette.coverage;
+      pen.lineWidth = .65 + .95 * amount;
+      pen.beginPath();
+      pen.moveTo(from.x, from.y);
+      const dx = to.x - from.x, dy = to.y - from.y;
+      const bend = Math.min(.11, 16 / (Math.hypot(dx, dy) || 1));
+      pen.quadraticCurveTo((from.x + to.x) / 2 - dy * bend, (from.y + to.y) / 2 + dx * bend, to.x, to.y);
+      pen.stroke();
+    }
+    for (const point of nodes) {
       const { item } = point;
-      const dim = item.kind === "cluster" && item.data.count === 0
-        || activeCard !== null && (item.kind === "member" && !coveredMembers.has(item.data.id)
-          || item.kind === "card" && item.data.id !== activeCard);
-      pen.globalAlpha = dim ? (item === selection ? .55 : .23) : 1;
+      const dimCluster = item.kind === "cluster" && item.data.count === 0;
+      const opacity = dimCluster ? (item === selection ? .56 : .25)
+        : focus && !neighbors.has(item) && item !== selection ? .40 : 1;
+      pen.globalAlpha = this.alpha(item.key, opacity);
       this.drawPoint(point, palette);
     }
-    pen.globalAlpha = 1;
+    pen.restore();
     if (view.explore) this.drawLabels(palette);
   }
 
+  connected(edge, focus, neighbors) {
+    if (edge.from.item !== focus && edge.to.item !== focus) return false;
+    neighbors.add(edge.from.item);
+    neighbors.add(edge.to.item);
+    return true;
+  }
+
   drawPoint(point, colors) {
-    const { item, x, y, r } = point;
+    const { item, x, y, r, arcGap } = point;
     const { data, kind } = item;
     const pen = this.pen;
     if (kind === "card") {
+      pen.save();
+      pen.globalAlpha *= .20;
       pen.beginPath();
-      pen.roundRect(x - r, y - r, 2 * r, 2 * r, 3);
+      pen.roundRect(x - r, y - r + 1.5, 2 * r, 2 * r, 3.5);
+      pen.fillStyle = colors.muted;
+      pen.fill();
+      pen.restore();
+      pen.beginPath();
+      pen.roundRect(x - r, y - r, 2 * r, 2 * r, 3.5);
       pen.fillStyle = colors.text;
       pen.fill();
+      pen.strokeStyle = colors.surface;
+      pen.lineWidth = 1.35;
+      pen.stroke();
       if (data.reader_interest != null) {
         pen.fillStyle = colors.surface;
         pen.textAlign = "center";
@@ -618,14 +790,14 @@ class Scatterplot {
       }
       if (cluster) {
         pen.beginPath();
-        pen.arc(x, y, r + 4.5, 0, circle);
+        pen.arc(x, y, r + arcGap, 0, circle);
         pen.lineWidth = 1;
         pen.strokeStyle = colors["border-strong"];
         pen.stroke();
         if (data.avg_coverage > 0) {
           pen.beginPath();
-          pen.arc(x, y, r + 4.5, dialStart, dialStart + circle * data.avg_coverage);
-          pen.lineWidth = 2;
+          pen.arc(x, y, r + arcGap, dialStart, dialStart + circle * data.avg_coverage);
+          pen.lineWidth = Math.max(1.45, arcGap / 2.25);
           pen.strokeStyle = colors.coverage;
           pen.stroke();
         }
@@ -633,50 +805,106 @@ class Scatterplot {
     }
     if (item === selection) {
       pen.beginPath();
-      pen.arc(x, y, r + (kind === "cluster" ? 8 : 4), 0, circle);
+      pen.arc(x, y, r + (kind === "cluster" ? arcGap + 3.5 : 4), 0, circle);
       pen.lineWidth = 1.3;
       pen.strokeStyle = colors.text;
       pen.stroke();
     }
   }
 
-  drawLabels(colors) {
-    const weight = point => (point.item === selection ? 4 : 0)
-      + (point.item.data.emerging ? 2 : 0) + Number(point.item.data.count > 0);
-    const points = [...this.layout].sort((a, b) => weight(b) - weight(a) || b.item.data.count - a.item.data.count);
+  labelPosition(point, important, controls) {
+    const { width, height, pen } = this;
+    const { x, y, clearance, item } = point;
+    const font = `${important ? 650 : 500} 12px system-ui`;
+    pen.font = font;
+    const longest = Math.min(162, width * .43);
+    const widths = important ? [longest, 116, 92, 68] : [longest, 106];
+    const measured = new Map();
+    for (const limit of widths) {
+      const text = shortenLabel(pen, item.data.label, Math.min(longest, limit));
+      measured.set(text, Math.ceil(pen.measureText(text).width) + 14);
+    }
+    const gap = clearance + 7, h = 22;
+    const offsets = important ? [0, 11, 24, 40, 59, 76] : [0, 10, 20];
+    for (const offset of offsets) {
+      const distance = gap + offset;
+      for (const [text, w] of measured) {
+        const options = [
+          [x + distance, y - h / 2], [x - distance - w, y - h / 2],
+          [x - w / 2, y + distance], [x - w / 2, y - distance - h],
+          [x + distance * .67, y + distance * .73], [x - distance * .67 - w, y + distance * .73],
+          [x + distance * .67, y - distance * .73 - h], [x - distance * .67 - w, y - distance * .73 - h],
+        ];
+        for (const [left, top] of options) {
+          if (left < 8 || top < 8 || left + w > width - 8 || top + h > height - 8) continue;
+          const box = { x: left, y: top, w, h, point, text, font };
+          if (overlapsBox(box, controls, 4) || this.labels.some(label => overlapsBox(box, label, 8))) continue;
+          if (this.layout.some(node => coversPoint(box, node))) continue;
+          return box;
+        }
+      }
+    }
+    return null;
+  }
+
+  drawLabelLeader(box, colors) {
+    const { point } = box;
+    const x = Math.max(box.x, Math.min(point.x, box.x + box.w));
+    const y = Math.max(box.y, Math.min(point.y, box.y + box.h));
+    const dx = x - point.x, dy = y - point.y, length = Math.hypot(dx, dy);
+    if (length < point.clearance + 18) return;
     const pen = this.pen;
-    for (const point of points) {
-      const { x, y, r, item } = point;
-      const { label, emerging, count } = item.data;
-      pen.font = `${emerging || item === selection ? 650 : 500} 12px system-ui`;
-      const w = Math.min(pen.measureText(label).width + 12, 172), h = 22, gap = r + 10;
-      const places = [[x + gap, y - h / 2], [x - w / 2, y + gap], [x - gap - w, y - h / 2], [x - w / 2, y - gap - h]];
-      const visible = places.filter(([left, above]) =>
-        left >= 4 && above >= 4 && left + w <= this.width - 4 && above + h <= this.height - 4
-      );
-      const place = visible.find(([left, above]) =>
-        !this.labels.some(box => left < box.x + box.w + 2 && left + w + 2 > box.x
-          && above < box.y + box.h + 2 && above + h + 2 > box.y)
-        && !this.layout.some(p => p !== point && p.x >= left - p.r && p.x <= left + w + p.r
-          && p.y >= above - p.r && p.y <= above + h + p.r))
-        ?? (item === selection || emerging ? visible[0] : null);
-      if (!place) continue;
-      const [left, above] = place;
-      this.labels.push({ x: left, y: above, w, h, point });
-      pen.globalAlpha = count || item === selection ? 1 : .42;
+    const start = (point.clearance + 3) / length;
+    pen.globalAlpha = .28;
+    pen.strokeStyle = point.item.data.emerging ? colors.interest : colors.muted;
+    pen.lineWidth = .8;
+    pen.beginPath();
+    pen.moveTo(point.x + dx * start, point.y + dy * start);
+    pen.lineTo(x, y);
+    pen.stroke();
+    pen.globalAlpha = 1;
+  }
+
+  drawLabels(colors) {
+    const { width, height, zoom } = this;
+    const visible = this.layout.filter(point => point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height);
+    const priority = point => point.item === selection ? 2 : Number(point.item.data.emerging);
+    visible.sort((a, b) => priority(b) - priority(a) || b.item.data.avg_coverage - a.item.data.avg_coverage
+      || b.item.data.count - a.item.data.count || a.item.data.id - b.item.data.id);
+    const budget = Math.max(5, Math.floor(width * height / 14500 * Math.min(2, Math.sqrt(zoom))));
+    const controls = { x: width - 52, y: 0, w: 52, h: 52 };
+    for (const point of visible) {
+      const important = priority(point) > 0;
+      if (!important && (!point.item.data.count || this.labels.length >= budget)) continue;
+      const box = this.labelPosition(point, important, controls);
+      if (box) this.labels.push(box);
+    }
+    for (const box of this.labels) this.drawLabelLeader(box, colors);
+    const pen = this.pen;
+    for (const box of this.labels) {
+      const { w, h, point, text, font } = box;
+      const { item } = point;
+      const { count, emerging } = item.data;
+      pen.globalAlpha = count || item === selection ? 1 : .55;
       pen.beginPath();
-      pen.roundRect(left, above, w, h, 5);
+      pen.roundRect(box.x, box.y, w, h, 5);
       pen.fillStyle = colors.surface;
       pen.fill();
       if (emerging) {
+        pen.save();
+        pen.globalAlpha *= .10;
+        pen.fillStyle = colors.interest;
+        pen.fill();
+        pen.restore();
         pen.strokeStyle = colors.interest;
         pen.lineWidth = 1;
         pen.stroke();
       }
       pen.fillStyle = emerging ? colors.interest : colors.text;
+      pen.font = font;
       pen.textAlign = "left";
       pen.textBaseline = "middle";
-      pen.fillText(label, left + 6, above + h / 2, w - 12);
+      pen.fillText(text, box.x + 7, box.y + h / 2);
     }
     pen.globalAlpha = 1;
   }

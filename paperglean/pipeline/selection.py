@@ -18,10 +18,10 @@ from paperglean.select import venue_pool
 from paperglean.venues import venue_id_for
 
 
-def covering_cards(ctx: RunContext) -> list[int]:
+def covering_cards(ctx: RunContext, *, read_only: bool = False) -> list[int]:
     days = ctx.settings.select.window_days
     after = ctx.run_date - timedelta(days=days) if days else None
-    return ctx.db.covering_cards(after=after, until=ctx.run_date)
+    return ctx.db.covering_cards(after=after, until=ctx.run_date, read_only=read_only)
 
 
 class Universe:
@@ -55,11 +55,15 @@ class Universe:
 
 
 class SelectionDiversity:
-    """Build each universe once, using the same initial S and a common list of Cards added since."""
+    """Build each universe once, with a shared covering set and optional per-universe initial snapshots."""
 
-    def __init__(self, ctx: RunContext, extra_explore_venue: str | None = None):
+    def __init__(
+        self, ctx: RunContext, extra_explore_venue: str | None = None, *,
+        covering: Mapping[str | None, Sequence[int]] | None = None,
+    ):
         self.ctx = ctx
-        self.initial = covering_cards(ctx)
+        self._covering = covering if covering is not None else {}
+        self.initial = self._covering[None] if None in self._covering else covering_cards(ctx)
         self.added: list[int] = []
         self._universes: dict[str | None, Universe] = {}
         self._venues = {venue for venue, quota in ctx.profile.quotas["explore"].items() if quota > 0}
@@ -99,7 +103,7 @@ class SelectionDiversity:
             centre = unit(anchor_rows).mean(axis=0) if anchor else 0.0
         universe = Universe(
             vectors, self.ctx.settings.embedding.dimensions, centre, ids, weights,
-            self.ctx.settings.select.tau_percentile, self.initial,
+            self.ctx.settings.select.tau_percentile, self._covering.get(topic_id, self.initial),
         )
         universe.extend(self.added)
         return universe

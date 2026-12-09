@@ -10,7 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - The local web page has a **Map** tab for Interest Topics and Explore Clusters, with coverage,
-  Interest and pre-read Quality at a glance. Card links open the corresponding Topic or Cluster.
+  Interest and pre-read Quality at a glance. The map shows coverage from Cards marked read.
+  Card links open the corresponding Topic or Cluster.
 - `paperglean health` prints one report: `attention` lists actionable problems with what to do (a high
   Interest or Explore rejection rate and its main reason, Membership Model flags, a path that does not
   rank by Interest and why, no low Quality ratings for a `tau_q` suggestion, rejection hotspots);
@@ -57,6 +58,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `paperglean gate-status` and `paperglean quality-review` print a notice on stderr pointing to
   `paperglean health` and keep their output for one more release.
+
 ## [1.5.0] - 2026-12-08
 
 ### Fixed

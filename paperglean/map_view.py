@@ -21,7 +21,7 @@ from paperglean.discovery import emerging_summary, has_map
 from paperglean.membership import load_models, members, profile_seed_ids, topic_seed_ids
 from paperglean.paths import UserPaths
 from paperglean.pipeline.coverage import interest_ranks, tier_windows, unit
-from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
+from paperglean.pipeline.selection import SelectionDiversity, Universe, covering_cards, pre_read_quality
 from paperglean.profile import Profile, load_profile
 from paperglean.read import placed_topics
 from paperglean.select import explore_candidates, explore_venues
@@ -31,6 +31,7 @@ from paperglean.store.db import Database, decode_vector
 from paperglean.venues import venue_id_for
 
 EDGE_MINIMUM = 0.5
+CARD_BRIDGE_MINIMUM = 0.35
 LANDMARK_THRESHOLD = 800
 LANDMARK_COUNT = 250
 
@@ -94,6 +95,27 @@ def project(rows: np.ndarray) -> np.ndarray:
         if hasattr(MDS(), "metric_mds") else {"metric": True, "dissimilarity": "precomputed"}
     )
     return MDS(n_components=2, random_state=0, normalized_stress="auto", n_init=1, **options).fit_transform(distances)
+
+
+def card_backbone(ids: list[int], rows: np.ndarray) -> list[dict]:
+    """Prim's maximum spanning tree, with bridges below the minimum similarity omitted."""
+    if len(ids) < 2:
+        return []
+    similarity = np.clip(rows @ rows.T, -1, 1)
+    remaining = np.ones(len(ids), dtype=bool)
+    parents = np.full(len(ids), -1, dtype=int)
+    best = np.full(len(ids), -np.inf)
+    edges = []
+    for _ in ids:
+        node = int(best.argmax())
+        if best[node] >= CARD_BRIDGE_MINIMUM:
+            edges.append({"source": ids[parents[node]], "target": ids[node], "similarity": float(best[node])})
+        remaining[node] = False
+        best[node] = -np.inf
+        improved = remaining & (similarity[node] > best)
+        best[improved] = similarity[node, improved]
+        parents[improved] = node
+    return edges
 
 
 @dataclass(frozen=True)
@@ -220,8 +242,27 @@ class MapView:
         return RunContext(self.db, self.settings, self.profile, self.today, found, models)
 
     @cached_property
+    def read_cards(self) -> dict[int, dict]:
+        def build():
+            ids = covering_cards(self.ctx, read_only=True)
+            rows = self.db.map_card_rows(ids)
+            return {paper_id: rows[paper_id] for paper_id in ids}
+
+        return self._cached(("read_cards",), build)
+
+    @cached_property
+    def topic_cards(self) -> dict[str, list[int]]:
+        return {
+            topic: [
+                paper_id for paper_id, card in self.read_cards.items()
+                if card["topic_id"] == topic or paper_id in self.ctx.members.get(topic, {})
+            ]
+            for topic in self.topics
+        }
+
+    @cached_property
     def selection(self) -> SelectionDiversity:
-        return SelectionDiversity(self.ctx)
+        return SelectionDiversity(self.ctx, covering={None: list(self.read_cards), **self.topic_cards})
 
     @cached_property
     def interest(self) -> InterestModel:
@@ -393,17 +434,16 @@ class MapView:
         calibration = self.calibrations["interest"]
         member_ids = list(cohort.scores)
         seed_ids = sorted(topic_seed_ids(self.db, self.profile)[topic_id])
-        cards = self.db.map_card_rows(self.selection.initial)
+        card_ids = self.topic_cards[topic_id]
         diversity_scores = universe.scores(member_ids)
         nearest_cards = {
             paper_id: score.nearest for paper_id, score in zip(member_ids, diversity_scores, strict=True)
             if score.nearest is not None and cohort.scores[paper_id].coverage >= EDGE_MINIMUM
         }
-        relevant = universe.coverage.cards_reaching(EDGE_MINIMUM) | cohort.scores.keys() | set(nearest_cards.values())
-        card_ids = [key for key, row in cards.items() if key in relevant or row["topic_id"] == topic_id]
         ids = sorted(set(member_ids + card_ids + seed_ids))
         embedded = [paper_id for paper_id in ids if paper_id in universe.vectors]
         points = dict(zip(embedded, project(universe.rows(embedded)).tolist(), strict=True))
+        embedded_cards = sorted(set(card_ids) & points.keys())
         papers = self.db.map_paper_rows(ids)
         tiers = cohort.tiers() if calibration.validated else {}
         members_out, edges = [], []
@@ -422,8 +462,10 @@ class MapView:
         return {
             **self._common("interest"), "id": topic_id, "name": topic.name,
             "progress": _progress([cohort], calibration), "members": members_out, "edges": edges,
+            "card_edges": card_backbone(embedded_cards, universe.rows(embedded_cards)),
             "cards": [
-                {**_card(cards[paper_id], papers[paper_id]), "position": points.get(paper_id), "covers": covers[paper_id]}
+                {**_card(self.read_cards[paper_id], papers[paper_id]),
+                 "position": points.get(paper_id), "covers": covers[paper_id]}
                 for paper_id in card_ids
             ],
             "seeds": [{**_paper(papers[key]), "position": points.get(key)} for key in seed_ids],

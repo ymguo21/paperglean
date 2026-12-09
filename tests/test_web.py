@@ -247,12 +247,14 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
     status, _, body = request(server, "GET", "/api/map/topic?id=t_icl")
     topic = json.loads(body)
     assert status == 200
-    assert set(topic) == {"id", "name", "members", "cards", "seeds", "edges", "progress", "calibration", "top_fraction"}
-    assert topic["members"] == topic["seeds"] == topic["edges"] == []
-    assert [card["ref"] for card in topic["cards"]] == [REF]
-    assert topic["cards"][0]["position"] is None
+    assert set(topic) == {
+        "id", "name", "members", "cards", "seeds", "edges", "card_edges", "progress", "calibration", "top_fraction",
+    }
+    assert topic["members"] == topic["seeds"] == topic["edges"] == topic["cards"] == topic["card_edges"] == []
+    assert topic["progress"]["coverage"] == 0
 
     with Database(paths.db) as db:
+        write_feedback(db, REF, read=True)
         paper_id = db.upsert_paper(SourceRecord(
             title="A journal paper with a cluster", abstract="Abstract", authors=(), paper_date=DAY,
             url="https://example.test/journal", bucket=Bucket.JOURNAL, venue="JMLR", source="fixture", source_id="j1",
@@ -270,6 +272,7 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
         )
         db.set_card_number(paper_id, 3)
         db.set_status(paper_id, Status.CARDED)
+        write_feedback(db, f"{DAY}/3", read=True)
         db.replace_research_map(
             [(7, 1, 1, encode_vector(row), ["journal"], "Current cluster")], [(paper_id, 7)],
             built_on=DAY, embedding_model=settings.embedding.space, dim=len(row), papers=1,
@@ -287,6 +290,9 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
         "venue": "JMLR", "url": "https://example.test/journal",
     }
     assert [card["ref"] for card in detail["recent_cards"]] == [f"{DAY}/3"]
+    topic = json.loads(request(server, "GET", "/api/map/topic?id=t_icl")[2])
+    assert [card["ref"] for card in topic["cards"]] == [REF]
+    assert topic["cards"][0]["position"] is None
     status, _, body = request(server, "GET", f"/api/cards?date={DAY}")
     assert status == 200
     card = next(item for item in json.loads(body)["cards"] if item["paper_id"] == paper_id)
@@ -295,6 +301,35 @@ def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
         "Origin": f"http://127.0.0.1:{server.server_port}", "Content-Type": "application/json",
         "X-PaperGlean-Token": server.token,
     })[0] == 404
+
+
+def test_topic_route_scopes_read_cards_and_returns_their_backbone(server, cards_db, monkeypatch):
+    paths, settings, _ = cards_db
+    monkeypatch.setattr(map_view, "local_date", lambda profile: DAY)
+    with Database(paths.db) as db:
+        first_id = db.card_paper_id(REF)
+        second_id = db.card_paper_id(f"{DAY}/2")
+        db.conn.execute("UPDATE screenings SET topic_id = 't_icl' WHERE paper_id = ?", (second_id,))
+        rows = np.zeros((2, settings.embedding.dimensions))
+        rows[0, 0] = 1
+        rows[1, :2] = [.8, .6]
+        for paper_id, row in zip([first_id, second_id], rows, strict=True):
+            db.save_embedding(paper_id, settings.embedding.space, row)
+        write_feedback(db, REF, read=True)
+        write_feedback(db, f"{EARLIER}/1", read=True)
+
+    path = "/api/map/topic?id=t_icl"
+    first = json.loads(request(server, "GET", path)[2])
+    assert [card["id"] for card in first["cards"]] == [first_id]
+    assert first["card_edges"] == []
+
+    with Database(paths.db) as db:
+        write_feedback(db, f"{DAY}/2", read=True)
+    status, _, body = request(server, "GET", path)
+    assert status == 200
+    updated = json.loads(body)
+    assert [card["id"] for card in updated["cards"]] == [first_id, second_id]
+    assert updated["card_edges"] == [{"source": first_id, "target": second_id, "similarity": pytest.approx(.8, abs=.001)}]
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])

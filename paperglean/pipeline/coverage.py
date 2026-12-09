@@ -109,20 +109,6 @@ class Coverage:
             index[subset] = nearest
         return similarity, index
 
-    def cards_reaching(self, fraction: float) -> set[int]:
-        """Cards that individually reach a fraction of tau for at least one universe row."""
-        if self.tau <= 0 or not len(self.universe) or not self._rows:
-            return set()
-        threshold = self.tau * fraction
-        chunk = _chunk_size(len(self.universe))
-        found = set()
-        for start in range(0, len(self._rows), chunk):
-            rows = np.stack(self._rows[start:start + chunk])
-            reaches = (rows @ self.universe.T).max(axis=1) >= threshold
-            ids = self.covered[start:start + len(rows)]
-            found.update(paper_id for paper_id, reaches_any in zip(ids, reaches, strict=True) if reaches_any)
-        return found
-
 
 @dataclass(frozen=True)
 class Diversity:

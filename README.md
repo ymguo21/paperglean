@@ -164,8 +164,8 @@ name them under `deep_read` in `user/<user_id>/settings.yaml`.
 ### Using the reading page directly
 
 - Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day.
-- Choose **Map** to see coverage across your Interest Topics and Explore venues. Select a paper or
-  cluster for details, or follow the **Map** link on a Card to open its place in the map.
+- Choose **Map** to see what the Cards you marked read cover across your Interest Topics and
+  Explore venues. Select a paper or cluster for details, or follow the **Map** link from a Card.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
 
 ### Deploy the paper tools as an MCP server

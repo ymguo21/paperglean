@@ -13,11 +13,11 @@ from paperglean.config import load_settings
 from paperglean.discovery import cluster_states
 from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
-from paperglean.map_view import MapCache, MapNotFound, MapView, project
+from paperglean.map_view import MapCache, MapNotFound, MapView, card_backbone, project
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
 from paperglean.pipeline.coverage import interest_ranks, tier_windows, unit
-from paperglean.pipeline.selection import SelectionDiversity, pre_read_quality
+from paperglean.pipeline.selection import SelectionDiversity, covering_cards, pre_read_quality
 from paperglean.profile import load_profile
 from paperglean.store.db import Database, encode_vector
 
@@ -54,7 +54,7 @@ def add_paper(db, settings, title, row, *, venue=None, tier=None, rating=None):
     return paper_id
 
 
-def add_screening(db, paper_id, day, *, topic=None, passed=True, venue="arxiv", path="interest", rating=None):
+def add_screening(db, paper_id, day, *, topic=None, passed=True, venue="arxiv", path="interest", rating=None, read=False):
     db.insert_screening(
         paper_id=paper_id, run_date=day, path=path, queue=f"{path}.{venue}", queue_topic=topic, queue_pos=1,
         gate_score=None, gate_topic_id=topic, llm_model="m", profile_hash="h",
@@ -66,8 +66,8 @@ def add_screening(db, paper_id, day, *, topic=None, passed=True, venue="arxiv", 
     if passed:
         number = db.next_card_number(day)
         db.set_card_number(paper_id, number)
-        if rating is not None:
-            write_feedback(db, f"{day}/{number}", interest=rating)
+        if rating is not None or read:
+            write_feedback(db, f"{day}/{number}", interest=rating, read=read)
     if db.get_paper(paper_id).status == Status.EMBEDDED:
         db.set_status(paper_id, Status.CARDED if passed else Status.REJECTED)
 
@@ -95,13 +95,16 @@ def populate_map(db, settings, profile, paths, day=DAY):
     ]:
         papers[name] = add_paper(db, settings, name, row, venue=venue, tier=tier, rating=rating)
 
-    add_screening(db, papers["In-context induction"], day, topic=TOPIC, rating=5)
-    add_screening(db, papers["Unembedded Card"], day, topic=TOPIC)
-    add_screening(db, papers["Structure in reinforcement learning"], day, path="explore", venue="iclr", rating=5)
+    add_screening(db, papers["In-context induction"], day, topic=TOPIC, rating=5, read=True)
+    add_screening(db, papers["Unembedded Card"], day, topic=TOPIC, read=True)
+    add_screening(db, papers["Structure in reinforcement learning"], day, path="explore", venue="iclr", rating=5,
+                  read=True)
     add_screening(db, papers["Transfer to new tasks"], day - timedelta(days=settings.select.window_days),
-                  path="explore", venue="jmlr", rating=4)
+                  path="explore", venue="jmlr", rating=4, read=True)
     add_screening(db, papers["Learning geometry"], day, path="explore", venue="jmlr", passed=False)
     add_screening(db, papers["An Interest screening outside the topic"], day, venue="iclr", passed=False)
+    add_screening(db, papers["Prompt representations"], day, venue="iclr", rating=4)
+    add_screening(db, papers["Computational limits of prompting"], day, topic=TOPIC)
 
     placed = []
     for name, paper_id in papers.items():
@@ -171,7 +174,8 @@ def test_topic_nodes_use_selection_space_members_nearest_and_attributes(research
     assert next(seed for seed in payload["seeds"] if seed["id"] == ids["Fake Seed for Prompt Examples"])["position"] is None
 
     ctx = view.ctx
-    universe = SelectionDiversity(ctx).universe(TOPIC)
+    topic_cards = [ids["In-context induction"], ids["Unembedded Card"]]
+    universe = SelectionDiversity(ctx, covering={TOPIC: topic_cards}).universe(TOPIC)
     quality = pre_read_quality(ctx, universe.ids)
     interest = InterestModel.from_context(ctx).scores(universe.ids, TOPIC)
     coverage = normalized_cover(universe)
@@ -194,7 +198,8 @@ def test_topic_nodes_use_selection_space_members_nearest_and_attributes(research
     assert 0 < len(expected_edges) < len(members)
     assert payload["edges"] == expected_edges
     assert all(edge["card"] in {card["id"] for card in payload["cards"]} for edge in expected_edges)
-    assert ids["Transfer to new tasks"] not in {card["id"] for card in payload["cards"]}
+    assert [card["id"] for card in payload["cards"]] == topic_cards
+    assert payload["card_edges"] == []
     anchor = next(item for item in payload["cards"] if item["id"] == ids["In-context induction"])
     assert (anchor["ref"], anchor["reader_interest"], anchor["screened_quality"]) == (f"{DAY}/1", 5, 4)
     assert anchor["covers"] == sum(edge["card"] == anchor["id"] for edge in expected_edges)
@@ -224,7 +229,9 @@ def test_topic_progress_uses_membership_weights_and_top_fraction(research_map):
 
 
 def test_explore_scopes_progress_per_venue_and_keeps_screened_papers(research_map):
-    view, ids = research_map
+    default_view, ids = research_map
+    settings = replace(default_view.settings, select=replace(default_view.settings.select, explore_min_percentile=.2))
+    view = MapView(default_view.db, settings, default_view.profile, default_view.paths)
     overview = view.overview()
     explore = overview["explore"]
     assert overview["has_map"]
@@ -235,7 +242,8 @@ def test_explore_scopes_progress_per_venue_and_keeps_screened_papers(research_ma
                                 "Optimization in high dimensions")]
     assert explore["count"] == len(jmlr + iclr)
     ctx = view.ctx
-    universe = SelectionDiversity(ctx).universe(None)
+    covering = [ids["In-context induction"], ids["Unembedded Card"], ids["Structure in reinforcement learning"]]
+    universe = SelectionDiversity(ctx, covering={None: covering}).universe(None)
     coverage = normalized_cover(universe)
     quality = pre_read_quality(ctx, jmlr + iclr)
     interest = InterestModel.from_context(ctx).scores(jmlr + iclr)
@@ -276,6 +284,8 @@ def test_explore_scopes_progress_per_venue_and_keeps_screened_papers(research_ma
     assert [card["id"] for card in detail["recent_cards"]] == iclr[:1]
     assert [card["id"] for card in view.cluster(1, "jmlr")["recent_cards"]] == jmlr[:1]
     assert view.cluster(2, "iclr")["representative"] is None
+    assert default_view.overview("iclr")["explore"]["count"] == 1
+    assert [card["id"] for card in default_view.cluster(1, "iclr")["recent_cards"]] == iclr[:1]
     with pytest.raises(MapNotFound, match="Cluster"):
         view.cluster(3, None)
     with pytest.raises(MapNotFound, match="venue"):
@@ -325,6 +335,64 @@ def test_topic_with_members_but_no_covering_cards(research_map, monkeypatch):
     assert result["members"] and result["seeds"]
     assert not result["cards"] and not result["edges"]
     assert all(item["coverage"] == 0 and item["covering_card"] is None for item in result["members"])
+
+
+def test_map_read_filter_leaves_the_daily_covering_set_and_interest_scores_intact(research_map):
+    view, ids = research_map
+    default_cards = covering_cards(view.ctx)
+    read_cards = covering_cards(view.ctx, read_only=True)
+    unread = ids["Prompt representations"]
+    no_feedback = ids["Computational limits of prompting"]
+    cross_topic = ids["Structure in reinforcement learning"]
+    assert {unread, no_feedback, cross_topic} <= set(default_cards)
+    assert cross_topic in read_cards and not ({unread, no_feedback} & set(read_cards))
+    assert ids["Transfer to new tasks"] not in read_cards  # The exclusive date boundary.
+    before = view.topic(TOPIC)
+    assert not ({unread, no_feedback, cross_topic} & {card["id"] for card in before["cards"]})
+
+    screening = view.db.map_card_rows([unread])[unread]
+    assert screening["topic_id"] is None
+    write_feedback(view.db, f"{DAY}/{screening['card_no']}", read=True)
+    updated = MapView(view.db, view.settings, view.profile, view.paths)
+    after = updated.topic(TOPIC)
+    assert unread in {card["id"] for card in after["cards"]}  # A read Card can belong by Membership.
+    assert cross_topic not in {card["id"] for card in after["cards"]}
+    assert covering_cards(updated.ctx) == default_cards
+    assert [member["interest"] for member in after["members"]] == [member["interest"] for member in before["members"]]
+    first, second = updated.selection.universe(TOPIC).rows([ids["In-context induction"], unread])
+    assert after["card_edges"] == [{
+        "source": ids["In-context induction"], "target": unread, "similarity": pytest.approx(first @ second),
+    }]
+
+
+def test_unread_cards_do_not_cover_either_map_path(research_map):
+    view, _ = research_map
+    for paper_id, card in view.read_cards.items():
+        assert paper_id in covering_cards(view.ctx)
+        write_feedback(view.db, f"{card['run_date']}/{card['card_no']}", read=False)
+    updated = MapView(view.db, view.settings, view.profile, view.paths)
+    overview = updated.overview()
+    assert overview["interest"]["progress"]["coverage"] == overview["explore"]["progress"]["coverage"] == 0
+    assert all(node["avg_coverage"] == 0 for node in overview["explore"]["clusters"])
+    topic = updated.topic(TOPIC)
+    assert topic["members"]
+    assert topic["edges"] == topic["card_edges"] == topic["cards"] == []
+
+
+def test_card_backbone_uses_maximum_similarity_and_drops_only_weak_bridges():
+    angles = np.deg2rad([0, 15, 28, 110, 120, 240])
+    rows = np.column_stack((np.cos(angles), np.sin(angles)))
+    ids = [11, 12, 13, 14, 15, 16]
+    edges = card_backbone(ids, rows)
+    assert edges == card_backbone(ids, rows)
+    assert {frozenset((edge["source"], edge["target"])) for edge in edges} == {
+        frozenset((11, 12)), frozenset((12, 13)), frozenset((14, 15)),
+    }
+    for edge in edges:
+        assert edge["similarity"] == pytest.approx(rows[ids.index(edge["source"])] @ rows[ids.index(edge["target"])])
+    assert card_backbone([], np.empty((0, 2))) == []
+    assert card_backbone([11], rows[:1]) == []
+    assert card_backbone([11, 12], np.array([[1, 0], [.35, np.sqrt(1 - .35**2)]]))[0]["similarity"] == .35
 
 
 def test_exact_and_landmark_projection_edge_cases_and_reproducibility():

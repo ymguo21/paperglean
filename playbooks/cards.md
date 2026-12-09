@@ -1,7 +1,7 @@
 # Open and summarize cards
 
 1. Run `paperglean web` (today in the profile's time zone), `paperglean web --date YYYY-MM-DD`, or `paperglean web --unread` (cards not marked read across dates), then run `paperglean cards` with the same options.
-   The **Map** tab shows shared coverage by Interest Topic and Explore venue. A Card's **Map** link
+   The **Map** tab shows what read Cards cover by Interest Topic and Explore venue. A Card's **Map** link
    opens its Topic or Cluster when available.
 2. Give a brief chat summary: date or date range, total cards split into interest and explore, active profile topics covered (including **Other** for cards without an active topic), and unread count. Keep individual cards on the page.
    - `status: pending`: say the run is pending and check `paperglean status` for a running or failed job.
