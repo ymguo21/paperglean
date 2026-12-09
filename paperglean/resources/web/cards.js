@@ -593,7 +593,9 @@ function whyPanel(card) {
     const membership = node("span", "why-muted", ` · Member at ${member.score.toFixed(2)}`);
     membership.title = "Probability from the topic's Membership Model, trained on its seeds; 0.5 or more is a Member";
     topic.append(membership);
-    const unread = `${why.pool} unread ${card.venue} Member${why.pool === 1 ? "" : "s"}`;
+    // A topic's published slot picks from all its listed venues together.
+    const pooled = picked.queue === "published" ? "published" : card.venue;
+    const unread = `${why.pool} unread ${pooled} Member${why.pool === 1 ? "" : "s"}`;
     const score = row("Picked", picked.tier
       ? node("strong", "", `${picked.tier[0].toUpperCase()}${picked.tier.slice(1)} interest tier`)
       : `Best of ${unread}`);

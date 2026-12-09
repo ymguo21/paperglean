@@ -23,6 +23,11 @@ class Path(StrEnum):
     EXPLORE = "explore"
 
 
+# The Interest queue that picks a topic's published papers from all its conferences and journals together
+# (`interest.published` in the profile); every other Interest queue is a daily feed, named by its id.
+PUBLISHED = "published"
+
+
 class ExtractionMethod(StrEnum):
     HTML = "html"
     HTML_BY_TITLE = "html_by_title"

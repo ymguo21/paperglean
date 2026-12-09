@@ -21,9 +21,10 @@ from paperglean.pipeline.coverage import (
     Coverage, Diversity, VenueFacts, best, centred, coverage_tau, diversity_scores, draw_tier, edition_bands,
     edition_percentiles, interest_ranks, pre_qualities, tier_candidates, tier_windows, Pick, window_ranks,
 )
-from paperglean.profile import load_profile
+from paperglean.profile import InterestQuota, load_profile
 from paperglean.quality import ScreenedQuality
-from paperglean.read import unread_members
+from paperglean.health import selection_report
+from paperglean.read import placed_topics, unread_members
 from paperglean.screen.llm import ScreeningError
 from paperglean.select import RoundQuota
 from paperglean.store.db import Database
@@ -249,11 +250,17 @@ def _paper(db, title, *, bucket=Bucket.ARXIV, venue=None, day=DAY):
     return paper_id
 
 
+def _set_interest(profile, counts, venues=()):
+    """The profile with every topic's `interest` set to `counts` (`published` picking from `venues`)."""
+    interest = InterestQuota(counts=counts, venues=tuple(venues))
+    return replace(profile, topics=tuple(replace(topic, interest=interest) for topic in profile.topics))
+
+
 def test_unread_members_are_never_screened_members_at_quota_venues():
     settings = load_settings(credentials=False)
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
-    profile = replace(loaded, topics=(loaded.active_topics[0],), quotas={"interest": {"arxiv": 2, "jmlr": 1},
-                                                                          "explore": {}})
+    profile = _set_interest(replace(loaded, topics=(loaded.active_topics[0],), quotas={"explore": {}}),
+                            {"arxiv": 2, "published": 1}, ["jmlr"])
     with Database(":memory:") as db:
         newest = _paper(db, "Newest", day=DAY)
         older = _paper(db, "Older", day=DAY - timedelta(days=2))
@@ -273,9 +280,16 @@ def test_unread_members_are_never_screened_members_at_quota_venues():
         unread = unread_members(db, profile, members, DAY)
         assert sorted(paper.id for paper, _ in unread[TOPIC]) == sorted([newest, older, journal])
         assert dict((paper.id, venue) for paper, venue in unread[TOPIC])[journal] == "jmlr"
-        # An extra round's one queue reads only its venue and topic, even one the profile's quotas leave out.
-        only = unread_members(db, profile, members, DAY, only=RoundQuota(QueuePath.INTEREST, "iclr", 1, TOPIC))
-        assert [paper.id for paper, _ in only[TOPIC]] == [no_slot]
+        # An extra round's one queue reads only its own venues and topic, even ones a published count of 0 leaves
+        # out.
+        quiet = _set_interest(profile, {"arxiv": 2, "published": 0}, ["jmlr", "iclr"])
+        default = unread_members(db, quiet, members, DAY)
+        assert sorted(paper.id for paper, _ in default[TOPIC]) == sorted([newest, older])
+        published = RoundQuota(QueuePath.INTEREST, "published", 1, TOPIC)
+        only = unread_members(db, quiet, members, DAY, only=published)
+        assert sorted(paper.id for paper, _ in only[TOPIC]) == sorted([journal, no_slot])
+        arxiv = unread_members(db, quiet, members, DAY, only=RoundQuota(QueuePath.INTEREST, "arxiv", 1, TOPIC))
+        assert sorted(paper.id for paper, _ in arxiv[TOPIC]) == sorted([newest, older])
         assert unread_members(db, profile, members, DAY, only=RoundQuota(QueuePath.EXPLORE, "jmlr", 1)) == {TOPIC: []}
 
 
@@ -331,7 +345,8 @@ def loop(monkeypatch):
     settings = replace(settings, embedding=replace(settings.embedding, dimensions=3))
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(loaded, topics=(loaded.active_topics[0],), paths={"interest": True, "explore": False},
-                      quotas={"interest": {"arxiv": 2}, "explore": {}})
+                      quotas={"explore": {}})
+    profile = _set_interest(profile, {"arxiv": 2})
 
     def resolve(ref, **_kwargs):
         kind, _, title = ref.partition(":")
@@ -399,9 +414,40 @@ def test_the_loop_covers_both_clusters_before_repeating_one(loop, tmp_path):
     assert coverage["interest"] == 0.5 and 0.5 <= coverage["membership"] <= 1
 
 
+def test_published_cards_are_picked_from_all_the_topics_venues_together(loop, tmp_path):
+    settings, profile, screened, _ = loop
+    profile = _set_interest(profile, {"published": 2}, ["iclr", "jmlr"])
+    with Database(tmp_path / "db.sqlite") as db:
+        _pool(db, arxiv=["A 9"], jmlr=["A 0", "B 0"])
+        iclr = db.upsert_paper(SourceRecord(title="A 1", abstract="Abstract", authors=(), paper_date=DAY,
+                                            url="https://example.test/p", bucket=Bucket.CONFERENCE, source="fixture",
+                                            source_id="A 1", venue="ICLR"))
+        stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
+        # The arXiv paper is a Member too, but no queue of the topic picks from arXiv.
+        assert stats["topics"][TOPIC]["members"] == 4 and stats["topics"][TOPIC]["unread"] == 3
+        # One slot for the published papers, with no share per venue: cluster A first, at JMLR (q 0.85 against an
+        # ICLR paper without decisions at 0.5), then cluster B, also at JMLR, though an ICLR paper was left.
+        assert set(stats["queues"]) == {"interest.published/t_icl"}
+        assert stats["queues"]["interest.published/t_icl"]["cards"] == 2
+        assert screened == ["A 0", "B 0"]
+        assert db.get_paper(iclr).status == Status.EMBEDDED
+        rows = db.conn.execute(
+            "SELECT queue, json_extract(selection_json, '$.venue') FROM screenings ORDER BY queue_pos"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [("interest.published", "jmlr")] * 2
+        assert [(card["why"]["coverage"]["queue"], card["why"]["coverage"]["venue"])
+                for card in _interest_cards(db, profile)] == [("published", "jmlr")] * 2
+        # Statistics and topic placement go by each paper's own venue.
+        report = selection_report(db, settings, db.window_screenings(after=None, until=DAY))
+        assert list(report["interest"]["venues"]) == ["jmlr"]
+        placed = {db.find_paper_by_title(title).id for title in ("A 0", "B 0")}
+        assert set(placed_topics(db, profile)) == placed
+        assert placed_topics(db, _set_interest(profile, {"published": 2}, ["iclr"])) == {}
+
+
 def test_the_covered_set_is_shared_across_venues_and_days(loop, tmp_path):
     settings, profile, screened, _ = loop
-    profile = replace(profile, quotas={"interest": {"arxiv": 1, "jmlr": 1}, "explore": {}})
+    profile = _set_interest(profile, {"arxiv": 1, "published": 1}, ["jmlr"])
     with Database(tmp_path / "db.sqlite") as db:
         _pool(db, arxiv=["A 0", "A 1", "A 2", "B 0"], jmlr=["A 3", "B 1"])
         daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
@@ -474,7 +520,7 @@ def test_a_provider_outage_leaves_the_paper_unread_and_three_in_a_row_stop_the_r
 @pytest.mark.parametrize(("auc", "tiered"), [(0.9, True), (0.6, False), (None, False)])
 def test_picks_draw_interest_tiers_only_above_the_auc_gate(loop, tmp_path, monkeypatch, auc, tiered):
     settings, profile, screened, _ = loop
-    profile = replace(profile, quotas={"interest": {"arxiv": 4}, "explore": {}})
+    profile = _set_interest(profile, {"arxiv": 4})
     interest = Ranked(auc) if auc is not None else ConstantInterest()
     monkeypatch.setattr("paperglean.daily.load_attributes",
                         lambda _settings: Attributes(quality=ScreenedQuality(), interest=interest))

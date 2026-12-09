@@ -22,9 +22,12 @@ def test_check_warns_when_a_configured_venue_has_only_seeds(monkeypatch, capsys)
     paths = user_paths()
     fixture = Path(__file__).with_name("fixtures") / "profile_with_seeds.yaml"
     raw = yaml.safe_load(fixture.read_text())
-    raw["quotas"] = {"interest": {"colt": 1}, "explore": {"jmlr": 1, "natmi": 0}}
-    raw["topics"][0]["quota"] = {"iclr": 1, "arxiv": 1}
-    raw["topics"][1]["quota"] = {"icml": 1}
+    raw["quotas"] = {"explore": {"jmlr": 1, "natmi": 0}}
+    raw["topics"][0]["interest"] = {"arxiv": 1, "published": {"count": 1, "venues": ["iclr"]}}
+    # Neither a published count of 0 nor an inactive topic needs its venues imported.
+    quiet = {"published": {"count": 0, "venues": ["colt"]}}
+    raw["topics"].append({**raw["topics"][0], "id": "t_quiet", "interest": quiet})
+    raw["topics"][1]["interest"] = {"published": {"count": 1, "venues": ["icml"]}}
     paths.profile.write_text(yaml.safe_dump(raw))
     conference = SourceRecord(
         title="ICLR seed", abstract="Abstract", authors=(), paper_date=date(2026, 11, 21),

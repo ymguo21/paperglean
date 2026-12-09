@@ -61,7 +61,7 @@ your approval first. No YAML by hand.
 | Shape | What you can change |
 |---|---|
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
-| **How much you see** | Cards per topic and per venue across arXiv, conferences and journals; Explore on or off; extra rounds on demand |
+| **How much you see** | For each topic, how many arXiv and published papers a day, and the conferences and journals to pick the published ones from; Explore cards per venue, or Explore off; extra rounds on demand |
 | **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores; how a journal compares with the top ML conferences; how deep into each conference Explore reaches |
 | **How cards are chosen** | Diversity first, quality first or a balance of the two, for both paths at once; how strongly your Interest steers the picks; how long a card counts as recent; how many papers a slot may try |
 | **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |

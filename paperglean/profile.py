@@ -5,20 +5,23 @@ validators of `paperglean.settings` rather than as settings sections.
 """
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from paperglean.gate_settings import GateSettings, gate_settings
-from paperglean.models import Path as ReadingPath
+from paperglean.models import PUBLISHED, Bucket, Path as ReadingPath
 from paperglean.papers.refs import is_arxiv_id, unversioned
 from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, number, read_yaml, strings, text
+from paperglean.sources import registry
 from paperglean.sources.builtin import ARXIV_CATEGORY
 from paperglean.sources.settings import venue_quotas
 
 MIN_TOPIC_SEEDS = 5
+INTEREST_EXAMPLE = "interest: {arxiv: 1, published: {count: 3, venues: [iclr, icml, neurips]}}"
 
 
 def _quality_floor(value: object) -> float:
@@ -30,14 +33,35 @@ def _quality_floor(value: object) -> float:
 
 
 @dataclass(frozen=True, kw_only=True)
+class InterestQuota:
+    """A topic's Interest cards a day (`interest` in the profile).
+
+    `counts` maps each queue to its cards, in the profile's order: a daily feed by its id (`arxiv`), each picked on its
+    own, and `published`, picked from all of `venues` (the topic's conferences and journals) together, with no share
+    per venue. A queue never fills another's shortfall.
+    """
+
+    counts: Mapping[str, int] = field(default_factory=dict)
+    venues: tuple[str, ...] = ()
+
+    def queues(self) -> dict[str, int]:
+        """The queues with a positive count, in the profile's order."""
+        return {name: count for name, count in self.counts.items() if count > 0}
+
+    def venues_of(self, queue: str) -> frozenset[str]:
+        """The venue ids a queue picks from: the published venues, or the feed itself."""
+        return frozenset(self.venues) if queue == PUBLISHED else frozenset({queue})
+
+
+@dataclass(frozen=True, kw_only=True)
 class Topic:
     id: str
     name: str
     description: str
     seeds: tuple[str, ...]
-    quota: dict[str, int] | None
     active: bool
     gate: GateSettings
+    interest: InterestQuota = field(default_factory=InterestQuota)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -61,7 +85,7 @@ class Profile:
     schedule: Schedule
     arxiv_categories: tuple[str, ...]
     paths: dict[str, bool]
-    quotas: dict[str, dict[str, int]]
+    quotas: dict[str, dict[str, int]]  # `explore`: cards a day per venue (Interest counts are each topic's `interest`)
     tau_q: float  # the Quality floor, 1 to 5
     topics: tuple[Topic, ...]
     negative_constraints: tuple[str, ...]
@@ -71,9 +95,6 @@ class Profile:
     @property
     def active_topics(self) -> tuple[Topic, ...]:
         return tuple(topic for topic in self.topics if topic.active)
-
-    def topic_quota(self, topic: Topic) -> dict[str, int]:
-        return self.quotas["interest"] if topic.quota is None else topic.quota
 
 
 OUTPUT_LANGUAGES = {"en": "English", "zh": "Simplified Chinese"}
@@ -113,6 +134,61 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
     return tuple(seeds)
 
 
+def _published_venues(value: object, name: str) -> tuple[str, ...]:
+    """The conference and journal ids `published` picks from, in the profile's order."""
+    if not isinstance(value, list):
+        raise ConfigError(f"{name} must be a list of conference or journal ids")
+    for venue in value:
+        spec = registry.get(venue) if isinstance(venue, str) else None
+        if spec is None:
+            raise ConfigError(f"Invalid venue ID in {name}: {venue!r}{registry.plugin_hint()}")
+        if spec.bucket == Bucket.FEED:
+            raise ConfigError(f"{name}: {venue!r} is a daily feed; give it its own count beside {PUBLISHED}")
+    if len(set(value)) != len(value):
+        raise ConfigError(f"{name} lists a venue more than once")
+    return tuple(value)
+
+
+def _interest(value: object, name: str) -> InterestQuota:
+    """A topic's `interest`: cards a day per daily feed id, and `published: {count, venues}`."""
+    raw = mapping(value, name)
+    counts: dict[str, int] = {}
+    venues: tuple[str, ...] = ()
+    for key, entry in raw.items():
+        if key == PUBLISHED:
+            published = mapping(entry, f"{name}.{PUBLISHED}")
+            if unknown := published.keys() - {"count", "venues"}:
+                raise ConfigError(
+                    f"{name}.{PUBLISHED} may only define count and venues (got {', '.join(map(str, unknown))})"
+                )
+            counts[PUBLISHED] = integer(published.get("count"), f"{name}.{PUBLISHED}.count", 0)
+            venues = _published_venues(published.get("venues", []), f"{name}.{PUBLISHED}.venues")
+            if counts[PUBLISHED] and not venues:
+                raise ConfigError(f"{name}.{PUBLISHED}.venues must list the conferences or journals to pick from")
+            continue
+        spec = registry.get(key) if isinstance(key, str) else None
+        if spec is None:
+            raise ConfigError(f"Invalid feed ID in {name}: {key!r}{registry.plugin_hint()}")
+        if spec.bucket != Bucket.FEED:
+            raise ConfigError(f"{name}.{key}: {key} is a {spec.kind}; list it in {name}.{PUBLISHED}.venues")
+        counts[key] = integer(entry, f"{name}.{key}", 0)
+    return InterestQuota(counts=counts, venues=venues)
+
+
+def _topic_interest(entry: dict, topic_id: str, *, required: bool) -> InterestQuota:
+    """A topic's validated `interest`; an active topic must set it while the Interest path is on."""
+    if "quota" in entry:
+        raise ConfigError(
+            f"{topic_id}.quota is replaced by {topic_id}.interest: daily feeds keep a count each, and conferences and "
+            f"journals share one published count, for example {INTEREST_EXAMPLE}"
+        )
+    if "interest" in entry:
+        return _interest(entry["interest"], f"{topic_id}.interest")
+    if required:
+        raise ConfigError(f"{topic_id}.interest is required for an active topic: for example {INTEREST_EXAMPLE}")
+    return InterestQuota()
+
+
 def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     """Validate the profile and hash the original bytes for screenings."""
     content, raw = read_yaml(Path(path))
@@ -148,9 +224,9 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
                     entry.get("seeds", []), f"{topic_id}.seeds",
                     required=active and paths["interest"],
                 ),
-                quota=venue_quotas(entry["quota"], f"{topic_id}.quota") if "quota" in entry else None,
                 active=active,
                 gate=gate_settings(entry.get("gate", {}), f"{topic_id}.gate", gate_defaults),
+                interest=_topic_interest(entry, topic_id, required=active and paths["interest"]),
             )
         )
     if paths["interest"] and not any(topic.active for topic in topics):
@@ -176,8 +252,13 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     ):
         raise ConfigError("arxiv_categories must contain distinct arXiv category codes")
     quota_data = mapping(raw.get("quotas", {}), "quotas")
-    if quota_data.keys() - set(ReadingPath):
-        raise ConfigError("quotas may only define interest and explore")
+    if ReadingPath.INTEREST in quota_data:
+        raise ConfigError(
+            "quotas.interest is replaced by each active topic's own `interest`: daily feeds keep a count each, and "
+            f"conferences and journals share one published count, for example {INTEREST_EXAMPLE}"
+        )
+    if quota_data.keys() - {ReadingPath.EXPLORE}:
+        raise ConfigError("quotas may only define explore")
     profile = Profile(
         version=integer(raw.get("version", 1), "version", 1),
         updated_at=iso_date(updated_at, "updated_at") if updated_at is not None else None,
@@ -186,10 +267,7 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         schedule=Schedule(daily_at=daily_at, timezone=timezone),
         arxiv_categories=categories,
         paths=paths,
-        quotas={
-            path.value: venue_quotas(quota_data.get(path, {}), f"quotas.{path}", explore=path == ReadingPath.EXPLORE)
-            for path in ReadingPath
-        },
+        quotas={"explore": venue_quotas(quota_data.get(ReadingPath.EXPLORE, {}), "quotas.explore", explore=True)},
         tau_q=_quality_floor(raw.get("tau_q", 3)),
         topics=tuple(topics),
         negative_constraints=strings(raw.get("negative_constraints"), "negative_constraints"),
@@ -199,8 +277,8 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         ),
         hash=sha256(content).hexdigest(),
     )
-    if paths["interest"] and not any(any(profile.topic_quota(topic).values()) for topic in profile.active_topics):
-        raise ConfigError("The interest path requires at least one positive quota across active topics")
+    if paths["interest"] and not any(topic.interest.queues() for topic in profile.active_topics):
+        raise ConfigError("The interest path requires at least one positive quota in active topics' interest")
     if paths["explore"] and not any(profile.quotas["explore"].values()):
         raise ConfigError("The explore path requires at least one positive quota")
     return profile

@@ -19,7 +19,7 @@ from paperglean.paths import UserPaths, shared_paths
 from paperglean.profile import Profile, load_profile
 from paperglean.schedule import schedule_action
 from paperglean.screen.llm import active_rubric
-from paperglean.select import quota_queues
+from paperglean.select import profile_venues
 from paperglean.sources import registry
 from paperglean.papers.openreview_auth import OpenReviewAuthError, session_status
 from paperglean.papers.resolve import resolve as resolve_seed
@@ -129,18 +129,19 @@ def _registered(entries: list[plugins.Registration]) -> str:
 
 
 def _report_feeds(settings: Settings, profile: Profile, report: Callable[..., None]) -> None:
-    """Warn about Interest quotas on feeds the daily run does not collect, and collected feeds no quota uses."""
-    quotas: dict[str, int] = {}
-    for topic in profile.active_topics if profile.paths["interest"] else ():
-        for venue, quota in profile.topic_quota(topic).items():
-            quotas[venue] = max(quotas.get(venue, 0), quota)
+    """Warn about Interest counts on feeds the daily run does not collect, and collected feeds no count uses."""
+    used = {
+        name for topic in (profile.active_topics if profile.paths["interest"] else ())
+        for name in topic.interest.queues()
+    }
     for spec in registry.feeds():
-        if quotas.get(spec.id, 0) > 0 and spec.id not in settings.feeds:
-            report(f"Feed {spec.id}", False, f"Interest quotas use {spec.id}, but `feeds` in settings does not "
-                                             "enable it, so the daily run collects none of its papers.", warning=True)
-        elif spec.id in settings.feeds and quotas.get(spec.id, 0) == 0:
+        if spec.id in used and spec.id not in settings.feeds:
+            report(f"Feed {spec.id}", False, f"Topics' interest counts use {spec.id}, but `feeds` in settings does "
+                                             "not enable it, so the daily run collects none of its papers.",
+                   warning=True)
+        elif spec.id in settings.feeds and spec.id not in used:
             report(f"Feed {spec.id}", False, f"Collected daily, but no active topic gives {spec.id} a positive "
-                                             "Interest quota, so its papers never become cards.", warning=True)
+                                             "count in its interest, so its papers never become cards.", warning=True)
 
 
 def report_plugins(env: Mapping[str, str] | None = None) -> bool:
@@ -260,8 +261,7 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report("Paths", True, ", ".join(
             f"{path} {'on' if enabled else 'off'}" for path, enabled in profile.paths.items()
         ))
-        feeds = {spec.id for spec in registry.feeds()}
-        configured = {venue for _, venue, _, _ in quota_queues(profile)} - feeds
+        configured = profile_venues(profile)
         if configured:
             imported = {
                 venue_id_for(bucket, name) for bucket, name in db.imported_venues()

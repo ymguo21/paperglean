@@ -3,11 +3,11 @@ updated_at: 2026-11-21
 updated_by: agent
 output_language: en
 quotas:
-  interest: { arxiv: 3, iclr: 1, neurips: 1, jmlr: 1 }
   explore: { iclr: 2, neurips: 2, jmlr: 1 }
 topics:
   - id: t_icl
     name: In-Context Learning
+    interest: { arxiv: 3, published: { count: 3, venues: [iclr, neurips, jmlr] } }
     description: Mechanisms and theory of learning from examples in the prompt.
     seeds:
       - arxiv:2601.98761

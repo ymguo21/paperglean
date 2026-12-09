@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from paperglean.models import Bucket, DecisionType, SourceRecord
+from paperglean.models import PUBLISHED, Bucket, DecisionType, SourceRecord
 from paperglean.papers import plugins as _plugins
 from paperglean.papers.rate import pace_hosts, source_client
 
@@ -127,6 +127,10 @@ def register(spec: VenueSpec) -> VenueSpec:
     _ensure_builtins()
     if not isinstance(spec.id, str) or not VENUE_ID.fullmatch(spec.id):
         raise ValueError(f"Invalid venue id {spec.id!r}: use lowercase letters, digits and _ (start with a letter)")
+    if spec.id == PUBLISHED:
+        raise ValueError(
+            f"Venue id {PUBLISHED!r} is reserved: a topic's `interest.{PUBLISHED}` names its published papers"
+        )
     if spec.id in _specs:
         existing = _specs[spec.id]
         raise ValueError(f"Venue id {spec.id!r} is already registered ({_describe(existing)})")

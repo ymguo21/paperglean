@@ -71,6 +71,7 @@ def test_builtins_keep_their_order_and_new_venues_follow_in_registration_order()
     (_spec("Bad"), "Invalid venue id"),
     (_spec("has-hyphen"), "Invalid venue id"),
     (_spec("1st"), "Invalid venue id"),
+    (_spec("published", bucket=Bucket.FEED), "'published' is reserved"),
     (_spec("jmlr", "Other"), "already registered"),
     (_spec("jmlr2", "JMLR"), "already used by jmlr"),
     (_spec("conf", bucket=Bucket.CONFERENCE), "needs an editions function"),

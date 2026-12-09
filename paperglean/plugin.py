@@ -4,7 +4,7 @@ Put a Python file in `<PAPERGLEAN_HOME>/shared/plugins/` (by default `user/share
 install a distribution that names a plugin module in the `paperglean.plugins` entry-point group.
 PaperGlean imports plugin files in name order, then entry-point modules sorted by distribution
 and entry-point name, before reading settings and profiles, so the venue ids they register can be
-used in quotas, `decision_overrides`, `sources.<id>` options and `paperglean ingest`. See
+used in the profile, `decision_overrides`, `sources.<id>` options and `paperglean ingest`. See
 `docs/plugins.md` for the author's guide and `paperglean.testing` for offline tests.
 
 Compatibility: `API_VERSION` is 1. Within one API version, changes to the names exported here,
@@ -40,8 +40,8 @@ To reuse a source family with other parameters, register one of its factories:
     register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
 
 A feed is a source of new papers that every daily run collects, like arXiv. Its papers follow the
-recency window (`arxiv_window_days`), can fill `interest.<id>` quotas (not Explore), and are
-collected only when the user lists the id in `feeds` in settings:
+recency window (`arxiv_window_days`), fill a topic's Interest count of their own (`interest.<id>`; feeds
+have no Explore queue), and are collected only when the user lists the id in `feeds` in settings:
 
     from paperglean.plugin import Record, feed
 
