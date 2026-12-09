@@ -7,19 +7,21 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 
+import numpy as np
 import pytest
 from jsonschema import Draft202012Validator
 
-from paperglean import web
+from paperglean import map_view, web
 from paperglean.cards import local_date, read_cards
 from paperglean.cli import main
 from paperglean.config import load_settings
 from paperglean.feedback import CardNotFound, write_feedback
-from paperglean.models import Bucket, SourceRecord
+from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.paths import RESOURCES, user_paths
 from paperglean.profile import load_profile
-from paperglean.store.db import Database
+from paperglean.store.db import Database, encode_vector
 from paperglean.summary import read_summary
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -184,11 +186,115 @@ def test_cards_use_active_topic_names_and_other(server):
     ]
     assert [card["why"]["screening"]["adjacent"] for card in cards] == [False, True]
     assert cards[1]["why"]["screening"]["queue_topic"] == "In-Context Learning"
+    assert parse_qs(urlsplit(cards[0]["map_url"]).query) == {
+        "path": ["interest"], "topic": ["t_icl"], "card": [REF],
+    }
     _, _, body = request(server, "GET", f"/api/cards?date={EARLIER}")
     card, = json.loads(body)["cards"]
     assert (card["topic_id"], card["topic"]) == (None, "Other")
     # Placed under a topic that is no longer active: still adjacent to the queue's topic.
     assert card["why"]["screening"]["adjacent"] is True
+
+
+@pytest.mark.parametrize(("path", "media"), [
+    ("/map?path=explore", "text/html"), ("/map.css", "text/css"),
+    ("/map.js", "text/javascript"), ("/theme.js", "text/javascript"), ("/api/map", "application/json"),
+])
+def test_map_routes_have_strict_security_headers(server, path, media):
+    status, headers, body = request(server, "GET", path)
+    assert status == 200 and body
+    assert headers["Content-Type"].split(";")[0] == media
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Content-Security-Policy"] == (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "base-uri 'none'; frame-ancestors 'none'"
+    )
+    if media == "text/html":
+        assert b'<html lang="en">' in body and b'<a href="/map" aria-current="page">Map</a>' in body
+        assert b"__PAPERGLEAN_TOKEN__" not in body and b"<canvas" in body
+    assert request(server, "GET", path, headers={"Host": f"other.test:{server.server_port}"})[0] == 403
+    assert b'<a href="/map">Map</a>' in request(server, "GET", "/")[2]
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("/api/map?venue=", 400), ("/api/map?venue=iclr&venue=jmlr", 400), ("/api/map?day=1", 400),
+    ("/api/map?venue=%FF", 400), ("/api/map?venue=bad%20id", 400), ("/api/map?venue=nonexistent", 404),
+    ("/api/map/topic", 400), ("/api/map/topic?id=", 400), ("/api/map/topic?id=one&id=two", 400),
+    ("/api/map/topic?id=t_icl&venue=iclr", 400), ("/api/map/topic?id=t_inactive", 404),
+    ("/api/map/cluster?id=-1", 400), ("/api/map/cluster?id=1.0", 400), ("/api/map/cluster?id=1", 404),
+])
+def test_map_query_errors_are_json(server, path, expected):
+    status, _, body = request(server, "GET", path)
+    assert status == expected
+    assert isinstance(json.loads(body)["error"], str)
+
+
+def test_map_payloads_and_explore_card_deep_link(server, cards_db, monkeypatch):
+    paths, settings, profile = cards_db
+    monkeypatch.setattr(map_view, "local_date", lambda profile: DAY)
+    status, _, body = request(server, "GET", "/api/map")
+    overview = json.loads(body)
+    assert status == 200
+    assert set(overview) == {"has_map", "interest", "explore"}
+    assert overview["has_map"] is False and overview["explore"]["clusters"] == []
+    assert overview["interest"]["topics"] == [
+        {"id": "t_icl", "name": "In-Context Learning", "count": 0, "progress": {
+            "interest": None, "coverage": 0.0, "quality": 0.0,
+        }},
+    ]
+    status, _, body = request(server, "GET", "/api/map/topic?id=t_icl")
+    topic = json.loads(body)
+    assert status == 200
+    assert set(topic) == {"id", "name", "members", "cards", "seeds", "edges", "progress", "calibration", "top_fraction"}
+    assert topic["members"] == topic["seeds"] == topic["edges"] == []
+    assert [card["ref"] for card in topic["cards"]] == [REF]
+    assert topic["cards"][0]["position"] is None
+
+    with Database(paths.db) as db:
+        paper_id = db.upsert_paper(SourceRecord(
+            title="A journal paper with a cluster", abstract="Abstract", authors=(), paper_date=DAY,
+            url="https://example.test/journal", bucket=Bucket.JOURNAL, venue="JMLR", source="fixture", source_id="j1",
+        ))
+        row = np.zeros(settings.embedding.dimensions)
+        row[0] = 1
+        db.save_embedding(paper_id, settings.embedding.space, row)
+        db.set_status(paper_id, Status.EMBEDDED)
+        db.insert_screening(
+            paper_id=paper_id, run_date=DAY, path="explore", queue="explore.jmlr", queue_topic=None, queue_pos=1,
+            gate_score=None, gate_topic_id=None, llm_model="fixture", profile_hash=profile.hash,
+            output=json.loads((FIXTURES / "screen" / "suggested.json").read_text()), quality=4,
+            score_capped=False, topic_id=None, suggested_topic=None, passed=True, reject_reason=None,
+            tokens_in=0, tokens_cached=0, tokens_out=0, selection={"method": "coverage", "cluster_id": 3},
+        )
+        db.set_card_number(paper_id, 3)
+        db.set_status(paper_id, Status.CARDED)
+        db.replace_research_map(
+            [(7, 1, 1, encode_vector(row), ["journal"], "Current cluster")], [(paper_id, 7)],
+            built_on=DAY, embedding_model=settings.embedding.space, dim=len(row), papers=1,
+        )
+
+    status, _, body = request(server, "GET", "/api/map?venue=jmlr")
+    cluster, = json.loads(body)["explore"]["clusters"]
+    assert status == 200
+    assert (cluster["id"], cluster["x"], cluster["y"], cluster["count"]) == (7, 0, 0, 1)
+    status, _, body = request(server, "GET", "/api/map/cluster?id=7&venue=jmlr")
+    detail = json.loads(body)
+    assert status == 200
+    assert detail["representative"] == {
+        "id": paper_id, "title": "A journal paper with a cluster",
+        "venue": "JMLR", "url": "https://example.test/journal",
+    }
+    assert [card["ref"] for card in detail["recent_cards"]] == [f"{DAY}/3"]
+    status, _, body = request(server, "GET", f"/api/cards?date={DAY}")
+    assert status == 200
+    card = next(item for item in json.loads(body)["cards"] if item["paper_id"] == paper_id)
+    assert card["map_url"] == "/map?path=explore&cluster=7"
+    assert request(server, "POST", "/api/map/topic?id=t_icl", body="{}", headers={
+        "Origin": f"http://127.0.0.1:{server.server_port}", "Content-Type": "application/json",
+        "X-PaperGlean-Token": server.token,
+    })[0] == 404
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])

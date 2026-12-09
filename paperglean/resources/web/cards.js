@@ -7,22 +7,12 @@ const ADJACENT_LABEL = { en: "Adjacent", zh: "相邻" }[language];
 const $ = id => document.getElementById(id);
 const elements = {
   previous: $("previous"), next: $("next"), viewDate: $("view-date"), viewCount: $("view-count"),
-  refresh: $("refresh"), themeToggle: $("theme-toggle"), themeLabel: $("theme-label"),
+  refresh: $("refresh"),
   shortcutsToggle: $("shortcuts-toggle"), shortcutsDialog: $("shortcuts-dialog"), shortcutsClose: $("shortcuts-close"),
   queue: $("queue"), topic: $("topic"), unread: $("unread"),
   notice: $("notice"), cards: $("cards"), panel: $("panel"), panelFold: $("panel-fold"),
 };
 const OTHER = "__other__";
-const THEME_KEY = "paperglean-theme";
-const THEMES = ["system", "light", "sage", "warm", "dark"];
-const THEME_LABELS = { system: "Auto", light: "Light", sage: "Sage", warm: "Warm", dark: "Dark" };
-const THEME_DESCRIPTIONS = {
-  system: "Auto (follows system)",
-  light: "Light (soft daylight)",
-  sage: "Sage (soft green paper)",
-  warm: "Warm (linen paper, low glare)",
-  dark: "Dark (soft night)",
-};
 const MILESTONES = [10, 25, 50, 100, 250, 500, 1000];
 const DEEP_MILESTONES = [5, 10, 25, 50, 100, 250, 500];
 const RATING_HINTS = {
@@ -49,7 +39,6 @@ let requestNumber = 0;
 let saveRevision = 0;
 let rendering = false;
 let activeRef = null;
-let themeMode = "system";
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -170,39 +159,6 @@ function topicKey(card) {
 }
 
 /* Theme management */
-
-function loadTheme() {
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (THEMES.includes(saved)) return saved;
-  } catch {}
-  return "system";
-}
-
-function applyTheme(mode, persist = false) {
-  themeMode = THEMES.includes(mode) ? mode : "system";
-  if (themeMode === "system") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", themeMode);
-  }
-  if (persist) {
-    try { localStorage.setItem(THEME_KEY, themeMode); } catch {}
-  }
-  const next = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
-  elements.themeLabel.textContent = THEME_LABELS[themeMode];
-  elements.themeToggle.setAttribute("aria-label", `Theme: ${THEME_DESCRIPTIONS[themeMode]}. Switch to ${THEME_LABELS[next]}`);
-  elements.themeToggle.title = `Theme: ${THEME_DESCRIPTIONS[themeMode]} · Click or press t for ${THEME_LABELS[next]}`;
-  for (const name of THEMES) {
-    const icon = elements.themeToggle.querySelector(`.icon-${name}`);
-    if (icon) icon.hidden = name !== themeMode;
-  }
-}
-
-function cycleTheme() {
-  const next = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
-  applyTheme(next, true);
-}
 
 /* Active card tracking & keyboard navigation */
 
@@ -458,6 +414,14 @@ function renderCard(card) {
     card.date ? formatDate(card.date, longDate) : null,
   ]) {
     if (label) meta.append(node("li", "", label));
+  }
+  if (card.map_url?.startsWith("/map?")) {
+    const link = node("a", "card-map-link", "Map");
+    link.href = card.map_url;
+    link.title = "View this Card on the Research Map";
+    const entry = node("li");
+    entry.append(link);
+    meta.append(entry);
   }
 
   main.append(top, heading);
@@ -1290,7 +1254,6 @@ elements.queue.addEventListener("click", event => {
 });
 elements.topic.addEventListener("change", () => setTopicFilter(elements.topic.value));
 elements.refresh.addEventListener("click", refresh);
-elements.themeToggle.addEventListener("click", cycleTheme);
 elements.shortcutsToggle.addEventListener("click", toggleShortcutsDialog);
 elements.shortcutsClose.addEventListener("click", () => elements.shortcutsDialog.close());
 elements.shortcutsDialog.addEventListener("click", event => {
@@ -1304,6 +1267,5 @@ const narrow = matchMedia("(max-width: 980px)");
 const syncFold = () => { elements.panelFold.open = !narrow.matches; };
 narrow.addEventListener("change", syncFold);
 syncFold();
-applyTheme(loadTheme());
 updateQueueButtons();
 refresh();

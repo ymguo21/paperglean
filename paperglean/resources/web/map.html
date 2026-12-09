@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Research Map · PaperGlean</title>
+  <link rel="stylesheet" href="/cards.css">
+  <link rel="stylesheet" href="/map.css">
+  <script src="/theme.js" defer></script>
+  <script type="module" src="/map.js"></script>
+</head>
+<body class="map-page">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-leading">
+        <a class="brand" href="/" aria-label="PaperGlean, today's cards">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="3.5" width="12.5" height="15.5" rx="2.5" stroke="currentColor" stroke-width="1.9"/>
+              <path d="M8.5 8h5M8.5 11.5h5M8.5 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M16.5 7.5H18A2.5 2.5 0 0 1 20.5 10v8.5A2.5 2.5 0 0 1 18 21h-7.5A2.5 2.5 0 0 1 8 19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="brand-name">PaperGlean</span>
+        </a>
+        <nav class="segmented page-nav" aria-label="PaperGlean pages">
+          <a href="/">Cards</a>
+          <a href="/map" aria-current="page">Map</a>
+        </nav>
+        <div class="segmented map-path" id="map-path" role="group" aria-label="Reading path">
+          <button type="button" data-path="interest" aria-pressed="true">Interest</button>
+          <button type="button" data-path="explore" aria-pressed="false">Explore</button>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="theme-button" id="theme-toggle" aria-label="Theme: Auto" title="Switch theme (t)">
+          <svg class="theme-icon icon-system" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="3" y="4" width="14" height="10" rx="2"/>
+            <path d="M7 17h6M10 14v3"/>
+          </svg>
+          <svg class="theme-icon icon-light" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <circle cx="10" cy="10" r="3.4"/>
+            <path d="M10 2.75v1.5M10 15.75v1.5M2.75 10h1.5M15.75 10h1.5M4.87 4.87l1.06 1.06M14.07 14.07l1.06 1.06M15.13 4.87l-1.06 1.06M5.93 14.07l-1.06 1.06"/>
+          </svg>
+          <svg class="theme-icon icon-sage" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <path d="M15.75 4.25C10.5 4.25 6 7 5 12.25c-.2.95-.25 2-.25 3 1 0 2.05-.05 3-.25C13 14 15.75 9.5 15.75 4.25Z"/>
+            <path d="M4.75 15.25 11.5 8.5"/>
+          </svg>
+          <svg class="theme-icon icon-warm" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <path d="M4.25 5.5c2-.9 4-.9 5.75 0v9.75c-1.75-.9-3.75-.9-5.75 0V5.5Z"/>
+            <path d="M15.75 5.5c-2-.9-4-.9-5.75 0v9.75c1.75-.9 3.75-.9 5.75 0V5.5Z"/>
+          </svg>
+          <svg class="theme-icon icon-dark" viewBox="0 0 20 20" aria-hidden="true" hidden>
+            <path d="M16.2 12.1A6.5 6.5 0 0 1 7.9 3.8a6.5 6.5 0 1 0 8.3 8.3Z"/>
+          </svg>
+          <span class="theme-label" id="theme-label">Auto</span>
+        </button>
+        <button type="button" class="icon-button" id="map-refresh" aria-label="Refresh" title="Refresh map">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.7h-3.7"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="map-shell" aria-label="Research Map">
+    <nav class="map-filters" id="map-filters" aria-label="Topics"></nav>
+    <section class="map-progress" id="map-progress" aria-label="Progress" hidden></section>
+    <section class="map-workspace" aria-label="Map workspace">
+      <p class="map-note map-empty" id="map-notice" role="status">Loading map…</p>
+      <div class="map-topics" id="map-topics" hidden></div>
+      <div class="map-split" id="map-split" hidden>
+        <div class="map-plot">
+          <canvas id="research-map" tabindex="0" aria-label="Research map" aria-describedby="map-keys">
+            A map of papers or research clusters.
+          </canvas>
+          <span class="visually-hidden" id="map-keys">Use arrow keys to select a point, plus or minus to zoom, and Home to reset.</span>
+          <button type="button" class="icon-button map-reset" id="map-reset" aria-label="Reset view" title="Reset view">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3.5 7V3.5H7m6 0h3.5V7m0 6v3.5H13m-6 0H3.5V13M10 9.9v.2"/>
+            </svg>
+          </button>
+          <div class="map-anchor-key" id="map-anchor-key" aria-hidden="true">
+            <span><i class="card-key"></i>Card</span>
+            <span><i class="seed-key"></i>Seed</span>
+          </div>
+        </div>
+        <aside class="map-detail" id="map-detail" aria-label="Selected point"></aside>
+        <span class="visually-hidden" id="map-selection" role="status"></span>
+      </div>
+    </section>
+  </main>
+
+  <template id="glyph-interest">
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+      <path d="M10 10V2.8a7.2 7.2 0 0 1 6.2 10.9Z" fill="currentColor"/>
+    </svg>
+  </template>
+  <template id="glyph-line">
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="m4 14 12-8" fill="none" stroke="currentColor" stroke-width="1.4"/>
+      <circle cx="4" cy="14" r="2" fill="currentColor"/>
+      <circle cx="16" cy="6" r="2" fill="currentColor"/>
+    </svg>
+  </template>
+  <template id="glyph-arc">
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="4.5" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.3"/>
+      <path d="M10 2.8a7.2 7.2 0 1 1-6.2 10.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>
+  </template>
+  <template id="glyph-quality">
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="4" cy="11.5" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/>
+      <circle cx="13.5" cy="10" r="4.8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    </svg>
+  </template>
+</body>
+</html>

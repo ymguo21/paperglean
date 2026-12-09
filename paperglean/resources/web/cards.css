@@ -271,6 +271,12 @@ kbd {
   gap: 16px;
 }
 
+.topbar-leading {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -449,7 +455,7 @@ kbd {
   background: var(--surface-2);
 }
 
-.segmented button {
+.segmented button, .segmented a {
   height: 28px;
   padding: 0 12px;
   border: 0;
@@ -461,7 +467,13 @@ kbd {
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
-.segmented button:hover:not(:disabled):not([aria-pressed="true"]) {
+.segmented a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.segmented button:hover:not(:disabled):not([aria-pressed="true"]), .segmented a:hover {
   color: var(--text);
 }
 
@@ -470,10 +482,17 @@ kbd {
   cursor: default;
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"], .segmented a[aria-current="page"] {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-sm);
+}
+
+.card-map-link {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-border);
+  text-underline-offset: 3px;
 }
 
 .select {
@@ -1860,6 +1879,10 @@ button.score[aria-expanded="true"]::after {
   }
 
   .brand-name { display: none; }
+
+  .topbar-leading { gap: 7px; }
+
+  .page-nav a { padding: 0 7px; }
 
   .theme-label { display: none; }
 

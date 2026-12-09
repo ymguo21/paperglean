@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, datetime
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from paperglean.feedback import feedback_fields
@@ -46,7 +47,9 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
 
     topics = {topic.id: topic.name for topic in profile.active_topics}
     reader = WhyReader(db, profile)
-    for row in db.card_rows(None if unread else day):
+    rows = db.card_rows(None if unread else day)
+    clusters = db.paper_clusters(row["paper_id"] for row in rows if row["path"] == "explore")
+    for row in rows:
         output = json.loads(row["output_json"])
         topic_id = row["topic_id"] if row["topic_id"] in topics else None
         selection = json.loads(row["selection_json"]) if row["selection_json"] else {}
@@ -55,12 +58,20 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
         interest = selection.get("interest") if method in ("coverage", "select") else row["gate_score"]
         # Only cards Select took from the Reserve have a Diversity label.
         diversity = selection.get("diversity") if method == "select" else None
+        ref = f"{row['run_date']}/{row['card_no']}"
+        map_params = {"path": row["path"]}
+        if row["path"] == "explore":
+            if (cluster := clusters.get(row["paper_id"])) is not None:
+                map_params["cluster"] = cluster
+        elif (topic := topic_id or row["queue_topic"]) in topics:
+            map_params.update(topic=topic, card=ref)
         payload["cards"].append({
-            "ref": f"{row['run_date']}/{row['card_no']}",
+            "ref": ref,
             "paper_id": row["paper_id"],
             "path": row["path"],
             "title": row["title"],
             "url": row["url"],
+            "map_url": f"/map?{urlencode(map_params)}",
             "venue": row["venue"] or "arXiv",
             "decision": row["decision_type"],
             "rating_mean": row["rating_mean"],

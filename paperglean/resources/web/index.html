@@ -8,21 +8,28 @@
   <meta name="paperglean-language" content="__PAPERGLEAN_LANGUAGE__">
   <title>PaperGlean</title>
   <link rel="stylesheet" href="/cards.css">
+  <script src="/theme.js" defer></script>
   <script src="/cards.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/" aria-label="PaperGlean, today's cards">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none">
-            <rect x="4" y="3.5" width="12.5" height="15.5" rx="2.5" stroke="currentColor" stroke-width="1.9"/>
-            <path d="M8.5 8h5M8.5 11.5h5M8.5 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M16.5 7.5H18A2.5 2.5 0 0 1 20.5 10v8.5A2.5 2.5 0 0 1 18 21h-7.5A2.5 2.5 0 0 1 8 19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-        </span>
-        <span class="brand-name">PaperGlean</span>
-      </a>
+      <div class="topbar-leading">
+        <a class="brand" href="/" aria-label="PaperGlean, today's cards">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="3.5" width="12.5" height="15.5" rx="2.5" stroke="currentColor" stroke-width="1.9"/>
+              <path d="M8.5 8h5M8.5 11.5h5M8.5 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M16.5 7.5H18A2.5 2.5 0 0 1 20.5 10v8.5A2.5 2.5 0 0 1 18 21h-7.5A2.5 2.5 0 0 1 8 19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="brand-name">PaperGlean</span>
+        </a>
+        <nav class="segmented page-nav" aria-label="PaperGlean pages">
+          <a href="/" aria-current="page">Cards</a>
+          <a href="/map">Map</a>
+        </nav>
+      </div>
 
       <nav class="day-nav" aria-label="Card dates">
         <button type="button" class="icon-button" id="previous" aria-label="Previous date" disabled>

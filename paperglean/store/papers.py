@@ -104,6 +104,17 @@ class PaperQueries(StoreBase):
             ).fetchall())
         return titles
 
+    def map_paper_rows(self, paper_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+        """Titles, links and venues for map nodes, without abstracts or source metadata."""
+        ids = list(paper_ids)
+        papers = {}
+        for start in range(0, len(ids), CHUNK):
+            chunk = ids[start:start + CHUNK]
+            papers.update((row["id"], dict(row)) for row in self.conn.execute(
+                f"SELECT id, title, url, venue, bucket FROM papers WHERE id IN ({placeholders(chunk)})", chunk,
+            ))
+        return papers
+
     def count_papers(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
 

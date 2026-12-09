@@ -4,7 +4,7 @@ import json
 from datetime import date
 from typing import Any
 
-from paperglean.store.base import StoreBase
+from paperglean.store.base import CHUNK, StoreBase
 from paperglean.store.encoding import placeholders
 from paperglean.store.feedback import DISLIKED, ENGAGED
 from paperglean.store.research_map import PASSED_OVER
@@ -73,6 +73,12 @@ class ScreeningQueries(StoreBase):
     def screened_paper_ids(self) -> set[int]:
         return {row[0] for row in self.conn.execute("SELECT paper_id FROM screenings")}
 
+    def explore_screened_paper_ids(self, until: date) -> set[int]:
+        """Explore screenings through `until`, including papers that did not pass."""
+        return {row[0] for row in self.conn.execute(
+            "SELECT paper_id FROM screenings WHERE path = 'explore' AND run_date <= ?", (until.isoformat(),),
+        )}
+
     def interest_placements(self) -> dict[int, tuple[str | None, str]]:
         """Paper id: (the topic its Screening placed it under, its queue) for every Interest-path screening."""
         return {
@@ -133,6 +139,20 @@ class ScreeningQueries(StoreBase):
             f"SELECT paper_id, run_date, card_no FROM screenings WHERE card_no IS NOT NULL "
             f"AND paper_id IN ({placeholders(ids)})", ids,
         )}
+
+    def map_card_rows(self, paper_ids: list[int]) -> dict[int, dict[str, Any]]:
+        """The passed screenings and reader Interest ratings needed for the map."""
+        cards = {}
+        for start in range(0, len(paper_ids), CHUNK):
+            ids = paper_ids[start:start + CHUNK]
+            cards.update((row["paper_id"], dict(row)) for row in self.conn.execute(
+                f"""
+                SELECT s.paper_id, s.topic_id, s.path, s.run_date, s.card_no, s.quality, f.interest
+                FROM screenings s LEFT JOIN feedback f USING (paper_id)
+                WHERE s.passed = 1 AND s.paper_id IN ({placeholders(ids)})
+                """, ids,
+            ))
+        return cards
 
     def next_card_number(self, run_date: date) -> int:
         return self.conn.execute(

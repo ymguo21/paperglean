@@ -1,8 +1,9 @@
-"""Serve the local card page and open it from the command line."""
+"""Serve the local Cards and Map pages."""
 
 import http.client
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -20,8 +21,10 @@ from paperglean.cards import local_date, read_card_dates, read_cards
 from paperglean.config import ConfigError, load_settings
 from paperglean.feedback import CardNotFound, write_feedback
 from paperglean.gate_settings import GateSettings
+from paperglean.map_view import MapCache, MapNotFound
 from paperglean.paths import RESOURCES, UserPaths, user_paths
 from paperglean.profile import load_profile
+from paperglean.sources import registry
 from paperglean.store.db import Database
 from paperglean.summary import read_summary
 
@@ -32,7 +35,14 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/cards.css": ("cards.css", "text/css; charset=utf-8"),
     "/cards.js": ("cards.js", "text/javascript; charset=utf-8"),
+    "/map": ("map.html", "text/html; charset=utf-8"),
+    "/map.css": ("map.css", "text/css; charset=utf-8"),
+    "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
 }
+MAP_ROUTES = {"/api/map", "/api/map/topic", "/api/map/cluster"}
+MAP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+CLUSTER_ID = re.compile(r"[1-9][0-9]{0,18}")
 
 
 class CardServer(ThreadingHTTPServer):
@@ -43,6 +53,7 @@ class CardServer(ThreadingHTTPServer):
         self.gate_dir = paths.gate_dir
         self.gate = gate
         load_profile(self.profile_path, gate)
+        self.map_cache = MapCache(paths)
         self.token = secrets.token_urlsafe(32)
         self.clock = clock
         self.last_request = clock()
@@ -134,6 +145,24 @@ class CardHandler(BaseHTTPRequestHandler):
         except (ConfigError, OSError):
             return "en"
 
+    def _map(self, path: str, query: str) -> dict:
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, errors="strict")
+        required = {"id"} if path != "/api/map" else set()
+        allowed = required if path == "/api/map/topic" else required | {"venue"}
+        if not required <= params.keys() <= allowed or any(len(values) != 1 for values in params.values()):
+            raise ValueError("Provide one id for a Topic or Cluster, and an optional Explore venue")
+        key = params["id"][0] if "id" in params else None
+        venue = params["venue"][0] if "venue" in params else None
+        if venue is not None and registry.VENUE_ID.fullmatch(venue) is None:
+            raise ValueError("Invalid Explore venue id")
+        if path == "/api/map/cluster":
+            if CLUSTER_ID.fullmatch(key) is None:
+                raise ValueError("Use a positive integer Cluster id")
+            key = int(key)
+        elif key is not None and MAP_ID.fullmatch(key) is None:
+            raise ValueError("Invalid Topic id")
+        return self.server.map_cache.get(path, key, venue)
+
     def do_GET(self) -> None:
         try:
             target = self._request_url()
@@ -148,6 +177,8 @@ class CardHandler(BaseHTTPRequestHandler):
                 profile = load_profile(self.server.profile_path, self.server.gate)
                 with Database(self.server.db_path) as db:
                     self._json(200, {"user_id": self.server.user_id, **read_summary(db, profile, self.server.gate_dir)})
+            elif target.path in MAP_ROUTES:
+                self._json(200, self._map(target.path, target.query))
             elif target.path in STATIC:
                 name, media_type = STATIC[target.path]
                 body = (RESOURCES / "web" / name).read_bytes()
@@ -157,9 +188,11 @@ class CardHandler(BaseHTTPRequestHandler):
                 self._reply(200, body, media_type)
             else:
                 self._error(404, "Page not found")
+        except MapNotFound as exc:
+            self._error(404, str(exc))
         except (ConfigError, OSError, sqlite3.Error) as exc:
             self.log_error("%s", exc)
-            self._error(500, "Could not load the PaperGlean page or card data")
+            self._error(500, "Could not load the PaperGlean page or data")
         except ValueError as exc:
             self._error(400, str(exc))
 
@@ -270,8 +303,6 @@ def open_web(port: int, paths: UserPaths, *, day: date | None = None, unread: bo
 
 
 def main() -> None:
-    from paperglean.sources import registry
-
     registry.load_plugins()  # settings may name venues and fetchers that plugins register
     paths = user_paths()
     settings = load_settings(credentials=False, paths=paths)
