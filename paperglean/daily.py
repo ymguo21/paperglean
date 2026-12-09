@@ -278,15 +278,15 @@ def _open_slots(
     age_out_feed_papers(run.db, run.settings, run.run_date, skip=set(seeds) | run.db.screened_paper_ids())
     unread = unread_members(run.db, run.profile, ctx.members, run.run_date, only=run.quota) if run.stats.topics else {}
     config = run.settings.select
-    interest_auc = attributes.interest.within_topic_auc(ctx)
+    # Each Topic ranks by Interest once its own Cards validate it; Explore validates as a whole.
+    ranked = attributes.interest.ranked_topics(ctx)
     explore_auc = attributes.interest.explore_auc(ctx)
-    interest_validated = interest_auc is not None and interest_auc >= config.min_interest_auc
     explore_validated = explore_auc is not None and explore_auc >= config.min_interest_auc
     slots = []
     for topic_id, entry in run.stats.topics.items():
         entries = [(paper, venue) for paper, venue in unread[topic_id] if paper.id in ctx.vectors]
         entry.unread = entry.eligible = len(entries)
-        entry.tiered = interest_validated
+        entry.tiered = topic_id in ranked
         entry.covered = diversity.covered_count
         for name, queue in interest_queues(run.profile, topic_id, run.quota).items():
             key = slot_key(f"interest.{name}", topic_id)
@@ -307,8 +307,8 @@ def _open_slots(
         if not slot.tries or not slot.pool:
             continue
         slot.interest = attributes.interest.scores(ctx, slot.topic, slot.pool)
-        if slot.path == QueuePath.EXPLORE or interest_validated:
-            validated = interest_validated if slot.path == QueuePath.INTEREST else explore_validated
+        validated = slot.topic in ranked if slot.path == QueuePath.INTEREST else explore_validated
+        if slot.path == QueuePath.EXPLORE or validated:
             ranking = {
                 paper_id: score.value if validated else score.prior for paper_id, score in slot.interest.items()
             }

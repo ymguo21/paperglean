@@ -62,17 +62,24 @@ Each path uses stratified five-fold cross-validation with five fixed shuffles. W
 has fewer than five examples, use the largest feasible fold count, down to two.
 Each fold uses its path's training Cards and every Card of the other path. The gate AUC
 counts pairs only within one fold and, for Interest, within the same Topic. Explore counts
-pairs across its entire path within each fold. To rank a Slot by I, its path needs at least
-`interest.min_examples` examples in each outcome class and an AUC at
-`select.min_interest_auc` or higher. Until then the Topic prior yields untiered Interest picks
-and the Cluster-group prior ranks Explore Slots. `interest.enabled: false` uses the priors
+pairs across its entire path within each fold. Each Interest Topic is gated on its own: its
+Slots rank by I once the Cards its own Slots picked (`screenings.queue_topic`, whatever Topic
+Screening named) hold at least `interest.min_examples` examples in each outcome class and its
+own same-fold AUC is `select.min_interest_auc` or higher (`interest.topic_gate`). Every Card
+still serves as a neighbour for every Topic's scores; only the gate is per Topic. A Topic that
+does not pass, including a newly activated one without feedback, makes untiered picks from its
+prior. Explore is gated as a whole: its Slots rank by I once all Explore Cards reach the same
+thresholds, and otherwise by the Cluster-group prior. `interest.enabled: false` uses the priors
 regardless of validation. A tiered Slot uses its ranking to build nested windows. High and
 medium start at the top of the ranking, and low includes the whole Slot.
 
 `user/<user_id>/data/interest.json` stores a versioned validation report, refreshed each run.
 The regression format from earlier runs is ignored. `paperglean status` exposes the report as
-`interest`, with gate summaries in `interest_tiers`. Existing report keys stay available,
-including the Interest path's overall `cv_auc`, its gate metric `cv_auc_within_topic` and
-`components` (now null). `explore_cv_auc` is the Explore gate metric. `validated` and
-`explore_validated` record the two gate outcomes, with `examples` and `explore_examples` for the
-feedback counts and `state` and `explore_state` for the minimum-example check.
+`interest`, with gate summaries in `interest_tiers` (`topics` gives each Topic's gate at the current
+thresholds). `by_topic` holds each active Topic's validation: `examples` (the outcomes of its own Cards),
+`cv_auc`, `ranked` and, when not ranked, `reason`. The Interest path's overall `cv_auc` and its pooled
+`cv_auc_within_topic` describe the whole path and gate nothing; `examples` and `state` give its feedback
+counts and minimum-example check, and `components` is null. `explore_cv_auc` is the Explore gate metric,
+`explore_validated` its outcome, with `explore_examples` and `explore_state`. Reports stored before the
+per-Topic gate have a `validated` key and no `by_topic`; status then reports no Topic as ranked until the
+next run validates.

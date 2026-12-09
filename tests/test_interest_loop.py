@@ -326,16 +326,16 @@ class Clusters:
 
 
 class Ranked(Interest):
-    """An Interest model that ranks papers by id (higher is better) with a chosen within-topic AUC."""
+    """An Interest model that ranks papers by id (higher is better) and has validated the given Topics."""
 
-    def __init__(self, auc):
-        self.auc = auc
+    def __init__(self, topics):
+        self.topics = frozenset(topics)
 
     def values(self, ctx, topic_id, paper_ids):
         return {paper_id: paper_id / 1000 for paper_id in paper_ids}
 
-    def within_topic_auc(self, ctx):
-        return self.auc
+    def ranked_topics(self, ctx):
+        return self.topics
 
 
 @pytest.fixture
@@ -517,11 +517,11 @@ def test_a_provider_outage_leaves_the_paper_unread_and_three_in_a_row_stop_the_r
         assert {db.find_paper_by_title(title).status for title in ("A 0", "A 2", "A 3")} == {Status.EMBEDDED}
 
 
-@pytest.mark.parametrize(("auc", "tiered"), [(0.9, True), (0.6, False), (None, False)])
-def test_picks_draw_interest_tiers_only_above_the_auc_gate(loop, tmp_path, monkeypatch, auc, tiered):
+@pytest.mark.parametrize(("ranked", "tiered"), [({TOPIC}, True), ({"t_other"}, False), (None, False)])
+def test_picks_draw_interest_tiers_only_when_their_topic_ranks_by_interest(loop, tmp_path, monkeypatch, ranked, tiered):
     settings, profile, screened, _ = loop
     profile = _set_interest(profile, {"arxiv": 4})
-    interest = Ranked(auc) if auc is not None else ConstantInterest()
+    interest = Ranked(ranked) if ranked is not None else ConstantInterest()
     monkeypatch.setattr("paperglean.daily.load_attributes",
                         lambda _settings: Attributes(quality=ScreenedQuality(), interest=interest))
     with Database(tmp_path / "db.sqlite") as db:

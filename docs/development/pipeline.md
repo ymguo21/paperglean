@@ -93,7 +93,8 @@ are not screened again, but they count in the topic's coverage (below).
 ### Attributes
 
 `update_attributes` calls Quality and then Interest once per run. Quality refits the calibration applied at
-Screening. Interest computes from feedback on both paths and validates each path separately. The results appear
+Screening. Interest computes from feedback on both paths and validates each Interest Topic on its own Cards and
+Explore as a whole. The results appear
 under `attributes.<name>` with the report fields described in [Attributes](attributes.md). `attributes.diversity`
 remains a skipped entry with zero LLM usage for readers of stored statistics.
 
@@ -127,8 +128,9 @@ in-venue signal (such as COLT) and every journal paper enters. Daily feeds have 
 Each Slot takes one pick per round in that order until it fills its target, spends its try budget or exhausts
 its candidate pool.
 
-1. **Interest tier.** Rank each Slot's papers once by Interest (I) when that path validates. Otherwise rank
-   by its prior. The Interest prior is constant within a Topic, so its unvalidated Slots make untiered picks.
+1. **Interest tier.** Rank each Slot's papers once by Interest (I) when its Topic validates on its own Cards
+   (`Interest.ranked_topics`), or for an Explore Slot when Explore validates. Otherwise rank by the prior. The
+   Interest prior is constant within a Topic, so the Slots of a Topic that does not validate make untiered picks.
    Resolve ties with the Slot's seeded shuffle. Each tier starts at the top of the ranking and contains
    the tiers above it. For an opening pool of `n` papers, high includes `ceil(tier_reach.high * n)` with
    a floor of `tier_step`. Medium includes `ceil(tier_reach.medium * n)` with a floor of high's size plus

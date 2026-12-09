@@ -159,17 +159,27 @@ def _attention(
             items.append({"kind": flag, "topic_id": row["topic_id"], "problem": f"{row['topic_id']}: {problem}",
                           "action": action})
     if tiers is not None:
-        for path, enabled, auc in (("interest", tiers["enabled"], tiers["within_topic_auc"]),
-                                   ("explore", tiers["explore_enabled"], tiers["explore_auc"])):
-            if enabled:
-                continue
+        # Each Topic ranks by Interest on its own validation; without one yet, the path as a whole.
+        for topic_id, entry in tiers["topics"].items():
+            if not entry["ranked"]:
+                items.append({
+                    "kind": "interest_unranked", "path": "interest", "topic_id": topic_id,
+                    "problem": f"{topic_id} does not rank by Interest: it {entry['reason']}",
+                    "action": "Rate Interest on more of this topic's Cards, high and low, on the card page",
+                })
+        if not tiers["topics"] and not tiers["enabled"]:
+            items.append({
+                "kind": "interest_unranked", "path": "interest",
+                "problem": f"The interest path does not rank by Interest: {tiers['note']}",
+                "action": "Rate Interest on more Cards of this path, high and low, on the card page",
+            })
+        if not tiers["explore_enabled"]:
+            auc = tiers["explore_auc"]
             why = (f"its validation AUC {auc:.3f} is under select.min_interest_auc {tiers['min_interest_auc']:g}"
                    if auc is not None else "there is not enough Interest feedback to validate it")
-            if path == "interest":
-                why = tiers["note"]
             items.append({
-                "kind": "interest_unranked", "path": path,
-                "problem": f"The {path} path does not rank by Interest: {why}",
+                "kind": "interest_unranked", "path": "explore",
+                "problem": f"The explore path does not rank by Interest: {why}",
                 "action": "Rate Interest on more Cards of this path, high and low, on the card page",
             })
     tau = quality["tau_q"]

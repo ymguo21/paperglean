@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Interest model is switched on for each topic separately. A topic's Slots draw Interest tiers once
+  the Cards its own Slots picked have `interest.min_examples` engaged and not-engaged Cards and their
+  own cross-validated AUC reaches `select.min_interest_auc`; other topics keep untiered picks, and a
+  new topic starts without tiers. Scores still use every Card with feedback as neighbours, and a Card
+  counts for the topic whose Slot picked it, whatever topic Screening named. Explore is still gated as
+  a whole. The stored report adds `by_topic` (each topic's counts, AUC, whether it ranks and why not)
+  and drops the Interest path's `validated`; `paperglean status` shows each topic under
+  `interest_tiers.topics`, `paperglean health` names each topic that does not rank and why, and the
+  map's Topic view says whether that Topic ranks by Interest.
 - **Breaking:** each active topic sets its own Interest cards a day under `interest` in `profile.yaml`: a
   count per daily feed, and the published papers it wants with the conferences and journals to pick them
   from, as in `interest: {arxiv: 1, published: {count: 3, venues: [iclr, icml, neurips]}}`. The published
