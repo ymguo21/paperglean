@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-09
+
 ### Added
 
 - The local web page has a **Map** tab for Interest Topics and Explore Clusters. Its covered set is every
