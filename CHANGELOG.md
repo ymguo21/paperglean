@@ -42,6 +42,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (default 0.9) instead of when it is an oral, spotlight or untiered paper, so the top-rated posters
   now qualify (on the 2026 pool: ICLR 224 → 498 papers, NeurIPS 404 → 767, ICML 536 unchanged).
   Journals and conferences without decisions or ratings (COLT) stay fully eligible.
+- Each pick ranks its drawn window's candidates by coverage gain (or novelty, when nothing gains) and by
+  pre-read quality, and weighs the two ranks with `select.quality_weight`, instead of weighing the gain
+  divided by the largest gain in the universe against the absolute pre-read quality. λ 0.5 now trades
+  diversity and quality about evenly on both paths: before, pre-read quality barely moved Explore picks,
+  whose candidates all sit near the top of their editions, and outweighed diversity on the Interest path.
+  A window whose papers share one pre-read quality, such as a journal Slot, is decided by coverage.
+  Diversity and quality modes keep their order. Each pick records `diversity_rank` and `quality_rank`, and
+  its `score` is the rank-based score.
 
 ### Deprecated
 
