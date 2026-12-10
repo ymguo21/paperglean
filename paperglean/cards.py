@@ -52,7 +52,9 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
     clusters = db.paper_clusters(row["paper_id"] for row in rows if row["path"] == "explore")
     for row in rows:
         output = json.loads(row["output_json"])
-        topic_id = row["topic_id"] if row["topic_id"] in topics else None
+        # The topic the Card was moved to when that topic was first activated, otherwise its Screening's.
+        shown = row["relabeled_topic"] or row["topic_id"]
+        topic_id = shown if shown in topics else None
         selection = json.loads(row["selection_json"]) if row["selection_json"] else {}
         method = selection.get("method")
         # Coverage and Select record Interest. Earlier Cards expose the gate score.

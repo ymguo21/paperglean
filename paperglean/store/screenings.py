@@ -4,7 +4,7 @@ import json
 from datetime import date
 from typing import Any
 
-from paperglean.store.base import CHUNK, StoreBase
+from paperglean.store.base import CHUNK, SHOWN_TOPIC, StoreBase
 from paperglean.store.encoding import placeholders
 from paperglean.store.feedback import DISLIKED, ENGAGED
 from paperglean.store.research_map import PASSED_OVER
@@ -151,13 +151,40 @@ class ScreeningQueries(StoreBase):
             ids = paper_ids[start:start + CHUNK]
             cards.update((row["paper_id"], dict(row)) for row in self.conn.execute(
                 f"""
-                SELECT s.paper_id, s.topic_id, s.path, s.run_date, s.card_no, s.quality, f.interest,
-                       f.quality AS reader_quality, f.note, COALESCE(f.read, 0) AS read
+                SELECT s.paper_id, {SHOWN_TOPIC} AS topic_id, s.path, s.run_date, s.card_no, s.quality,
+                       f.interest, f.quality AS reader_quality, f.note, COALESCE(f.read, 0) AS read
                 FROM screenings s LEFT JOIN feedback f USING (paper_id)
                 WHERE s.passed = 1 AND s.paper_id IN ({placeholders(ids)})
                 """, ids,
             ))
         return cards
+
+    def other_cards(self, topic_ids: tuple[str, ...]) -> list[int]:
+        """Passed Screenings shown as Other: their shown topic (`SHOWN_TOPIC`) is none of `topic_ids`, oldest first."""
+        outside = f"{SHOWN_TOPIC} NOT IN ({placeholders(topic_ids)})" if topic_ids else "1"
+        return [row[0] for row in self.conn.execute(
+            f"""
+            SELECT s.paper_id FROM screenings s WHERE s.passed = 1 AND ({SHOWN_TOPIC} IS NULL OR {outside})
+            ORDER BY s.run_date, s.paper_id
+            """, topic_ids,
+        )]
+
+    def relabel_cards(self, paper_ids: list[int], topic_id: str) -> None:
+        """Show these Cards under `topic_id`; their Screening's own topic stays as it was."""
+        self.conn.executemany(
+            "UPDATE screenings SET relabeled_topic = ? WHERE paper_id = ?", [(topic_id, key) for key in paper_ids],
+        )
+
+    def activated_topics(self) -> set[str]:
+        """Every topic recorded as activated (`topic_activations`)."""
+        return {row[0] for row in self.conn.execute("SELECT topic_id FROM topic_activations")}
+
+    def record_activation(self, topic_id: str, run_date: date, relabeled: int) -> None:
+        """Record a topic's first activation and how many Cards it moved."""
+        self.conn.execute(
+            "INSERT INTO topic_activations (topic_id, activated_on, relabeled) VALUES (?, ?, ?)",
+            (topic_id, run_date.isoformat(), relabeled),
+        )
 
     def next_card_number(self, run_date: date) -> int:
         return self.conn.execute(

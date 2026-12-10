@@ -31,6 +31,13 @@ from when labels followed `output_language`, so they are named again in English.
 four tables any more, but they stay in the schema, with whatever rows a database holds, so no migration rewrites
 or drops user data and an older checkout can still open the file.
 
+Step 6 (`TOPIC_ACTIVATIONS_VERSION`) adds `screenings.relabeled_topic`, the topic a Card shown as Other was
+moved to when that topic was first activated, and `topic_activations`, each topic's first activation. It records
+every topic a Screening names (as its topic, its queue's topic or the gate's best topic) as activated on that
+Screening's date, so only topics activated afterwards move Cards (see
+[A topic's first activation](pipeline.md#a-topics-first-activation)). It adds a column and a table and rewrites
+nothing.
+
 ## Add a migration
 
 1. Change `paperglean/resources/schema.sql` so it describes the new latest schema. It stays the

@@ -430,7 +430,7 @@ def test_cards_explain_recorded_and_older_selections(mapped):
     assert recorded["neighbors"][0]["topic"] == "Topic Alpha"
     assert recorded["screening"] == {
         "topic_id": None, "topic": "Other", "matches": False, "reason": OUTPUT["topic"]["reason"],
-        "adjacent": True, "queue_topic_id": "t_alpha", "queue_topic": "Topic Alpha",
+        "adjacent": True, "queue_topic_id": "t_alpha", "queue_topic": "Topic Alpha", "relabeled_to": None,
     }
     assert not legacy["recorded"] and legacy["method"] == "interest"
     assert legacy["screening"]["matches"] is True and legacy["screening"]["adjacent"] is False

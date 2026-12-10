@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,7 +12,9 @@ import pytest
 from paperglean.attributes import ConstantInterest, RunContext, load_attributes
 from paperglean.attributes.base import InterestScore
 from paperglean.config import load_settings
-from paperglean.daily import FILLED_NOTICE, DailyRun, open_run, plan_round, regate_rejections, screen_slots
+from paperglean.daily import (
+    FILLED_NOTICE, DailyRun, open_run, plan_round, regate_rejections, relabel_other_cards, screen_slots,
+)
 from paperglean.models import Bucket, Extraction, ExtractionMethod, Screening, SourceRecord, Status
 from paperglean.pipeline.queues import QueuePlan, open_queues, plan_queues
 from paperglean.pipeline.state import QueueStats, RunStats, TopicStats
@@ -137,6 +140,9 @@ def test_run_stats_keep_the_stored_key_order():
     ]
     stats.research_map = {"status": "too_small"}
     assert stats.to_json()["discovery"] == {"map": {"status": "too_small"}}
+    stats.regated = {"checked": 0, "carded": 0, "cards": []}
+    stats.relabeled = {"t_new": 2}
+    assert list(stats.to_json())[-2:] == ["regated", "relabeled"]
 
     outage_first = RunStats.start("2026-11-21", (), {})
     outage_first.count_usage(ScreeningError("Down", transient=True))
@@ -489,3 +495,80 @@ def test_regating_never_unpublishes_a_card_when_the_floor_rises(inputs):
         regate_rejections(run)
         assert run.stats.regated == {"checked": 0, "carded": 0, "cards": []}
         assert db.get_paper(card).status == Status.CARDED
+
+
+def _screened(db, title, topic_id, *, passed=1, card_no=None, run_date=DAY - timedelta(days=3)):
+    paper_id = db.upsert_paper(_record(title))
+    db.conn.execute(
+        """
+        INSERT INTO screenings (paper_id, run_date, path, queue, queue_topic, llm_model, profile_hash, output_json,
+                                quality, topic_id, passed, card_no)
+        VALUES (?, ?, 'interest', 'interest.arxiv', 't_icl', 'm', 'h', '{}', 4, ?, ?, ?)
+        """, (paper_id, run_date.isoformat(), topic_id, passed, card_no),
+    )
+    return paper_id
+
+
+def test_a_topics_first_activation_moves_the_other_cards_its_membership_model_takes(tmp_path):
+    with Database(tmp_path / "paperglean.sqlite3") as db:
+        ids = {
+            "other": _screened(db, "Other card", None, card_no=1),
+            "inactive": _screened(db, "Card of a topic since deactivated", "t_old", card_no=2),
+            "outside": _screened(db, "Other card no new topic takes", None, card_no=3),
+            "placed": _screened(db, "Card placed under an active topic", "t_icl", card_no=4),
+            "rejected": _screened(db, "Rejected Screening", None, passed=0),
+            "newer": _screened(db, "Other card for the second new topic", None, card_no=5),
+            "seed": _screened(db, "Other card now a seed of the new topic", None, card_no=6),
+        }
+        db.record_activation("t_icl", DAY - timedelta(days=30), 0)
+        seeds = {"t_new": ("title: Other card now a seed of the new topic",)}
+
+        def topic(key):
+            return SimpleNamespace(id=key, seeds=seeds.get(key, ()))
+
+        topics = [topic(key) for key in ("t_icl", "t_new", "t_newer")]
+        run = SimpleNamespace(db=db, profile=SimpleNamespace(active_topics=topics), run_date=DAY,
+                              stats=SimpleNamespace(relabeled=None))
+        models = SimpleNamespace(topics=dict.fromkeys(("t_icl", "t_new", "t_newer")))
+        # Each paper is a Member of one topic at most, the one Membership gives it; Seeds are nobody's Members.
+        found = {
+            "t_icl": {ids["outside"]: .9},
+            "t_new": {ids["other"]: .8, ids["inactive"]: .7, ids["placed"]: .6, ids["rejected"]: .9},
+            "t_newer": {ids["newer"]: .7},
+        }
+
+        def shown():
+            return {row[0]: row[1] for row in db.conn.execute("SELECT paper_id, relabeled_topic FROM screenings")}
+
+        relabel_other_cards(run, models, found)
+        assert run.stats.relabeled == {"t_new": 3, "t_newer": 1}
+        # Only Cards shown as Other move, to the topic whose Member or Seed they are: not a Card placed under an active
+        # topic, nor a rejected Screening.
+        assert shown() == {
+            ids["other"]: "t_new", ids["inactive"]: "t_new", ids["outside"]: None, ids["placed"]: None,
+            ids["rejected"]: None, ids["newer"]: "t_newer", ids["seed"]: "t_new",
+        }
+        # The Screening's own topic stays.
+        screened = db.conn.execute("SELECT topic_id FROM screenings WHERE paper_id = ?", (ids["inactive"],))
+        assert screened.fetchone()[0] == "t_old"
+        activations = db.conn.execute("SELECT topic_id, activated_on, relabeled FROM topic_activations ORDER BY 1")
+        assert [tuple(row) for row in activations] == [
+            ("t_icl", str(DAY - timedelta(days=30)), 0), ("t_new", str(DAY), 3), ("t_newer", str(DAY), 1),
+        ]
+
+        # Once per topic: a later run moves nothing, even a Card the topic's Membership Model takes only now, and so
+        # does a topic deactivated and activated again.
+        before = shown()
+        found["t_new"][ids["outside"]] = found["t_icl"].pop(ids["outside"])
+        for active in (("t_icl", "t_newer"), ("t_icl", "t_new", "t_newer")):
+            run.profile.active_topics = [topic(key) for key in active]
+            run.stats.relabeled = None
+            relabel_other_cards(run, models, found)
+            assert run.stats.relabeled is None and shown() == before
+
+        # A topic without a trained Membership Model waits for one; it is recorded once a run trains it.
+        run.profile.active_topics.append(topic("t_unseeded"))
+        relabel_other_cards(run, models, found)
+        assert "t_unseeded" not in db.activated_topics()
+        relabel_other_cards(run, SimpleNamespace(topics={**models.topics, "t_unseeded": None}), found)
+        assert run.stats.relabeled == {"t_unseeded": 0} and "t_unseeded" in db.activated_topics()

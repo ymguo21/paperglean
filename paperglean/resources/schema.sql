@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
     selection_json TEXT,
+    relabeled_topic TEXT,
     CHECK (queue GLOB path || '.?*'),
     UNIQUE (run_date, card_no)
 );
@@ -175,6 +176,14 @@ CREATE TABLE IF NOT EXISTS diversity_checks (
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_cached INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0
+);
+
+-- Each topic's first activation: the run date a daily run first trained its Membership Model while the topic was
+-- active, and how many Cards shown as Other that run moved to it (`screenings.relabeled_topic`).
+CREATE TABLE IF NOT EXISTS topic_activations (
+    topic_id TEXT PRIMARY KEY,
+    activated_on TEXT NOT NULL,
+    relabeled INTEGER NOT NULL DEFAULT 0 CHECK (relabeled >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);

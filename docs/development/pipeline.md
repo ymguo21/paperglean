@@ -33,6 +33,7 @@ try:
     embed_new_papers(run, client)
     models = train_membership_models(run, client, seed_resolver, gate_dir, seeds)
     found = find_members(run, models)
+    relabel_other_cards(run, models, found)
     update_research_map(run)
     attributes = load_attributes(settings)
     ctx = update_attributes(run, attributes, found, models)
@@ -65,13 +66,14 @@ names.
 | 3 | `embed_new_papers` | `papers` without a vector; the shared embedding cache | `embeddings`, `papers.status` (`embedded`), `user/shared/embeddings.sqlite3`. Stats: `embedded`, `embedding_cache_hits`, `embedding_retries` | — |
 | 4 | `train_membership_models` | `papers`, `embeddings`, `screenings` (screening agreement), seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` | Membership Models, or `None` |
 | 5 | `find_members` | `embeddings`, Membership Models, `screenings` (where each screened paper was placed) | Stats: `topics.<id>.members` | Each topic's Members and their probabilities |
-| 6 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
-| 7 | `update_attributes` | Feedback, embeddings, Cluster kinds and Quality scores | `data/interest.json` validation report and Quality calibration. Stats `attributes.<name>`, `llm` | `RunContext` with Members and Membership Models |
-| 8 | `regate_rejections` | Screenings rejected for `low_quality` in the coverage window; the Quality calibration | `screenings` (`passed`, `reject_reason`, `card_no`), `papers.status` (`rejected` → `carded`). Stats `regated` | — |
-| 9 | `plan_round` | Screenings of the run date | Per-Slot counters under `queues.<slot>` | `QueuePlan` |
-| 10 | `screen_slots` | Members, venue facts, covered Cards, embeddings, attributes and plan. Full text and the Screening provider | Screenings and selection records, extractions and paper statuses. Stats `topics.<id>`, `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
-| 11 | `label_new_clusters` | Clusters behind today's Explore Cards | Cluster labels. Stats `cluster_labels`, `llm` | — |
-| 12 | `publish_cards` | Passed Screenings of the run date | Card numbers and `carded` status. Finishes the run as `succeeded` | — |
+| 6 | `relabel_other_cards` | Membership Models and Members, `topic_activations`, passed `screenings` shown as Other | `screenings.relabeled_topic`, `topic_activations`. Stats: `relabeled` | — |
+| 7 | `update_research_map` | `papers`, `embeddings`, `research_map` | `research_map`, `clusters`, `paper_clusters`. Stats: `research_map` | — |
+| 8 | `update_attributes` | Feedback, embeddings, Cluster kinds and Quality scores | `data/interest.json` validation report and Quality calibration. Stats `attributes.<name>`, `llm` | `RunContext` with Members and Membership Models |
+| 9 | `regate_rejections` | Screenings rejected for `low_quality` in the coverage window; the Quality calibration | `screenings` (`passed`, `reject_reason`, `card_no`), `papers.status` (`rejected` → `carded`). Stats `regated` | — |
+| 10 | `plan_round` | Screenings of the run date | Per-Slot counters under `queues.<slot>` | `QueuePlan` |
+| 11 | `screen_slots` | Members, venue facts, covered Cards, embeddings, attributes and plan. Full text and the Screening provider | Screenings and selection records, extractions and paper statuses. Stats `topics.<id>`, `queues.<slot>`, `llm`, `llm_first_call`, `llm_unavailable` | — |
+| 12 | `label_new_clusters` | Clusters behind today's Explore Cards | Cluster labels. Stats `cluster_labels`, `llm` | — |
+| 13 | `publish_cards` | Passed Screenings of the run date | Card numbers and `carded` status. Finishes the run as `succeeded` | — |
 
 ### Members
 
@@ -89,6 +91,21 @@ topic could never show it), and otherwise to the highest probability. The venue 
 own (`read.screened_venue`). `find_members` recomputes the Members
 every run, keeping every accepting topic's probability in `run.accepted`. Screened Members stay Members: they
 are not screened again, but they count in the topic's coverage (below).
+
+### A topic's first activation
+
+A Card's topic on the page is its Screening's, and a Screening only knows the topics active when it ran, so a
+Card from before a topic existed stays **Other** even when it belongs there. The first run that trains a topic's
+Membership Model while it is active (`relabel_other_cards`) moves to it the passed Screenings shown as Other
+whose paper is now its Member or one of its Seeds (Seeds are nobody's Members, and a topic proposed by `discover`
+often takes them from such Cards), records the topic in `topic_activations` with the count, and never moves
+Cards for it again, even after it is deactivated and activated again. A topic any Screening named before topics were
+recorded (schema version 6) counts as activated already. No LLM is called: Membership decides, as it does for
+every unread paper. The move sets `screenings.relabeled_topic` and keeps the Screening's own `topic_id`. Queries
+that label a Card by topic read `SHOWN_TOPIC` (the moved topic, else the Screening's): the Cards page and its
+summary, `discover`, the quality review and the map's Cards. Membership preferences (`placed_topics`), the
+Screening agreement behind `screening_often_disagrees`, selection, coverage and the Interest model, which counts
+a Card for the Slot that picked it, read the Screening or nothing, so the move changes none of them.
 
 ### Attributes
 
@@ -313,6 +330,7 @@ second daily or extra run fails at once with "A daily run is already active".
 | `topics` | object, optional | One entry per active topic while the Interest path is on, see below |
 | `attributes` | object, optional | Each attribute's `update` statistics by name (`quality`, `interest`), after `diversity`, which is always `{skipped, llm}` with no calls since Diversity labels were retired |
 | `regated` | object, optional | [Re-gating](#re-gating): `checked` (low-Quality rejections of the window decided again), `carded` (of those, now Cards) and `cards` (their refs `YYYY-MM-DD/N`). Missing from runs stored before it was added |
+| `relabeled` | object, optional | [A topic's first activation](#a-topics-first-activation): each topic this run activated for the first time, with the number of Cards shown as Other it moved to it. Only on such runs |
 
 A `topics` entry, in stored order:
 

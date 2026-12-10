@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Any
 
-from paperglean.store.base import StoreBase
+from paperglean.store.base import SHOWN_TOPIC, StoreBase
 from paperglean.store.encoding import placeholders
 from paperglean.store.records import Feedback
 
@@ -134,14 +134,15 @@ class FeedbackQueries(StoreBase):
         ]
 
     def engaged_outside_topics(self, topic_ids: tuple[str, ...], limit: int | None = None) -> list[dict[str, Any]]:
-        """Published cards the user engaged with (`ENGAGED`) that screening placed outside the given topics.
+        """Published cards the user engaged with (`ENGAGED`) that are shown outside the given topics.
 
-        A card counts when its screening `topic_id` is null or not one of `topic_ids`, whichever path picked
-        it. Rows are newest first (run date, then card number) and have paper_id, run_date, card_no, path,
-        interest, deep_marked, screened_topic (the screening topic id, possibly an inactive one),
-        suggested_topic, queue_topic, output_json, and the paper's title and url.
+        A card counts when its shown topic (`SHOWN_TOPIC`: the topic it was moved to when that topic was first
+        activated, else its Screening's) is null or not one of `topic_ids`, whichever path picked it. Rows are
+        newest first (run date, then card number) and have paper_id, run_date, card_no, path, interest,
+        deep_marked, screened_topic (the screening topic id, possibly an inactive one), suggested_topic,
+        queue_topic, output_json, and the paper's title and url.
         """
-        outside = f"s.topic_id NOT IN ({placeholders(topic_ids)})" if topic_ids else "1"
+        outside = f"{SHOWN_TOPIC} NOT IN ({placeholders(topic_ids)})" if topic_ids else "1"
         return [
             {**row, "deep_marked": bool(row["deep_marked"])}
             for row in map(dict, self.conn.execute(
@@ -150,7 +151,7 @@ class FeedbackQueries(StoreBase):
                        f.deep_marked_at IS NOT NULL AS deep_marked, s.topic_id AS screened_topic,
                        s.suggested_topic, s.queue_topic, s.output_json, p.title, p.url
                 FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = f.paper_id
-                WHERE s.card_no IS NOT NULL AND {ENGAGED} AND (s.topic_id IS NULL OR {outside})
+                WHERE s.card_no IS NOT NULL AND {ENGAGED} AND ({SHOWN_TOPIC} IS NULL OR {outside})
                 ORDER BY s.run_date DESC, s.card_no DESC
                 LIMIT ?
                 """,
@@ -188,13 +189,13 @@ class FeedbackQueries(StoreBase):
         )]
 
     def reading_counts_by_topic(self, topic_ids: tuple[str, ...], since: str, until: str) -> list[dict[str, Any]]:
-        """Card and feedback counts per active topic (None for cards outside them).
+        """Card and feedback counts per active topic the cards are shown under (None for cards outside them).
 
         Each row has topic, cards, rated, read, deep_done, deep_pending, mean_interest and rated_last_7_days,
         the cards rated between the ISO timestamps `since` and `until`.
         """
         topic_expression = (
-            f"CASE WHEN s.topic_id IN ({placeholders(topic_ids)}) THEN s.topic_id END" if topic_ids else "NULL"
+            f"CASE WHEN {SHOWN_TOPIC} IN ({placeholders(topic_ids)}) THEN {SHOWN_TOPIC} END" if topic_ids else "NULL"
         )
         return [dict(row) for row in self.conn.execute(
             f"""

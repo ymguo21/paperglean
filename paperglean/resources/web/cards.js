@@ -733,15 +733,18 @@ function whyPanel(card) {
   }
 
   const screening = why.screening;
+  // A card Screening left outside your topics, moved to a topic when that topic was first activated.
+  const moved = screening.relabeled_to ? node("span", "why-muted",
+    ` · now under ${screening.relabeled_to}, whose Membership Model took it when the topic was first activated`) : "";
   if (screening.adjacent) {
     const placed = screening.topic_id
       ? ["Placed under ", node("strong", "", screening.topic)]
       : ["Placed outside your topics"];
     const from = node("span", "why-muted", ` · from the ${screening.queue_topic} queue, not counted toward its quota`);
-    const detail = row("Screening", adjacentTag(screening), " ", ...placed, from, ` — ${screening.reason}`);
+    const detail = row("Screening", adjacentTag(screening), " ", ...placed, from, moved, ` — ${screening.reason}`);
     detail.classList.add("why-adjacent");
   } else {
-    row("Screening", node("strong", "", screening.topic), ` — ${screening.reason}`);
+    row("Screening", node("strong", "", screening.topic), moved, ` — ${screening.reason}`);
   }
 
   panel.append(grid);
