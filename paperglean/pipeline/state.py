@@ -146,6 +146,8 @@ class RunStats:
     attributes: dict[str, dict[str, Any]] | None = None
     # Low-Quality rejections of the coverage window decided again (`checked`) and published (`carded`, `cards`).
     regated: dict[str, Any] | None = None
+    # Each topic this run activated for the first time, with the Cards shown as Other it moved to it.
+    relabeled: dict[str, int] | None = None
     # Stored statistics list `llm_unavailable` first when an outage came before any LLM call was counted.
     _unavailable_first: bool = field(default=False, repr=False)
 
@@ -206,4 +208,6 @@ class RunStats:
             data["attributes"] = self.attributes
         if self.regated is not None:
             data["regated"] = self.regated
+        if self.relabeled is not None:
+            data["relabeled"] = self.relabeled
         return data

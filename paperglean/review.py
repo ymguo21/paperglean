@@ -111,13 +111,16 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
                 "dimensions": {name: screened[name] for name in _DIMENSIONS if name in screened},
                 "reason": screened["reason"],
             })
-        if row["interest"] in (4, 5) and row["topic_id"] not in active_topics:
+        # The topic the Card is shown under: the one it was moved to when that topic was first activated, else its
+        # Screening's.
+        shown = row["relabeled_topic"] or row["topic_id"]
+        if row["interest"] in (4, 5) and shown not in active_topics:
             new_topics.append({
                 **record, "interest": row["interest"], "suggested_topic": row["suggested_topic"],
                 "cluster": clusters.get(row["paper_id"]),
             })
-        if row["interest"] in (1, 2) and row["topic_id"] in active_topics:
-            broad_topics.append({**record, "interest": row["interest"], "topic_id": row["topic_id"]})
+        if row["interest"] in (1, 2) and shown in active_topics:
+            broad_topics.append({**record, "interest": row["interest"], "topic_id": shown})
         if (cutoff and row["bucket"] == "conference" and row["rating_mean"] is not None
                 and row["llm_model"] == model and row["paper_date"] > cutoff.isoformat()):
             reviews[f"{row['venue']} {row['venue_year']}"].append((pair[0], row["rating_mean"]))

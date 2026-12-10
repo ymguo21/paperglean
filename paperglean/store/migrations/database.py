@@ -171,6 +171,36 @@ def _add_diversity_labels(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+# Version 6: the topic a Card shown as Other was moved to when that topic was first activated, and each topic's
+# first activation. Every topic a Screening names (placed under, queued for or scored best by the gate) was active
+# before this step, so it is recorded as activated on its first Screening's date, and never moves Cards.
+TOPIC_ACTIVATIONS_VERSION = 6
+_TOPIC_ACTIVATIONS = (
+    "ALTER TABLE screenings ADD COLUMN relabeled_topic TEXT",
+    """
+    CREATE TABLE IF NOT EXISTS topic_activations (
+        topic_id TEXT PRIMARY KEY,
+        activated_on TEXT NOT NULL,
+        relabeled INTEGER NOT NULL DEFAULT 0 CHECK (relabeled >= 0)
+    )
+    """,
+    """
+    INSERT INTO topic_activations (topic_id, activated_on)
+    SELECT topic_id, MIN(run_date) FROM (
+        SELECT topic_id, run_date FROM screenings WHERE topic_id IS NOT NULL
+        UNION ALL SELECT queue_topic, run_date FROM screenings WHERE queue_topic IS NOT NULL
+        UNION ALL SELECT gate_topic_id, run_date FROM screenings WHERE gate_topic_id IS NOT NULL
+    ) GROUP BY topic_id
+    """,
+)
+
+
+def _add_topic_activations(conn: sqlite3.Connection) -> None:
+    """Add the topic a Card was moved to, and record every topic the Screenings name as already activated."""
+    for statement in _TOPIC_ACTIVATIONS:
+        conn.execute(statement)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
@@ -179,6 +209,8 @@ MIGRATIONS = (
     Migration(RESERVE_VERSION, "Add the Reserve", _add_reserve),
     Migration(QUALITY_VERSION, "Add deep-read scores and the Quality calibration", _quality_tables),
     Migration(DIVERSITY_VERSION, "Add Diversity labels", _add_diversity_labels),
+    Migration(TOPIC_ACTIVATIONS_VERSION, "Record topic activations and the topic a Card was moved to",
+              _add_topic_activations),
 )
 
 DATABASE = Schema(

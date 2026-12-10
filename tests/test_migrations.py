@@ -24,6 +24,8 @@ from paperglean.store.migrations.database import DATABASE, RESERVE_VERSION
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "db"
 CURRENT = (RESOURCES / "schema.sql").read_text(encoding="utf-8")
+# What the last code before versioning wrote: version 1, frozen. Later steps add columns it never had.
+VERSION_1 = (ROOT / "paperglean" / "store" / "migrations" / "baseline_v1.sql").read_text(encoding="utf-8")
 
 
 def _schema(commit: str) -> str:
@@ -130,7 +132,7 @@ SHAPES = {
     "fresh 3784ce8 (per-venue queues)": (_fresh("3784ce8"), True),
     "fresh 3784ce8 opened by 72a94bc": (_then_current_code(_fresh("3784ce8")), False),
     "evolved through every script": (_evolved_with_scripts, True),
-    "unversioned current": (lambda conn: _create(conn, CURRENT), False),
+    "unversioned version 1": (lambda conn: _create(conn, VERSION_1), False),
 }
 
 
@@ -180,6 +182,41 @@ def _build(path: Path, shape) -> None:
         assert schema_version(conn) == 0
 
 
+def test_version_6_records_every_topic_a_screening_names_as_activated(tmp_path, fresh_snapshot):
+    path = tmp_path / "paperglean.sqlite3"
+    with Database(path) as db:
+        db.conn.execute("ALTER TABLE screenings DROP COLUMN relabeled_topic")
+        db.conn.execute("DROP TABLE topic_activations")
+        db.conn.execute("PRAGMA user_version = 5")
+        rows = [  # paper, run date, Screening's topic, the queue's topic, the gate's best topic
+            (1, "2026-11-22", "t_placed", "t_queue", None), (2, "2026-11-20", None, "t_queue", "t_gate"),
+            (3, "2026-11-21", "t_placed", None, None), (4, "2026-11-19", None, None, None),
+        ]
+        for paper_id, run_date, topic_id, queue_topic, gate_topic in rows:
+            _insert(db.conn, "papers", {
+                "id": paper_id, "norm_title": f"paper{paper_id}", "title": f"Paper {paper_id}", "abstract": "A",
+                "authors_json": "[]", "paper_date": "2026-11-18", "first_seen_at": "t", "bucket": "arxiv",
+                "url": "https://example.test", "status": "carded", "updated_at": "t",
+            })
+            path_name = "interest" if queue_topic else "explore"
+            _insert(db.conn, "screenings", {
+                "paper_id": paper_id, "run_date": run_date, "path": path_name, "queue": f"{path_name}.arxiv",
+                "queue_topic": queue_topic, "gate_topic_id": gate_topic, "topic_id": topic_id, "llm_model": "m",
+                "profile_hash": "h", "output_json": "{}", "quality": 4, "passed": 1,
+            })
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest == 6
+        assert schema_snapshot(db.conn) == fresh_snapshot
+        activations = db.conn.execute("SELECT topic_id, activated_on, relabeled FROM topic_activations ORDER BY 1")
+        # Each topic on the date of the first Screening that names it, in any of the three roles.
+        assert [tuple(row) for row in activations] == [
+            ("t_gate", "2026-11-20", 0), ("t_placed", "2026-11-21", 0), ("t_queue", "2026-11-20", 0),
+        ]
+        assert db.activated_topics() == {"t_gate", "t_placed", "t_queue"}
+        assert [tuple(row) for row in db.conn.execute("SELECT DISTINCT relabeled_topic FROM screenings")] == [(None,)]
+    assert not list(tmp_path.glob("*.bak"))  # Nothing is rewritten, so nothing is backed up.
+
+
 def test_a_fresh_database_starts_at_the_latest_version(tmp_path):
     with Database(tmp_path / "fresh.sqlite3") as db:
         assert db.schema_version == DATABASE.latest
@@ -209,6 +246,10 @@ def test_every_historical_shape_migrates_to_the_fresh_schema(tmp_path, fresh_sna
         # Interest screenings from before per-venue queues record their topic.
         screenings = conn.execute("SELECT paper_id, card_no, queue_topic FROM screenings ORDER BY paper_id")
         assert [tuple(row) for row in screenings] == [(1, 1, "topic-a"), (2, 2, "topic-a")]
+        # The topic the Screenings name was active before topics were recorded; no Card was moved.
+        activations = conn.execute("SELECT topic_id, activated_on, relabeled FROM topic_activations").fetchall()
+        assert [tuple(row) for row in activations] == [("topic-a", "2026-11-21", 0)]
+        assert conn.execute("SELECT DISTINCT relabeled_topic FROM screenings").fetchall() == [(None,)]
         # The repaired constraints accept a rejected screening without a gate score.
         conn.execute("""
             INSERT INTO papers (id, norm_title, title, abstract, authors_json, paper_date, first_seen_at,

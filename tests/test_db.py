@@ -115,7 +115,7 @@ def test_tables_and_wal(tmp_path):
             "papers", "embeddings", "extractions", "screenings", "feedback", "runs",
             "research_map", "clusters", "paper_clusters", "reserve", "deep_read_scores",
             "quality_calibration",
-            "diversity_labels", "diversity_papers", "diversity_checks",
+            "diversity_labels", "diversity_papers", "diversity_checks", "topic_activations",
         }
         assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert db.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
@@ -124,7 +124,9 @@ def test_tables_and_wal(tmp_path):
 def test_opening_an_older_database_adds_the_selection_column(tmp_path):
     path = tmp_path / "old.sqlite3"
     with Database(path) as db:
+        # A database from before versioning has neither column; later steps add the topic a Card was moved to.
         db.conn.execute("ALTER TABLE screenings DROP COLUMN selection_json")
+        db.conn.execute("ALTER TABLE screenings DROP COLUMN relabeled_topic")
         db.conn.execute("PRAGMA user_version = 0")
     with Database(path) as db, Database(path) as again:
         columns = [row["name"] for row in again.conn.execute("PRAGMA table_info(screenings)")]

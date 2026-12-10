@@ -6,6 +6,10 @@ from contextlib import contextmanager
 
 # IN lists over many ids are bound in chunks of this size.
 CHUNK = 500
+# The topic a Card is shown under, for the alias `s` of `screenings`: the topic it was moved to when that topic was
+# first activated (`relabeled_topic`), otherwise the one its Screening placed it under. It labels Cards only:
+# Membership, selection, coverage and the Interest model read the Screening's own `topic_id` or none.
+SHOWN_TOPIC = "COALESCE(s.relabeled_topic, s.topic_id)"
 
 
 class StoreBase:

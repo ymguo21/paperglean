@@ -191,7 +191,9 @@
         "screening": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["topic_id", "topic", "matches", "reason", "adjacent", "queue_topic_id", "queue_topic"],
+          "required": [
+            "topic_id", "topic", "matches", "reason", "adjacent", "queue_topic_id", "queue_topic", "relabeled_to"
+          ],
           "properties": {
             "topic_id": {"type": ["string", "null"]},
             "topic": {"type": "string"},
@@ -199,7 +201,8 @@
             "reason": {"type": "string"},
             "adjacent": {"type": "boolean"},
             "queue_topic_id": {"type": ["string", "null"]},
-            "queue_topic": {"type": ["string", "null"]}
+            "queue_topic": {"type": ["string", "null"]},
+            "relabeled_to": {"type": ["string", "null"]}
           }
         }
       }

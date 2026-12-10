@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The first daily run after a topic is activated moves to it the Cards shown as **Other** that its Membership
+  Model takes, as Membership does for unread papers, and those that are its own Seeds; no LLM is called. They show under the topic on the Cards
+  page and in its summary, `discover` and the quality review stop counting them outside your topics, and a
+  card's Why keeps the Screening's own topic and says where it was moved. Selection, coverage, Membership and
+  the Interest model are unchanged. Each topic does this once: activating it again later moves nothing, and
+  every topic a Screening named before the upgrade counts as activated already. The run's statistics list each
+  topic it activated under `relabeled`, with the Cards it moved. The database moves to schema version 6, which
+  adds `screenings.relabeled_topic` and `topic_activations`.
+
 ### Changed
 
 - The Interest model is switched on for each topic separately. A topic's Slots draw Interest tiers once

@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from paperglean.store.base import CHUNK, StoreBase
+from paperglean.store.base import CHUNK, SHOWN_TOPIC, StoreBase
 from paperglean.store.encoding import FLOAT16, placeholders, utc_now
 from paperglean.store.feedback import DISLIKED, ENGAGED
 from paperglean.store.records import Cluster, ResearchMap
@@ -234,12 +234,12 @@ class ResearchMapQueries(StoreBase):
     def rated_cluster_cards(self) -> list[dict[str, Any]]:
         """Interest-rated cards of clustered papers, highest rating and newest first.
 
-        Each row has cluster_id, run_date, card_no, paper_id, path, topic_id, suggested_topic, interest, title
-        and url.
+        Each row has cluster_id, run_date, card_no, paper_id, path, topic_id (the shown topic, `SHOWN_TOPIC`),
+        suggested_topic, interest, title and url.
         """
         return [dict(row) for row in self.conn.execute(
-            """
-            SELECT pc.cluster_id, s.run_date, s.card_no, s.paper_id, s.path, s.topic_id, s.suggested_topic,
+            f"""
+            SELECT pc.cluster_id, s.run_date, s.card_no, s.paper_id, s.path, {SHOWN_TOPIC} AS topic_id, s.suggested_topic,
                    f.interest, p.title, p.url
             FROM feedback f
             JOIN screenings s ON s.paper_id = f.paper_id AND s.card_no IS NOT NULL
