@@ -123,7 +123,7 @@ def test_users_have_independent_servers_tokens_and_card_data(server, cards_db):
 
 @pytest.fixture
 def post_feedback(server):
-    status, _, page = request(server, "GET", "/")
+    status, _, page = request(server, "GET", "/card")
     assert status == 200
     token = re.search(rb'name="paperglean-token" content="([^"]+)"', page)[1].decode()
     assert token != "__PAPERGLEAN_TOKEN__"
@@ -244,11 +244,22 @@ def test_map_routes_have_strict_security_headers(server, path, media):
         assert b'<html lang="en">' in body and b'<a href="/map" id="nav-map" aria-current="page">Map</a>' in body
         assert b"__PAPERGLEAN_TOKEN__" not in body and b"<canvas" in body
     assert request(server, "GET", path, headers={"Host": f"other.test:{server.server_port}"})[0] == 403
-    assert b'<a href="/map" id="nav-map">Map</a>' in request(server, "GET", "/")[2]
+    assert b'<a href="/map" id="nav-map">Map</a>' in request(server, "GET", "/card")[2]
+
+
+@pytest.mark.parametrize(("path", "location"), [
+    ("/", "/card"), (f"/?date={DAY}", f"/card?date={DAY}"), ("/?unread=1", "/card?unread=1"),
+])
+def test_home_sends_the_reader_to_the_cards_page_with_its_view(server, path, location):
+    # `/` is kept for a reader's intro page; until there is one, it opens Cards on the same date or unread view.
+    status, headers, body = request(server, "GET", path)
+    assert (status, headers["Location"], body) == (302, location, b"")
+    assert headers["Cache-Control"] == "no-store"
+    assert request(server, "GET", path, headers={"Host": f"other.test:{server.server_port}"})[0] == 403
 
 
 def test_cards_and_map_share_one_header_and_apply_the_theme_before_painting():
-    pages = [(RESOURCES / "web" / name).read_text() for name in ("index.html", "map.html")]
+    pages = [(RESOURCES / "web" / name).read_text() for name in ("cards.html", "map.html")]
 
     def shared(page):
         leading = page[page.index('<div class="topbar-leading">'):page.index("</nav>", page.index('class="segmented page-nav"'))]
@@ -275,7 +286,8 @@ def test_pages_name_the_selection_values_apart_from_the_readers_ratings():
         assert text in cards and text in page
     for stale in ("from 0.6 to 1", "× prior", "Pre-read quality", "Screened Quality", "Screening Quality"):
         assert stale not in cards and stale not in page
-    for stale in ("Diversity", "Calibration", "top x%", "of its edition", "Area"):
+    for stale in ("Diversity", "Calibration", "top x%", "of its edition", "Area", "Quality share", "quality_share",
+                  "closer to covered"):
         assert stale not in page
 
 
@@ -287,7 +299,8 @@ def test_map_page_carries_the_feedback_token(server):
 
 def test_map_progress_rows_are_all_coverage_rows():
     page = (RESOURCES / "web" / "map.js").read_text()
-    for name in ('"Coverage"', '"All Members"', '"All papers"', '"High Quality"', '"High Interest"'):
+    for name in ('"Coverage"', '"All Members"', '"All papers"', "`High Quality (Top ${top})`",
+                 "`High Interest (Top ${top})`"):
         assert name in page
     # High Interest is always the top 30% by Interest; the engagement fallback is gone.
     for stale in ("Engaged / rated", "engaged`", "interest.rated", "interest.engaged", "target is", "can be larger"):
@@ -423,12 +436,12 @@ def test_page_carries_the_profiles_output_language(cards_db, language):
     paths, settings, _ = cards_db
     paths.profile.write_text(paths.profile.read_text().replace("output_language: en", f"output_language: {language}"))
     with serve_cards(paths, settings) as server:
-        status, _, page = request(server, "GET", "/")
+        status, _, page = request(server, "GET", "/card")
         assert status == 200
         assert f'<meta name="paperglean-language" content="{language}">'.encode() in page
         # A profile broken after the server started leaves the page in English; the card data reports the error.
         paths.profile.write_text("topics: [")
-        status, _, page = request(server, "GET", "/")
+        status, _, page = request(server, "GET", "/card")
         assert status == 200
         assert b'<meta name="paperglean-language" content="en">' in page
 
@@ -499,9 +512,9 @@ def test_health_distinguishes_database(server, cards_db, tmp_path):
 
 
 def test_host_is_local_for_get_and_post(server, post_feedback):
-    assert request(server, "GET", "/", headers={"Host": f"localhost:{server.server_port}"})[0] == 200
+    assert request(server, "GET", "/card", headers={"Host": f"localhost:{server.server_port}"})[0] == 200
     for host in ("example.test", "localhost", "127.0.0.1:65536"):
-        assert request(server, "GET", "/", headers={"Host": host})[0] == 403
+        assert request(server, "GET", "/card", headers={"Host": host})[0] == 403
         assert request(server, "GET", "/api/summary", headers={"Host": host})[0] == 403
         assert post_feedback({"ref": REF, "interest": 4}, Host=host)[0] == 403
     localhost = f"localhost:{server.server_port}"
@@ -684,13 +697,13 @@ def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
 
 
 def test_static_assets_and_traversal(server):
-    for path, media_type in (("/", "text/html"), ("/cards.css", "text/css"), ("/cards.js", "text/javascript")):
+    for path, media_type in (("/card", "text/html"), ("/cards.css", "text/css"), ("/cards.js", "text/javascript")):
         status, headers, body = request(server, "GET", path)
         assert status == 200
         assert headers["Content-Type"].startswith(media_type)
         assert headers["Cache-Control"] == "no-store"
         assert body
-    for path in ("/../settings.yaml", "/%2e%2e/settings.yaml", "/cards.js/../index.html"):
+    for path in ("/../settings.yaml", "/%2e%2e/settings.yaml", "/cards.js/../cards.html", "/cards.html", "/card/"):
         assert request(server, "GET", path)[0] == 404
 
 
@@ -706,8 +719,8 @@ def test_cli_reuses_server_and_passes_requested_date(monkeypatch, capsys):
     assert main(["web", "--date", str(DAY)]) == 0
     probe.assert_called_once_with(58371, user_paths().db)
     spawn.assert_not_called()
-    browser.assert_called_once_with(f"http://127.0.0.1:58371/?date={DAY}")
-    assert capsys.readouterr().out == f"http://127.0.0.1:58371/?date={DAY}\n"
+    browser.assert_called_once_with(f"http://127.0.0.1:58371/card?date={DAY}")
+    assert capsys.readouterr().out == f"http://127.0.0.1:58371/card?date={DAY}\n"
 
 
 def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, capsys):
@@ -735,7 +748,7 @@ def test_cli_starts_detached_server_and_prints_url_without_browser(monkeypatch, 
     assert probe.call_count == 3
     assert all(args == (9071, paths.db) for args, _ in probe.call_args_list)
     output = capsys.readouterr()
-    assert output.out == "http://127.0.0.1:9071/?unread=1\n"
+    assert output.out == "http://127.0.0.1:9071/card?unread=1\n"
     assert "Could not open a browser" in output.err
 
 

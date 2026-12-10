@@ -47,6 +47,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `interest.<feed id>=N`; an Interest round for one conference or journal is refused. Explore rounds
   are unchanged (`explore.<venue>=N`).
 - `published` is reserved and cannot be a plugin's venue id.
+- The Cards page is at `/card`, beside `/map`. `/` keeps the address for a reader's intro page and sends the
+  reader to Cards for now, with the same date or unread view; `paperglean web` prints and opens `/card`.
+- The map names the cut of its top rows, as in **High Quality (Top 30%)**. In a Topic the three rows are a
+  choice, as on Explore: **High Quality** or **High Interest** shows only the Members of that group, with the
+  Cards; **All Members** shows them all again. The layout does not move.
+- A Topic's map draws a line only from a covered Member to the Card that covers it, so a Member without a line
+  is not covered yet. An uncovered Member keeps its place at its true distance from its nearest Card, and a
+  Card's "covers" counts only covered Members. Each line in `/api/map/topic` says whether it is `covered`
+  (instead of its `coverage`), and each Member whether it is `high_quality` or `high_interest`.
+- Explore's **Quality share** is now **High Quality probability**, the name of what it measures: the chance
+  that one of a Cluster's papers is in the top 30% by Quality percentile, from its ICLR, ICML and NeurIPS
+  papers. The value is unchanged; the map's API calls it `quality_probability`.
 
 ## [1.5.1] - 2026-12-09
 

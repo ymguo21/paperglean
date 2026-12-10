@@ -401,7 +401,6 @@
 .k-borrowed { fill: none; stroke: var(--map-coverage); stroke-width: 1.2; stroke-dasharray: 2.5 2; }
 .k-seed { fill: var(--surface); stroke: var(--map-seed); stroke-width: 1.5; }
 .k-line { stroke: var(--map-coverage); stroke-width: 2.4; stroke-linecap: round; }
-.k-line.faint { opacity: .3; stroke-width: 1.2; }
 .k-ring { fill: none; stroke: var(--map-coverage); stroke-width: 2.2; stroke-linecap: round; }
 /* The legend's ring takes the selected row's colour, as the Cluster rings do. */
 .map-key[data-ring="quality"] .k-ring { stroke: var(--map-quality); }

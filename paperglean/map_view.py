@@ -51,10 +51,10 @@ MEMBER_RADIUS_RANGE = 7.5
 DECLUTTER_GAP = 1.5
 DECLUTTER_TOLERANCE = 0.3
 DECLUTTER_ROUNDS = 300
-# A Cluster's Quality share counts its papers from the conferences Quality percentiles are calibrated against, in
-# editions with in-venue signal; with fewer such papers than the minimum it is not computed.
+# A Cluster's High Quality probability counts its papers from the conferences Quality percentiles are calibrated
+# against, in editions with in-venue signal; with fewer such papers than the minimum it is not computed.
 CALIBRATION_VENUES = frozenset({"iclr", "icml", "neurips"})
-QUALITY_SHARE_MINIMUM = 20
+QUALITY_PROBABILITY_MINIMUM = 20
 # A paper is covered when some Card reaches the universe's cap tau for it; float32 rounding stays inside this.
 COVERED_TOLERANCE = 1e-6
 
@@ -325,12 +325,13 @@ def declutter(
     return positions
 
 
-def quality_shares(
+def quality_probabilities(
     pool: Sequence[VenueFacts], clusters: Mapping[int, int], top_fraction: float,
 ) -> dict[int, tuple[float | None, int]]:
-    """Each Cluster's Quality share and the papers it rests on: of its ICLR, ICML and NeurIPS papers in editions with
-    in-venue signal, the share whose Quality percentile is in the top `top_fraction`. None below
-    `QUALITY_SHARE_MINIMUM` papers. Every paper counts, not only the Explore candidates, which all passed its gate."""
+    """Each Cluster's High Quality probability and the papers it rests on: the chance that one of its ICLR, ICML and
+    NeurIPS papers, in editions with in-venue signal, has a Quality percentile in the top `top_fraction`, as the share
+    of those papers that do. None below `QUALITY_PROBABILITY_MINIMUM` papers. Every paper counts, not only the Explore
+    candidates, which all passed its gate."""
     percentiles = edition_percentiles([facts for facts in pool if facts.venue in CALIBRATION_VENUES])
     cut = round(1 - top_fraction, 12)
     found = defaultdict(list)
@@ -338,7 +339,7 @@ def quality_shares(
         if (cluster_id := clusters.get(paper_id)) is not None:
             found[cluster_id].append(round(value, 12) >= cut)
     return {
-        cluster_id: (sum(top) / len(top) if len(top) >= QUALITY_SHARE_MINIMUM else None, len(top))
+        cluster_id: (sum(top) / len(top) if len(top) >= QUALITY_PROBABILITY_MINIMUM else None, len(top))
         for cluster_id, top in found.items()
     }
 
@@ -653,9 +654,9 @@ class MapView:
                         "id": cluster_id, "label": label or " / ".join(keywords[:2]) or f"Cluster {cluster_id}",
                         "kind": self.ctx.cluster_kinds[cluster_id], "emerging": cluster_id in emerging,
                     }
-                shares = quality_shares(venue_pool(self.db), self.ctx.clusters, self.settings.select.tier_reach[1])
+                chances = quality_probabilities(venue_pool(self.db), self.ctx.clusters, self.settings.select.tier_reach[1])
                 for cluster_id, node in nodes.items():
-                    node["quality_share"], node["quality_papers"] = shares.get(cluster_id, (None, 0))
+                    node["quality_probability"], node["quality_papers"] = chances.get(cluster_id, (None, 0))
                 positions = stress_projection(np.stack(list(centroids.values())))
                 for node, position in zip(nodes.values(), positions, strict=True):
                     node["x"], node["y"] = position.tolist()
@@ -789,16 +790,19 @@ class MapView:
                 continue
             score = cohort.scores[paper_id]
             if card is not None:
-                edges.append({
-                    "member": paper_id, "card": card, "similarity": similarity,
-                    "coverage": min(1.0, max(similarity, 0.0) / tau) if tau > 0 else 0.0,
-                })
-                covers[card] += 1
+                # Every Member keeps its line to its Card, which holds its place in the layout; map.js draws only the
+                # lines of covered Members, so a Member with no visible line is not covered.
+                edges.append({"member": paper_id, "card": card, "similarity": similarity, "covered": score.covered})
+                if score.covered:
+                    covers[card] += 1
             members_out.append({
                 **_paper(papers[paper_id]), "position": points[paper_id],
                 "interest": score.interest, "interest_prior": score.prior, "quality": score.quality,
                 "coverage": score.coverage, "covered": score.covered, "gain": gains[paper_id].value,
                 "tier": tiers.get(paper_id), "covering_card": card, "similarity": similarity,
+                # In the Topic's High Quality and High Interest groups, which its progress rows count.
+                "high_quality": paper_id in cohort.group("quality"),
+                "high_interest": paper_id in cohort.group("interest"),
             })
         seeds_out = []
         for key in seed_ids:
@@ -821,7 +825,10 @@ class MapView:
                  "similarity": card_parents.get(paper_id, (None, None))[1],
                  # The Interest model's value for the Card's paper in this Topic, as the Member pies show it.
                  "model_interest": card_interest[paper_id].value,
-                 "model_interest_prior": card_interest[paper_id].on_prior}
+                 "model_interest_prior": card_interest[paper_id].on_prior,
+                 # A Card that is itself a Member in the Topic's High Quality or High Interest group.
+                 "high_quality": paper_id in cohort.group("quality"),
+                 "high_interest": paper_id in cohort.group("interest")}
                 for paper_id in card_ids
             ],
             "seeds": seeds_out,

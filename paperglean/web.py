@@ -31,8 +31,11 @@ from paperglean.summary import read_summary
 HOST = "127.0.0.1"
 IDLE_SECONDS = 60 * 60
 HEALTH_PATH = "/api/health"
+# The Cards and Map pages. `/` is kept for a reader's intro page; until there is one it sends the reader to Cards.
+CARDS_PAGE = "/card"
+PAGES = {CARDS_PAGE, "/map"}
 STATIC = {
-    "/": ("index.html", "text/html; charset=utf-8"),
+    CARDS_PAGE: ("cards.html", "text/html; charset=utf-8"),
     "/cards.css": ("cards.css", "text/css; charset=utf-8"),
     "/cards.js": ("cards.js", "text/javascript; charset=utf-8"),
     "/map": ("map.html", "text/html; charset=utf-8"),
@@ -99,6 +102,14 @@ class CardHandler(BaseHTTPRequestHandler):
         )
         self.end_headers()
         self.wfile.write(body)
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
 
     def _json(self, status: int, payload: object) -> None:
         self._reply(status, json.dumps(payload, ensure_ascii=False).encode(), "application/json")
@@ -167,7 +178,9 @@ class CardHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         try:
             target = self._request_url()
-            if target.path == HEALTH_PATH:
+            if target.path == "/":
+                self._redirect(CARDS_PAGE + (f"?{target.query}" if target.query else ""))
+            elif target.path == HEALTH_PATH:
                 self._json(200, {"service": "paperglean", "database": str(self.server.db_path)})
             elif target.path == "/api/cards":
                 self._json(200, self._cards(target.query))
@@ -183,7 +196,7 @@ class CardHandler(BaseHTTPRequestHandler):
             elif target.path in STATIC:
                 name, media_type = STATIC[target.path]
                 body = (RESOURCES / "web" / name).read_bytes()
-                if target.path in ("/", "/map"):
+                if target.path in PAGES:
                     body = body.replace(b"__PAPERGLEAN_TOKEN__", self.server.token.encode("ascii"))
                     body = body.replace(b"__PAPERGLEAN_LANGUAGE__", self._language().encode("ascii"))
                 self._reply(200, body, media_type)
@@ -291,7 +304,7 @@ def open_web(port: int, paths: UserPaths, *, day: date | None = None, unread: bo
                 raise RuntimeError(f"The local card server did not start on port {port}. See {log_path}")
             time.sleep(0.1)
     query = {"unread": "1"} if unread else {"date": day.isoformat()} if day else {}
-    url = f"http://{HOST}:{port}/"
+    url = f"http://{HOST}:{port}{CARDS_PAGE}"
     if query:
         url += f"?{urlencode(query)}"
     print(url, flush=True)
