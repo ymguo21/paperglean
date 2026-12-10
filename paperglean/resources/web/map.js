@@ -388,6 +388,7 @@ function arcSwitch() {
 function memberSwitch() {
   rowSwitch(memberGroup, attribute => {
     memberGroup = attribute;
+    groupKey();
     if (selection && !shown(selection)) choose(null);
     graph.hover(null);
     graph.schedule();
@@ -400,10 +401,29 @@ function inGroup(item) {
   return view.explore || memberGroup === "coverage" || Boolean(item.data[GROUP_FLAGS[memberGroup]]);
 }
 
-// Whether a point is drawn: the group's papers, and every Card, since Cards are what covers. Cards outside the group
-// are drawn faint, so the group's own Cards and Members add up to the row's count.
+// Whether a point is drawn: the group's papers, and every Card, since Cards are what covers. A Card keeps its read or
+// unread colour; the group's own Cards wear a frame in the row's colour, so they and the Members add up to the row's
+// count.
 function shown(item) {
   return item.kind === "card" || inGroup(item);
+}
+
+// The row a Topic map is filtered to (High Quality or High Interest), or null under All Members and on Explore.
+function filteredGroup() {
+  return view && !view.explore && memberGroup !== "coverage" ? memberGroup : null;
+}
+
+// The legend entry for the group frame, shown only while a group is chosen.
+function groupKey() {
+  const group = filteredGroup();
+  const key = $("key-group");
+  key.hidden = !group;
+  $("key-seed").hidden = Boolean(group);  // Seeds are hidden while a group is chosen.
+  $("map-topic-key").dataset.group = group ?? "";
+  if (group) {
+    const name = group === "quality" ? "High Quality" : "High Interest";
+    key.querySelector(".key-group-name").textContent = `${name} Card (Top ${percent(view.data.top_fraction)})`;
+  }
 }
 
 function renderTopics(meta) {
@@ -441,6 +461,7 @@ function showPlot(initial) {
   $("map-topic-key").hidden = view.explore;
   const borrowed = view.points.some(item => item.kind === "card" && item.data.in_topic === false);
   $("key-borrowed").hidden = view.explore || !borrowed;
+  groupKey();
   $("map-explore-key").hidden = !view.explore;
   $("map-arrange").hidden = !view.explore;
   $("map-split").hidden = false;
@@ -1302,7 +1323,7 @@ class Scatterplot {
       const { item } = point;
       const dimCluster = item.kind === "cluster" && item.data.count === 0;
       const opacity = dimCluster ? (item === selection ? .56 : .25)
-        : (focus && !neighbors.has(item) && item !== selection ? .40 : 1) * (inGroup(item) ? 1 : .3);
+        : focus && !neighbors.has(item) && item !== selection ? .40 : 1;
       pen.globalAlpha = this.alpha(item.key, opacity);
       this.drawPoint(point, palette);
     }
@@ -1367,14 +1388,28 @@ class Scatterplot {
     const pen = this.pen;
     if (kind === "card") {
       this.drawCardShape(x, y, r, data.read, colors);
-      // A Card borrowed from another Topic or Explore, drawn because it covers a Member here: a dashed frame.
+      // A Card in the chosen row's group (High Quality or High Interest): a solid frame in that row's colour.
+      const group = filteredGroup();
+      const framed = Boolean(group && data[GROUP_FLAGS[group]]);
+      if (framed) {
+        pen.save();
+        pen.strokeStyle = colors[RING_COLORS[group]];
+        pen.lineWidth = 2.2;
+        pen.beginPath();
+        pen.roundRect(x - r - 2.6, y - r - 2.6, 2 * r + 5.2, 2 * r + 5.2, 3);
+        pen.stroke();
+        pen.restore();
+      }
+      // A Card borrowed from another Topic or Explore, drawn because it covers a Member here: a dashed frame, outside
+      // the group frame when it has both.
       if (data.in_topic === false) {
+        const gap = framed ? 5.5 : 2.5;
         pen.save();
         pen.setLineDash([2.5, 2]);
         pen.strokeStyle = colors.coverage;
         pen.lineWidth = 1.2;
         pen.beginPath();
-        pen.roundRect(x - r - 2.5, y - r - 2.5, 2 * r + 5, 2 * r + 5, 3);
+        pen.roundRect(x - r - gap, y - r - gap, 2 * (r + gap), 2 * (r + gap), 3);
         pen.stroke();
         pen.restore();
       }

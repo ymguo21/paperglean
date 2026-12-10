@@ -51,7 +51,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reader to Cards for now, with the same date or unread view; `paperglean web` prints and opens `/card`.
 - The map names the cut of its top rows, as in **High Quality (Top 30%)**. In a Topic the three rows are a
   choice, as on Explore: **High Quality** or **High Interest** shows only the Members of that group, with the
-  Cards; **All Members** shows them all again. The layout does not move.
+  Cards; the group's own Cards wear a frame in the row's colour (gold for High Quality, purple for High
+  Interest) and every Card keeps its read or unread colour. **All Members** shows them all again. The layout
+  does not move.
 - A Topic's map draws a line only from a covered Member to the Card that covers it, so a Member without a line
   is not covered yet. An uncovered Member keeps its place at its true distance from its nearest Card, and a
   Card's "covers" counts only covered Members. Each line in `/api/map/topic` says whether it is `covered`

@@ -171,7 +171,8 @@ name them under `deep_read` in `user/<user_id>/settings.yaml`.
   a tree of its Cards and Members in which a line joins each covered Member to the Card that covers it, every
   line at its true length at one scale. A Member without a line is not covered yet; it sits at its true
   distance from its nearest Card (other points without a line between them are not placed by distance). Click
-  a Topic's High Quality or High Interest row to show only those Members. Explore shows each Cluster's
+  a Topic's High Quality or High Interest row to show only those Members, with that group's Cards framed in the
+  row's colour. Explore shows each Cluster's
   Interest, High Quality probability (the chance that one of its papers is in the top 30% by Quality
   percentile) and covered share, on the map or on a Quality-by-Interest plot. Hover a point for its values, drag it to turn it around its
   Card, select it for details (a Card's panel takes your Interest, Quality and note), or follow the **Map** link
