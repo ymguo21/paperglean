@@ -399,6 +399,8 @@
 .k-card { fill: var(--map-card-read); }
 .k-card.unread { fill: var(--map-card-unread); }
 .k-borrowed { fill: none; stroke: var(--map-coverage); stroke-width: 1.2; stroke-dasharray: 2.5 2; }
+.k-group { fill: none; stroke: var(--map-quality); stroke-width: 2; }
+.map-key[data-group="interest"] .k-group { stroke: var(--map-interest-ring); }
 .k-seed { fill: var(--surface); stroke: var(--map-seed); stroke-width: 1.5; }
 .k-line { stroke: var(--map-coverage); stroke-width: 2.4; stroke-linecap: round; }
 .k-ring { fill: none; stroke: var(--map-coverage); stroke-width: 2.2; stroke-linecap: round; }

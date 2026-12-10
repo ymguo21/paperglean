@@ -8,7 +8,8 @@
    without a line between them are not placed by their distance, so do not read anything into it. Only a
    covered Member's line is drawn: a Member without a line is not covered yet, though it still sits at its true
    distance from its nearest Card. Choosing a Topic's High Quality or High Interest row shows only those Members,
-   with the Cards. In Explore, a Cluster's pie is its Interest, its size its High Quality probability (the chance
+   with the Cards; the Cards in that group wear a frame in the row's colour, and a Card's fill still says read or
+   unread. In Explore, a Cluster's pie is its Interest, its size its High Quality probability (the chance
    that one of its papers is in the top 30% by Quality percentile, from its ICLR, ICML and NeurIPS papers), and
    its ring the Coverage row the reader selected. The three Coverage rows are All
    Members (All papers on Explore), High Quality (Top 30%) and High Interest (Top 30%): the papers whose Quality percentile, or

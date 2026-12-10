@@ -307,6 +307,15 @@ def test_map_progress_rows_are_all_coverage_rows():
         assert stale not in page
 
 
+def test_a_topics_group_frames_its_cards_and_never_fades_them():
+    # Choosing High Quality or High Interest frames the group's Cards in the row's colour; a Card's fill only ever says
+    # read or unread, so no Card is faded to look unread.
+    script = (RESOURCES / "web" / "map.js").read_text()
+    page = (RESOURCES / "web" / "map.html").read_text()
+    assert "colors[RING_COLORS[group]]" in script and "inGroup(item) ? 1 :" not in script
+    assert 'id="key-group" hidden' in page and 'class="k-group"' in page
+
+
 @pytest.mark.parametrize(("path", "expected"), [
     ("/api/map?venue=", 400), ("/api/map?venue=iclr&venue=jmlr", 400), ("/api/map?day=1", 400),
     ("/api/map?venue=%FF", 400), ("/api/map?venue=bad%20id", 400), ("/api/map?venue=nonexistent", 404),
