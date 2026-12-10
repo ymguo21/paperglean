@@ -27,7 +27,7 @@
           <span class="brand-name">PaperGlean</span>
         </a>
         <nav class="segmented page-nav" aria-label="PaperGlean pages">
-          <a href="/" id="nav-cards">Cards</a>
+          <a href="/card" id="nav-cards">Cards</a>
           <a href="/map" id="nav-map" aria-current="page">Map</a>
         </nav>
       </div>
@@ -80,9 +80,9 @@
               A map of papers or research clusters.
             </canvas>
             <span class="visually-hidden" id="map-keys">
-              Use arrow keys to select a point, plus or minus to zoom, and Home to reset. In a Topic, each line’s
-              length is the true distance between its papers, at one scale; the distance between two points without
-              a line means nothing.
+              Use arrow keys to select a point, plus or minus to zoom, and Home to reset. In a Topic, a line joins a
+              covered Member to the Card that covers it, and each line’s length is the true distance between its
+              papers, at one scale; a Member without a line is not covered yet.
             </span>
             <button type="button" class="icon-button map-reset" id="map-reset" aria-label="Reset view" title="Reset view">
               <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -95,7 +95,7 @@
               <button type="button" data-arrange="map" aria-pressed="true"
                       title="Placed by true distances">Map</button>
               <button type="button" data-arrange="principles" aria-pressed="false"
-                      title="Across: Quality share. Up: Interest">Principles</button>
+                      title="Across: High Quality probability. Up: Interest">Principles</button>
             </div>
             <div class="map-tooltip" id="map-tooltip" role="tooltip" hidden></div>
           </div>
@@ -114,9 +114,9 @@
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
                 <circle class="k-size" cx="5" cy="10" r="3.6"/><circle class="k-size" cx="22" cy="8" r="7"/>
               </svg>Size = Quality percentile</span>
-            <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true"><path class="k-line faint" d="M2 8h12"/><path class="k-line" d="M18 8h14"/></svg>Darker line = closer to covered</span>
+            <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><path class="k-line" d="M2 8h12"/></svg>Line = covered</span>
             <button type="button" class="map-key-help" aria-label="About this map"
-                    data-help="Line length = true distance between papers. Drag a paper to turn it around its Card.">?</button>
+                    data-help="A line joins a covered Member to the Card that covers it; its length is the true distance between them. A Member without a line is not covered yet and sits at its true distance from its nearest Card. Drag a paper to turn it around its Card.">?</button>
             </div>
           </div>
           <div class="map-key" id="map-explore-key" hidden>
@@ -127,10 +127,10 @@
               </svg>Pie = Interest (hollow = prior)</span>
             <span><svg class="key-glyph wide" viewBox="0 0 34 16" aria-hidden="true">
                 <circle class="k-size" cx="5" cy="10" r="3.6"/><circle class="k-size" cx="22" cy="8" r="7"/>
-              </svg>Size = Quality share</span>
+              </svg>Size = High Quality probability</span>
             <span><svg class="key-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle class="k-size" cx="8" cy="8" r="4.6"/><path class="k-ring" d="M8 1.4A6.6 6.6 0 1 1 1.9 10.6"/></svg>Ring = selected Coverage row</span>
             <button type="button" class="map-key-help" aria-label="About this map"
-                    data-help="Quality share: the share of a Cluster’s ICLR, ICML and NeurIPS papers in the top 30% by Quality percentile.">?</button>
+                    data-help="High Quality probability: the chance that a paper in a Cluster is in the top 30% by Quality percentile, counted over the Cluster’s ICLR, ICML and NeurIPS papers.">?</button>
             </div>
           </div>
         </div>

@@ -18,11 +18,13 @@ const MAP_COLORS = [
 ];
 // Each progress row's colour, which the Cluster rings take when that row is selected.
 const RING_COLORS = { coverage: "coverage", quality: "quality", interest: "interest-ring" };
-// The principles plot's Quality-share axis runs from 0 to this; Clusters above it sit at its edge.
+// The principles plot's High Quality probability axis runs from 0 to this; Clusters above it sit at its edge.
 const QUALITY_AXIS = .5;
-// Besides Clusters with Interest evidence, label this many of the highest Quality shares.
+// Besides Clusters with Interest evidence, label this many of the highest High Quality probabilities.
 const LABELED_QUALITY = 8;
 // Backbone links between Cards less similar than this are drawn fainter; they still hold the layout together.
+// In a Topic, the High Quality and High Interest rows show only the Members with these flags.
+const GROUP_FLAGS = { quality: "high_quality", interest: "high_interest" };
 const WEAK_BRIDGE = .35;
 const PRIOR_HINT = "prior only: too little of your feedback is near it";
 
@@ -158,14 +160,16 @@ function progressRow(attribute, { name, share, count, tip, help: helpOptions }) 
 }
 
 // Three Coverage rows: all papers, High Quality (Quality percentile in the top 30%) and High Interest (Interest in
-// the top 30%). The top 30% is a cut by score, per Topic or per venue, so papers tied at the cut all count.
+// the top 30%), the two top groups named with their cut. The top 30% is a cut by score, per Topic or per venue, so
+// papers tied at the cut all count.
 // Each row explains itself in one short line: `all` names the first row's papers, `of` whose top 30% the others
-// take, `where` narrows them to a Cluster, and `extra` says what a click does.
+// take, `where` narrows them to a Cluster, and `extra` says what a click does, for every row or per row.
 function progressRows(progress, meta, {
   unit = "Member", all = "All Members of this Topic", of = "of this Topic", where = "", extra = "",
   help: helpOptions,
 } = {}) {
   const top = percent(meta.top_fraction);
+  const click = attribute => (typeof extra === "string" ? extra : extra[attribute] ?? "");
   const count = ({ covered, count }) => (count
     ? `${number.format(covered)} / ${number.format(count)} covered` : "None here");
   const { coverage, quality, interest } = progress;
@@ -175,15 +179,15 @@ function progressRows(progress, meta, {
   return [
     progressRow("coverage", {
       name: unit === "paper" ? "All papers" : "All Members", share: coverage.share, count: count(coverage),
-      tip: `${all}. Covered: a recent Card is close enough.${extra}`, help: helpOptions,
+      tip: `${all}. Covered: a recent Card is close enough.${click("coverage")}`, help: helpOptions,
     }),
     progressRow("quality", {
-      name: "High Quality", share: quality.share, count: count(quality),
-      tip: `${best("Quality percentile")}${extra}`, help: helpOptions,
+      name: `High Quality (Top ${top})`, share: quality.share, count: count(quality),
+      tip: `${best("Quality percentile")}${click("quality")}`, help: helpOptions,
     }),
     progressRow("interest", {
-      name: "High Interest", share: interest.share, count: count(interest),
-      tip: `${best("Interest")}${off}${extra}`, help: helpOptions,
+      name: `High Interest (Top ${top})`, share: interest.share, count: count(interest),
+      tip: `${best("Interest")}${off}${click("interest")}`, help: helpOptions,
     }),
   ];
 }
@@ -202,6 +206,8 @@ function scopeParams() {
 let state = scopeParams();
 // Explore: which covered share the arcs show (the selected top row), and how the Clusters are arranged.
 let arcMode = "coverage";
+// A Topic: which Members the map shows (the selected top row): all of them, or only High Quality or High Interest.
+let memberGroup = "coverage";
 let arrangement = "map";
 let view;
 let selection;
@@ -223,7 +229,7 @@ function cardsUrl(scope) {
   else if (scope.date) query.set("date", scope.date);
   query.set("queue", scope.path);
   if (scope.path === "interest" && scope.topic) query.set("topic", scope.topic);
-  return `/?${query}`;
+  return `/card?${query}`;
 }
 
 function setScope(changes) {
@@ -311,10 +317,17 @@ async function load() {
         unit: "paper", all: "All Explore papers", of: "of each venue", help: { clickOpens: false },
         extra: " Click to show it as the rings.",
       }
-      : scope.topic ? {} : { all: "All Members of your Topics", of: "of each Topic" }));
+      : scope.topic ? {
+        help: { clickOpens: false },
+        extra: {
+          coverage: " Click to show every Member.", quality: " Click to show only them on the map.",
+          interest: " Click to show only them on the map.",
+        },
+      } : { all: "All Members of your Topics", of: "of each Topic" }));
     $("map-progress").hidden = false;
-    $("map-progress").classList.toggle("selectable", explore);
+    $("map-progress").classList.toggle("selectable", explore || Boolean(scope.topic));
     if (explore) arcSwitch();
+    else if (scope.topic) memberSwitch();
     status("");
 
     if (explore) {
@@ -341,27 +354,56 @@ async function load() {
   }
 }
 
-// The three Explore rows choose which covered share the Cluster arcs show.
-function arcSwitch() {
-  $("map-explore-key").dataset.ring = arcMode;
+// The three top rows are one choice, by click or by Enter or Space: `pick` gets the chosen row's attribute.
+function rowSwitch(selected, pick) {
   for (const row of $("map-progress").children) {
     const attribute = row.dataset.attribute;
     row.tabIndex = 0;
     row.setAttribute("role", "button");
-    row.setAttribute("aria-pressed", String(attribute === arcMode));
-    const pick = () => {
-      arcMode = attribute;
-      $("map-explore-key").dataset.ring = arcMode;
+    row.setAttribute("aria-pressed", String(attribute === selected));
+    const press = () => {
       for (const other of $("map-progress").children) other.setAttribute("aria-pressed", String(other === row));
-      graph.schedule();
+      pick(attribute);
     };
-    row.addEventListener("click", pick);
+    row.addEventListener("click", press);
     row.addEventListener("keydown", event => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
-      pick();
+      press();
     });
   }
+}
+
+// The three Explore rows choose which covered share the Cluster arcs show.
+function arcSwitch() {
+  $("map-explore-key").dataset.ring = arcMode;
+  rowSwitch(arcMode, attribute => {
+    arcMode = attribute;
+    $("map-explore-key").dataset.ring = arcMode;
+    graph.schedule();
+  });
+}
+
+// A Topic's three rows choose which Members the map shows; the layout stays as it is.
+function memberSwitch() {
+  rowSwitch(memberGroup, attribute => {
+    memberGroup = attribute;
+    if (selection && !shown(selection)) choose(null);
+    graph.hover(null);
+    graph.schedule();
+  });
+}
+
+// Whether a point is in the chosen row's group: every point under All Members (and on Explore); under High Quality or
+// High Interest, the Members and Cards with that group's flag.
+function inGroup(item) {
+  return view.explore || memberGroup === "coverage" || Boolean(item.data[GROUP_FLAGS[memberGroup]]);
+}
+
+// Whether a point is drawn: the group's papers, and every Card, since Cards are what covers. Cards outside the group
+// are drawn faint, so the group's own Cards and Members add up to the row's count.
+function shown(item) {
+  return item.kind === "card" || inGroup(item);
 }
 
 function renderTopics(meta) {
@@ -520,7 +562,7 @@ const RATING_HINTS = {
 function renderCardPanel(panel, item) {
   const data = item.data;
   const link = el("a", "map-link", "Cards →");
-  link.href = `/?${new URLSearchParams({ date: data.date })}`;
+  link.href = `/card?${new URLSearchParams({ date: data.date })}`;
   panel.replaceChildren(detailHead(data.title, link), pills(
     data.read ? "Read Card" : "Unread Card", cardOrigin(data), data.date, `Covers ${plural(data.covers, "Member")}`,
   ));
@@ -613,8 +655,8 @@ function renderCluster(panel, data) {
     title: "Recent Cards in this Cluster, from either path",
   }));
   metrics.append(metric("quality", {
-    label: "Quality share", value: data.quality_share, title: qualityShareText(data),
-    text: data.quality_share == null ? "—" : percent(data.quality_share),
+    label: "High Quality probability", value: data.quality_probability, title: qualityProbabilityText(data),
+    text: data.quality_probability == null ? "—" : percent(data.quality_probability),
   }));
   if (data.count) metrics.append(interestMetric(data.interest, data.interest_prior));
   panel.append(metrics);
@@ -651,18 +693,22 @@ function renderCluster(panel, data) {
 // MEMBER_RADIUS, SEED_RADIUS, CANVAS_PADDING); change them together.
 function radius(item) {
   const { data, kind } = item;
-  // A Cluster's area is proportional to its Quality share; one without a share takes the smallest size.
-  if (kind === "cluster") return data.quality_share == null ? 4 : Math.max(4, 30 * Math.sqrt(data.quality_share));
+  // A Cluster's area is proportional to its High Quality probability; one without it takes the smallest size.
+  if (kind === "cluster") {
+    return data.quality_probability == null ? 4 : Math.max(4, 30 * Math.sqrt(data.quality_probability));
+  }
   if (kind === "member") return 3.5 + 7.5 * data.quality;
   if (kind === "card") return data.in_topic === false ? 5 : 6;
   return 5;
 }
 
-function qualityShareText(data) {
+// A Cluster's High Quality probability: the chance that one of its papers is in the top 30% by Quality percentile,
+// as the share of its ICLR, ICML and NeurIPS papers that are.
+function qualityProbabilityText(data) {
   const papers = plural(data.quality_papers, "ICLR, ICML or NeurIPS paper");
-  return data.quality_share == null
+  return data.quality_probability == null
     ? `Not computed: only ${papers} (needs 20)`
-    : `Share of its ${papers} in the top 30% by Quality percentile`;
+    : `Chance that a paper here is in the top 30% by Quality percentile, from its ${papers}`;
 }
 
 function tooltipLines(item) {
@@ -670,9 +716,10 @@ function tooltipLines(item) {
   if (kind === "cluster") {
     const share = value => value == null ? "—" : percent(value);
     return [data.label, `Interest ${interestText(data.interest, data.interest_prior)}`,
-      `Quality share ${data.quality_share == null ? "—" : percent(data.quality_share)}`,
-      `Coverage: All papers ${share(data.coverage.coverage.share)} · High Quality ${share(data.coverage.quality.share)}`
-        + ` · High Interest ${share(data.coverage.interest.share)}`,
+      `High Quality probability ${data.quality_probability == null ? "—" : percent(data.quality_probability)}`,
+      `Coverage: All papers ${share(data.coverage.coverage.share)}`
+        + ` · High Quality (Top ${percent(data.top_fraction)}) ${share(data.coverage.quality.share)}`
+        + ` · High Interest (Top ${percent(data.top_fraction)}) ${share(data.coverage.interest.share)}`,
       `Cards: ${number.format(data.cards.read)} read · ${number.format(data.cards.unread)} unread`,
       `${plural(data.count, "candidate")} · ${data.kind}`];
   }
@@ -1033,7 +1080,7 @@ class Scatterplot {
     }
     const { width, height, zoom } = this;
     if (this.geometry?.width === width && this.geometry.height === height && this.geometry.zoom === zoom
-      && this.geometry.blend === this.blend) {
+      && this.geometry.blend === this.blend && this.geometry.group === memberGroup) {
       return this.geometry;
     }
     if (view.explore) return this.exploreGeometry();
@@ -1046,7 +1093,8 @@ class Scatterplot {
     );
     const fit = Number.isFinite(scale) ? scale * zoom : zoom;
     const cx = (maxX + minX) / 2, cy = (maxY + minY) / 2;
-    const nodes = points.map(item => {
+    // The fit uses every point, so the map keeps its scale and place when the chosen row hides some of them.
+    const nodes = points.filter(shown).map(item => {
       const r = radius(item);
       const clearance = item.kind === "card" ? r * Math.SQRT2 : r;
       // One scale for every point, so each line keeps its true length relative to the others.
@@ -1054,8 +1102,10 @@ class Scatterplot {
       return { item, r, clearance, x: (px - cx) * fit + width / 2, y: (py - cy) * fit + height / 2 };
     });
     const byKey = new Map(nodes.map(point => [point.item.key, point]));
-    const coverage = view.edges.map(edge => ({
-      from: byKey.get(`card-${edge.card}`), to: byKey.get(`member-${edge.member}`), amount: edge.coverage,
+    // Only covered Members have a visible line, to the Card that covers it. An uncovered Member's line is not
+    // drawn, but it still holds the Member at its true distance from its nearest Card in the layout.
+    const coverage = view.edges.filter(edge => edge.covered).map(edge => ({
+      from: byKey.get(`card-${edge.card}`), to: byKey.get(`member-${edge.member}`),
     })).filter(edge => edge.from && edge.to);
     const seeds = view.seedEdges.map(edge => ({
       from: byKey.get(`card-${edge.card}`), to: byKey.get(`seed-${edge.seed}`),
@@ -1068,11 +1118,12 @@ class Scatterplot {
       connection.segments = backboneSegments(connection, backbone);
       backbone.push(connection);
     }
-    this.geometry = { width, height, zoom, fit, cx, cy, nodes, coverage, seeds, backbone };
+    this.geometry = { width, height, zoom, group: memberGroup, fit, cx, cy, nodes, coverage, seeds, backbone };
     return this.geometry;
   }
 
-  // Explore: the stress-MDS map, or the principles plot (x Quality share, y Interest), blended during the switch.
+  // Explore: the stress-MDS map, or the principles plot (x High Quality probability, y Interest), blended during the
+  // switch.
   exploreGeometry() {
     const { width, height, zoom, blend } = this;
     const { minX, minY, maxX, maxY, points } = this.bounds;
@@ -1091,7 +1142,9 @@ class Scatterplot {
       const t = ease(blend);
       return { item, r, clearance: r + 4, x: mapX + (plotX - mapX) * t, y: mapY + (plotY - mapY) * t };
     });
-    this.geometry = { width, height, zoom, blend, fit, cx, cy, nodes, axes, coverage: [], seeds: [], backbone: [] };
+    this.geometry = {
+      width, height, zoom, blend, group: memberGroup, fit, cx, cy, nodes, axes, coverage: [], seeds: [], backbone: [],
+    };
     return this.geometry;
   }
 
@@ -1107,7 +1160,7 @@ class Scatterplot {
       frame.left + Math.min(Math.max(share, 0), QUALITY_AXIS) / QUALITY_AXIS * (frame.right - frame.left),
       frame.bottom - (score - low) / (high - low) * (frame.bottom - frame.top),
     );
-    return { frame, low, high, at, place: data => at(data.quality_share ?? 0, 1 + 4 * (data.interest ?? 0)) };
+    return { frame, low, high, at, place: data => at(data.quality_probability ?? 0, 1 + 4 * (data.interest ?? 0)) };
   }
 
   drawAxes(axes, palette, opacity) {
@@ -1139,7 +1192,7 @@ class Scatterplot {
     pen.fillStyle = palette.text;
     pen.font = "600 11.5px system-ui";
     pen.textAlign = "center"; pen.textBaseline = "top";
-    pen.fillText("Quality share: papers in the top 30% by Quality percentile →", (left + right) / 2, bottom + 22);
+    pen.fillText("High Quality probability (top 30% by Quality percentile) →", (left + right) / 2, bottom + 22);
     pen.translate(left - 40, (top + bottom) / 2);
     pen.rotate(-Math.PI / 2);
     pen.textBaseline = "bottom";
@@ -1201,14 +1254,14 @@ class Scatterplot {
     pen.translate(this.x, this.y);
     if (axes && this.blend > 0) this.drawAxes(axes, palette, ease(this.blend));
     // Lines are straight, so each one's drawn length is its true distance at the map's one scale.
-    // Each Member's line to its nearest Card: opacity and width grow with its coverage, min(1, similarity / tau).
+    // A covered Member's line to the Card that covers it.
     for (const edge of coverage) {
-      const { from, to, amount } = edge;
+      const { from, to } = edge;
       const strong = this.connected(edge, focus, neighbors);
-      const opacity = focus ? (strong ? .3 + .65 * amount : .03) : .05 + .7 * amount * amount;
+      const opacity = focus ? (strong ? .95 : .03) : .75;
       pen.globalAlpha = this.alpha(`coverage-${from.item.key}-${to.item.key}`, opacity);
       pen.strokeStyle = palette.coverage;
-      pen.lineWidth = .5 + 1.7 * amount;
+      pen.lineWidth = 2.2;
       pen.beginPath();
       pen.moveTo(from.x, from.y);
       pen.lineTo(to.x, to.y);
@@ -1249,7 +1302,7 @@ class Scatterplot {
       const { item } = point;
       const dimCluster = item.kind === "cluster" && item.data.count === 0;
       const opacity = dimCluster ? (item === selection ? .56 : .25)
-        : focus && !neighbors.has(item) && item !== selection ? .40 : 1;
+        : (focus && !neighbors.has(item) && item !== selection ? .40 : 1) * (inGroup(item) ? 1 : .3);
       pen.globalAlpha = this.alpha(item.key, opacity);
       this.drawPoint(point, palette);
     }
@@ -1368,7 +1421,8 @@ class Scatterplot {
     pen.stroke();
   }
 
-  // Explore labels name Clusters with Interest evidence and the highest Quality shares. A label avoids other labels
+  // Explore labels name Clusters with Interest evidence and the highest High Quality probabilities. A label avoids
+  // other labels
   // and pie glyphs; hollow glyphs may sit under it.
   drawLabels(colors) {
     const { width, height, pen } = this;
@@ -1379,11 +1433,11 @@ class Scatterplot {
       && !overlapsBox(box, controls, 2) && !this.labels.some(label => overlapsBox(box, label, 2))
       && !solid.some(point => point !== own && coversPoint(box, point));
     pen.font = font;
-    const shares = this.layout.map(point => point.item.data.quality_share ?? 0).sort((a, b) => b - a);
-    const highQuality = shares[Math.min(shares.length, LABELED_QUALITY) - 1] ?? 1;
+    const chances = this.layout.map(point => point.item.data.quality_probability ?? 0).sort((a, b) => b - a);
+    const highQuality = chances[Math.min(chances.length, LABELED_QUALITY) - 1] ?? 1;
     const named = this.layout
       .filter(point => point.item === selection || !point.item.data.interest_prior
-        || (point.item.data.quality_share ?? 0) >= highQuality)
+        || (point.item.data.quality_probability ?? 0) >= highQuality)
       .sort((a, b) => Number(b.item === selection) - Number(a.item === selection)
         || b.item.data.interest - a.item.data.interest || a.item.data.id - b.item.data.id);
     for (const point of named) {

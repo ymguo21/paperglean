@@ -15,8 +15,8 @@ from paperglean.emerging import candidates, situation_key, write_cache
 from paperglean.feedback import write_feedback
 from paperglean.map_view import (
     CARD_RADIUS, MapCache, MapNotFound, MapView, canvas_scale, card_backbone, classical_mds, declutter, glyph_overlaps,
-    QUALITY_SHARE_MINIMUM, hang_leaves, project, quality_shares, rooted_tree, stress_projection, top_covered, top_group,
-    tree_layout,
+    QUALITY_PROBABILITY_MINIMUM, hang_leaves, project, quality_probabilities, rooted_tree, stress_projection, top_covered,
+    top_group, tree_layout,
 )
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
 from paperglean.paths import user_paths
@@ -238,10 +238,9 @@ def test_topic_nodes_hang_each_member_from_its_nearest_own_card_or_a_covering_ca
         allowed = covering & own if (covering & own).any() else covering if covering.any() else own
         index = int(np.where(allowed, row, -np.inf).argmax())
         nearest, line = cards[index], float(row[index])
-        # The line's darkness describes the same pair as its length.
-        darkness = min(1.0, max(line, 0) / tau)
+        # Every Member keeps its line; it says whether the Member is covered, as only covered lines are drawn.
         expected_edges.append({"member": paper_id, "card": nearest, "similarity": pytest.approx(line),
-                               "coverage": pytest.approx(darkness)})
+                               "covered": paper_id in covered})
         assert (member["covering_card"], member["similarity"]) == (nearest, pytest.approx(line))
         assert member["coverage"] == pytest.approx(min(1.0, max(float(row.max()), 0) / tau))
         assert member["covered"] == (paper_id in covered)
@@ -250,10 +249,12 @@ def test_topic_nodes_hang_each_member_from_its_nearest_own_card_or_a_covering_ca
         assert member["interest_prior"] == (interest[paper_id].evidence_weight < 1)
         assert member["gain"] == gains[paper_id].value
         assert member["tier"] in TIERS  # The fixture's Interest path validates.
-    assert min(edge["coverage"] for edge in payload["edges"]) == 0  # A Member no Card is similar to keeps its line.
+    # An uncovered Member, even one no Card is similar to, keeps its line in the layout.
+    assert any(not edge["covered"] for edge in payload["edges"])
     assert payload["edges"] == expected_edges
+    # A Card covers the Members whose visible line ends at it.
     covers = {card["id"]: card["covers"] for card in payload["cards"]}
-    assert all(covers[key] == sum(edge["card"] == key for edge in expected_edges) for key in covers)
+    assert all(covers[key] == sum(edge["card"] == key and edge["covered"] for edge in expected_edges) for key in covers)
 
     points = {item["id"]: item["position"] for item in payload["members"] + payload["cards"] + payload["seeds"]
               if item["position"] is not None}
@@ -368,7 +369,8 @@ def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_in
     assert {ids["In-context induction"], ids["Prompt representations"]} <= covered  # Carded Members are covered.
     quality = pre_read_quality(ctx, members)
     interest = {key: score.value for key, score in InterestModel.from_context(ctx).scores(members, TOPIC).items()}
-    progress = view.topic(TOPIC)["progress"]
+    payload = view.topic(TOPIC)
+    progress = payload["progress"]
     overview = view.overview()["interest"]
     assert overview["progress"] == overview["topics"][0]["progress"] == progress
     assert overview["topics"][0]["count"] == len(members) == 6
@@ -379,6 +381,9 @@ def test_covered_shares_count_members_reaching_tau_and_the_top_by_quality_and_in
         row = progress[attribute]
         assert (row["covered"], row["count"]) == (found, len(top)) and len(top) >= 2  # ceil(0.3 * 6), with ties
         assert isinstance(row["covered"], int) and row["share"] == found / len(top)
+        # Choosing the row on the map shows its group: the Members and Cards with its flag add up to the row's count.
+        flagged = {item["id"] for item in payload["members"] + payload["cards"] if item[f"high_{attribute}"]}
+        assert flagged == top
     assert (progress["interest"]["ranked"], progress["interest"]["reason"]) == (True, None)
 
     # While the Topic does not rank by Interest, High Interest still covers its top by Interest scores, and the row
@@ -469,8 +474,8 @@ def test_explore_clusters_count_window_cards_and_mark_prior_interest(research_ma
     scores = InterestModel.from_context(ctx).scores(members)
     assert clusters[1]["interest"] == pytest.approx(np.mean([scores[key].value for key in members]))
     assert clusters[1]["interest_prior"] == (np.median([scores[key].evidence_weight for key in members]) < 1)
-    # The fixture's ICLR edition has 9 papers, fewer than the 20 a Quality share needs.
-    assert (clusters[1]["quality_share"], clusters[1]["quality_papers"]) == (None, 7)
+    # The fixture's ICLR edition has 9 papers, fewer than the 20 a High Quality probability needs.
+    assert (clusters[1]["quality_probability"], clusters[1]["quality_papers"]) == (None, 7)
     assert "quality" not in clusters[1]
     # A Cluster's rows: its candidates, and the papers of Explore's High Quality and High Interest groups (each
     # venue's top 30%, ties included) that fall in it.
@@ -745,7 +750,7 @@ def test_cards_from_elsewhere_are_drawn_only_where_they_cover_and_name_their_sou
     assert ids["Structure in reinforcement learning"] not in {card["id"] for card in payload["cards"]}
 
 
-def test_quality_share_counts_calibration_conference_papers_with_an_edition_percentile():
+def test_quality_probability_counts_calibration_conference_papers_with_an_edition_percentile():
     # An ICLR edition of 30 rated posters: percentiles (rank - 0.5) / 30, so ranks 22 to 30 reach 0.7.
     pool = [VenueFacts(paper_id, "iclr", 2026, float(paper_id), "poster") for paper_id in range(1, 31)]
     # A JMLR volume and a COLT edition without in-venue signal never count.
@@ -753,12 +758,12 @@ def test_quality_share_counts_calibration_conference_papers_with_an_edition_perc
     pool += [VenueFacts(paper_id, "colt", 2026, None, None) for paper_id in range(61, 91)]
     clusters = dict.fromkeys(range(1, 31), 1) | dict.fromkeys(range(31, 91), 1)
     clusters |= {paper_id: 2 for paper_id in range(1, 11)}  # A Cluster with only 10 counted papers.
-    shares = quality_shares(pool, clusters, .3)
-    assert shares[1] == (pytest.approx(9 / 20), 20)  # Papers 11 to 30; 22 to 30 are in the top 30%.
-    assert shares[2] == (None, 10)  # Fewer than QUALITY_SHARE_MINIMUM: not computed.
-    assert QUALITY_SHARE_MINIMUM == 20
+    chances = quality_probabilities(pool, clusters, .3)
+    assert chances[1] == (pytest.approx(9 / 20), 20)  # Papers 11 to 30; 22 to 30 are in the top 30%.
+    assert chances[2] == (None, 10)  # Fewer than QUALITY_PROBABILITY_MINIMUM: not computed.
+    assert QUALITY_PROBABILITY_MINIMUM == 20
     # Every paper of the edition still sets the percentiles, even outside any Cluster.
-    assert quality_shares(pool, {paper_id: 3 for paper_id in range(11, 31)}, .3)[3] == (pytest.approx(9 / 20), 20)
+    assert quality_probabilities(pool, {paper_id: 3 for paper_id in range(11, 31)}, .3)[3] == (pytest.approx(9 / 20), 20)
 
 
 def test_topic_cards_carry_the_readers_feedback_and_the_models_interest(research_map):
