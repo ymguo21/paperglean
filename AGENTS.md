@@ -1,6 +1,6 @@
 # PaperGlean agent guide
 
-PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by default), conferences and journals (ingested on request). Interest and Explore Slots take turns picking and screening one paper at a time based on coverage of the pool, pre-read quality and Interest tiers. Each Card that passes Screening counts toward coverage for both paths. Open the local card page and summarize Cards in chat. The user reads Cards and enters feedback on the page.
+PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by default), conferences and journals (ingested on request). Interest and Explore Slots take turns picking and screening one paper at a time based on coverage of the pool, pre-read quality and Interest tiers. Each Card that passes Screening counts toward coverage for both paths. Open the local reading page and summarize Cards in chat. The user reads Cards and enters feedback at `/card`, and sees what recent Cards cover on the Map at `/map`.
 
 ## Playbooks
 
