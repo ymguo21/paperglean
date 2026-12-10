@@ -402,8 +402,8 @@ function inGroup(item) {
 }
 
 // Whether a point is drawn: the group's papers, and every Card, since Cards are what covers. A Card keeps its read or
-// unread colour; the group's own Cards wear a frame in the row's colour, so they and the Members add up to the row's
-// count.
+// unread colour; every paper in the group wears a frame in the row's colour (square on Cards, round on Members), so
+// the framed papers add up to the row's count.
 function shown(item) {
   return item.kind === "card" || inGroup(item);
 }
@@ -422,7 +422,7 @@ function groupKey() {
   $("map-topic-key").dataset.group = group ?? "";
   if (group) {
     const name = group === "quality" ? "High Quality" : "High Interest";
-    key.querySelector(".key-group-name").textContent = `${name} Card (Top ${percent(view.data.top_fraction)})`;
+    key.querySelector(".key-group-name").textContent = `${name} (Top ${percent(view.data.top_fraction)})`;
   }
 }
 
@@ -1435,9 +1435,21 @@ class Scatterplot {
         this.drawCoverageArc(x, y, r, data.coverage[arcMode].share, colors[RING_COLORS[arcMode]]);
       }
     }
+    // A Member in the chosen row's group: a solid round frame in that row's colour, as its Cards wear a square one.
+    const group = kind === "member" ? filteredGroup() : null;
+    const ringed = Boolean(group && data[GROUP_FLAGS[group]]);
+    if (ringed) {
+      pen.save();
+      pen.strokeStyle = colors[RING_COLORS[group]];
+      pen.lineWidth = 2.2;
+      pen.beginPath();
+      pen.arc(x, y, r + 2.6, 0, circle);
+      pen.stroke();
+      pen.restore();
+    }
     if (item === selection) {
       pen.beginPath();
-      pen.arc(x, y, r + (kind === "card" ? 5 : 4), 0, circle);
+      pen.arc(x, y, r + (kind === "card" ? 5 : ringed ? 5.5 : 4), 0, circle);
       pen.lineWidth = 1.3;
       pen.strokeStyle = colors.text;
       pen.stroke();
