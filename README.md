@@ -11,6 +11,8 @@ paper properly means juggling PDFs, chats and notes. PaperGlean turns that into 
 on its own every morning and that you shape just by talking to your coding agent. Your paper pool,
 ratings and notes stay on your machine.
 
+![Today's Cards on the local reading page](docs/images/cards.png)
+
 ## One loop, end to end
 
 ![How PaperGlean works](docs/how-it-works.png)
@@ -18,9 +20,10 @@ ratings and notes stay on your machine.
 1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
    join the same local pool whenever you ask.
-2. **Choose, along two paths.** The **Interest path** stays inside your topics, each marked out by
-   its seed papers. The **Explore path** looks beyond them, at accepted conference and journal
-   papers outside your topics, mapped into research clusters. Both paths pick one paper at a time,
+2. **Choose, along two paths.** The **Interest path** stays inside your topics: each topic learns
+   from its seed papers which papers in the pool belong to it. The **Explore path** looks beyond
+   them, at accepted conference and journal papers outside your topics, mapped into research
+   clusters. Both paths pick one paper at a time,
    by the same three principles:
    - **Interest.** Your ratings on either path teach PaperGlean what you enjoy. It leans toward
      papers like the ones you rated highly while keeping room for the rest, and it checks its
@@ -39,9 +42,10 @@ ratings and notes stay on your machine.
    judged against your own quality preferences. A paper under your quality bar, or one that touches
    something you never want to see, is never shown. One that passes becomes a card at once, so the
    next pick already takes it into account.
-4. **Read and rate.** Cards appear on a local reading page. Rate interest and quality, mark what
-   you've read, and click a score to see why a paper was recommended. Every rating shapes what
-   you see next and sharpens your quality bar.
+4. **Read, rate and see where you stand.** Cards appear on a local reading page. Rate interest and
+   quality, mark what you've read, and click a score to see why a paper was recommended. The
+   **Map** shows how much of each topic, and of the field beyond it, your recent cards cover.
+   Every rating shapes what you see next and sharpens your quality bar.
 5. **Deep-read and keep.** Mark a card **Deep read** and your agent opens a full-paper
    conversation that explains the paper, checks its main claim, answers your questions and audits
    the evidence when you ask. Say *"Archive this"* to save the explanation, your discussion notes
@@ -53,6 +57,24 @@ How the two paths choose is described in [Attributes](docs/development/attribute
 
 Along the way, your agent can also search Semantic Scholar, OpenAlex, OpenReview and arXiv, follow
 citations and fetch any paper's full text and figures with the same tools.
+
+## See what you've covered
+
+The **Map** answers the question a feed never does: *what am I still missing?*
+
+Inside a topic, your recent cards form a tree, and each paper of the topic hangs from its nearest
+card at its true distance. A line means a card already covers that paper. Papers with no line are
+the gaps your next picks go after. Three bars show how much of the topic you cover, and how much of
+its top 30% by quality and by your interest. Click a bar to see only those papers.
+
+![A topic on the Map: cards, the papers they cover, and the gaps](docs/images/map-topic.png)
+
+Beyond your topics, **Explore** lays out the research clusters of the conferences and journals you
+follow. A pie shows how much you would like a cluster, its size how likely its papers are to be of
+high quality, and a ring how much of it your recent cards cover. Switch to **Principles** to plot the same
+clusters by quality and interest.
+
+![Explore on the Map: research clusters by interest, quality and coverage](docs/images/map-explore.png)
 
 ## Make it yours
 
@@ -126,12 +148,12 @@ You operate PaperGlean by talking to your coding agent. It follows the
 
 | What you want to do | What to say to your agent | What happens |
 |---|---|---|
-| **Read today's cards** | *"Show me today's cards."* | Opens the card page and summarizes today's batch by topic and queue in chat. |
+| **Read today's cards** | *"Show me today's cards."* | Opens the Cards page and summarizes today's batch by topic and queue in chat. |
 | **Deep-read marked papers** | *"Deep-read the papers I marked today."* | Starts a separate conversation for each marked paper so you can ask follow-up questions. |
 | **Archive a deep read** | *"Archive this."* in the paper's deep-read conversation | Saves the explanation verbatim with your discussion notes and any idea card as a Markdown note, and as a Notion page once you set one up, under one of your profile's topics. |
 | **Get another round today** | *"Give me another round of papers today."* / *"Add two more rounds today."* | Runs `paperglean daily --extra`, which picks and screens more papers on both paths and appends the new cards to today's page. The daily schedule is unaffected. |
 | **Add venues to the pool** | *"Add ICLR 2026 to my pool."* / *"Refresh JMLR."* | Ingests accepted conference papers (one of the latest editions) or journal articles, maps decisions to tiers, and embeds them. Other venues can be added as small plugins. |
-| **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. |
+| **Find emerging interests** | *"Find emerging interests."* | Groups the cards you liked or marked for deep reading outside your topics into candidate topics, shows what each would bring, and helps turn one into a topic. On the next run, the earlier **Other** cards that belong to the new topic move under it. |
 | **Manage research topics** | *"Add a topic on model merging."* / *"Refine my in-context learning topic."* / *"Retire this topic."* | Researches and verifies seed papers, then updates your profile after your confirmation. |
 | **Calibrate quality screening** | *"Calibrate the quality scores."* | Compares Quality with your own scores, shows the calibration fitted from them, lists disagreements, and suggests a `tau_q` threshold or preference changes. |
 | **See what a topic holds** | *"Why did my model merging topic get no cards today?"* | Reports each topic's Members, how many are still unread, its recent cards, what the latest run screened and published, and why a slot stayed empty. |
@@ -164,19 +186,18 @@ name them under `deep_read` in `user/<user_id>/settings.yaml`.
 
 ### Using the reading page directly
 
-- Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day. Cards
-  are at `/card` and the map at `/map`; `/` opens Cards for now and is kept for a reader's intro page.
-- Choose **Map** to see what your recent Cards cover across your Interest Topics and Explore venues:
-  each Topic's Coverage of All Members, of its High Quality and of its High Interest papers (the top 30%), and
-  a tree of its Cards and Members in which a line joins each covered Member to the Card that covers it, every
-  line at its true length at one scale. A Member without a line is not covered yet; it sits at its true
-  distance from its nearest Card (other points without a line between them are not placed by distance). Click
-  a Topic's High Quality or High Interest row to show only those Members, with that group's Cards framed in the
-  row's colour. Explore shows each Cluster's
+- Open the page with `uv run paperglean --user alice web`, adding `--date YYYY-MM-DD` for another day or
+  `--unread` for every unread card. Cards are at `/card` and the Map at `/map`; `/` opens Cards for now.
+- On the **Map**, a topic is a tree of your recent cards with each of its papers (Members) hung from the
+  nearest card; every line has its true length at one scale. A line joins a covered Member to the card that
+  covers it, so a Member without a line is not covered yet. The three Coverage bars count all Members, the
+  High Quality ones (top 30% by Quality percentile) and the High Interest ones (top 30% by Interest); click
+  one to show only that group, with its cards framed in the bar's colour. Explore shows each cluster's
   Interest, High Quality probability (the chance that one of its papers is in the top 30% by Quality
-  percentile) and covered share, on the map or on a Quality-by-Interest plot. Hover a point for its values, drag it to turn it around its
-  Card, select it for details (a Card's panel takes your Interest, Quality and note), or follow the **Map** link
-  from a Card. Hover, focus or click a row or the legend's "?" for its explanation.
+  percentile) and covered share, on the map or on the Principles plot.
+- Hover a point for its values, drag it to turn it around its card, and select it for details. A card's
+  panel takes your Interest, Quality and note, as on the Cards page, and each card links to its place on
+  the Map. Hover or click a bar or the legend's "?" for its explanation.
 - On a remote machine, look up the user's port with `uv run paperglean user list`, forward it with `ssh -L PORT:127.0.0.1:PORT user@host`, and open the printed URL locally.
 
 ### Deploy the paper tools as an MCP server

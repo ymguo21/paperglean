@@ -102,7 +102,7 @@ select:
     medium: 0.2
     low: 0.3
   tier_step: 5                     # floor for high and minimum extra reach of medium, capped by Slot size
-  min_interest_auc: 0.65           # minimum AUC for each path to rank by Interest instead of its prior
+  min_interest_auc: 0.65           # minimum AUC for each Interest Topic, and for Explore, to rank by Interest
   mode: weighted                   # weighted, diversity, or quality
   quality_weight: 0.5              # weighted mode: share of the pre-read quality rank against the diversity rank,
                                    # both ranked within the drawn window
