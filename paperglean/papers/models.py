@@ -34,6 +34,9 @@ class PaperMetadata:
     arxiv_id: str | None = None
     doi: str | None = None
     openreview_id: str | None = None
+    pmid: str | None = None
+    pmcid: str | None = None  # "PMC" and digits
+    preprint_doi: str | None = None  # the DOI of a preprint version (bioRxiv, medRxiv, ...)
     venue: str | None = None
     venue_year: int | None = None
     decision_raw: str | None = None

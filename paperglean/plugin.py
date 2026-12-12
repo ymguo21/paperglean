@@ -7,7 +7,7 @@ and entry-point name, before reading settings and profiles, so the venue ids the
 used in the profile, `decision_overrides`, `sources.<id>` options and `paperglean ingest`. See
 `docs/plugins.md` for the author's guide and `paperglean.testing` for offline tests.
 
-Compatibility: `API_VERSION` is 1. Within one API version, changes to the names exported here,
+Compatibility: `API_VERSION` is 2. Within one API version, changes to the names exported here,
 the decorator and factory signatures, and the public fields of the classes exported here (`Record`,
 `VenueSpec`, `IngestContext`, `FetchContext`, `Document`, `SearchContext`, ...) are additive only: new names, new optional keyword
 arguments, new fields with defaults. Anything else raises `API_VERSION`.
@@ -161,7 +161,7 @@ from paperglean.papers.search_sources import SearchContext, SourceError, search_
 from paperglean.screen import rubrics as _rubrics
 from paperglean.screen.rubrics import ContributionProfile, ContributionType, Rubric
 from paperglean.sources import registry
-from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue
+from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue, pubmed_journal
 from paperglean.sources.registry import IngestContext, VenueSpec
 
 __all__ = [
@@ -170,11 +170,11 @@ __all__ = [
     "HttpEmbeddingClient", "IngestContext", "LLMContext", "LLMError", "LLMOutputError", "LLMRequest", "LLMResult",
     "Record", "Rubric", "SearchContext", "SourceError", "SourceRecord", "TransientPDFError", "Usage", "VenueSpec",
     "conference", "crossref_journal", "embedding_provider", "feed", "fetcher", "journal", "llm_backend",
-    "normalize_vectors", "openreview_venue", "pmlr_venue", "register", "register_profile", "register_rubric",
+    "normalize_vectors", "openreview_venue", "pmlr_venue", "pubmed_journal", "register", "register_profile", "register_rubric",
     "search_source",
 ]
 
-API_VERSION = 1
+API_VERSION = 2
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -197,6 +197,9 @@ class Record:
     article_type: str | None = None
     venue_year: int | None = None  # default: ctx.year for conferences
     raw: dict[str, Any] = field(default_factory=dict)
+    pmid: str | None = None
+    pmcid: str | None = None  # "PMC" and digits
+    preprint_doi: str | None = None  # the DOI of the preprint this record publishes (bioRxiv, medRxiv, ...)
 
     def to_source_record(
         self, spec: VenueSpec, ctx: IngestContext, *, default_decision: DecisionType | None = None,
@@ -222,6 +225,9 @@ class Record:
             doi=self.doi,
             arxiv_id=self.arxiv_id,
             openreview_id=self.openreview_id,
+            pmid=self.pmid,
+            pmcid=self.pmcid,
+            preprint_doi=self.preprint_doi,
             venue=spec.name,
             venue_year=(self.venue_year or ctx.year) if conference else None,
             decision_raw=self.decision_raw,

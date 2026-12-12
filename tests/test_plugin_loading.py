@@ -187,7 +187,7 @@ def test_declared_variables_reach_settings_env_from_dotenv_and_process(monkeypat
         assert settings.env["KEYJ_TOKEN"] == "from-process"
         assert "UNDECLARED_KEY" not in settings.env
         assert registry.get("keyj").env == ("KEYJ_TOKEN", "LIB_API_KEY")
-        assert set(plugins.declared_env()) == {"LIB_API_KEY", "KEYJ_TOKEN"}
+        assert set(plugins.declared_env()) == {"LIB_API_KEY", "KEYJ_TOKEN", "NCBI_API_KEY"}  # NCBI_API_KEY: the PubMed journals
         assert [item.name for item in plugins.declared_env()["LIB_API_KEY"]] == ["lib_pdf", "keyj"]
     finally:
         fetchers.unregister_fetcher("lib_pdf")

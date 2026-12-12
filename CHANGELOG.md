@@ -9,6 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Six biology journals listed through PubMed: `natmeth` (Nature Methods), `natbiotech` (Nature Biotechnology),
+  `natgenet` (Nature Genetics), `genomebiol` (Genome Biology), `cellsyst` (Cell Systems) and `natcomm` (Nature
+  Communications), and the venue family `pubmed_journal` for any journal indexed in PubMed. They keep research
+  articles only (`sources.<id>.dropped_types`) and skip records without an abstract; a PubMed search expression
+  under `sources.<id>.query` narrows what is listed, and Nature Communications lists by default only records that
+  mention ML or molecular-biology terms. `NCBI_API_KEY` is optional; NCBI is paced at 3 requests a second.
+
 - The deep-read first message asks the explainer to end the explanation, after the Where to Go Next questions, with
   one short `**Card check:**` line only when it sees, while explaining, that the Card gets the paper's main claim
   wrong. It is told not to check the Card against the paper otherwise. The line stays out of the Takeaway, which the
@@ -23,6 +30,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   adds `screenings.relabeled_topic` and `topic_activations`.
 
 ### Changed
+
+- The plugin API is version 2. `SourceRecord` gains `pmid`, `pmcid` and `preprint_doi`, and `Record` the same
+  fields; plugins that build records by keyword need no change.
 
 - A Card's text is a **gist** and three parts, **Background**, **Idea** and **Result**, written for an AI researcher
   outside the paper's subfield. Background says what the paper works on, how the existing approaches it sets itself

@@ -24,7 +24,8 @@ from paperglean.store.db import Database
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sources"
 TODAY = date(2026, 11, 22)
-BUILTINS = ["arxiv", "iclr", "icml", "neurips", "colt", "jmlr", "natmi"]
+PUBMED_JOURNALS = ["natmeth", "natbiotech", "natgenet", "genomebiol", "cellsyst", "natcomm"]
+BUILTINS = ["arxiv", "iclr", "icml", "neurips", "colt", "jmlr", "natmi", *PUBMED_JOURNALS]
 
 
 class Embeddings:
@@ -59,7 +60,7 @@ def test_builtins_keep_their_order_and_new_venues_follow_in_registration_order()
     registry.register(_spec("alpha", bucket=Bucket.CONFERENCE, editions=_no_editions))
     assert [spec.id for spec in registry.venues()] == [*BUILTINS, "zeta", "alpha"]
     assert [spec.id for spec in registry.conferences()] == ["iclr", "icml", "neurips", "colt", "alpha"]
-    assert [spec.id for spec in registry.journals()] == ["jmlr", "natmi", "zeta"]
+    assert [spec.id for spec in registry.journals()] == ["jmlr", "natmi", *PUBMED_JOURNALS, "zeta"]
     assert registry.id_for(Bucket.JOURNAL, "ZETA") == "zeta"
     assert registry.id_for(Bucket.ARXIV, None) == "arxiv"
     registry.unregister("iclr")

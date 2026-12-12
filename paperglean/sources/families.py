@@ -6,6 +6,7 @@ venue is fetched, so loading the registry stays cheap.
 
 import re
 from collections.abc import Iterator, Sequence
+from urllib.parse import urlsplit
 
 from paperglean.models import Bucket, DecisionType, SourceRecord
 from paperglean.sources.registry import IngestContext, VenueSpec
@@ -101,3 +102,58 @@ def crossref_journal(
         ).fetch(since=ctx.since, limit=ctx.limit)
 
     return VenueSpec(id=id, name=name, bucket=Bucket.JOURNAL, fetch=fetch, origin=origin)
+
+
+def _pdf_template(pdf_url: str | None) -> str | None:
+    if pdf_url is None:
+        return None
+    if not isinstance(pdf_url, str) or urlsplit(pdf_url).scheme != "https" or not urlsplit(pdf_url).hostname:
+        raise ValueError("pdf_url must be an https URL template")
+    try:
+        pdf_url.format(doi="10.1/x", doi_suffix="x")
+    except (KeyError, IndexError, ValueError) as exc:
+        raise ValueError(f"pdf_url may only use {{doi}} and {{doi_suffix}} ({exc})") from None
+    return pdf_url
+
+
+def pubmed_journal(
+    id: str, name: str, abbreviation: str, *, pdf_url: str | None = None, query: str | None = None,
+    origin: str = "builtin",
+) -> VenueSpec:
+    """A journal listed in PubMed under its title abbreviation (`"Nat Methods"`), research articles only.
+
+    Records come from NCBI E-utilities, newest first, dated by the day PubMed entered them. Articles
+    whose publication types include a review, news, comment, editorial, erratum, letter or retraction
+    are skipped (option `dropped_types` under `sources.<id>`), and so are articles without an abstract.
+    `pdf_url` is a template for the publisher's PDF, with `{doi}` or `{doi_suffix}` (the DOI after its
+    first slash), for journals whose articles are openly available there. `query` is a PubMed search
+    expression ANDed to the journal and date query, so only matching records are listed; readers replace
+    it with `query` under `sources.<id>` (an empty string lists every record). `NCBI_API_KEY` is optional.
+    """
+    if not isinstance(abbreviation, str) or not abbreviation.strip() or '"' in abbreviation:
+        raise ValueError("abbreviation must be the journal's PubMed title abbreviation, such as Nat Methods")
+    abbreviation = " ".join(abbreviation.split())
+    template = _pdf_template(pdf_url)
+    if query is not None and (not isinstance(query, str) or not query.strip()):
+        raise ValueError("query must be a nonempty PubMed search expression")
+
+    def fetch(ctx: IngestContext) -> Iterator[SourceRecord]:
+        from paperglean.papers.pubmed import KEY
+        from paperglean.sources.pubmed import PubmedAdapter
+
+        return PubmedAdapter(
+            name, abbreviation, source=id, until=ctx.today, client=ctx.client,
+            dropped_types=ctx.options["dropped_types"], key=ctx.env.get(KEY), pdf_url=template, query=ctx.options["query"],
+            stats=ctx.stats,
+        ).fetch(since=ctx.since, limit=ctx.limit)
+
+    def options(raw):
+        from paperglean.sources.pubmed import validate_options
+
+        return validate_options(raw, query=query)
+
+    hosts = {urlsplit(template).hostname: 1.0} if template else {}
+    return VenueSpec(
+        id=id, name=name, bucket=Bucket.JOURNAL, fetch=fetch, options=options, hosts=hosts, origin=origin,
+        env=("NCBI_API_KEY",),
+    )

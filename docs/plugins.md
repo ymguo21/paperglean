@@ -13,7 +13,7 @@ Declaring credentials with `env=` (below) exposes them to a plugin through `ctx.
 
 | You want to | Write |
 |---|---|
-| Add a conference on OpenReview, a conference in PMLR, or a journal with abstracts in Crossref | One family factory call: `openreview_venue`, `pmlr_venue` or `crossref_journal` |
+| Add a conference on OpenReview, a conference in PMLR, a journal with abstracts in Crossref, or a journal indexed in PubMed | One family factory call: `openreview_venue`, `pmlr_venue`, `crossref_journal` or `pubmed_journal` |
 | Add any other conference or journal | A venue plugin: `@journal` or `@conference` |
 | Add a source of new papers to collect every day, like arXiv | A feed plugin: `@feed` |
 | Find PDFs or text in another place | A fetcher plugin: `@fetcher` |
@@ -29,6 +29,8 @@ from paperglean.plugin import openreview_venue, register
 
 register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
 ```
+
+`pubmed_journal(id, name, abbreviation, *, pdf_url=None, query=None)` lists a journal indexed in PubMed by its title abbreviation (`"Mol Syst Biol"`), research articles only, dated by the day PubMed entered each record. `pdf_url` is a template for openly available publisher PDFs (`{doi}`, `{doi_suffix}`), and `query` a PubMed search expression ANDed to the listing, which readers can replace under `sources.<id>.query`; `sources.<id>.dropped_types` lists the publication types it skips. Its records carry `pmid`, `pmcid` and, when PubMed names the preprint the article updates, `preprint_doi`.
 
 A venue plugin yields `Record`s; PaperGlean fills in the source, bucket and venue name, drops records before `ctx.since`, stops at `ctx.limit` and applies `decision_overrides`.
 Start from [`example_journal.py`](../paperglean/resources/plugins/example_journal.py) (an RSS journal with a validated `sources.<id>` option).

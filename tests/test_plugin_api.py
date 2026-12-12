@@ -11,11 +11,11 @@ import inspect
 
 from paperglean import plugin
 
-API_VERSION = 1
+API_VERSION = 2
 NAMES = [
     "API_VERSION", "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext", "Record",
     "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher", "journal",
-    "openreview_venue", "pmlr_venue", "register",
+    "openreview_venue", "pmlr_venue", "pubmed_journal", "register",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
     "SearchContext", "SourceError", "search_source",
@@ -40,12 +40,13 @@ FUNCTIONS = {
     "openreview_venue": ["id", "name", "*venue_id='{name}.cc/{year}/Conference'", "*rating_field=None",
                          "*origin='builtin'"],
     "pmlr_venue": ["id", "name", "match", "*decision=<DecisionType.UNTIERED: 'untiered'>", "*origin='builtin'"],
+    "pubmed_journal": ["id", "name", "abbreviation", "*pdf_url=None", "*query=None", "*origin='builtin'"],
 }
 CLASSES = {
     "Record": {
         "fields": ["title", "abstract", "url", "paper_date", "authors=", "pdf_url=", "doi=", "arxiv_id=",
                    "openreview_id=", "source_id=", "decision_raw=", "decision_type=", "rating_mean=",
-                   "article_type=", "venue_year=", "raw="],
+                   "article_type=", "venue_year=", "raw=", "pmid=", "pmcid=", "preprint_doi="],
         "members": {"to_source_record": ["spec", "ctx", "*default_decision=None"]},
     },
     "VenueSpec": {
@@ -83,8 +84,8 @@ CLASSES = {
     "Rubric": {"fields": ["name", "template", "schema", "profiles", "validate=", "origin="], "members": {}},
     "SourceRecord": {
         "fields": ["title", "abstract", "authors", "paper_date", "bucket", "url", "pdf_url=", "arxiv_id=", "doi=",
-                   "openreview_id=", "venue=", "venue_year=", "decision_raw=", "decision_type=", "rating_mean=",
-                   "source", "source_id", "s2_id=", "openalex_id=", "citation_count=", "article_type=", "raw="],
+                   "openreview_id=", "pmid=", "pmcid=", "preprint_doi=", "venue=", "venue_year=", "decision_raw=",
+                   "decision_type=", "rating_mean=", "source", "source_id", "s2_id=", "openalex_id=", "citation_count=", "article_type=", "raw="],
         "members": {},
     },
 }
