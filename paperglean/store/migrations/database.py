@@ -4,6 +4,7 @@ Version 0 is any database written before versioning. Add new steps to the end of
 update `paperglean/resources/schema.sql` to match; see docs/development/database.md.
 """
 
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -201,6 +202,35 @@ def _add_topic_activations(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+# Version 7: the card text is renamed. A Screening's `summary.problem` becomes `summary.background` and
+# `summary.contribution` becomes `summary.result`, each in its place and with its text untouched; `idea` and `gist`
+# keep their names. Outputs are stored as `json.dumps(output, ensure_ascii=False)`, so only the two keys change.
+CARD_TEXT_VERSION = 7
+_CARD_TEXT_RENAMES = {"problem": "background", "contribution": "result"}
+_OLD_CARD_TEXT = """
+    FROM screenings WHERE json_valid(output_json) AND (
+        json_type(output_json, '$.summary.problem') IS NOT NULL
+        OR json_type(output_json, '$.summary.contribution') IS NOT NULL
+    )
+"""
+
+
+def _has_old_card_text(conn: sqlite3.Connection) -> bool:
+    return conn.execute(f"SELECT EXISTS (SELECT 1 {_OLD_CARD_TEXT})").fetchone()[0] == 1
+
+
+def _rename_card_text(conn: sqlite3.Connection) -> None:
+    """Rename each Screening's `problem` and `contribution` to `background` and `result`, keeping the text."""
+    for paper_id, text in conn.execute(f"SELECT paper_id, output_json {_OLD_CARD_TEXT}").fetchall():
+        output = json.loads(text)
+        summary = output["summary"]
+        if any(new in summary for new in _CARD_TEXT_RENAMES.values()):
+            continue  # never overwrite a text already stored under a new name
+        output["summary"] = {_CARD_TEXT_RENAMES.get(key, key): value for key, value in summary.items()}
+        conn.execute("UPDATE screenings SET output_json = ? WHERE paper_id = ?",
+                     (json.dumps(output, ensure_ascii=False), paper_id))
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
@@ -211,6 +241,8 @@ MIGRATIONS = (
     Migration(DIVERSITY_VERSION, "Add Diversity labels", _add_diversity_labels),
     Migration(TOPIC_ACTIVATIONS_VERSION, "Record topic activations and the topic a Card was moved to",
               _add_topic_activations),
+    Migration(CARD_TEXT_VERSION, "Rename the card text to background, idea, result and gist", _rename_card_text,
+              rewrites_data=_has_old_card_text),
 )
 
 DATABASE = Schema(

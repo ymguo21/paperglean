@@ -38,11 +38,17 @@ USER_PLACEHOLDERS = (
 PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 _FILL = re.compile(r"^\{([^{}]+)\}\n|\{([^{}]+)\}", re.MULTILINE)
 
+# The card text, in the order the model writes it: three parts, then the gist distilled from them.
+SUMMARY_FIELDS = (("summary", "background"), ("summary", "idea"), ("summary", "result"), ("summary", "gist"))
+# A rubric written before the card text was renamed may keep `problem` and `contribution` (LEGACY_SUMMARY_FIELDS);
+# its output is read under the new names (`card_text`).
+LEGACY_SUMMARY_FIELDS = (("summary", "problem"), ("summary", "idea"), ("summary", "contribution"), ("summary", "gist"))
+LEGACY_SUMMARY_NAMES = {"background": "problem", "result": "contribution"}
 # Output fields PaperGlean itself reads (decisions, cards, deep reads, quality review); every rubric's schema keeps
 # them required. Each path is a chain of object properties.
 CORE_FIELDS = (
     ("profile",), ("classification",),
-    ("summary", "problem"), ("summary", "idea"), ("summary", "contribution"), ("summary", "gist"),
+    *SUMMARY_FIELDS,
     ("topic", "reason"), ("topic", "topic_id"), ("topic", "suggested_topic"),
     ("negative_hits",),
     ("quality", "reason"), ("quality", "soundness", "rating"),
@@ -99,7 +105,9 @@ class Rubric:
     its own. `schema` is the output JSON schema; PaperGlean fills the `profile` and `classification` enums from the
     selected profiles, and it must keep `CORE_FIELDS` and either the sub-scores of `QUALITY_FIELDS` (the model rates
     `originality` and `significance` from 1 to 5; PaperGlean composes Quality from them) or, in a rubric written
-    before them, the model's total `quality.score` (`LEGACY_QUALITY_FIELDS`). `profiles` are the rubric's own contribution profiles, always
+    before them, the model's total `quality.score` (`LEGACY_QUALITY_FIELDS`). A rubric written before the card text was
+    renamed may keep `summary.problem` and `summary.contribution` in place of `summary.background` and
+    `summary.result` (`LEGACY_SUMMARY_FIELDS`). `profiles` are the rubric's own contribution profiles, always
     offered. `validate(output, paper, profile)` adds checks after PaperGlean's own (raise ValueError to reject the
     output; it may repair `output` in place).
     """
@@ -275,7 +283,10 @@ def _check_schema(name: str, schema: Any) -> dict[str, Any]:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ValueError(f"Rubric {name} has an invalid schema: {exc.message}") from None
+    legacy_summary = all(_requires(schema, path) for path in LEGACY_SUMMARY_FIELDS)
     for path in CORE_FIELDS:
+        if legacy_summary and path in SUMMARY_FIELDS:
+            continue
         if not _requires(schema, path):
             raise ValueError(f"Rubric {name} schema must require {'.'.join(path)}")
     if not all(_requires(schema, path) for path in LEGACY_QUALITY_FIELDS):
@@ -401,7 +412,19 @@ def describe(item: Rubric | ContributionProfile) -> str:
     return _plugins.describe(item.origin)
 
 
+def card_text(summary: Mapping[str, Any]) -> dict[str, str]:
+    """A screening's card text under the current names, `gist`, `background`, `idea` and `result`.
+
+    A rubric written before the rename outputs `problem` and `contribution`; they are read as `background` and
+    `result`.
+    """
+    return {
+        name: summary.get(name, summary.get(LEGACY_SUMMARY_NAMES.get(name, name), ""))
+        for name in ("gist", "background", "idea", "result")
+    }
+
+
 __all__ = [
-    "CORE_FIELDS", "LEGACY_QUALITY_FIELDS", "QUALITY_FIELDS", "ActiveRubric", "ContributionProfile", "ContributionType", "Rubric", "added_profiles", "get",
-    "names", "register_profile", "register_rubric", "rubrics", "select", "unregister_profile", "unregister_rubric",
+    "CORE_FIELDS", "LEGACY_QUALITY_FIELDS", "LEGACY_SUMMARY_FIELDS", "QUALITY_FIELDS", "SUMMARY_FIELDS", "ActiveRubric",
+    "ContributionProfile", "ContributionType", "Rubric", "added_profiles", "card_text", "get", "names", "register_profile", "register_rubric", "rubrics", "select", "unregister_profile", "unregister_rubric",
 ]

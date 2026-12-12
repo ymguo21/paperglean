@@ -77,23 +77,26 @@ def _output(name="matched"):
 
 def test_bundled_prompt_keeps_reviewed_wording():
     assert sha256((RESOURCES / "screen.md").read_bytes()).hexdigest() == (
-        "2ba1c72d3cafbda61082e07b08f9482cec686af7be70adbcde634a4bcdd87d19"
+        "6f3ae04c3c2c7d0547062019a3da36f14617f6d7d00e645df1634910877cc07b"
     )
 
 
 def test_ml_with_ai4science_plugin_sends_the_reviewed_prompt_and_schema(ai4science, openai_client):
-    """prompt_v2.md and schema_v2.json are the 1-5 sub-score rubric with the AI4Science plugin, as reviewed.
+    """prompt_v3.md and schema_v3.json are the rubric with the AI4Science plugin, as reviewed: 1-5 sub-scores and the
+    card text as `background`, `idea`, `result` and `gist`.
 
-    prompt_v1.md and schema_v1.json, the rubric with a model-computed total score, were rendered by the code before
-    AI4Science became a plugin; schema_v1.json still serves as a plugin rubric in the old format.
+    prompt_v2.md and schema_v2.json are the same rubric before the card text was renamed (`problem`, `idea`,
+    `contribution`, `gist`); schema_v2.json still serves as a plugin rubric with the old card text. prompt_v1.md and
+    schema_v1.json, the rubric with a model-computed total score, were rendered by the code before AI4Science became a
+    plugin; schema_v1.json still serves as a plugin rubric in the old format.
     """
     paper, extraction, profile, settings = ai4science
     _, create = openai_client
     create.return_value = _response(_output("suggested"))
     screen_paper(paper, extraction, profile, settings)
     request = create.call_args.kwargs
-    assert request["input"][0]["content"] == (_FIXTURES / "screen" / "prompt_v2.md").read_text(encoding="utf-8")
-    snapshot = json.loads((_FIXTURES / "screen" / "schema_v2.json").read_text(encoding="utf-8"))
+    assert request["input"][0]["content"] == (_FIXTURES / "screen" / "prompt_v3.md").read_text(encoding="utf-8")
+    snapshot = json.loads((_FIXTURES / "screen" / "schema_v3.json").read_text(encoding="utf-8"))
     # Same keys in the same order, so the SDK serialises the same bytes.
     assert json.dumps(request["text"]["format"]["schema"]) == json.dumps(snapshot)
     assert request["text"]["format"]["name"] == "paper_screening"
@@ -103,7 +106,7 @@ def test_ml_rubric_alone_offers_only_the_ml_profile(screen_input):
     _, _, profile, settings = screen_input
     active = rubrics.select("ml")
     text = _instructions(profile, active)
-    before = (_FIXTURES / "screen" / "prompt_v2.md").read_text(encoding="utf-8")
+    before = (_FIXTURES / "screen" / "prompt_v3.md").read_text(encoding="utf-8")
     section = before[before.index("\n\n## ai4science\n"):before.index("\n\n# Researcher's quality preferences")]
     expected = before.replace(section, "")
     for line in ("- `ai4science`: ", "  - (`ai4science`) "):

@@ -144,7 +144,7 @@ each one required (registration fails otherwise):
 |---|---|
 | `profile` (string with an `enum`) | Card metadata, deep reads, quality review by profile. PaperGlean fills the enum |
 | `classification` (string with an `enum`) | The card's contribution chip, deep reads, quality review by classification. PaperGlean fills the enum |
-| `summary.problem`, `summary.idea`, `summary.contribution`, `summary.gist` | The card text |
+| `summary.background`, `summary.idea`, `summary.result`, `summary.gist` | The card text: the gist first, then Background, Idea and Result |
 | `topic.reason`, `topic.topic_id`, `topic.suggested_topic` | Topic assignment and the card's "why" panel |
 | `negative_hits` (array of strings) | Rejection by negative constraint |
 | `quality.originality.rating`, `quality.significance.rating` (integers 1–5) | The base of the paper's Quality |
@@ -175,6 +175,16 @@ each, add `presentation` and `preferences` if missing, drop `score` and the scor
 template, and tell the model not to compute a total. Contribution profiles need no change: their
 guidance may keep saying high, medium or low, which the `ml` template maps to 4–5, 3 and 1–2, and
 their calibration line now says what a rating of 4 means.
+
+### Rubrics written before the card text was renamed
+
+A rubric whose schema still requires `summary.problem`, `summary.idea`, `summary.contribution` and
+`summary.gist` keeps registering and screening. Its answers are stored as the model writes them,
+and wherever PaperGlean reads the card text (the Cards page, `paperglean cards`, deep reads),
+`problem` is read as `background` and `contribution` as `result`. To move such a rubric to the
+current names, rename the two fields in its schema and its template; the `ml` template's
+`**summary:**` block shows what each part asks for. A schema must offer one set or the other in
+full: one with `background` but `contribution`, say, is refused at registration.
 
 ### What the built-in calibration means
 
@@ -251,6 +261,10 @@ To run `screen_paper` end to end, register a backend whose client returns canned
 - **Stored screenings in the old format keep their Quality.** A screening stored before the 1–5
   ratings carries the model's total `quality.score`; its Quality is that score, capped at 2 for
   `major_concerns`, exactly the value it was carded with. It has no sub-scores on the card.
+- **Stored card text keeps its words under the new names.** Schema version 7 renamed every stored
+  `summary.problem` to `summary.background` and `summary.contribution` to `summary.result`, with
+  the text untouched, so a Card written before the rename shows its old text under Background and
+  Result.
 - **Quality review keeps counting them.** Agreement is grouped by the stored profile
   (`by_profile`) and classification (`by_classification`), not by the currently selected ones, and
   every rated card counts in the overall agreement and the `tau_q` suggestion. After a rubric

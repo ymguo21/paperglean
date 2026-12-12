@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 import re
 import sqlite3
 import threading
@@ -19,7 +20,7 @@ from paperglean.store.migrations import (
     schema_snapshot,
     schema_version,
 )
-from paperglean.store.migrations.database import DATABASE, RESERVE_VERSION
+from paperglean.store.migrations.database import CARD_TEXT_VERSION, DATABASE, RESERVE_VERSION
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "db"
@@ -205,7 +206,7 @@ def test_version_6_records_every_topic_a_screening_names_as_activated(tmp_path, 
                 "profile_hash": "h", "output_json": "{}", "quality": 4, "passed": 1,
             })
     with Database(path) as db:
-        assert db.schema_version == DATABASE.latest == 6
+        assert db.schema_version == DATABASE.latest
         assert schema_snapshot(db.conn) == fresh_snapshot
         activations = db.conn.execute("SELECT topic_id, activated_on, relabeled FROM topic_activations ORDER BY 1")
         # Each topic on the date of the first Screening that names it, in any of the three roles.
@@ -215,6 +216,53 @@ def test_version_6_records_every_topic_a_screening_names_as_activated(tmp_path, 
         assert db.activated_topics() == {"t_gate", "t_placed", "t_queue"}
         assert [tuple(row) for row in db.conn.execute("SELECT DISTINCT relabeled_topic FROM screenings")] == [(None,)]
     assert not list(tmp_path.glob("*.bak"))  # Nothing is rewritten, so nothing is backed up.
+
+
+def test_version_7_renames_the_card_text_and_keeps_every_text(tmp_path, fresh_snapshot):
+    path = tmp_path / "paperglean.sqlite3"
+    old = {
+        "classification": "Method",
+        "summary": {"contribution": "Ein Ergebnis — 结果", "gist": "Der Kern", "idea": "Die Idee", "problem": "Das Problem"},
+        "quality": {"reason": "problem and contribution stay as words here"},
+    }
+    new = {"classification": "Method", "summary": {"background": "B", "idea": "I", "result": "R", "gist": "G"}}
+    outputs = {1: old, 2: new, 3: {**old, "summary": {**old["summary"], "gist": "Abgelehnt"}}, 4: {}}
+    with Database(path) as db:
+        for paper_id, output in outputs.items():
+            _insert(db.conn, "papers", {
+                "id": paper_id, "norm_title": f"paper{paper_id}", "title": f"Paper {paper_id}", "abstract": "A",
+                "authors_json": "[]", "paper_date": "2026-11-18", "first_seen_at": "t", "bucket": "arxiv",
+                "url": "https://example.test", "status": "carded", "updated_at": "t",
+            })
+            _insert(db.conn, "screenings", {
+                "paper_id": paper_id, "run_date": "2026-11-20", "path": "explore", "queue": "explore.arxiv",
+                "llm_model": "m", "profile_hash": "h", "output_json": json.dumps(output, ensure_ascii=False),
+                "quality": 4, "passed": int(paper_id != 3), "card_no": paper_id if paper_id != 3 else None,
+            })
+        db.conn.execute(f"PRAGMA user_version = {CARD_TEXT_VERSION - 1}")
+
+    def stored(db: Database) -> dict[int, str]:
+        return dict(db.conn.execute("SELECT paper_id, output_json FROM screenings").fetchall())
+
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest
+        assert schema_snapshot(db.conn) == fresh_snapshot
+        upgraded = stored(db)
+    renamed = {"problem": "background", "contribution": "result"}
+    for paper_id in (1, 3):  # Cards and rejected Screenings alike, each key in its place and every text as it was.
+        expected = json.loads(json.dumps(outputs[paper_id]))
+        expected["summary"] = {renamed.get(key, key): value for key, value in expected["summary"].items()}
+        assert upgraded[paper_id] == json.dumps(expected, ensure_ascii=False)
+    assert upgraded[2] == json.dumps(new, ensure_ascii=False) and upgraded[4] == "{}"
+    assert backup_path(path, CARD_TEXT_VERSION - 1).exists()
+
+    # Running the step again changes nothing and, with nothing to rewrite, takes no backup.
+    backup_path(path, CARD_TEXT_VERSION - 1).unlink()
+    with Database(path) as db:
+        db.conn.execute(f"PRAGMA user_version = {CARD_TEXT_VERSION - 1}")
+    with Database(path) as db:
+        assert db.schema_version == DATABASE.latest and stored(db) == upgraded
+    assert not backup_path(path, CARD_TEXT_VERSION - 1).exists()
 
 
 def test_a_fresh_database_starts_at_the_latest_version(tmp_path):

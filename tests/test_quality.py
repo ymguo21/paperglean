@@ -228,6 +228,32 @@ def test_a_plugin_rubric_in_the_old_format_still_registers_and_screens(fake_llm)
                                        profiles=(replace(own, id="neither_ml", rubric="neither"),)))
 
 
+def test_a_plugin_rubric_with_the_old_card_text_still_registers_and_is_read_under_the_new_names(fake_llm):
+    """A rubric written before the card text was renamed outputs `summary.problem` and `summary.contribution`."""
+    register, paper, extraction, profile, settings = fake_llm
+    schema = json.loads((FIXTURES / "screen" / "schema_v2.json").read_text())
+    template = "Rate it.\n{profile choices}\n{contribution types}\n"
+    own = replace(rubrics.get("ml").profiles[0], id="old_text_ml", rubric="old_text")
+    rubrics.register_rubric(Rubric(name="old_text", template=template, schema=schema, profiles=(own,)))
+    output = {**_output(), "profile": "old_text_ml"}
+    text = output["summary"]
+    output["summary"] = {
+        "problem": text["background"], "idea": text["idea"], "contribution": text["result"], "gist": text["gist"],
+    }
+    register([output])
+    screening = screen_paper(paper, extraction, profile, replace(settings, screening=ScreeningSettings(rubric="old_text")))
+    assert rubrics.card_text(screening.output["summary"]) == {
+        "gist": text["gist"], "background": text["background"], "idea": text["idea"], "result": text["result"],
+    }
+
+    broken = json.loads(json.dumps(schema))
+    del broken["properties"]["summary"]["properties"]["contribution"]
+    broken["properties"]["summary"]["required"].remove("contribution")
+    with pytest.raises(ValueError, match=r"schema must require summary\.background"):
+        rubrics.register_rubric(Rubric(name="half_old", template=template, schema=broken,
+                                       profiles=(replace(own, id="half_old_ml", rubric="half_old"),)))
+
+
 def test_contribution_profiles_from_plugins_need_no_change():
     """Their guidance says high, medium or low; the rubric maps those words onto the 1-5 scale."""
     text = (rubrics.get("ml").template)

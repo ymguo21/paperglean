@@ -38,6 +38,14 @@ Screening's date, so only topics activated afterwards move Cards (see
 [A topic's first activation](pipeline.md#a-topics-first-activation)). It adds a column and a table and rewrites
 nothing.
 
+Step 7 (`CARD_TEXT_VERSION`) renames the card text in every stored Screening, Card or not: `summary.problem`
+becomes `summary.background` and `summary.contribution` becomes `summary.result`, each key in its place and its
+text untouched; `idea` and `gist` keep their names. Outputs are stored with `json.dumps(output, ensure_ascii=False)`,
+so the two keys are the only bytes that change. It rewrites data, so it takes the `.v6.bak` backup, but only when
+some Screening still has an old key, and it never overwrites a text already stored under a new name. A rubric written
+for the old names still stores them after the upgrade; `card_text` in `paperglean/screen/rubrics.py` reads them
+under the new names.
+
 ## Add a migration
 
 1. Change `paperglean/resources/schema.sql` so it describes the new latest schema. It stays the

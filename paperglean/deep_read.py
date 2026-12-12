@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from paperglean.deep_read_settings import DeepReadSettings
 from paperglean.paths import RESOURCES
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
+from paperglean.screen.rubrics import card_text
 from paperglean.store.db import Database
 
 
@@ -38,7 +39,7 @@ def list_deep_reads(
             "date": row["paper_date"],
             "profile": output["profile"],
             "classification": output["classification"],
-            **output["summary"],
+            **card_text(output["summary"]),
             "deep_marked_at": row["deep_marked_at"],
             "deep_done_at": row["deep_done_at"],
         }

@@ -2,9 +2,9 @@
   "profile": "ml",
   "classification": "Method",
   "summary": {
-    "problem": "Existing analyses of in-context induction require labeled demonstrations.",
+    "background": "Existing analyses of in-context induction require labeled demonstrations.",
     "idea": "Comparing paired prompts isolates the signal from labels.",
-    "contribution": "The work supplies a reusable test for label dependence.",
+    "result": "The work supplies a reusable test for label dependence.",
     "gist": "The authors swap labels in paired prompts to see whether predictions follow the labels or the examples."
   },
   "topic": {

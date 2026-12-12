@@ -3,7 +3,9 @@ Get the full text with `uv run paperglean --user {user_id} paper fetch {ref}`.
 When you give the paper its score, and whenever the score changes later, record it with `uv run paperglean --user {user_id} deep-read score {ref} <1-5> --reason "<the reason, in one line>"`; when I give my own score, record that with `--by reader`.
 When I ask to archive this paper, use the `{archive_skill}` skill.
 
-Card (automatic screening; may contain errors):
+The card below comes from automatic screening and may contain errors. Do not check it against the paper. Only if, while explaining, you see that it gets the paper's main claim wrong, end the Takeaway section with one short line, `**Card check:** <what the card says> → <what the paper shows>`.
+
+Card:
 Ref: {ref}
 User ID: {user_id}
 Title: {title}
@@ -14,6 +16,6 @@ Paper date: {date}
 Contribution type: {classification} ({profile})
 
 Gist: {gist}
-Problem: {problem}
+Background: {background}
 Idea: {idea}
-Contribution: {contribution}
+Result: {result}

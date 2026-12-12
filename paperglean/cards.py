@@ -10,6 +10,7 @@ from paperglean.feedback import feedback_fields
 from paperglean.models import Status
 from paperglean.profile import Profile
 from paperglean.quality import compose
+from paperglean.screen.rubrics import card_text
 from paperglean.store.db import Database
 from paperglean.store.records import Feedback
 from paperglean.why import WhyReader
@@ -84,7 +85,7 @@ def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = Fals
             "classification": output["classification"],
             "topic_id": topic_id,
             "topic": topics.get(topic_id, "Other"),
-            **output["summary"],
+            **card_text(output["summary"]),
             "interest": round(1 + 4 * interest, 1) if interest is not None else None,
             "interest_prior": evidence < PRIOR_EVIDENCE if evidence is not None else None,
             "quality": round(row["quality"], 2),
