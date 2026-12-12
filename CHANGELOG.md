@@ -26,6 +26,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through NCBI's ID converter, converts it to Markdown, and adds the PDF of the same version for figure pages.
   `meta.json` records the `route` and `text_version` (published or preprint). On the `ai4bio` route a paper whose
   sources all found nothing is retried on later days until `fulltext.retry_days` (56) days after publication.
+- `paperglean mcp export` carries PubMed search, the `pmc` fetcher and both routes. The paper-server templates name
+  `PAPER_FETCH_ORDER_ML`, `PAPER_FETCH_ORDER_AI4BIO` and `NCBI_API_KEY`, the deployment guide checks the `ai4bio`
+  route on a journal article (`paper-server check <ref> --route ai4bio`), and the README describes the routes.
 - Screening extraction decides by a paper's route, not by the name Nature Machine Intelligence, whether its body
   may open without an Introduction heading. On the `ai4bio` route it skips an abstract that the PDF split into
   pieces, front-page affiliations, licences and figure labels, ends the introduction at the first section heading,
@@ -55,11 +58,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every topic a Screening named before the upgrade counts as activated already. The run's statistics list each
   topic it activated under `relabeled`, with the Cards it moved. The database moves to schema version 6, which
   adds `screenings.relabeled_topic` and `topic_activations`.
-
-### Removed
-
-- The optional plugin `paperglean/resources/plugins/pubmed_search.py`: PubMed search is built in. Delete a copy in
-  `user/shared/plugins/`, which would now fail to load because the name `pubmed` is taken.
 
 ### Changed
 
@@ -137,6 +135,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Explore's **Quality share** is now **High Quality probability**, the name of what it measures: the chance
   that one of a Cluster's papers is in the top 30% by Quality percentile, from its ICLR, ICML and NeurIPS
   papers. The value is unchanged; the map's API calls it `quality_probability`.
+
+### Removed
+
+- The optional plugin `paperglean/resources/plugins/pubmed_search.py`: PubMed search is built in. Delete a copy in
+  `user/shared/plugins/`, which would now fail to load because the name `pubmed` is taken.
 
 ## [1.5.1] - 2026-12-09
 
