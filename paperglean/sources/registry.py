@@ -16,6 +16,7 @@ import httpx
 
 from paperglean.models import PUBLISHED, Bucket, DecisionType, SourceRecord
 from paperglean.papers import plugins as _plugins
+from paperglean.papers.config import ROUTE_PAPERS, ROUTES
 from paperglean.papers.rate import pace_hosts, source_client
 
 VENUE_ID = re.compile(r"[a-z][a-z0-9_]*")
@@ -76,7 +77,9 @@ class VenueSpec:
 
     `bucket` is `Bucket.CONFERENCE`, `Bucket.JOURNAL` or `Bucket.FEED` (a source collected on every
     daily run; arXiv's papers alone are stored without a venue name). `env` names the environment
-    variables the venue reads from `ctx.env` besides PaperGlean's own keys.
+    variables the venue reads from `ctx.env` besides PaperGlean's own keys. `route` is the full-text
+    route its papers are read through: `ml` (arXiv first) or `ai4bio` (PubMed Central and the publisher
+    first, preprints after); every venue names one.
     """
 
     id: str
@@ -88,6 +91,7 @@ class VenueSpec:
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None
     origin: str = "builtin"
     env: tuple[str, ...] = ()
+    route: str = ""
 
     @property
     def kind(self) -> str:
@@ -145,6 +149,11 @@ def register(spec: VenueSpec) -> VenueSpec:
         raise ValueError(f"Venue {spec.id} needs a name")
     if not callable(spec.fetch):
         raise ValueError(f"Venue {spec.id} needs a fetch function")
+    if spec.route not in ROUTES:
+        raise ValueError(
+            f"Venue {spec.id} needs route='ml' or route='ai4bio' (the full-text route for its papers: "
+            f"ml for {ROUTE_PAPERS['ml']}; ai4bio for {ROUTE_PAPERS['ai4bio']}), not {spec.route!r}"
+        )
     if bucket == Bucket.CONFERENCE and not callable(spec.editions):
         raise ValueError(f"Conference {spec.id} needs an editions function")
     for other in _specs.values():
@@ -212,6 +221,12 @@ def id_for(bucket: str | None, name: str | None) -> str | None:
     if bucket == Bucket.FEED:
         return "arxiv" if "arxiv" in _specs else None
     return None
+
+
+def route_for(bucket: str | None, name: str | None) -> str:
+    """The full-text route of a stored paper's venue; `ml` for a venue no longer registered."""
+    spec = get(id_for(bucket, name) or "")
+    return spec.route if spec is not None else "ml"
 
 
 def load_plugins(directory: Path | None = None, *, entry_points: bool = True) -> list[_plugins.PluginError]:

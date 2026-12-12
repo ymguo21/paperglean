@@ -30,13 +30,15 @@ class FakeService:
         self.fetches: list[str] = []
         self.searches: list[tuple] = []
 
-    def fetch(self, ref, out):
+    def fetch(self, ref, out, route):
         self.fetches.append(f"{ref.kind}:{ref.value}")
+        self.routes = [*getattr(self, "routes", []), route]
         (out / "figures").mkdir(parents=True, exist_ok=True)
         (out / "paper.md").write_text(self.text, encoding="utf-8")
         (out / "meta.json").write_text(json.dumps({
             "title": "A Paper", "ids": {"arxiv": ref.value}, "venue": "ICLR", "decision": "ICLR 2026 Poster",
-            "text_source": "arxiv_html", "figure_source": "arxiv_pdf", "failures": {},
+            "route": route, "text_source": "arxiv_html", "text_version": "preprint", "figure_source": "arxiv_pdf",
+            "failures": {},
         }), encoding="utf-8")
         (out / "figures" / "index.json").write_text(json.dumps([
             {"figure": "Figure 1", "page": 3, "caption": "The method.", "file": "figures/page-3.png"},
@@ -76,7 +78,7 @@ def test_tools_are_listed_read_only():
 
 def test_fetch_without_sections_returns_summary_outline_front_and_introduction(setup):
     service, server = setup
-    first = texts(call(server, "fetch", {"ref": "arxiv:2212.07677"}))
+    first = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml"}))
     summary = json.loads(first[0])
     assert first[1] == FRONT + INTRO
     assert (summary["sections"], summary["next_sections"]) == (["front", "1"], ["2", "3"])
@@ -98,10 +100,10 @@ def test_fetch_without_sections_returns_summary_outline_front_and_introduction(s
 
 def test_fetch_sections_reads_the_cached_copy_by_outline_id(setup):
     service, server = setup
-    call(server, "fetch", {"ref": "arxiv:2212.07677"})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml"})
 
     def read(*ids):
-        result = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "sections": list(ids)}))
+        result = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", "sections": list(ids)}))
         return json.loads(result[0]), result[1]
 
     summary, text = read("main")
@@ -128,7 +130,7 @@ def test_fetch_results_stay_under_the_cap_and_name_what_is_left(tmp_path):
     server = build_server(cache_root=tmp_path, service=service)
 
     def read(arguments):
-        result = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", **arguments}))
+        result = texts(call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", **arguments}))
         assert len(result[0]) + len(result[1]) <= RESULT_CHARS
         return json.loads(result[0]), result[1]
 
@@ -160,12 +162,12 @@ def test_bad_section_requests_reach_the_client(setup, arguments, message):
     from mcp.server.mcpserver.exceptions import ToolError
 
     with pytest.raises(ToolError, match=message):
-        call(server, "fetch", {"ref": "arxiv:2212.07677", **arguments})
+        call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", **arguments})
 
 
 def test_fetch_pages_returns_cached_figure_images_and_names_missing_pages(setup):
     service, server = setup
-    result = call(server, "fetch", {"ref": "arxiv:2212.07677", "pages": [3, 9]})
+    result = call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", "pages": [3, 9]})
     images = [block for block in result.content if block.type == "image"]
     summary = json.loads(texts(result)[0])
     assert len(images) == 1 and images[0].mime_type == "image/png"
@@ -175,14 +177,14 @@ def test_fetch_pages_returns_cached_figure_images_and_names_missing_pages(setup)
 
 def test_refresh_and_stale_cache_download_again(setup, tmp_path):
     service, server = setup
-    call(server, "fetch", {"ref": "arxiv:2212.07677"})
-    call(server, "fetch", {"ref": "arxiv:2212.07677", "refresh": True})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml"})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", "refresh": True})
     assert len(service.fetches) == 2
 
-    directory = FetchCache(service, tmp_path).directory("arxiv:2212.07677")
+    directory = FetchCache(service, tmp_path).directory("arxiv:2212.07677", "ml")
     old = time.time() - 8 * 86_400
     os.utime(directory / "meta.json", (old, old))
-    call(server, "fetch", {"ref": "arxiv:2212.07677"})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml"})
     assert len(service.fetches) == 3
 
 
@@ -192,35 +194,37 @@ def test_fetch_via_keeps_its_own_cached_copy(tmp_path):
             super().__init__()
             self.vias = []
 
-        def fetch(self, ref, out, via=None):
+        def fetch(self, ref, out, route, via=None):
             self.vias.append(via)
-            return super().fetch(ref, out)
+            return super().fetch(ref, out, route)
 
     service = ViaService()
     server = build_server(cache_root=tmp_path, service=service)
-    call(server, "fetch", {"ref": "arxiv:2212.07677"})
-    call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"]})
-    call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["openalex_pdf", "s2_pdf"], "sections": ["2"]})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml"})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", "via": ["openalex_pdf", "s2_pdf"]})
+    call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", "via": ["openalex_pdf", "s2_pdf"], "sections": ["2"]})
     assert service.vias == [None, ["openalex_pdf", "s2_pdf"]]
     cache = FetchCache(service, tmp_path)
-    assert cache.directory("arxiv:2212.07677") != cache.directory("arxiv:2212.07677", ("openalex_pdf", "s2_pdf"))
+    assert cache.directory("arxiv:2212.07677", "ml") != cache.directory("arxiv:2212.07677", "ml", ("openalex_pdf", "s2_pdf"))
 
     from mcp.server.mcpserver.exceptions import ToolError
 
     with pytest.raises(ToolError, match=r"(?s)via.0.*Input should be 'arxiv_html'"):
-        call(server, "fetch", {"ref": "arxiv:2212.07677", "via": ["nope"]})
+        call(server, "fetch", {"ref": "arxiv:2212.07677", "route": "ml", "via": ["nope"]})
     assert len(service.vias) == 2 and len(list(tmp_path.glob("arxiv-*/"))) == 2
 
 
 def test_distinct_refs_get_distinct_cache_directories(tmp_path):
     cache = FetchCache(FakeService(), tmp_path)
-    assert cache.directory("arxiv:2212.07677") != cache.directory("doi:10.1/x")
-    assert cache.directory("arxiv:2212.07677") == cache.directory("https://arxiv.org/abs/2212.07677")
+    assert cache.directory("arxiv:2212.07677", "ml") != cache.directory("doi:10.1/x", "ml")
+    assert cache.directory("arxiv:2212.07677", "ml") == cache.directory("https://arxiv.org/abs/2212.07677", "ml")
 
 
 @pytest.mark.parametrize("arguments, message", [
-    ({"ref": "arxiv:2212.07677", "pages": [1, 2, 3, 4, 5]}, "at most 4 pages"),
-    ({"ref": "not a ref"}, "Accepted"),
+    ({"ref": "arxiv:2212.07677", "route": "ml", "pages": [1, 2, 3, 4, 5]}, "at most 4 pages"),
+    ({"ref": "not a ref", "route": "ml"}, "Accepted"),
+    ({"ref": "arxiv:2212.07677"}, "route"),
+    ({"ref": "arxiv:2212.07677", "route": "bio"}, "route"),
 ])
 def test_bad_fetch_arguments_reach_the_client_as_tool_errors(setup, arguments, message):
     _, server = setup
@@ -256,7 +260,11 @@ SEARCH_SCHEMA = {
 }
 SOURCES = ("s2 = Semantic Scholar (broad); arxiv = arXiv (preprints); openreview = OpenReview (conference "
            "submissions, including under review); openalex = OpenAlex (broad, all fields); pubmed = PubMed (biomedicine)")
-FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"]
+FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf", "pmc"]
+ML_CHAIN = ("arXiv HTML, arXiv PDF, the venue's PDF, OpenReview PDF, open-access PDF found by OpenAlex, open-access "
+            "PDF found by Semantic Scholar")
+AI4BIO_CHAIN = ("PubMed Central (JATS XML, with its PDF for figure pages), the venue's PDF, arXiv HTML, arXiv PDF, "
+                "open-access PDF found by OpenAlex, open-access PDF found by Semantic Scholar")
 
 
 def _tool(server, name):
@@ -271,21 +279,30 @@ def test_default_settings_offer_the_default_sources_and_describe_the_default_cha
     assert properties == SEARCH_SCHEMA and search.input_schema["required"] == ["query"]
     assert f"- search: keyword search in one source per call. Sources: {SOURCES}. The default is s2." \
         in server.instructions
-    assert ("It tries, in order: arXiv HTML, arXiv PDF, the venue's PDF, OpenReview PDF, open-access PDF found by "
-            "OpenAlex, open-access PDF found by Semantic Scholar.") in server.instructions
+    assert ("Every call names a route, which sets the sources tried in order: ml for arXiv and OpenReview papers and "
+            f"ML conferences and journals: {ML_CHAIN}; ai4bio for journal articles with a DOI, PubMed or PMC records, "
+            f"and bioRxiv: {AI4BIO_CHAIN}.") in server.instructions
     assert "or a card reference YYYY-MM-DD/N. Prefer an identifier" in server.instructions  # PaperGlean has cards
     assert f"Sources: {SOURCES}." in search.description
     assert fetch.description.startswith(
-        "Read a paper's full text as Markdown, section by section. Sources are tried in this order until one has the "
-        "paper: arXiv HTML (arxiv_html), arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF "
-        "(openreview_pdf), open-access PDF found by OpenAlex (openalex_pdf), open-access PDF found by Semantic "
-        "Scholar (s2_pdf).\n")
+        "Read a paper's full text as Markdown, section by section. route chooses the sources, tried in order until "
+        "one has the paper: ml for arXiv and OpenReview papers and ML conferences and journals: arXiv HTML "
+        "(arxiv_html), arXiv PDF (arxiv_pdf), the venue's PDF (venue_pdf), OpenReview PDF (openreview_pdf), "
+        "open-access PDF found by OpenAlex (openalex_pdf), open-access PDF found by Semantic Scholar (s2_pdf); "
+        "ai4bio for journal articles with a DOI, PubMed or PMC records, and bioRxiv: PubMed Central (JATS XML, with "
+        "its PDF for figure pages) (pmc), ")
     for tool in anyio.run(server.list_tools):
         assert "\n " not in tool.description, tool.name  # no indentation left over from a docstring
         assert all(entry.get("description") for entry in tool.input_schema["properties"].values()), tool.name
     via = fetch.input_schema["properties"]["via"]
     assert via["anyOf"][0] == {"items": {"enum": FETCHERS, "type": "string"}, "type": "array"} and via["default"] is None
-    assert set(fetch.input_schema["properties"]) == {"ref", "sections", "pages", "refresh", "via"}
+    assert set(fetch.input_schema["properties"]) == {"ref", "route", "sections", "pages", "refresh", "via"}
+    assert fetch.input_schema["required"] == ["ref", "route"]
+    route = fetch.input_schema["properties"]["route"]
+    assert route["enum"] == ["ml", "ai4bio"] and "default" not in route
+    assert route["description"] == (
+        "The full-text route: ml for arXiv and OpenReview papers and ML conferences and journals; ai4bio for journal "
+        "articles with a DOI, PubMed or PMC records, and bioRxiv.")
     assert "40,000 characters" in fetch.description and "max_chars" not in fetch.description
 
 
@@ -301,7 +318,7 @@ def test_configured_sources_and_chain_shape_the_tools_including_plugins(tmp_path
         scope.load(RESOURCES / "plugins" / "example_search.py")
         scope.load(RESOURCES / "plugins" / "example_fetcher.py")
         settings = PaperSettings(search_sources=("example_catalog", "arxiv"),
-                                 fetch_order=("example_library_pdf", "arxiv_pdf"))
+                                 fetch_routes={"ml": ("example_library_pdf", "arxiv_pdf"), "ai4bio": ("pmc",)})
         server = build_server(cache_root=tmp_path, service=service, settings=settings)
         search, fetch = _tool(server, "search"), _tool(server, "fetch")
     source = search.input_schema["properties"]["source"]
@@ -309,11 +326,11 @@ def test_configured_sources_and_chain_shape_the_tools_including_plugins(tmp_path
     sources = "example_catalog = Example Catalog (a library catalogue); arxiv = arXiv (preprints)"
     assert f"Sources: {sources}. The default is example_catalog." in server.instructions
     assert f"Sources: {sources}." in search.description
-    assert "It tries, in order: the example library's PDF, arXiv PDF.\n" in server.instructions
+    assert ("ml for arXiv and OpenReview papers and ML conferences and journals: the example library's PDF, arXiv PDF; "
+            "ai4bio for journal articles with a DOI, PubMed or PMC records, and bioRxiv: PubMed Central") in server.instructions
     assert "Semantic Scholar (broad)" not in server.instructions and "OpenAlex (broad" not in server.instructions
-    assert fetch.description.startswith(
-        "Read a paper's full text as Markdown, section by section. Sources are tried in this order until one has the "
-        "paper: the example library's PDF (example_library_pdf), arXiv PDF (arxiv_pdf).\n")
+    assert ("ml for arXiv and OpenReview papers and ML conferences and journals: the example library's PDF "
+            "(example_library_pdf), arXiv PDF (arxiv_pdf); ai4bio") in fetch.description
     assert fetch.input_schema["properties"]["via"]["anyOf"][0]["items"]["enum"] == [*FETCHERS, "example_library_pdf"]
 
     call(server, "search", {"query": "graph networks"})

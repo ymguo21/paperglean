@@ -56,7 +56,7 @@ def options(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {"api_url": api_url, "subjects": subjects}
 
 
-@feed("example_feed", name="Example Preprints", hosts={"preprints.example.org": 1.0}, options=options)
+@feed("example_feed", name="Example Preprints", route="ml", hosts={"preprints.example.org": 1.0}, options=options)
 def fetch(ctx: IngestContext) -> Iterator[Record]:
     params = {"from": ctx.since.isoformat(), "to": ctx.today.isoformat()}
     if ctx.options["subjects"]:

@@ -84,21 +84,27 @@ class PaperService:
         shown.data = record_dict(shown.record)
         return shown, settings
 
-    def fetch(self, ref: Ref, out: Path | None, *, via: Sequence[str] | None = None) -> tuple[Path, dict]:
+    def fetch(
+        self, ref: Ref, out: Path | None, *, route: str, via: Sequence[str] | None = None,
+    ) -> tuple[Path, dict]:
         """Save the full text and figure pages, returning the directory and the record data.
 
-        `via` runs only those full-text fetchers, in that order, instead of the settings' order.
+        `route` (`ml` or `ai4bio`) picks the fetchers from settings; `via` runs only those fetchers, in that
+        order, instead.
         """
+        from .config import check_route
         from .fetchers import validate_order
         from .fulltext import fetch
 
+        route = check_route(route)
         try:
             order = validate_order(list(via)) if via else None
         except ValueError as exc:
             raise ValueError(f"via: {exc}") from None
         shown, settings = self.show(ref, for_fetch=True)
         directory = fetch(
-            shown.record, shown.data, settings, out, metadata_failures=shown.metadata_failures, order=order,
+            shown.record, shown.data, settings, out, route=route, metadata_failures=shown.metadata_failures,
+            order=order,
         )
         return directory, shown.data
 

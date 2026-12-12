@@ -48,7 +48,7 @@ def _no_editions(ctx):
 
 def _spec(id, name=None, bucket=Bucket.JOURNAL, **changes):
     fetch = changes.pop("fetch", lambda ctx: iter(()))
-    return VenueSpec(id=id, name=name or id.upper(), bucket=bucket, fetch=fetch, **changes)
+    return VenueSpec(id=id, name=name or id.upper(), bucket=bucket, fetch=fetch, **{"route": "ml", **changes})
 
 
 # Registry
@@ -219,7 +219,7 @@ def test_crossref_journal_skips_missing_abstracts_and_filters_by_date(tmp_path):
     route = respx.get("https://api.crossref.org/journals/1076-9757/works").respond(
         json={"message": {"items": CROSSREF_ITEMS, "total-results": 4}},
     )
-    register(crossref_journal("jair", "JAIR", "1076-9757", types=["journal-article", "proceedings-article"]))
+    register(crossref_journal("jair", "JAIR", "1076-9757", route="ml", types=["journal-article", "proceedings-article"]))
     settings = _settings()
     with Database(tmp_path / "db.sqlite") as db:
         stats = ingest(db, settings, Embeddings(), "jair", today=TODAY, since=date(2026, 1, 1))
@@ -242,9 +242,9 @@ def test_crossref_journal_skips_missing_abstracts_and_filters_by_date(tmp_path):
 
 def test_crossref_factory_validates_parameters():
     with pytest.raises(ValueError, match="issn"):
-        crossref_journal("x", "X", "12345")
+        crossref_journal("x", "X", "12345", route="ml")
     with pytest.raises(ValueError, match="types"):
-        crossref_journal("x", "X", "1234-5678", types="journal-article")
+        crossref_journal("x", "X", "1234-5678", route="ml", types="journal-article")
 
 
 # Settings
@@ -303,7 +303,7 @@ GOOD_PLUGIN = '''
 from datetime import date
 from paperglean.plugin import Record, journal
 
-@journal("goodj", name="Good Journal", hosts={"good.example": 1.5})
+@journal("goodj", name="Good Journal", route="ml", hosts={"good.example": 1.5})
 def fetch(ctx):
     for item in ctx.client.get("https://good.example/list.json").json():
         yield Record(title=item["title"], abstract=item["abstract"], url=item["url"],
@@ -349,7 +349,7 @@ def test_plugin_journal_registers_paces_and_ingests(tmp_path, source_clock):
 
 @respx.mock
 def test_plugin_conference_editions_and_generic_overrides(tmp_path):
-    @conference("plugconf", name="PlugConf", hosts={"plug.example": 1.0})
+    @conference("plugconf", name="PlugConf", route="ml", hosts={"plug.example": 1.0})
     class PlugConf:
         def editions(self, ctx):
             return [2026, 2025]
@@ -375,7 +375,7 @@ def test_plugin_fetch_errors_name_the_venue_and_file(tmp_path):
     directory = _plugins(failing='''
         from paperglean.plugin import journal
 
-        @journal("failing", name="Failing")
+        @journal("failing", name="Failing", route="ml")
         def fetch(ctx):
             yield from ()
             raise KeyError("missing field")
@@ -508,7 +508,7 @@ def test_ingest_context_client_is_paced_and_closed():
 
 
 def test_source_record_from_plugin_keeps_its_fields_but_takes_the_venue():
-    @journal("passthrough", name="Passthrough")
+    @journal("passthrough", name="Passthrough", route="ml")
     def fetch(ctx):
         yield SourceRecord(title="T", abstract="A", authors=(), paper_date=date(2026, 1, 1), bucket=Bucket.CONFERENCE,
                            url="https://x.example", source="custom", source_id="c1", venue="Other")

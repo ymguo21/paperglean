@@ -98,11 +98,11 @@ class FeedbackQueries(StoreBase):
         """Cards marked for deep reading: pending ones, or those marked in a UTC timestamp range.
 
         Rows are ordered by mark time and have run_date, card_no, paper_id, output_json, the paper's title, url,
-        arxiv_id, venue and paper_date, and deep_marked_at and deep_done_at.
+        arxiv_id, bucket, venue and paper_date, and deep_marked_at and deep_done_at.
         """
         query = """
             SELECT s.run_date, s.card_no, s.paper_id, s.output_json,
-                   p.title, p.url, p.arxiv_id, p.venue, p.paper_date,
+                   p.title, p.url, p.arxiv_id, p.bucket, p.venue, p.paper_date,
                    f.deep_marked_at, f.deep_done_at
             FROM feedback f JOIN screenings s USING (paper_id) JOIN papers p ON p.id = f.paper_id
             WHERE s.card_no IS NOT NULL AND f.deep_marked_at IS NOT NULL

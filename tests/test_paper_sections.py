@@ -166,12 +166,12 @@ def test_review_status(data, status):
 def test_cli_prints_chosen_sections_from_an_existing_copy(capsys, tmp_path):
     (tmp_path / "paper.md").write_text(PAPER, encoding="utf-8")
     (tmp_path / "meta.json").write_text(json.dumps({"title": "Title"}), encoding="utf-8")
-    assert main(["paper", "fetch", "arxiv:2212.07677", "--out", str(tmp_path), "--sections", "3", "A"]) == 0
+    assert main(["paper", "fetch", "arxiv:2212.07677", "--route", "ml", "--out", str(tmp_path), "--sections", "3", "A"]) == 0
     output = capsys.readouterr().out
     assert output.startswith(f"{tmp_path.resolve()}\nSections: 3 A\n\n## 3 Conclusion\n\nEnd.\n\n[…]\n\n## Appendix A")
     assert "Next sections" not in output
 
-    assert main(["paper", "fetch", "x", "--out", str(tmp_path), "--sections", "main", "--json"]) == 0
+    assert main(["paper", "fetch", "x", "--route", "ml", "--out", str(tmp_path), "--sections", "main", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["sections"] == ["front", "1", "2#1"] and data["next_sections"] == ["2#2", "2.1", "3"]
     assert len(data["text"]) <= 25_000

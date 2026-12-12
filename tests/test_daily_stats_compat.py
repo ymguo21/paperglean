@@ -73,7 +73,7 @@ def _feed(monkeypatch, titles, error=None):
     monkeypatch.setattr("paperglean.papers.arxiv.ArxivAdapter", Adapter)
 
 
-def _extract_ok(_db, _client, _settings, paper_id):
+def _extract_ok(_db, _client, _settings, paper_id, **_):
     return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
 
@@ -138,7 +138,7 @@ def _failures(db, settings, profile, gate_dir, monkeypatch):
         db.upsert_paper(_record(title))
     db.upsert_paper(_record("Background journal", Bucket.JOURNAL, venue="JMLR"))
 
-    def extract(db, _client, _settings, paper_id):
+    def extract(db, _client, _settings, paper_id, **_):
         title = db.get_paper(paper_id).title
         if title == "Permanent":
             db.set_status(paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
@@ -183,7 +183,7 @@ def _resume(db, settings, profile, gate_dir, monkeypatch):
         db.upsert_paper(_record(title))
     db.upsert_paper(_record("Background journal", Bucket.JOURNAL, venue="JMLR"))
 
-    def extract(db, _client, _settings, paper_id):
+    def extract(db, _client, _settings, paper_id, **_):
         if db.get_paper(paper_id).title == "Permanent":
             db.set_status(paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
             return None

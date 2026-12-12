@@ -52,7 +52,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | Full record or seed verification | `paperglean paper show <ref>` |
 | Papers citing it / papers it cites | `paperglean paper citations <ref>` / `paperglean paper references <ref>` |
 | Papers similar to examples | `paperglean paper similar <ref>... [--not <ref>...]` |
-| Full text, outline and figure pages | `paperglean paper fetch <ref> [--via <fetcher>...] [--sections <id>...]` |
+| Full text, outline and figure pages | `paperglean paper fetch <ref> --route ml\|ai4bio [--via <fetcher>...] [--sections <id>...]` |
 
 - Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints; `pubmed` for biomedicine (`NCBI_API_KEY` is optional). `search.sources` in settings chooses which are offered and which is the default; plugins add more. `paperglean check` prints the list.
 - Some OpenReview requests need the cached token. If a command says to run `paperglean openreview-login`, ask the user to run it.
@@ -60,7 +60,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 - `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
 - Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `openalex:<W id>`, `s2:<id>`, `pmid:<id>`, `pmcid:PMC<n>`, `title:"<exact title>"`, a paper URL (arXiv, DOI, OpenReview, OpenAlex, Semantic Scholar, PubMed, PMC or bioRxiv), or a card ref `YYYY-MM-DD/N`.
 - `fetch` prints a temporary directory with `paper.md` (full text), `outline.json`, `figures/index.json`, and `figures/page-N.png` (rendered pages with figure captions), then the venue and review status and the outline: each section's id (`3`, `B.1`, `references`), kind, line range in `paper.md` and size. Read `paper.md` by section line range; `--sections 3 B.1` (or a range `2..5`, or `main`) prints chosen sections, reusing the copy in `--out DIR` when there is one. To read a figure, find its page in `figures/index.json` and view that PNG.
-- `fetch` tries the full-text fetchers in `fulltext.order` (settings), as `search` offers the sources in `search.sources`, and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
+- `fetch` needs `--route`: `ml` for arXiv and OpenReview papers and ML conferences and journals; `ai4bio` for journal articles with a DOI, PubMed or PMC records, and bioRxiv. It tries that route's full-text fetchers (`fulltext.ml` or `fulltext.ai4bio` in settings), as `search` offers the sources in `search.sources`, and records the route, the text's source and whether it is the published version or a preprint (`text_version`), and each fetcher's failure, in `meta.json`; when a route finds nothing the error names the other one. `--via NAME` (repeatable) runs only those fetchers, which is how to test a new one. A deep-read message already names the Card's route.
 - Add `--json` to any paper command for structured output.
 
 ## Paths
@@ -124,5 +124,5 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | `paperglean user add <user_id>` | Agent / user | Create user directory and assign web port |
 | `paperglean user list` | Agent / user | List users, web ports, and profile presence |
 | `paperglean schedule install\|remove` | Agent | Install or remove the user's daily schedule; `check` reports whether it is registered |
-| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide; its search sources and full-text chain are set with `PAPER_SEARCH_SOURCES` and `PAPER_FETCH_ORDER` |
+| `paperglean mcp export <dir>` | Agent / user | Export the paper tools as paper-server, a standalone MCP project with its own deployment guide; its search sources and full-text routes are set with `PAPER_SEARCH_SOURCES`, `PAPER_FETCH_ORDER_ML` and `PAPER_FETCH_ORDER_AI4BIO` |
 | `paperglean openreview-login` | User | Sign in interactively with 2FA and cache shared OpenReview token |

@@ -116,6 +116,15 @@ class PaperQueries(StoreBase):
         ).fetchone()
         return PaperLinks(**row) if row else None
 
+    def paper_source_ids(self, paper_id: int) -> dict[str, str]:
+        """A paper's PubMed, PMC and preprint identifiers that are set (keys `pmid`, `pmcid`, `preprint_doi`).
+
+        Reads the whole row, so it also works on a read-only database from before schema version 8, which has none.
+        """
+        row = self.conn.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
+        data = dict(row) if row else {}
+        return {name: data[name] for name in ("pmid", "pmcid", "preprint_doi") if data.get(name)}
+
     def paper_titles(self, paper_ids: Iterable[int] | None = None) -> dict[int, str]:
         """Map paper ids to titles: every paper, or only the given ones."""
         if paper_ids is None:

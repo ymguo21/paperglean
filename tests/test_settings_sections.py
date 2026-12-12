@@ -7,7 +7,7 @@ import yaml
 
 from paperglean import check
 from paperglean.config import SECTION_MODULES, ConfigError, Settings, load_sections, load_settings
-from paperglean.papers.config import DEFAULT_FETCH_ORDER
+from paperglean.papers.config import DEFAULT_FETCH_ROUTES
 from paperglean.paths import REPO_ROOT, RESOURCES, user_paths
 from paperglean.settings import Section
 from paperglean.settings import registry as sections
@@ -50,8 +50,8 @@ def test_settings_attributes_are_the_registered_sections():
     assert fields == {section.name for section in load_sections()}
 
 
-def test_paper_tools_default_fetch_order_matches_the_bundled_settings():
-    assert DEFAULT_FETCH_ORDER == tuple(BUNDLED["fulltext"]["order"])
+def test_paper_tools_default_fetch_routes_match_the_bundled_settings():
+    assert {route: tuple(BUNDLED["fulltext"][route]) for route in DEFAULT_FETCH_ROUTES} == dict(DEFAULT_FETCH_ROUTES)
 
 
 def test_sections_load_in_module_order_whatever_was_imported_first():

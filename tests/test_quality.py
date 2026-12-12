@@ -575,7 +575,7 @@ def test_a_daily_run_floors_the_quality_module_and_refits_its_calibration(monkey
 
     monkeypatch.setattr("paperglean.daily.resolve_seed", lambda ref, **_: record(ref.partition(":")[2].strip()))
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, paper_id: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, paper_id, **_: Extraction(
         paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="End"))
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     with Database(tmp_path / "db.sqlite") as db:

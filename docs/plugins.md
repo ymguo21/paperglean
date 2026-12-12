@@ -36,6 +36,15 @@ A venue plugin yields `Record`s; PaperGlean fills in the source, bucket and venu
 Start from [`example_journal.py`](../paperglean/resources/plugins/example_journal.py) (an RSS journal with a validated `sources.<id>` option).
 A conference is a class with `editions(ctx)` (years with accepted papers) and `fetch(ctx)` (papers of `ctx.year`).
 
+### Full-text routes
+
+Every venue and feed states the full-text route its papers are read through, so screening knows where to look:
+
+- `route="ml"`: arXiv first, then the venue's PDF, OpenReview and open-access copies (`fulltext.ml`). For arXiv and OpenReview papers and ML conferences and journals.
+- `route="ai4bio"`: PubMed Central and the publisher's PDF first, preprints after (`fulltext.ai4bio`). For journal articles with a DOI, PubMed or PMC records, and bioRxiv. A paper on this route that no source has yet, published fewer than `fulltext.retry_days` days ago, is tried again on a later day.
+
+`@journal`, `@conference`, `@feed`, `VenueSpec` and `crossref_journal` take `route` without a default, because a plugin's field is not something PaperGlean can guess, and registering a venue without one fails with a message naming both routes. The families tied to one field set it for you: `openreview_venue` and `pmlr_venue` are on `ml`, `pubmed_journal` on `ai4bio`; each accepts `route=` to override. A record's identifiers (`doi`, `pmid`, `pmcid`, `preprint_doi`, `arxiv_id`) are what the route's fetchers look papers up by, so fill in every one the source gives.
+
 ## Feeds
 
 A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API, and so is `biorxiv` (first versions of new bioRxiv preprints in the categories `sources.biorxiv.categories` names; off until a reader lists it in `feeds`).
@@ -45,7 +54,7 @@ Use one for another preprint server, a stream of new submissions or a curated da
 from datetime import date
 from paperglean.plugin import Record, feed
 
-@feed("my_preprints", name="My Preprints", hosts={"api.preprints.example": 1.0})
+@feed("my_preprints", name="My Preprints", route="ml", hosts={"api.preprints.example": 1.0})
 def fetch(ctx):
     listing = ctx.client.get("https://api.preprints.example/new",
                              params={"from": ctx.since.isoformat(), "to": ctx.today.isoformat()})
@@ -74,7 +83,7 @@ def fetch(ctx):
 Start from [`example_feed.py`](../paperglean/resources/plugins/example_feed.py) (a paged JSON listing with options), and test it with `run_feed` below.
 
 A fetcher returns PDF bytes, a text-only `Document`, or `None` to step aside, and raises `ExtractionError` when its source will never have the paper or `TransientPDFError` when a later day may succeed.
-Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only when the user lists its name in `fulltext.order`. Give it a short `description=` such as "the library's PDF": paper-server's `fetch` tool lists the configured chain by these descriptions (default: the name).
+Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only on a route whose list names it: `fulltext.ml` or `fulltext.ai4bio` (paper-server: `PAPER_FETCH_ORDER_ML`, `PAPER_FETCH_ORDER_AI4BIO`). Give it a short `description=` such as "the library's PDF": paper-server's `fetch` tool lists the configured routes by these descriptions (default: the name). `version="published"` or `"preprint"` says which version of a paper its source holds; `meta.json` reports it as `text_version` (a `Document` may set its own `version`). `ctx.route` names the route the chain runs and `ctx.figures` whether the caller wants figure pages. A fetcher that lacks the identifier it needs raises `ExtractionError` at once, without a request.
 
 A search source returns `SourceRecord`s for the keywords, most relevant first; see [Search sources](#search-sources).
 
@@ -272,7 +281,7 @@ A plugin that raises during import is reported and skipped. Anything it register
 
 ## API stability
 
-`paperglean.plugin.API_VERSION` is `1`. Within one version, changes are additive only: new exports, new optional keyword arguments, and new fields with defaults on `Record`, `VenueSpec`, `IngestContext`, `FetchContext`, `SearchContext` and `Document`.
+`paperglean.plugin.API_VERSION` is `2`. Version 2 made `route` a required argument of `@journal`, `@conference`, `@feed` and `crossref_journal` (and a field `VenueSpec` must set), and added `pmid`, `pmcid` and `preprint_doi` to `Record` and `SourceRecord`: add `route="ml"` to an ML plugin, or `route="ai4bio"` to a biology one. Within one version, changes are additive only: new exports, new optional keyword arguments, and new fields with defaults on `Record`, `VenueSpec`, `IngestContext`, `FetchContext`, `SearchContext` and `Document`.
 Anything else, such as a removed or renamed name, parameter or field, raises `API_VERSION`, and the changelog explains how to migrate.
 `tests/test_plugin_api.py` freezes this surface, so an accidental break fails PaperGlean's own test suite.
 A plugin that needs a newer feature can check it at import time, for example `if not hasattr(paperglean.plugin, "name"): raise ImportError("needs a newer PaperGlean")`, and PaperGlean will report that message.

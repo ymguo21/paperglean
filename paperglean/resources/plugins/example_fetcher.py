@@ -7,9 +7,9 @@ the variable, and point it at the real API. Then add the key to `user/shared/.en
 
     EXAMPLE_LIBRARY_API_KEY=...
 
-Try it on one paper without changing settings, then add it to `fulltext.order`:
+Try it on one paper without changing settings, then add it to `fulltext.ml` or `fulltext.ai4bio`:
 
-    paperglean paper fetch doi:10.1234/example --via example_library_pdf
+    paperglean paper fetch doi:10.1234/example --route ai4bio --via example_library_pdf
 
 `env=` declares the variable: PaperGlean loads it from the environment or `.env` into `ctx.env`,
 and `paperglean check` warns while it is unset. Without a key this fetcher steps aside (returns

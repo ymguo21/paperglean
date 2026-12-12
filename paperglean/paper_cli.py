@@ -7,6 +7,7 @@ from pathlib import Path
 
 from paperglean.paper_tools import paper_service
 from paperglean.papers import sections
+from paperglean.papers.config import ROUTE_PAPERS, ROUTES
 from paperglean.papers.listing import print_record, print_results, record_dict, review_status
 from paperglean.papers.refs import ACCEPTED_REFS, parse_ref
 from paperglean.papers.service import SORTS
@@ -56,10 +57,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         if name != "search":
             command.epilog = f"Accepted refs: {ACCEPTED_REFS}."
         if name == "fetch":
+            command.add_argument(
+                "--route", choices=ROUTES, required=True,
+                help=f"The full-text route: ml for {ROUTE_PAPERS['ml']}; ai4bio for {ROUTE_PAPERS['ai4bio']}. "
+                     "Settings (fulltext.ml, fulltext.ai4bio) list each route's fetchers",
+            )
             command.add_argument("--out", metavar="DIR", type=Path, help="Output directory (default: temp/paperglean/ID)")
             command.add_argument("--via", metavar="NAME", action="append",
                                  help="Use only this full-text fetcher; repeat to try several in order "
-                                      "(default: fulltext.order in settings)")
+                                      "(default: the route's fetchers in settings)")
             command.add_argument("--sections", metavar="ID", nargs="+",
                                  help="Print these sections: outline ids (3, B.1), ranges (2..5), part ids "
                                       f"(B.2#2) or main, up to {PRINT_CHARS:,} characters. With --out naming a "
@@ -111,7 +117,7 @@ def _fetch(service, args: argparse.Namespace) -> int:
     if args.sections and out and (out / "paper.md").is_file() and (out / "meta.json").is_file():
         destination = out.resolve()
     else:
-        destination, _ = service.fetch(parse_ref(args.ref), out, via=args.via)
+        destination, _ = service.fetch(parse_ref(args.ref), out, route=args.route, via=args.via)
     text = (destination / "paper.md").read_text(encoding="utf-8")
     meta = json.loads((destination / "meta.json").read_text(encoding="utf-8"))
     outline = sections.outline(text, title=meta.get("title") or "")
@@ -133,7 +139,9 @@ def _fetch(service, args: argparse.Namespace) -> int:
     print(destination)
     print(f"Title: {meta.get('title')}")
     print(f"Status: {review_status(meta)}" + (f" ({meta['decision']})" if meta.get("decision") else ""))
-    print(f"Text: {meta.get('text_source')}, {data['chars']:,} characters (~{data['tokens']:,} tokens)")
+    version = f", {meta['text_version']} version" if meta.get("text_version") else ""
+    print(f"Text: {meta.get('text_source')}{version} (route {meta.get('route')}), {data['chars']:,} characters "
+          f"(~{data['tokens']:,} tokens)")
     print("\nOutline (outline.json; lines count from 1, inclusive):")
     width = max((len(section.id) + 2 * (section.level - 1) for section in outline.sections), default=2)
     for section in outline.sections:

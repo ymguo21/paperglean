@@ -29,18 +29,20 @@ FUNCTIONS = {
     "llm_backend": ["name", "*options=None", "*needs_api_key=True", "*env=()"],
     "register_profile": ["profile"],
     "register_rubric": ["rubric"],
-    "conference": ["id", "*name", "*hosts=None", "*options=None", "*editions=None",
+    "conference": ["id", "*name", "*route", "*hosts=None", "*options=None", "*editions=None",
                    "*default_decision=<DecisionType.UNTIERED: 'untiered'>", "*env=()"],
-    "journal": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
-    "feed": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
-    "fetcher": ["name", "*hosts=None", "*env=()", "*description=''"],
+    "journal": ["id", "*name", "*route", "*hosts=None", "*options=None", "*env=()"],
+    "feed": ["id", "*name", "*route", "*hosts=None", "*options=None", "*env=()"],
+    "fetcher": ["name", "*hosts=None", "*env=()", "*description=''", "*version=None"],
     "register": ["spec"],
     "search_source": ["name", "*description=''", "*hosts=None", "*env=()"],
-    "crossref_journal": ["id", "name", "issn", "*types=('journal-article',)", "*origin='builtin'"],
+    "crossref_journal": ["id", "name", "issn", "*route", "*types=('journal-article',)", "*origin='builtin'"],
     "openreview_venue": ["id", "name", "*venue_id='{name}.cc/{year}/Conference'", "*rating_field=None",
-                         "*origin='builtin'"],
-    "pmlr_venue": ["id", "name", "match", "*decision=<DecisionType.UNTIERED: 'untiered'>", "*origin='builtin'"],
-    "pubmed_journal": ["id", "name", "abbreviation", "*pdf_url=None", "*query=None", "*origin='builtin'"],
+                         "*route='ml'", "*origin='builtin'"],
+    "pmlr_venue": ["id", "name", "match", "*decision=<DecisionType.UNTIERED: 'untiered'>", "*route='ml'",
+                   "*origin='builtin'"],
+    "pubmed_journal": ["id", "name", "abbreviation", "*pdf_url=None", "*query=None", "*route='ai4bio'",
+                       "*origin='builtin'"],
 }
 CLASSES = {
     "Record": {
@@ -50,7 +52,7 @@ CLASSES = {
         "members": {"to_source_record": ["spec", "ctx", "*default_decision=None"]},
     },
     "VenueSpec": {
-        "fields": ["id", "name", "bucket", "fetch", "editions=", "hosts=", "options=", "origin=", "env="],
+        "fields": ["id", "name", "bucket", "fetch", "editions=", "hosts=", "options=", "origin=", "env=", "route="],
         "members": {"kind": "property", "validate_options": ["raw"]},
     },
     "IngestContext": {
@@ -59,7 +61,7 @@ CLASSES = {
         "members": {"client": "property", "count": ["name", "amount=1"], "close": []},
     },
     "FetchContext": {
-        "fields": ["client", "record", "settings"],
+        "fields": ["client", "record", "settings", "route=", "figures="],
         "members": {"env": "property", "resolved_arxiv_id": "property", "arxiv_id": [],
                     "download": ["url", "missing", "*headers=None"]},
     },
@@ -67,7 +69,7 @@ CLASSES = {
         "fields": ["source", "keywords", "since=", "env=", "max_results="],
         "members": {"client": "property", "record": ["*title", "*url", "fields"], "close": []},
     },
-    "Document": {"fields": ["source", "markdown", "pdf=", "pages="], "members": {}},
+    "Document": {"fields": ["source", "markdown", "pdf=", "pages=", "version=", "jats="], "members": {}},
     "EmbeddingContext": {
         "fields": ["provider", "model", "dimensions", "api_key=", "base_url=", "options=", "env="],
         "members": {},

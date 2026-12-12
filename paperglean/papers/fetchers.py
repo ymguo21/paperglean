@@ -6,7 +6,10 @@ to parse, a text-only `Document`, or None to step aside without a failure. It ra
 retryable `SourceError` or `PacingError` when a later attempt may succeed.
 
 Register a fetcher with `@fetcher("name")` or `register_fetcher("name", func)`. Settings choose
-which registered fetchers run and in what order (`fetch_order`); unlisted fetchers stay off.
+which registered fetchers run and in what order for each route (`fetch_routes`: `ml` and `ai4bio`);
+unlisted fetchers stay off. A fetcher that lacks the identifier it needs fails at once with
+`ExtractionError`, without a network request. `version` says whether the text a fetcher finds is the
+published version (`"published"`) or a preprint of it (`"preprint"`); leave it None when it may be either.
 `env=("NAME", ...)` declares the environment variables a fetcher reads from `ctx.env`; they are
 then loaded from the process environment or the `.env` file along with the built-in keys.
 `description` names the source for people and agents (the MCP `fetch` tool lists the chain by it).
@@ -18,11 +21,12 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import arxiv, openalex, openreview, plugins, s2
+from . import arxiv, openalex, openreview, plugins, pmc, s2
 from .config import PaperSettings
 from .download import ExtractionError, TransientPDFError, download_pdf, fetch_html
 from .errors import SourceError, retryable_status, source_errors
 from .html import html_markdown
+from .jats import jats_markdown
 from .models import SourceRecord
 from .openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from .rate import PacingError, pace_hosts
@@ -31,31 +35,46 @@ from .titles import normalize_title
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _OPENREVIEW_HOSTS = frozenset({"openreview.net", "www.openreview.net"})
 OPENALEX_CANDIDATES = 3
+VERSIONS = ("published", "preprint")
 
 
 @dataclass(frozen=True)
 class Document:
-    """One readable version of a paper; PDF versions keep their bytes and parsed pages."""
+    """One readable version of a paper; PDF versions keep their bytes and parsed pages.
+
+    A text-only document may carry the PDF of the same version in `pdf` (for figure pages); the chain
+    parses its pages. `version` is "published" or "preprint" when the fetcher knows which version the text
+    is (default: what the fetcher registered), and `jats` marks text converted from JATS XML.
+    """
 
     source: str
     markdown: str
     pdf: bytes = b""
     pages: tuple = ()
+    version: str | None = None
+    jats: bool = False
 
 
 Fetcher = Callable[["FetchContext"], "bytes | Document | None"]
 _REGISTRY: dict[str, Fetcher] = {}
 _DESCRIPTIONS: dict[str, str] = {}
+_VERSIONS: dict[str, str | None] = {}
 _UNSET = object()
 
 
 @dataclass
 class FetchContext:
-    """What one fetch chain shares: the paced client, the paper, settings, and chain-wide memory."""
+    """What one fetch chain shares: the paced client, the paper, settings, and chain-wide memory.
+
+    `route` is the route the chain runs (`ml` or `ai4bio`), and `figures` whether the caller wants figure
+    pages, so a fetcher that finds text elsewhere may skip downloading a PDF when it is False.
+    """
 
     client: httpx.Client
     record: SourceRecord
     settings: PaperSettings
+    route: str = "ml"
+    figures: bool = True
     _tried: set[str] = field(default_factory=set, init=False, repr=False)
     _arxiv: object = field(default=_UNSET, init=False, repr=False)
 
@@ -102,14 +121,15 @@ class FetchContext:
 
 def register_fetcher(
     name: str, func: Fetcher, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (),
-    description: str = "",
+    description: str = "", version: str | None = None,
 ) -> Fetcher:
     """Add a fetcher under a new lowercase name; settings refer to it by that name.
 
     `hosts` maps each host the fetcher requests to the minimum seconds between requests. Requests
     through `ctx.client` (and `ctx.download`) to a host nobody paces are not spaced out at all.
     `env` names the environment variables the fetcher reads from `ctx.env`. `description` is a
-    short phrase naming where the text comes from, such as "arXiv PDF" (default: the name).
+    short phrase naming where the text comes from, such as "arXiv PDF" (default: the name). `version` is
+    "published" when the source holds the version of record, "preprint" when it holds a preprint, or None.
     """
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise ValueError(f"Invalid fetcher name {name!r}; use lowercase letters, digits and underscores")
@@ -121,10 +141,13 @@ def register_fetcher(
         raise TypeError(f"Fetcher {name!r} must be callable")
     if not isinstance(description, str):
         raise TypeError(f"Fetcher {name!r} needs a description string")
+    if version is not None and version not in VERSIONS:
+        raise ValueError(f"Fetcher {name!r}: version must be published, preprint or None")
     declared = plugins.env_names(env, f"Fetcher {name}")
     pace_hosts(f"fetcher_{name}", hosts or {}, f"Fetcher {name}")
     _REGISTRY[name] = func
     _DESCRIPTIONS[name] = " ".join(description.split()) or name
+    _VERSIONS[name] = version
     origin = plugins.BUILTIN if getattr(func, "__module__", None) == __name__ else plugins.origin_for(func)
     plugins.add("fetcher", name, origin=origin, env=declared, undo=lambda: unregister_fetcher(name))
     return func
@@ -132,15 +155,17 @@ def register_fetcher(
 
 def fetcher(
     name: str, *, hosts: Mapping[str, float] | None = None, env: Iterable[str] = (), description: str = "",
+    version: str | None = None,
 ) -> Callable[[Fetcher], Fetcher]:
     """Decorator form of `register_fetcher`."""
-    return lambda func: register_fetcher(name, func, hosts=hosts, env=env, description=description)
+    return lambda func: register_fetcher(name, func, hosts=hosts, env=env, description=description, version=version)
 
 
 def unregister_fetcher(name: str) -> None:
     """Remove a registered fetcher (for tests and plugins that unload)."""
     del _REGISTRY[name]
     _DESCRIPTIONS.pop(name, None)
+    _VERSIONS.pop(name, None)
     plugins.remove("fetcher", name)
 
 
@@ -148,6 +173,11 @@ def fetcher_description(name: str) -> str:
     """The registered fetcher's description (its name when it gave none)."""
     get_fetcher(name)
     return _DESCRIPTIONS.get(name, name)
+
+
+def fetcher_version(name: str) -> str | None:
+    """Which version of a paper the fetcher's source holds, as registered: published, preprint or None."""
+    return _VERSIONS.get(name)
 
 
 def registered_fetchers() -> tuple[str, ...]:
@@ -201,7 +231,7 @@ def _host(url: str) -> str | None:
         return None
 
 
-@fetcher("arxiv_html", description="arXiv HTML")
+@fetcher("arxiv_html", description="arXiv HTML", version="preprint")
 def arxiv_html(ctx: FetchContext) -> Document:
     if not (identifier := ctx.arxiv_id()):
         raise ExtractionError("no exact arXiv title match")
@@ -210,13 +240,13 @@ def arxiv_html(ctx: FetchContext) -> Document:
     return Document("arxiv_html", html_markdown(html))
 
 
-@fetcher("arxiv_pdf", description="arXiv PDF")
+@fetcher("arxiv_pdf", description="arXiv PDF", version="preprint")
 def arxiv_pdf(ctx: FetchContext) -> bytes | None:
     identifier = ctx.arxiv_id()
     return ctx.download(identifier and f"https://arxiv.org/pdf/{identifier}", "no arXiv ID found")
 
 
-@fetcher("venue_pdf", description="the venue's PDF")
+@fetcher("venue_pdf", description="the venue's PDF", version="published")
 def venue_pdf(ctx: FetchContext) -> bytes | None:
     """The PDF link the venue listing gave (`raw["venue_pdf"]`); OpenReview links are left to openreview_pdf."""
     url = ctx.record.raw.get("venue_pdf")
@@ -228,7 +258,7 @@ def venue_pdf(ctx: FetchContext) -> bytes | None:
     return ctx.download(url, "no venue PDF URL")
 
 
-@fetcher("openreview_pdf", description="OpenReview PDF")
+@fetcher("openreview_pdf", description="OpenReview PDF", version="published")
 def openreview_pdf(ctx: FetchContext) -> bytes | None:
     """The PDF from the authenticated OpenReview API."""
     if not ctx.record.openreview_id:
@@ -290,3 +320,26 @@ def _s2_url(ctx: FetchContext) -> str | None:
 def s2_pdf(ctx: FetchContext) -> bytes | None:
     """The open-access PDF link Semantic Scholar lists."""
     return ctx.download(_s2_url(ctx), "no openAccessPdf URL")
+
+
+@fetcher("pmc", description="PubMed Central (JATS XML, with its PDF for figure pages)", version="published",
+         env=(pmc.KEY,))
+def pmc_text(ctx: FetchContext) -> Document:
+    """The article's JATS XML from PMC, found by PMC ID, DOI or PMID; its PDF too when figures are wanted."""
+    record = ctx.record
+    if not (record.pmcid or record.doi or record.pmid):
+        raise ExtractionError("no PMC ID, DOI or PMID")
+    key = ctx.env.get(pmc.KEY)
+    pmcid = pmc.find_pmcid(ctx.client, pmcid=record.pmcid, doi=record.doi, pmid=record.pmid, key=key)
+    if pmcid is None:
+        raise ExtractionError("not in PMC")
+    article = pmc.open_copy(ctx.client, pmcid)
+    converted = jats_markdown(pmc.xml(ctx.client, article, pmcid, key))
+    pdf = b""
+    if ctx.figures and article is not None and article.pdf_url:
+        try:
+            pdf = ctx.download(article.pdf_url, "no PDF in PMC") or b""
+        except ExtractionError:
+            pdf = b""  # figure pages are optional; the text stands without them
+    return Document("pmc", converted.markdown, pdf, version="preprint" if converted.preprint else "published",
+                    jats=True)

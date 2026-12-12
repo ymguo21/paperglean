@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article PUBLIC "-//NLM//DTD JATS (Z39.96) Journal Archiving and Interchange DTD with MathML3 v1.4 20241031//EN" "JATS-archivearticle1-4-mathml3.dtd">
+<article xmlns:mml="http://www.w3.org/1998/Math/MathML" xmlns:xlink="http://www.w3.org/1999/xlink" article-type="research-article">
+<front>
+<journal-meta><journal-id journal-id-type="nlm-ta">Nat Methods</journal-id><journal-title-group><journal-title>Nature Methods</journal-title></journal-title-group></journal-meta>
+<article-meta>
+<article-id pub-id-type="pmcid">PMC100001</article-id>
+<article-id pub-id-type="doi">10.1038/s00000-026-00001-x</article-id>
+<title-group><article-title>A synthetic sequence model for <italic>test</italic> genomes</article-title></title-group>
+<abstract abstract-type="teaser"><p>Not the abstract.</p></abstract>
+<abstract><p>We describe a model that reads synthetic genomes and predicts their regulatory elements. It outperforms baselines on held-out data.</p></abstract>
+</article-meta>
+</front>
+<body>
+<sec id="Sec1"><title>Main</title>
+<p>Sequence models learn from DNA<sup><xref ref-type="bibr" rid="CR1">1</xref>,<xref ref-type="bibr" rid="CR2">2</xref></sup>. Earlier work used 10<sup>6</sup> parameters and H<sub>2</sub>O as an example.</p>
+<p>Here we introduce a model whose loss is <inline-formula><alternatives><tex-math id="M1">\documentclass[12pt]{minimal}\begin{document}$$\mathcal{L}=\sum_i \ell_i$$\end{document}</tex-math><mml:math><mml:mi>L</mml:mi></mml:math></alternatives></inline-formula> over positions.</p>
+</sec>
+<sec id="Sec2"><title>Results</title>
+<sec id="Sec3"><title>The model predicts enhancers</title>
+<p>Accuracy rose on every benchmark (Fig. <xref ref-type="fig" rid="Fig1">1</xref>).</p>
+<fig id="Fig1"><label>Fig. 1</label><caption><title>Model overview.</title><p><bold>a</bold>, The architecture.</p></caption><graphic xlink:href="fig1.jpg"/></fig>
+<disp-formula id="Equ1"><alternatives><tex-math id="M2">\documentclass[12pt]{minimal}\begin{document}$$y = f(x)$$\end{document}</tex-math></alternatives></disp-formula>
+<table-wrap id="Tab1"><label>Table 1</label><caption><p>Benchmark accuracy.</p></caption><table><thead><tr><th>Model</th><th>Accuracy</th></tr></thead><tbody><tr><td>Ours</td><td>0.91</td></tr><tr><td>Baseline</td><td>0.80</td></tr></tbody></table></table-wrap>
+</sec>
+<sec id="Sec4"><title>Ablations</title><p>Removing attention cost four points.</p>
+<list list-type="bullet"><list-item><p>No attention: 0.87.</p></list-item><list-item><p>No pretraining: 0.83.</p></list-item></list>
+</sec>
+</sec>
+<sec id="Sec5"><title>Discussion</title><p>The model generalizes across synthetic genomes, but real genomes remain to be tested.</p></sec>
+<sec id="Sec6"><title>Methods</title><sec id="Sec7"><title>Training</title><p>We trained for ten epochs.</p></sec></sec>
+<sec id="Sec8"><title>Data availability</title><p>All data are synthetic.</p></sec>
+</body>
+<back>
+<ack><title>Acknowledgements</title><p>We thank the test suite.</p></ack>
+<ref-list id="Bib1"><title>References</title>
+<ref id="CR1"><label>1.</label><mixed-citation publication-type="journal">Author, A. A first model. <italic>J. Test</italic> <bold>1</bold>, 1 (2020).</mixed-citation></ref>
+<ref id="CR2"><label>2.</label><mixed-citation publication-type="journal">Author, B. A second model. <italic>J. Test</italic> <bold>2</bold>, 2 (2021).</mixed-citation></ref>
+</ref-list>
+</back>
+</article>

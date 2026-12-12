@@ -57,9 +57,16 @@ screening:
   rubric: ml                       # the built-in machine-learning rubric, or a plugin rubric
   profiles: []                     # extra contribution profiles from plugins, in prompt order, e.g. [ai4science]
 
-# Full-text sources to try, in order. A source left out of the list is never used.
+# Full-text sources to try, in order, on each route. A paper's venue decides its route: `ml` for arXiv and
+# OpenReview papers and ML conferences and journals, `ai4bio` for the biology journals, Nature Machine
+# Intelligence and bioRxiv. A source left out of a route is never used on it.
 fulltext:
-  order: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]
+  ml: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]
+  ai4bio: [pmc, venue_pdf, arxiv_html, arxiv_pdf, openalex_pdf, s2_pdf]
+  # An ai4bio paper published fewer than this many days before the run whose sources all found nothing is tried
+  # again on a later day (journal articles reach PubMed Central weeks after PubMed lists them); after that, the
+  # miss is final.
+  retry_days: 56
 
 # Sources `paperglean paper search` and paper-server's search tool offer; the first is the default.
 # A source left out of the list is refused.

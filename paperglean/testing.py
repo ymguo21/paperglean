@@ -292,17 +292,20 @@ class FetcherRun:
 
 def run_fetcher(
     name: str, record: SourceRecord, *, http: "MockHTTP | Mapping[str, Any] | Handler | None" = None,
-    env: Mapping[str, str] | None = None, pdf: PDFSettings = DEFAULT_PDF,
+    env: Mapping[str, str] | None = None, pdf: PDFSettings = DEFAULT_PDF, route: str = "ml", figures: bool = True,
 ) -> FetcherRun:
     """Run one registered fetcher on `record`, offline; `ExtractionError` and other errors are raised unchanged.
 
-    Pass a `MockHTTP` as `http` to inspect its `requests` after an error.
+    `route` and `figures` are what the fetcher sees in `ctx.route` and `ctx.figures`. Pass a `MockHTTP` as
+    `http` to inspect its `requests` after an error.
     """
     func = fetchers.get_fetcher(name)
     mock = _mock(http)
     settings = PaperSettings(pdf=pdf, env=MappingProxyType(dict(env or {})))
     with mock.client() as client:
-        result = func(fetchers.FetchContext(client=client, record=record, settings=settings))
+        result = func(fetchers.FetchContext(
+            client=client, record=record, settings=settings, route=route, figures=figures,
+        ))
     return FetcherRun(result, list(mock.requests))
 
 

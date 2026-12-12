@@ -15,7 +15,9 @@ import httpx
 
 from .download import ExtractionError, TransientPDFError
 from .errors import retryable_status
-from .pubmed import EUTILS, TOOL
+from .pubmed import EUTILS, KEY, TOOL
+
+__all__ = ["KEY", "Article", "convert", "find_pmcid", "normalize_pmcid", "open_copy", "xml"]
 
 IDCONV = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 OPEN_DATA = "https://pmc-oa-opendata.s3.amazonaws.com"

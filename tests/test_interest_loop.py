@@ -368,7 +368,7 @@ def loop(monkeypatch):
 
     monkeypatch.setattr("paperglean.daily.resolve_seed", resolve)
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, paper_id: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, paper_id, **_: Extraction(
         paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="End"))
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     return settings, profile, screened, verdicts

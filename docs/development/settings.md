@@ -16,7 +16,7 @@ registered section in turn; it knows no section's keys.
 | `gate` | `paperglean/gate_settings.py` | `GateSettings` (the Membership Models' weights) |
 | `discovery` | `paperglean/discovery_settings.py` | `DiscoverySettings` |
 | `try_factor`, `screening` | `paperglean/screen/settings.py` | `int` (Explore's try budget), `ScreeningSettings` |
-| `fulltext` (`fetch_order`) | `paperglean/fulltext_settings.py` | fetcher names |
+| `fulltext` | `paperglean/fulltext_settings.py` | `FulltextSettings`: each route's fetcher names (`Settings.fetch_routes`) and `retry_days` |
 | `search` (`search_sources`) | `paperglean/search_settings.py` | search source names |
 | `web` (`web_port`) | `paperglean/web_settings.py` | `int` |
 | `deep_read` | `paperglean/deep_read_settings.py` | `DeepReadSettings` |
@@ -76,7 +76,7 @@ register(Section(
 value the code reads (a frozen dataclass for a mapping). The other fields are documented on
 `Section`:
 
-- `attribute`: the `Settings` attribute, when it differs from the key (`fulltext` fills `fetch_order`).
+- `attribute`: the `Settings` attribute, when it differs from the key (`search` fills `search_sources`).
 - `keys`: the keys a mapping accepts, dotted for nested mappings (`reasoning.effort`). A mapping
   keyed by ids, such as `embedding.options` or `sources`, is listed by its own name or not at all
   and validated by the loader.

@@ -210,8 +210,12 @@ its candidate pool.
    moved the pick while the Interest path's q outweighed d. An offline replay of one reader over 14 days
    found that at λ 0.5 ranking both keeps 82% of the quality gain and 84% of the novelty on Explore, and 73% and
    62% on the Interest path, against 18% and 52%, and 88% and 54%, on raw values.
-5. **Screening.** The pick leaves the Slot's pool and counts a try. An extraction failure counts
-   `extract_failed`, plus `permanent_extract_failed` when the paper became `extract_failed`. A non-transient
+5. **Screening.** The pick leaves the Slot's pool and counts a try. Its full text comes from the fetchers of
+   the route its venue declares (`fulltext.ml` or `fulltext.ai4bio`), text only (`figures=False`). An extraction
+   failure counts `extract_failed`, plus `permanent_extract_failed` when the paper became `extract_failed`. A
+   failure is permanent only when every fetcher failed for good; on the `ai4bio` route, a paper published fewer
+   than `fulltext.retry_days` days before the run date also stays `embedded`, since journal articles reach PubMed
+   Central weeks after PubMed lists them (`extract.sections.not_yet_available`). A non-transient
    Screening error increments `screen_failed` and marks the paper `screen_failed`. A provider outage
    increments `llm_unavailable` for the Slot and the run. Three consecutive outages stop the run. A
    completed Screening or non-transient Screening error resets the count. Extraction failures leave the

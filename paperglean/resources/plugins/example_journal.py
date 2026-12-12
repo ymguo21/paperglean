@@ -51,7 +51,7 @@ def options(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {"feed_url": feed_url}
 
 
-@journal("example_journal", name="Example Journal", hosts={"journal.example.org": 1.0}, options=options)
+@journal("example_journal", name="Example Journal", route="ml", hosts={"journal.example.org": 1.0}, options=options)
 def fetch(ctx: IngestContext) -> Iterator[Record]:
     response = ctx.client.get(ctx.options["feed_url"])
     response.raise_for_status()

@@ -19,6 +19,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   categories under `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology,
   biophysics, synthetic biology). It is off until listed in `feeds`. A preprint whose journal version bioRxiv names
   is stored with that journal DOI and its bioRxiv DOI as `preprint_doi`.
+- Full text comes through two routes. `ml` (arXiv first, as before) serves arXiv, ICLR, ICML, NeurIPS, COLT and
+  JMLR; `ai4bio` (the published version first: the new `pmc` fetcher, then the publisher's PDF, then preprints)
+  serves Nature Machine Intelligence, the PubMed journals and bioRxiv. Every venue and feed declares its route.
+  `pmc` reads JATS XML from the PubMed Central open copy on AWS (else NCBI E-utilities), found by PMC ID or
+  through NCBI's ID converter, converts it to Markdown, and adds the PDF of the same version for figure pages.
+  `meta.json` records the `route` and `text_version` (published or preprint). On the `ai4bio` route a paper whose
+  sources all found nothing is retried on later days until `fulltext.retry_days` (56) days after publication.
 - Records of the same paper from different sources are matched by DOI, arXiv ID, OpenReview ID or PMID, and by a
   preprint link (a PubMed `UpdateOf` entry or a bioRxiv record's journal DOI), besides the normalized title; the
   journal or conference record wins as before. When the rules point at two different stored papers, the record
@@ -51,8 +58,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The plugin API is version 2. `SourceRecord` gains `pmid`, `pmcid` and `preprint_doi`, and `Record` the same
-  fields; plugins that build records by keyword need no change.
+- The plugin API is version 2. `@journal`, `@conference`, `@feed`, `VenueSpec` and `crossref_journal` need a
+  `route` (`"ml"` or `"ai4bio"`): add `route="ml"` to an ML venue plugin, `route="ai4bio"` to a biology one.
+  `openreview_venue` and `pmlr_venue` default to `ml` and `pubmed_journal` to `ai4bio`. `SourceRecord` and `Record`
+  gain `pmid`, `pmcid` and `preprint_doi`; `@fetcher` takes an optional `version`, `FetchContext` gains `route` and
+  `figures`, and `Document` gains `version` and `jats`.
+- `fulltext.order` is replaced by `fulltext.ml` and `fulltext.ai4bio`; a `fulltext.order` left in a user's
+  settings is rejected. `paperglean paper fetch` needs `--route ml|ai4bio`, and the deep-read message passes the
+  Card's route. paper-server reads `PAPER_FETCH_ORDER_ML` and `PAPER_FETCH_ORDER_AI4BIO` instead of
+  `PAPER_FETCH_ORDER`, and its `fetch` tool takes a required `route`.
 
 - A Card's text is a **gist** and three parts, **Background**, **Idea** and **Result**, written for an AI researcher
   outside the paper's subfield. Background says what the paper works on, how the existing approaches it sets itself

@@ -72,7 +72,7 @@ def arxiv(monkeypatch):
 
 
 def _register_preprints(fetch_log: list, *, fail: bool = False, records=()):
-    @feed("preprints", name="Preprints", hosts={"preprints.example": 1.0})
+    @feed("preprints", name="Preprints", route="ml", hosts={"preprints.example": 1.0})
     def fetch(ctx):
         fetch_log.append((ctx.since, ctx.today))
         yield from records
@@ -89,7 +89,7 @@ def inputs(monkeypatch):
     topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"arxiv": 2, "preprints": 1}))
     profile = replace(loaded, topics=(topic,), paths={"interest": True, "explore": False}, quotas={"explore": {}})
     monkeypatch.setattr("paperglean.daily.resolve_seed", lambda ref, **_: _paper(ref.partition(":")[2].strip()))
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_, **__: None)
     return settings, profile
 
 
@@ -112,7 +112,7 @@ def test_a_plugin_feed_registers_like_any_venue_and_is_undone_by_plugin_scope():
         assert [spec.id for spec in registry.feeds()] == ["arxiv", "biorxiv", "preprints"]
         assert registry.id_for(Bucket.FEED, "Preprints") == "preprints"
         with pytest.raises(ValueError, match="already used by arxiv"):
-            register(VenueSpec(id="other", name="arXiv", bucket=Bucket.FEED, fetch=lambda ctx: iter(())))
+            register(VenueSpec(id="other", name="arXiv", bucket=Bucket.FEED, fetch=lambda ctx: iter(()), route="ml"))
     assert registry.get("preprints") is None
 
 
@@ -379,7 +379,7 @@ PREPRINTS_PLUGIN = '''
 from datetime import date
 from paperglean.plugin import Record, feed
 
-@feed("preprints", name="Preprints", hosts={"preprints.example": 1.0})
+@feed("preprints", name="Preprints", route="ml", hosts={"preprints.example": 1.0})
 def fetch(ctx):
     for item in ctx.client.get("https://preprints.example/new.json", params={"from": str(ctx.since)}).json():
         yield Record(title=item["title"], abstract="A.", url=item["url"], paper_date=date.fromisoformat(item["date"]))

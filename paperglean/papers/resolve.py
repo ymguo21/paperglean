@@ -53,7 +53,8 @@ def resolve(
         if record:
             return replace(
                 record, arxiv_id=record.arxiv_id or ids.get("arxiv"), doi=record.doi or ids.get("doi"),
-                openreview_id=record.openreview_id or ids.get("openreview"),
+                openreview_id=record.openreview_id or ids.get("openreview"), pmid=record.pmid or ids.get("pmid"),
+                pmcid=record.pmcid or ids.get("pmcid"), preprint_doi=record.preprint_doi or ids.get("preprint_doi"),
                 raw={**record.raw, "venue_pdf": venue_pdf},
             )
         return None

@@ -1,16 +1,41 @@
-"""Settings the paper tools read: PDF download limits, the full-text fetch order, search sources and provider keys."""
+"""Settings the paper tools read: PDF download limits, the full-text routes, search sources and provider keys."""
 
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 from dotenv import dotenv_values
 
 from .plugins import declared_env
 
 ENV_KEYS = ("OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "OPENALEX_API_KEY")
-DEFAULT_FETCH_ORDER = ("arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf")
+# A route is the ordered list of full-text fetchers for papers from one kind of source; every fetch names one.
+ROUTES = ("ml", "ai4bio")
+ROUTE_PAPERS = {  # which papers belong to each route, as help texts say it
+    "ml": "arXiv and OpenReview papers and ML conferences and journals",
+    "ai4bio": "journal articles with a DOI, PubMed or PMC records, and bioRxiv",
+}
+# The default orders, which `fulltext` in paperglean/resources/settings.yaml repeats. `ml` reads arXiv first; `ai4bio`
+# reads the published version first (PMC, the publisher's PDF) and preprints after it. The `ai4bio` order is a
+# proposal the owner may still change.
+DEFAULT_FETCH_ROUTES = MappingProxyType({
+    "ml": ("arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"),
+    "ai4bio": ("pmc", "venue_pdf", "arxiv_html", "arxiv_pdf", "openalex_pdf", "s2_pdf"),
+})
+
+
+def check_route(route: object) -> str:
+    """The route, or a ValueError that names both routes and the papers each one is for."""
+    if route in ROUTES:
+        return route
+    choices = "; ".join(f"{name} for {papers}" for name, papers in ROUTE_PAPERS.items())
+    raise ValueError(f"Unknown full-text route {route!r}: use {choices}")
+
+
+def other_route(route: str) -> str:
+    return next(name for name in ROUTES if name != route)
 DEFAULT_SEARCH_SOURCES = ("s2", "arxiv", "openreview", "openalex", "pubmed")
 
 
@@ -27,13 +52,14 @@ DEFAULT_PDF = PDFSettings(timeout_seconds=30, max_bytes=50 * 1024 * 1024)
 class PaperSettings:
     """What every paper operation needs; a host's richer settings object may provide the same fields.
 
-    `fetch_order` names the registered full-text fetchers to try, in order (see `fetchers`), and
-    `search_sources` the registered search sources offered, the default first (see `search_sources`).
+    `fetch_routes` names, for each route (`ml`, `ai4bio`), the registered full-text fetchers to try, in
+    order (see `fetchers`), and `search_sources` the registered search sources offered, the default first
+    (see `search_sources`).
     """
 
     pdf: PDFSettings = DEFAULT_PDF
     env: Mapping[str, str] = field(default_factory=dict)
-    fetch_order: tuple[str, ...] = DEFAULT_FETCH_ORDER
+    fetch_routes: Mapping[str, tuple[str, ...]] = DEFAULT_FETCH_ROUTES
     search_sources: tuple[str, ...] = DEFAULT_SEARCH_SOURCES
 
 

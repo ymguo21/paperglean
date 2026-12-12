@@ -28,9 +28,9 @@ def _check_template(template: str, name: str) -> str:
 
 def openreview_venue(
     id: str, name: str, *, venue_id: str = OPENREVIEW_VENUE_ID, rating_field: str | None = None,
-    origin: str = "builtin",
+    route: str = "ml", origin: str = "builtin",
 ) -> VenueSpec:
-    """A conference whose accepted papers carry the OpenReview venue id `venue_id`.
+    """A conference whose accepted papers carry the OpenReview venue id `venue_id`, on the `ml` route by default.
 
     `venue_id` is a template with `{name}` and `{year}`, for example
     `"colmweb.org/{year}/Conference"`. `rating_field` names the review field holding scores
@@ -54,11 +54,14 @@ def openreview_venue(
                 return [year]
         raise ValueError(f"OpenReview lists no accepted {name} papers since {today.year - ctx.editions + 1}")
 
-    return VenueSpec(id=id, name=name, bucket=Bucket.CONFERENCE, fetch=fetch, editions=editions, origin=origin)
+    return VenueSpec(
+        id=id, name=name, bucket=Bucket.CONFERENCE, fetch=fetch, editions=editions, origin=origin, route=route,
+    )
 
 
 def pmlr_venue(
-    id: str, name: str, match: str, *, decision: DecisionType = DecisionType.UNTIERED, origin: str = "builtin",
+    id: str, name: str, match: str, *, decision: DecisionType = DecisionType.UNTIERED, route: str = "ml",
+    origin: str = "builtin",
 ) -> VenueSpec:
     """A conference published in PMLR; `match` is a regex for its volume titles before the year."""
     if not isinstance(match, str) or not match.strip():
@@ -81,13 +84,18 @@ def pmlr_venue(
 
         return pmlr.editions(name, match)
 
-    return VenueSpec(id=id, name=name, bucket=Bucket.CONFERENCE, fetch=fetch, editions=editions, origin=origin)
+    return VenueSpec(
+        id=id, name=name, bucket=Bucket.CONFERENCE, fetch=fetch, editions=editions, origin=origin, route=route,
+    )
 
 
 def crossref_journal(
-    id: str, name: str, issn: str, *, types: Sequence[str] = CROSSREF_TYPES, origin: str = "builtin",
+    id: str, name: str, issn: str, *, route: str, types: Sequence[str] = CROSSREF_TYPES, origin: str = "builtin",
 ) -> VenueSpec:
-    """A journal listed by ISSN in Crossref. Articles without an abstract are skipped and counted."""
+    """A journal listed by ISSN in Crossref. Articles without an abstract are skipped and counted.
+
+    `route` is the full-text route of its papers: `ml` or `ai4bio`, as Crossref serves journals of every field.
+    """
     if not isinstance(issn, str) or not _ISSN.fullmatch(issn.upper()):
         raise ValueError("issn must look like 1234-567X")
     if isinstance(types, str) or not types or not all(isinstance(kind, str) and kind.strip() for kind in types):
@@ -101,7 +109,7 @@ def crossref_journal(
             name, issn.upper(), source=id, types=types, client=ctx.client, skipped=ctx.stats,
         ).fetch(since=ctx.since, limit=ctx.limit)
 
-    return VenueSpec(id=id, name=name, bucket=Bucket.JOURNAL, fetch=fetch, origin=origin)
+    return VenueSpec(id=id, name=name, bucket=Bucket.JOURNAL, fetch=fetch, origin=origin, route=route)
 
 
 def _pdf_template(pdf_url: str | None) -> str | None:
@@ -118,7 +126,7 @@ def _pdf_template(pdf_url: str | None) -> str | None:
 
 def pubmed_journal(
     id: str, name: str, abbreviation: str, *, pdf_url: str | None = None, query: str | None = None,
-    origin: str = "builtin",
+    route: str = "ai4bio", origin: str = "builtin",
 ) -> VenueSpec:
     """A journal listed in PubMed under its title abbreviation (`"Nat Methods"`), research articles only.
 
@@ -155,5 +163,5 @@ def pubmed_journal(
     hosts = {urlsplit(template).hostname: 1.0} if template else {}
     return VenueSpec(
         id=id, name=name, bucket=Bucket.JOURNAL, fetch=fetch, options=options, hosts=hosts, origin=origin,
-        env=("NCBI_API_KEY",),
+        env=("NCBI_API_KEY",), route=route,
     )

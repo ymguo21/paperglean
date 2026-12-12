@@ -350,7 +350,7 @@ def test_card_fetch_uses_venue_pdf_from_pool(remote, capsys, tmp_path):
     get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
     venue = get(remote, "https://jmlr.test/paper.pdf").respond(content=make_pdf())
     target = tmp_path / "output"
-    assert main(["paper", "fetch", "2024-03-04/1", "--out", str(target)]) == 0
+    assert main(["paper", "fetch", "2024-03-04/1", "--route", "ml", "--out", str(target)]) == 0
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == meta["figure_source"] == "venue_pdf"
     assert venue.call_count == 1
@@ -363,6 +363,35 @@ def test_card_fetch_uses_venue_pdf_from_pool(remote, capsys, tmp_path):
     ]
     lines = (target / "paper.md").read_text().split("\n")
     assert lines[outline["sections"][1]["lines"][0] - 1].endswith("1 Introduction")
+
+
+def test_card_fetch_on_ai4bio_uses_the_stored_pmc_id(remote, capsys, tmp_path):
+    from paperglean.papers import pmc
+
+    nature = (Path(__file__).parent / "fixtures" / "jats" / "nature-style.xml").read_bytes()
+    with Database(user_paths().db) as db:
+        db.conn.executescript("""
+            DROP TABLE screenings;
+            DROP TABLE papers;
+            CREATE TABLE screenings (paper_id, run_date, card_no);
+            CREATE TABLE papers (id, arxiv_id, doi, openreview_id, title, pdf_url, pmid, pmcid, preprint_doi);
+            INSERT INTO papers VALUES (1, NULL, '10.1038/s00000-026-00001-x', NULL,
+                                       'A synthetic sequence model for test genomes', NULL, '1', 'PMC100001', NULL);
+            INSERT INTO screenings VALUES (1, '2026-12-01', 1);
+        """)
+    get(remote, f"{s2.GRAPH}/paper/DOI:10.1038%2Fs00000-026-00001-x").respond(json=paper("abc"))
+    remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None])
+    converter = get(remote, pmc.IDCONV).respond(json={"records": []})
+    get(remote, f"{pmc.OPEN_DATA}/PMC100001.1/PMC100001.1.xml").respond(content=nature)
+    get(remote, f"{pmc.OPEN_DATA}/").respond(content=(
+        b'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        b"<Contents><Key>PMC100001.1/PMC100001.1.xml</Key></Contents></ListBucketResult>"))
+    target = tmp_path / "output"
+    assert main(["paper", "fetch", "2026-12-01/1", "--route", "ai4bio", "--out", str(target)]) == 0
+    meta = json.loads((target / "meta.json").read_text())
+    assert (meta["route"], meta["text_source"], meta["text_version"]) == ("ai4bio", "pmc", "published")
+    assert not converter.called
+    capsys.readouterr()
 
 
 def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, monkeypatch):
@@ -421,7 +450,7 @@ def test_fetch_html_downloads_pdf_for_figures_and_stops(remote, capsys, tmp_path
             return [SimpleNamespace(page_num=2, image_bytes=b"png")]
 
     monkeypatch.setattr(fulltext, "pdf_parser", Parser)
-    assert main(["paper", "fetch", "arxiv:1706.03762", "--out", str(target)]) == 0
+    assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--out", str(target)]) == 0
     assert capsys.readouterr().out.splitlines()[0] == str(target.resolve())
     assert arxiv_pdf.call_count == 1 and rendered == [2]
     assert (target / "paper.md").read_text() == "# Paper body\n"
@@ -445,7 +474,7 @@ def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path, monk
     )
     redirected = remote.get("https://files.example.test/forum01.pdf").respond(content=make_pdf())
     target = tmp_path / "output"
-    assert main(["paper", "fetch", "openreview:forum01", "--out", str(target)]) == 0
+    assert main(["paper", "fetch", "openreview:forum01", "--route", "ml", "--out", str(target)]) == 0
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == meta["figure_source"] == "openreview_pdf"
     assert meta["failures"]["openreview_rating"] == "OpenReview: HTTP 403"
@@ -482,7 +511,7 @@ def test_openreview_pdf_auth_failure_is_transient(remote, monkeypatch, status, v
     settings = load_settings()
     failures = {}
     with http_client(settings) as client:
-        result = list(documents(client, record, settings, failures))
+        result = list(documents(client, record, settings, failures, route="ml"))
 
     assert [document.source for document in result] == ["s2_pdf"]
     assert "venue_pdf" not in failures
@@ -506,7 +535,7 @@ def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys,
     get(remote, "https://arxiv.org/pdf/1706.03762").respond(404)
     get(remote, f"{openalex.WORKS}/doi:10.48550/arXiv.1706.03762").respond(404)
     (tmp_path / "figures").mkdir()
-    assert main(["paper", "fetch", "arxiv:1706.03762", "--out", str(tmp_path)]) == 0
+    assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--out", str(tmp_path)]) == 0
     data = json.loads((tmp_path / "meta.json").read_text())
     assert data["text_source"] == "arxiv_html" and data["figure_source"] is None
     assert data["failures"]["figures"] == "no usable PDF"
@@ -517,7 +546,7 @@ def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys,
 def test_fetch_reports_every_failed_text_step(remote, capsys, tmp_path):
     get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
     get(remote, f"{s2.GRAPH}/paper/abc").respond(json=paper("abc"))
-    assert main(["paper", "fetch", "s2:abc", "--out", str(tmp_path / "absent")]) == 1
+    assert main(["paper", "fetch", "s2:abc", "--route", "ml", "--out", str(tmp_path / "absent")]) == 1
     error = capsys.readouterr().err
     assert all(f"{step}:" in error for step in ("arxiv_html", "arxiv_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"))
     assert not (tmp_path / "absent").exists()

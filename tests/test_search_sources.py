@@ -375,7 +375,7 @@ def test_paper_server_check_lists_the_configured_search_sources(tmp_path, monkey
 
     built = []
     monkeypatch.setattr(mcp_server, "build_server", lambda service, **options: built.append(options) or Broken())
-    assert standalone._check(home, SimpleNamespace(ref="arxiv:1706.03762")) == 1
+    assert standalone._check(home, SimpleNamespace(ref="arxiv:1706.03762", route="ml")) == 1
     output = capsys.readouterr().out
     report = json.loads(output)
     assert report["search_sources"] == ["example_catalog", "arxiv"]

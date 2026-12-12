@@ -93,19 +93,19 @@ def _natmi_options(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def register_builtins() -> None:
     for spec in (
-        VenueSpec(id="arxiv", name="arXiv", bucket=Bucket.FEED, fetch=_arxiv, options=_arxiv_options),
+        VenueSpec(id="arxiv", name="arXiv", bucket=Bucket.FEED, fetch=_arxiv, options=_arxiv_options, route="ml"),
         VenueSpec(
             id="biorxiv", name="bioRxiv", bucket=Bucket.FEED, fetch=_biorxiv, options=_biorxiv_options,
-            hosts={"api.biorxiv.org": 1.0},
+            hosts={"api.biorxiv.org": 1.0}, route="ai4bio",
         ),
         openreview_venue("iclr", "ICLR"),
         openreview_venue("icml", "ICML"),
         openreview_venue("neurips", "NeurIPS"),
         pmlr_venue("colt", "COLT", "COLT|Conference on Learning Theory"),
-        VenueSpec(id="jmlr", name="JMLR", bucket=Bucket.JOURNAL, fetch=_jmlr),
+        VenueSpec(id="jmlr", name="JMLR", bucket=Bucket.JOURNAL, fetch=_jmlr, route="ml"),
         VenueSpec(
             id="natmi", name="Nature Machine Intelligence", bucket=Bucket.JOURNAL, fetch=_natmi,
-            options=_natmi_options,
+            options=_natmi_options, route="ai4bio",
         ),
         *(
             pubmed_journal(id, name, abbreviation, pdf_url=pdf_url, query=query)
