@@ -22,7 +22,8 @@ When the script reports a missing token or an unpinned database, follow [setup](
 
 - **Explanation:** the latest complete explanation as [the explanation contract](references/explanation-contract.md) defines it.
   When the conversation explains several papers and the request names none, ask which; without a complete explanation, write nothing and say one is needed first, unless only an idea card is to be filed.
-- **Idea card:** the latest version of [the idea card](references/idea-card.md) in the conversation; when it holds several distinct ideas and the request names none, ask which.
+- **Idea card:** the latest merged version of [the idea card](references/idea-card.md) in the conversation, the one with a plain version number such as `v3`; a candidate version such as `v3-B` only when the user names it.
+  When the conversation holds several distinct ideas and the request names none, ask which.
 - **Discussion notes:** what the discussion after the selected explanation established about the paper, under the rules of [the archive contract](references/archive-contract.md), including any score the user gave.
 
 ## Archive

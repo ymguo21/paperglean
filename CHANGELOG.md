@@ -37,6 +37,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `summary.gist` keeps registering and screening, and its `problem` and `contribution` are read as `background` and
   `result`; see [Screening rubrics](docs/rubrics.md). The card JSON of `paperglean cards`, `deep-read list` and
   `/api/cards` names the fields `background` and `result` instead of `problem` and `contribution`.
+- The deep-read skills follow Paper Reading 8.2.0. The explainer writes the Takeaway last, as four short
+  paragraphs: what the paper works on, how the approaches it sets itself against work and where they get stuck;
+  what it does instead and why that removes the sticking point; the main result with its key number and what it
+  changes; and how far to trust it. Background ends with how the approach the paper sets itself against works,
+  Core Idea opens with the key idea in plain words, and Results gives two to four findings, each saying whether it
+  is proved, measured or only argued. A soundness concern lowers the score only when it removes support from the
+  main result itself; overstated wording is a caveat in the Assessment. SVG visuals follow their own guide
+  (`references/visuals.md`). The archiver files the latest merged version of an idea card (`v3`, not a candidate
+  such as `v3-B`) unless the user names the candidate.
 - The Interest model is switched on for each topic separately. A topic's Slots draw Interest tiers once
   the Cards its own Slots picked have `interest.min_examples` engaged and not-engaged Cards and their
   own cross-validated AUC reaches `select.min_interest_auc`; other topics keep untiered picks, and a

@@ -9,8 +9,8 @@ Choose the main contribution, not the venue, section structure or marketing labe
 | Classification | Contribution object | What the explanation must make clear |
 | --- | --- | --- |
 | `Theory` | Formal result, bound, impossibility claim or proof technique | Setting and assumptions; the exact claim; the proof route and its key step; what the result explains |
-| `Method` | Model, algorithm, objective, or training or inference procedure | Change from the closest method; the essential design choices; the claimed mechanism and the evidence that separates it from alternatives |
-| `Empirical analysis` | Systematic measurement or explanatory finding | Construction and measurement choices; the pattern established; its uncertainty; where observation ends and interpretation begins |
+| `Method` | Model, algorithm, objective, or training or inference procedure | Where the approach it sets itself against gets stuck; the change that gets past it and why it works; the evidence that separates that reason from alternatives |
+| `Empirical analysis` | Systematic measurement or explanatory finding | Construction and measurement choices, and why they can reveal the pattern; the pattern established; its uncertainty; where observation ends and interpretation begins |
 | `Infrastructure` | Reusable dataset, benchmark, system or evaluation resource | Construction and quality control; intended users; demonstrated downstream value; coverage and durability limits |
 
 ## Core checks
@@ -47,4 +47,4 @@ Medium originality and significance describe a solid paper at a top ML venue, wh
 - **Infrastructure:** significance is high for durable, broad downstream value, or when the resource reveals why methods work or fail, and medium for a useful resource in a defined niche.
 
 A larger results table or engineering scale alone does not make significance high.
-Unsupported mechanisms and overclaiming are soundness concerns; narrow validation lowers significance, and becomes a soundness concern only when the main claim reaches beyond it.
+Narrow validation lowers significance, and becomes a soundness concern only when the main claim reaches beyond it.
