@@ -715,9 +715,9 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]
     assert "Start by reading the paper itself" not in item["prompt"]
     assert f"\nContribution type: {item['classification']} ({item['profile']})\n" in item["prompt"]
-    assert ("Only if, while explaining, you see that it gets the paper's main claim wrong, end the Takeaway section "
-            "with one short line, `**Card check:** <what the card says> → <what the paper shows>`.\n\nCard:\n"
-            ) in item["prompt"]
+    assert ("Only if, while explaining, you see that it gets the paper's main claim wrong, end the explanation with "
+            "one short line after the Where to Go Next questions, `**Card check:** <what the card says> → <what the "
+            "paper shows>`.\n\nCard:\n") in item["prompt"]
     assert item["prompt"].endswith(
         f"Gist: {item['gist']}\nBackground: {item['background']}\nIdea: {item['idea']}\nResult: {item['result']}\n"
     )

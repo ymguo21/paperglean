@@ -9,9 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- The deep-read first message asks the explainer to end the Takeaway with one short `**Card check:**` line only
-  when it sees, while explaining, that the Card gets the paper's main claim wrong. It is told not to check the Card
-  against the paper otherwise.
+- The deep-read first message asks the explainer to end the explanation, after the Where to Go Next questions, with
+  one short `**Card check:**` line only when it sees, while explaining, that the Card gets the paper's main claim
+  wrong. It is told not to check the Card against the paper otherwise. The line stays out of the Takeaway, which the
+  archiver files as the note's Summary.
 - The first daily run after a topic is activated moves to it the Cards shown as **Other** that its Membership
   Model takes, as Membership does for unread papers, and those that are its own Seeds; no LLM is called. They show under the topic on the Cards
   page and in its summary, `discover` and the quality review stop counting them outside your topics, and a
