@@ -17,6 +17,8 @@ from paperglean.sources.registry import route_for
 from paperglean.store.db import Database
 
 
+# Titles of a first section that serves as the introduction when no section is called Introduction.
+INTRO_SECTIONS = {"background"}
 _SECTION_NUMBER = re.compile(r"^(?:\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z])(?:[.)])?\s+")
 
 
@@ -52,11 +54,10 @@ def _extract_parts(
     intro_index = next(
         (index for index, title in enumerate(titles) if title.casefold() == "introduction"), None
     )
-    intro = (
-        section(intro_index)
-        if intro_index is not None
-        else _section_text(text[:headings[0][2]] if headings else text)
-    )
+    lead = _section_text(text[:headings[0][2]] if headings else text)
+    if intro_index is None and not lead and titles and titles[0].casefold() in INTRO_SECTIONS:
+        intro_index = 0  # BMC journals open with "Background", which is the introduction
+    intro = section(intro_index) if intro_index is not None else lead
     if not intro:
         raise ExtractionError("No introduction text")
     conclusion_index = next(
@@ -121,7 +122,8 @@ def _extract(client: httpx.Client, paper: Paper, settings: Settings, today: date
             method = ExtractionMethod.HTML if known else ExtractionMethod.HTML_BY_TITLE
         try:
             return markdown_sections(
-                document.markdown, paper.id, method, title=paper.title, abstract=paper.abstract, venue=paper.venue,
+                document.markdown, paper.id, method, title=paper.title, abstract=paper.abstract,
+                untitled_intro=route == "ai4bio",
             )
         except ExtractionError as exc:
             failures[document.source] = exc

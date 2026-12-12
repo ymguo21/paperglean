@@ -26,6 +26,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through NCBI's ID converter, converts it to Markdown, and adds the PDF of the same version for figure pages.
   `meta.json` records the `route` and `text_version` (published or preprint). On the `ai4bio` route a paper whose
   sources all found nothing is retried on later days until `fulltext.retry_days` (56) days after publication.
+- Screening extraction decides by a paper's route, not by the name Nature Machine Intelligence, whether its body
+  may open without an Introduction heading. On the `ai4bio` route it skips an abstract that the PDF split into
+  pieces, front-page affiliations, licences and figure labels, ends the introduction at the first section heading,
+  and reads a first Background section (BMC journals) as the introduction. Checked on 35 recent articles of the
+  seven `ai4bio` journals, from PMC XML and, for 23 of them, the PDF.
 - Records of the same paper from different sources are matched by DOI, arXiv ID, OpenReview ID or PMID, and by a
   preprint link (a PubMed `UpdateOf` entry or a bioRxiv record's journal DOI), besides the normalized title; the
   journal or conference record wins as before. When the rules point at two different stored papers, the record

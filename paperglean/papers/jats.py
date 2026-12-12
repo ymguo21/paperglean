@@ -334,9 +334,10 @@ def _abstract(meta: ElementTree.Element | None) -> str:
         for child in abstract:
             name = _local(child.tag)
             if name == "sec":
-                heading = _title(child)
-                text = " ".join(_squash(_inline(item)) for item in child if _local(item.tag) == "p")
-                parts.append(f"**{heading}:** {text}" if heading else text)
+                # A structured abstract's labels (Background, Results, ...) would read as headings; keep its text.
+                if _title(child).casefold().startswith("supplementary"):
+                    continue
+                parts.append(" ".join(_squash(_inline(item)) for item in child if _local(item.tag) == "p"))
             elif name == "p":
                 parts.append(_squash(_inline(child)))
         if text := _squash(" ".join(parts)):
