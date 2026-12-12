@@ -18,8 +18,8 @@ ROUTE_PAPERS = {  # which papers belong to each route, as help texts say it
     "ai4bio": "journal articles with a DOI, PubMed or PMC records, and bioRxiv",
 }
 # The default orders, which `fulltext` in paperglean/resources/settings.yaml repeats. `ml` reads arXiv first; `ai4bio`
-# reads the published version first (PMC, the publisher's PDF) and preprints after it. The `ai4bio` order is a
-# proposal the owner may still change.
+# reads the published version first (PMC, the publisher's PDF) and preprints after it, because a journal article's
+# published text is what was reviewed and its preprint may differ.
 DEFAULT_FETCH_ROUTES = MappingProxyType({
     "ml": ("arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"),
     "ai4bio": ("pmc", "venue_pdf", "biorxiv", "arxiv_html", "arxiv_pdf", "openalex_pdf", "s2_pdf"),

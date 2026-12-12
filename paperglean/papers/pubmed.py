@@ -21,8 +21,8 @@ from .rate import api_get, source_client
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 KEY = "NCBI_API_KEY"
 TOOL = "paperglean"
-# Publication types that are not research articles. A journal drops records carrying any of them unless its
-# `sources.<id>.dropped_types` option says otherwise. This list is a proposal the owner may still change.
+# Publication types that are not research articles. Screening scores research contributions, so a journal drops
+# records carrying any of them unless its `sources.<id>.dropped_types` option says otherwise.
 DROPPED_TYPES = (
     "Review", "Systematic Review", "News", "Comment", "Editorial", "Published Erratum", "Letter",
     "Retraction of Publication",
