@@ -11,7 +11,7 @@ from .plugins import declared_env
 
 ENV_KEYS = ("OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY", "OPENALEX_API_KEY")
 DEFAULT_FETCH_ORDER = ("arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf")
-DEFAULT_SEARCH_SOURCES = ("s2", "arxiv", "openreview", "openalex")
+DEFAULT_SEARCH_SOURCES = ("s2", "arxiv", "openreview", "openalex", "pubmed")
 
 
 @dataclass(frozen=True, kw_only=True)

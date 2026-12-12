@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import openreview, resolve, s2, search_sources
+from . import openreview, pubmed, resolve, s2, search_sources
 from .config import PaperSettings
 from .errors import SourceError
 from .listing import listed, record_dict
@@ -39,11 +39,15 @@ class PaperService:
 
     def _context(self, refs: list[Ref]) -> tuple[PaperSettings, str | None, str | None]:
         settings = self.settings(refs)
+        self._pubmed_key = settings.env.get(pubmed.KEY)
         return settings, settings.env.get("S2_API_KEY"), settings.env.get("OPENALEX_API_KEY")
 
     def _resolve(self, ref: Ref, s2_key: str | None, openalex_key: str | None) -> SourceRecord:
         try:
-            record = resolve.resolve(ref, s2_api_key=s2_key, openalex_api_key=openalex_key, user=self.user)
+            record = resolve.resolve(
+                ref, s2_api_key=s2_key, openalex_api_key=openalex_key, user=self.user,
+                pubmed_key=getattr(self, "_pubmed_key", None),
+            )
         except sqlite3.Error:
             raise ValueError(f"Could not read paper card {ref.value}") from None
         if record is None:

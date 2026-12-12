@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 
-from . import arxiv, host, openalex, openreview, plugins, s2
+from . import arxiv, host, openalex, openreview, plugins, pubmed, s2
 from .errors import SourceError
 from .models import Bucket, SourceRecord
 from .rate import pace_hosts, source_client
@@ -217,7 +217,7 @@ def run_source(ctx: SearchContext) -> list[SourceRecord]:
 
 # The built-in sources keep their own clients, which send source-specific headers, tokens and pacing
 # keys. The hosts they request are paced by the services in `rate.SERVICES`, and the keys they read
-# are in `config.ENV_KEYS`, so they declare neither.
+# are in `config.ENV_KEYS` or, for PubMed's optional key, declared with `env=`.
 
 @search_source("arxiv", description="arXiv (preprints)")
 def _arxiv(ctx: SearchContext) -> list[SourceRecord]:
@@ -237,3 +237,11 @@ def _s2(ctx: SearchContext) -> list[SourceRecord]:
 @search_source("openalex", description="OpenAlex (broad, all fields)")
 def _openalex(ctx: SearchContext) -> list[SourceRecord]:
     return openalex.search(ctx.keywords, ctx.since, ctx.env.get("OPENALEX_API_KEY"))
+
+
+@search_source("pubmed", description="PubMed (biomedicine)", env=(pubmed.KEY,))
+def _pubmed(ctx: SearchContext) -> list[SourceRecord]:
+    return [
+        pubmed.source_record(found, source="pubmed")
+        for found in pubmed.search(ctx.keywords, ctx.since, ctx.env.get(pubmed.KEY), ctx.max_results)
+    ]

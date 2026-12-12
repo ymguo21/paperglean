@@ -67,13 +67,21 @@ def paper(identifier, year=2024, count=10):
     ('title:"Exact title"', "title", "Exact title"),
     ("title: Exact title", "title", "Exact title"),
     ("2024-03-04/2", "card", "2024-03-04/2"),
+    ("pmid:39609566", "pmid", "39609566"),
+    ("https://pubmed.ncbi.nlm.nih.gov/39609566/", "pmid", "39609566"),
+    ("pmcid:pmc11810778", "pmcid", "PMC11810778"),
+    ("pmcid:11810778", "pmcid", "PMC11810778"),
+    ("https://pmc.ncbi.nlm.nih.gov/articles/PMC11810778/", "pmcid", "PMC11810778"),
+    ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11810778/", "pmcid", "PMC11810778"),
+    ("https://www.biorxiv.org/content/10.1101/2024.12.16.628673v2.full", "doi", "10.1101/2024.12.16.628673"),
+    ("https://www.biorxiv.org/content/10.1101/2024.12.16.628673v1", "doi", "10.1101/2024.12.16.628673"),
 ])
 def test_single_ref_parser(raw, kind, value):
     assert parse_ref(raw) == Ref(kind, value)
 
 
 @pytest.mark.parametrize("ref", [
-    "2212.07677", "https://example.org", "2024-02-30/1", "pmid:126", "https://pubmed.ncbi.nlm.nih.gov/126/",
+    "2212.07677", "https://example.org", "2024-02-30/1", "pmid:12a", "pmcid:PMCX1",
     "openalex:A123", "title:",
 ])
 def test_unknown_refs_list_the_accepted_forms(ref):
@@ -131,7 +139,7 @@ def test_openalex_search_rebuilds_abstracts_and_fills_ids(remote, capsys, monkey
     first, preprint, undated = json.loads(capsys.readouterr().out)["results"]
     assert first["abstract"] == "Despite growing interest in Open Access (OA), little Open Access"
     assert first["ids"] == {"arxiv": None, "doi": "10.7717/peerj.4375", "openreview": None, "s2": None,
-                            "openalex": "W2741809807"}
+                            "openalex": "W2741809807", "pmid": None, "pmcid": None}
     assert (first["date"], first["venue"], first["authors"], first["url"], first["pdf_url"]) == (
         "2018-02-13", "PeerJ", ["Heather Piwowar", "Stefanie Haustein"], "https://doi.org/10.7717/peerj.4375",
         "https://peerj.com/articles/4375.pdf")
@@ -165,17 +173,6 @@ def test_openalex_refs_and_dois_resolve_through_openalex(remote, capsys):
     assert main(["paper", "show", "doi:10.7717/peerj.4375", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["ids"]["openalex"] == "W2741809807"
     assert s2_doi.called and by_doi.called
-
-
-def test_pubmed_is_no_longer_a_source_or_ref(capsys, monkeypatch):
-    monkeypatch.setenv("NCBI_API_KEY", "left-over-key")
-    assert main(["paper", "search", "pubmed", "signal"]) == 1
-    assert capsys.readouterr().err.strip() == (
-        "paperglean: Unknown source pubmed; use one of s2, arxiv, openreview, openalex")
-    assert main(["paper", "show", "pmid:123"]) == 1
-    err = capsys.readouterr().err
-    assert "Invalid paper reference 'pmid:123'" in err and "openalex:<W id>" in err and "pmid" not in err.split(".", 1)[1]
-    assert "NCBI_API_KEY" not in load_settings().env
 
 
 def test_citation_batch_failure_has_single_notice_and_retains_order(remote, capsys):

@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   articles only (`sources.<id>.dropped_types`) and skip records without an abstract; a PubMed search expression
   under `sources.<id>.query` narrows what is listed, and Nature Communications lists by default only records that
   mention ML or molecular-biology terms. `NCBI_API_KEY` is optional; NCBI is paced at 3 requests a second.
+- PubMed search is built in: `pubmed` is a default search source, and `pmid:` and `pmcid:` refs and PubMed, PMC
+  and bioRxiv URLs resolve in `paperglean paper show` and `fetch`. Listings show each paper's `pmid` and `pmcid`.
 
 - The deep-read first message asks the explainer to end the explanation, after the Where to Go Next questions, with
   one short `**Card check:**` line only when it sees, while explaining, that the Card gets the paper's main claim
@@ -28,6 +30,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every topic a Screening named before the upgrade counts as activated already. The run's statistics list each
   topic it activated under `relabeled`, with the Cards it moved. The database moves to schema version 6, which
   adds `screenings.relabeled_topic` and `topic_activations`.
+
+### Removed
+
+- The optional plugin `paperglean/resources/plugins/pubmed_search.py`: PubMed search is built in. Delete a copy in
+  `user/shared/plugins/`, which would now fail to load because the name `pubmed` is taken.
 
 ### Changed
 

@@ -254,7 +254,7 @@ entry-point group; [docs/plugins.md](docs/plugins.md) is the author's guide.
 | A conference or journal | A venue plugin, often two lines for OpenReview, PMLR, Crossref or PubMed venues | [Plugins](docs/plugins.md) |
 | A source collected every day, like arXiv | A feed plugin | [Plugins](docs/plugins.md#feeds) |
 | Another place to find a paper's PDF or text | A full-text fetcher | [Plugins](docs/plugins.md) |
-| Another index for `paperglean paper search` | A search source; PubMed ships as the optional plugin `pubmed_search.py` | [Plugins](docs/plugins.md#search-sources) |
+| Another index for `paperglean paper search` | A search source | [Plugins](docs/plugins.md#search-sources) |
 | An LLM provider that does not speak the Responses API | An LLM backend | [LLM backends](docs/llm-backends.md) |
 | Scoring guidance for another field | A contribution profile or a whole rubric | [Screening rubrics](docs/rubrics.md) |
 

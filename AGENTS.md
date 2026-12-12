@@ -48,17 +48,17 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 
 | Need | Command |
 |---|---|
-| Keyword search in one source | `paperglean paper search <source> "<keywords>"` (built-in: `s2`, `arxiv`, `openreview`, `openalex`) |
+| Keyword search in one source | `paperglean paper search <source> "<keywords>"` (built-in: `s2`, `arxiv`, `openreview`, `openalex`, `pubmed`) |
 | Full record or seed verification | `paperglean paper show <ref>` |
 | Papers citing it / papers it cites | `paperglean paper citations <ref>` / `paperglean paper references <ref>` |
 | Papers similar to examples | `paperglean paper similar <ref>... [--not <ref>...]` |
 | Full text, outline and figure pages | `paperglean paper fetch <ref> [--via <fetcher>...] [--sections <id>...]` |
 
-- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints. `search.sources` in settings chooses which are offered and which is the default; plugins add more, such as the optional PubMed plugin `paperglean/resources/plugins/pubmed_search.py`. `paperglean check` prints the list.
+- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints; `pubmed` for biomedicine (`NCBI_API_KEY` is optional). `search.sources` in settings chooses which are offered and which is the default; plugins add more. `paperglean check` prints the list.
 - Some OpenReview requests need the cached token. If a command says to run `paperglean openreview-login`, ask the user to run it.
 - Write queries as plain keywords; PaperGlean translates them for each source.
 - `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
-- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `openalex:<W id>`, `s2:<id>`, `title:"<exact title>"`, a paper URL, or a card ref `YYYY-MM-DD/N`.
+- Refs: `arxiv:<id>`, `doi:<doi>`, `openreview:<id>`, `openalex:<W id>`, `s2:<id>`, `pmid:<id>`, `pmcid:PMC<n>`, `title:"<exact title>"`, a paper URL (arXiv, DOI, OpenReview, OpenAlex, Semantic Scholar, PubMed, PMC or bioRxiv), or a card ref `YYYY-MM-DD/N`.
 - `fetch` prints a temporary directory with `paper.md` (full text), `outline.json`, `figures/index.json`, and `figures/page-N.png` (rendered pages with figure captions), then the venue and review status and the outline: each section's id (`3`, `B.1`, `references`), kind, line range in `paper.md` and size. Read `paper.md` by section line range; `--sections 3 B.1` (or a range `2..5`, or `main`) prints chosen sections, reusing the copy in `--out DIR` when there is one. To read a figure, find its page in `figures/index.json` and view that PNG.
 - `fetch` tries the full-text fetchers in `fulltext.order` (settings), as `search` offers the sources in `search.sources`, and records each one's failure in `meta.json`; `--via NAME` (repeatable) runs only those, which is how to test a new fetcher.
 - Add `--json` to any paper command for structured output.

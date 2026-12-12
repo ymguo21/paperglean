@@ -3,7 +3,8 @@
 from dataclasses import replace
 from functools import partial
 
-from . import arxiv, openalex, openreview, s2
+from . import arxiv, openalex, openreview, pmc, pubmed, s2
+from .download import ExtractionError
 from .errors import SourceError, source_errors
 from .host import card_lookup
 from .models import SourceRecord
@@ -26,11 +27,12 @@ def _first(*lookups, seed: bool = False) -> SourceRecord | None:
 def resolve(
     ref: Ref | str, *, s2_api_key: str | None = None,
     openalex_api_key: str | None = None, user: str | None = None, seed: bool = False,
+    pubmed_key: str | None = None,
 ) -> SourceRecord | None:
     """Resolve a paper. Seed callers retain title fallback and accept only profile ref kinds.
 
     A title is looked up in arXiv, OpenReview, Semantic Scholar and then OpenAlex; a DOI in
-    Semantic Scholar and then OpenAlex.
+    Semantic Scholar and then OpenAlex; a PMID in PubMed; a PMC ID through the PMC ID converter and then PubMed.
     """
     if isinstance(ref, str):
         try:
@@ -77,6 +79,18 @@ def resolve(
             partial(s2.lookup, s2.graph_id(ref), s2_api_key),
             partial(openalex.lookup_doi, value, openalex_api_key),
         )
+    if kind in {"pmid", "pmcid"}:
+        from .rate import source_client
+
+        if kind == "pmcid":
+            try:
+                with source_client(timeout=30) as client:
+                    value = pmc.convert(client, value, pubmed_key).get("pmid")
+            except ExtractionError as exc:
+                raise SourceError("PMC ID converter", str(exc), exc.status) from None
+            if not value:
+                return None
+        return pubmed.lookup(value, pubmed_key)
     if kind == "openreview":
         return openreview.lookup(value)
     if kind == "openalex":

@@ -65,7 +65,6 @@ Then run `uv sync --frozen`, `systemctl restart paper-server` and `.venv/bin/pap
 A plugin is arbitrary Python that runs with the server's privileges; install only plugins you trust.
 A fetcher or search source that needs its own key declares it (`@fetcher("name", env=("NAME_API_KEY",))`, likewise on `@search_source`); put the key in `.env` like the built-in keys, never in the plugin file.
 A plugin's hosts need outbound HTTPS too. Restart the service after adding or removing a plugin.
-PubMed search is such a plugin: copy `paperglean/resources/plugins/pubmed_search.py` from a PaperGlean checkout into `plugins/`, change its import as its docstring says, add `pubmed` to `PAPER_SEARCH_SOURCES` and allow eutils.ncbi.nlm.nih.gov; `NCBI_API_KEY` in `.env` is optional.
 `check` lists the configured `search_sources` and `fetch_order` and reports every plugin with what it registered, its `missing_env` variables (names only) and any import error, and shows `true`/`false` for each declared key under `keys`.
 
 Tools served: `search`, `show`, `citations`, `references`, `similar` and `fetch`.

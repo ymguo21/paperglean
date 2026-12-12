@@ -86,7 +86,7 @@ Rules for every plugin:
 
 ## Search sources
 
-A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. Like a fetcher, it is offered only when the user lists its name in `search.sources` (paper-server: `PAPER_SEARCH_SOURCES`); the first listed source is the default. Once listed, it appears in the MCP tool's `source` choices and in the server's instructions, and `paperglean check` shows the list. The built-in sources are `s2`, `arxiv`, `openreview` and `openalex`; PubMed ships as the optional plugin [`pubmed_search.py`](../paperglean/resources/plugins/pubmed_search.py).
+A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. Like a fetcher, it is offered only when the user lists its name in `search.sources` (paper-server: `PAPER_SEARCH_SOURCES`); the first listed source is the default. Once listed, it appears in the MCP tool's `source` choices and in the server's instructions, and `paperglean check` shows the list. The built-in sources are `s2`, `arxiv`, `openreview`, `openalex` and `pubmed`.
 
 ```python
 from paperglean.plugin import SearchContext, search_source
@@ -110,7 +110,7 @@ def europepmc(ctx: SearchContext):
 - `description` names the index and what it covers, like the built-in "arXiv (preprints)"; agents choose a source by it.
 - HTTP errors are reported as `europepmc: HTTP 503`, without the URL. Raise `SourceError("Europe PMC", "...")` for a failure the index reports in its response.
 
-Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key) or [`pubmed_search.py`](../paperglean/resources/plugins/pubmed_search.py) (a real two-step API). Test a source with `run_search` (below), which runs any registered source whether or not settings list it, then add its name to `search.sources`.
+Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key) or the built-in `pubmed` source in [`paperglean/papers/pubmed.py`](../paperglean/papers/pubmed.py) (a real two-step API). Test a source with `run_search` (below), which runs any registered source whether or not settings list it, then add its name to `search.sources`.
 `citations`, `references` and `similar` stay with Semantic Scholar, and `paper show` resolves refs through the built-in sources; a search source adds keyword search only.
 
 ## LLM backends and screening rubrics

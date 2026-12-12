@@ -27,8 +27,8 @@ from paperglean.testing import MockHTTP, UnexpectedRequest, plugin_scope, run_se
 
 EXAMPLE = RESOURCES / "plugins" / "example_search.py"
 API = "https://catalog.example.org/api/v1/search"
-BUILTINS = ("arxiv", "openreview", "s2", "openalex")
-DEFAULTS = ("s2", "arxiv", "openreview", "openalex")
+BUILTINS = ("arxiv", "openreview", "s2", "openalex", "pubmed")
+DEFAULTS = ("s2", "arxiv", "openreview", "openalex", "pubmed")
 SECRET = "fake-catalog-key-123"
 HITS = {"results": [
     {"id": 1, "title": "Older paper", "published": "2023-05-01", "doi": "10.1234/old", "authors": ["A. Old"]},
@@ -52,21 +52,21 @@ def _user_settings(text: str) -> None:
 
 
 def test_builtin_sources_are_registered_in_order_with_their_descriptions():
-    assert search_sources.registered_sources()[:4] == BUILTINS
+    assert search_sources.registered_sources()[:5] == BUILTINS
     assert [source.description for source in search_sources.enabled_sources(DEFAULTS)] == [
         "Semantic Scholar (broad)", "arXiv (preprints)", "OpenReview (conference submissions, including under review)",
-        "OpenAlex (broad, all fields)",
+        "OpenAlex (broad, all fields)", "PubMed (biomedicine)",
     ]
     for name in BUILTINS:
         registration = plugins.registration("search source", name)
-        assert registration.origin == plugins.BUILTIN and registration.env == ()
-    assert "pubmed" not in search_sources.registered_sources()
+        assert registration.origin == plugins.BUILTIN
+        assert registration.env == (("NCBI_API_KEY",) if name == "pubmed" else ())
 
 
 def test_unknown_and_disabled_sources_are_refused_with_how_to_enable_them():
-    with pytest.raises(ValueError, match="^Unknown source bogus; use one of s2, arxiv, openreview, openalex$"):
+    with pytest.raises(ValueError, match="^Unknown source bogus; use one of s2, arxiv, openreview, openalex, pubmed$"):
         _service().search("bogus", "x", since=None, sort="relevance", limit=10)
-    with pytest.raises(ValueError, match="^Unknown source pubmed; use one of s2, arxiv$"):
+    with pytest.raises(ValueError, match="^Search source pubmed is not enabled"):
         _service(sources=("s2", "arxiv")).search("pubmed", "x", since=None, sort="relevance", limit=10)
     with pytest.raises(ValueError, match=r"^Search source openalex is not enabled; add it to search\.sources in "
                                          r"settings\.yaml to use it \(enabled: s2, arxiv\)$"):
@@ -82,7 +82,7 @@ def test_validate_sources_checks_a_nonempty_list_of_unique_registered_names():
     for value, message in (
         ([], "must be a nonempty list of search source names"), ("s2", "must be a nonempty list"),
         (["s2", "s2"], "lists search source 's2' more than once"), (["s2", ""], "nonempty strings"),
-        (["pubmed"], "Unknown search source 'pubmed'; registered sources: arxiv, openreview, s2, openalex"),
+        (["medline"], "Unknown search source 'medline'; registered sources: arxiv, openreview, s2, openalex, pubmed"),
     ):
         with pytest.raises(ValueError, match=message):
             search_sources.validate_sources(value)
@@ -91,15 +91,15 @@ def test_validate_sources_checks_a_nonempty_list_of_unique_registered_names():
 # Settings
 
 
-def test_search_sources_setting_defaults_validates_and_ignores_a_left_over_ncbi_key():
-    shared_paths().env_file.write_text("NCBI_API_KEY=left-over\nS2_API_KEY=fake\n")
+def test_search_sources_setting_defaults_validates_and_reads_the_ncbi_key():
+    shared_paths().env_file.write_text("NCBI_API_KEY=ncbi-key\nS2_API_KEY=fake\n")
     settings = load_settings()
     assert settings.search_sources == DEFAULTS
-    assert "NCBI_API_KEY" not in settings.env and settings.env["S2_API_KEY"] == "fake"
+    assert settings.env["NCBI_API_KEY"] == "ncbi-key" and settings.env["S2_API_KEY"] == "fake"
     _user_settings("search:\n  sources: [openalex, arxiv]\n")
     assert load_settings().search_sources == ("openalex", "arxiv")
-    _user_settings("search:\n  sources: [pubmed]\n")
-    with pytest.raises(ConfigError, match=r"^search\.sources: Unknown search source 'pubmed'; registered sources: "):
+    _user_settings("search:\n  sources: [medline]\n")
+    with pytest.raises(ConfigError, match=r"^search\.sources: Unknown search source 'medline'; registered sources: "):
         load_settings()
     _user_settings("search:\n  sources: []\n")
     with pytest.raises(ConfigError, match="search.sources: must be a nonempty list of search source names"):
@@ -314,7 +314,7 @@ def test_cli_searches_a_plugin_source_once_settings_enable_it(capsys):
     assert main(["paper", "search", "example_catalog", "graph networks"]) == 1
     assert capsys.readouterr().err.strip() == (
         "paperglean: Search source example_catalog is not enabled; add it to search.sources in settings.yaml to use "
-        "it (enabled: s2, arxiv, openreview, openalex)")
+        "it (enabled: s2, arxiv, openreview, openalex, pubmed)")
     _user_settings("search:\n  sources: [s2, example_catalog]\n")
     with respx.mock:
         respx.get(API).respond(json=HITS)
@@ -327,7 +327,7 @@ def test_cli_searches_a_plugin_source_once_settings_enable_it(capsys):
 
 def test_cli_rejects_an_unknown_source_and_lists_the_enabled_ones(capsys):
     assert main(["paper", "search", "bogus", "x"]) == 1
-    assert capsys.readouterr().err.strip() == "paperglean: Unknown source bogus; use one of s2, arxiv, openreview, openalex"
+    assert capsys.readouterr().err.strip() == "paperglean: Unknown source bogus; use one of s2, arxiv, openreview, openalex, pubmed"
 
 
 def test_check_reports_the_configured_search_sources(monkeypatch, capsys):
@@ -382,17 +382,17 @@ def test_paper_server_check_lists_the_configured_search_sources(tmp_path, monkey
     assert built[0]["settings"].search_sources == ("example_catalog", "arxiv")
     assert report["plugins"][0]["registered"] == ["search source example_catalog"]
     assert report["keys"]["EXAMPLE_CATALOG_API_KEY"] is True and SECRET not in output
-    assert "NCBI_API_KEY" not in report["keys"]
+    assert report["keys"]["NCBI_API_KEY"] is False
 
 
 def test_paper_server_defaults_and_rejects_unknown_search_sources(tmp_path, monkeypatch, capsys):
     home = tmp_path / "server"
     home.mkdir()
     assert standalone.search_sources(home) == DEFAULTS
-    (home / ".env").write_text("PAPER_SEARCH_SOURCES=s2,pubmed\n")
-    with pytest.raises(ValueError, match="^PAPER_SEARCH_SOURCES: Unknown search source 'pubmed'"):
+    (home / ".env").write_text("PAPER_SEARCH_SOURCES=s2,medline\n")
+    with pytest.raises(ValueError, match="^PAPER_SEARCH_SOURCES: Unknown search source 'medline'"):
         standalone.search_sources(home)
     monkeypatch.setenv("PAPER_SERVER_HOME", str(home))
     monkeypatch.setattr(host, "_host", host._host)  # main() configures paper-server as the host; restore it after
     assert standalone.main(["check"]) == 2
-    assert "paper-server: PAPER_SEARCH_SOURCES: Unknown search source 'pubmed'" in capsys.readouterr().err
+    assert "paper-server: PAPER_SEARCH_SOURCES: Unknown search source 'medline'" in capsys.readouterr().err

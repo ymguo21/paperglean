@@ -13,10 +13,14 @@ _CARD = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})/[1-9][0-9]*")
 _DOI = re.compile(r"10\.[0-9]+/\S+")
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _OPENALEX_ID = re.compile(r"[Ww][0-9]+")
+_PMID = re.compile(r"[1-9][0-9]{0,9}")
+_PMCID = re.compile(r"(?:PMC|pmc)?[1-9][0-9]{0,9}")
+_PREPRINT_HOSTS = {"www.biorxiv.org", "biorxiv.org", "www.medrxiv.org", "medrxiv.org"}
 
 _REFS = (
-    'arxiv:<id>, doi:<doi>, openreview:<forum id>, openalex:<W id>, s2:<paper id>, '
-    'title:"Exact Title", a paper URL from arXiv, DOI, OpenReview, OpenAlex or Semantic Scholar'
+    'arxiv:<id>, doi:<doi>, openreview:<forum id>, openalex:<W id>, s2:<paper id>, pmid:<PubMed id>, '
+    'pmcid:PMC<n>, title:"Exact Title", a paper URL from arXiv, DOI, OpenReview, OpenAlex, Semantic Scholar, '
+    'PubMed, PMC or bioRxiv'
 )
 ACCEPTED_REFS = f"{_REFS}, or a card reference YYYY-MM-DD/N"
 
@@ -67,6 +71,16 @@ def _url_ref(value: str) -> tuple[str, str]:
         return "openalex", path.removeprefix("works/")
     if host in {"semanticscholar.org", "www.semanticscholar.org"} and prefix in {"paper", "reader"}:
         return "s2", rest.rsplit("/", 1)[-1]
+    if host == "pubmed.ncbi.nlm.nih.gov":
+        return "pmid", path
+    if host == "pmc.ncbi.nlm.nih.gov" and prefix == "articles":
+        return "pmcid", rest.split("/", 1)[0]
+    if host in {"www.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov"} and path.startswith("pmc/articles/"):
+        return "pmcid", path.split("/")[2]
+    if host in _PREPRINT_HOSTS and prefix == "content":
+        # https://www.biorxiv.org/content/10.1101/2024.12.16.628673v1(.full)
+        doi = re.sub(r"v[0-9]+(?:\.full(?:\.pdf|-text)?|\.article-[a-z]+)?$", "", rest)
+        return "doi", doi
     return "", ""
 
 
@@ -92,7 +106,12 @@ def parse_ref(ref: str) -> Ref:
             value = value[1:-1].strip()
         if value:
             return Ref(kind, value)
-    patterns = {"arxiv": _ARXIV_ID, "doi": _DOI, "openreview": _ID, "openalex": _OPENALEX_ID, "s2": _ID}
+    patterns = {
+        "arxiv": _ARXIV_ID, "doi": _DOI, "openreview": _ID, "openalex": _OPENALEX_ID, "s2": _ID, "pmid": _PMID,
+        "pmcid": _PMCID,
+    }
     if kind in patterns and patterns[kind].fullmatch(value):
+        if kind == "pmcid":
+            value = f"PMC{value.upper().removeprefix('PMC')}"
         return Ref(kind, value.upper() if kind == "openalex" else value)
     raise ValueError(f"Invalid paper reference {ref!r}. Accepted forms: {ACCEPTED_REFS}")

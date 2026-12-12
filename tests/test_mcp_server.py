@@ -249,13 +249,13 @@ def test_search_limit_is_bounded(setup):
 
 SEARCH_SCHEMA = {
     "query": {"title": "Query", "type": "string"},
-    "source": {"default": "s2", "enum": ["s2", "arxiv", "openreview", "openalex"], "title": "Source", "type": "string"},
+    "source": {"default": "s2", "enum": ["s2", "arxiv", "openreview", "openalex", "pubmed"], "title": "Source", "type": "string"},
     "since": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None, "title": "Since"},
     "sort": {"default": "relevance", "enum": ["relevance", "date", "citations"], "title": "Sort", "type": "string"},
     "limit": {"default": 10, "title": "Limit", "type": "integer"},
 }
 SOURCES = ("s2 = Semantic Scholar (broad); arxiv = arXiv (preprints); openreview = OpenReview (conference "
-           "submissions, including under review); openalex = OpenAlex (broad, all fields)")
+           "submissions, including under review); openalex = OpenAlex (broad, all fields); pubmed = PubMed (biomedicine)")
 FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"]
 
 
