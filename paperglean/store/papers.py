@@ -196,19 +196,22 @@ class PaperQueries(StoreBase):
         """Each matching rule that points at a stored paper, with that paper's id, in `MATCH_RULES` order."""
         doi, preprint = _clean(record.doi), _clean(record.preprint_doi)
         openreview, pmid = _clean(record.openreview_id), _clean(record.pmid)
+        # One indexed lookup per identifier the record has, joined by UNION (an OR of them scans the table).
+        lookups = ["norm_title = :title"]
+        for value, conditions in (
+            (doi, ("doi = :doi COLLATE NOCASE", "preprint_doi = :doi COLLATE NOCASE")),
+            (preprint, ("doi = :preprint COLLATE NOCASE", "preprint_doi = :preprint COLLATE NOCASE")),
+            (arxiv, ("arxiv_id = :arxiv", "arxiv_id GLOB :arxiv_versions")),
+            (openreview, ("openreview_id = :openreview",)),
+            (pmid, ("pmid = :pmid",)),
+        ):
+            if value:
+                lookups.extend(conditions)
+        columns = "id, norm_title, doi, arxiv_id, openreview_id, pmid, preprint_doi"
         rows = self.conn.execute(
-            """
-            SELECT id, norm_title, doi, arxiv_id, openreview_id, pmid, preprint_doi FROM papers
-            WHERE norm_title = :title
-               OR (:doi IS NOT NULL AND (doi = :doi COLLATE NOCASE OR preprint_doi = :doi COLLATE NOCASE))
-               OR (:preprint IS NOT NULL AND (doi = :preprint COLLATE NOCASE OR preprint_doi = :preprint COLLATE NOCASE))
-               OR (:arxiv IS NOT NULL AND (arxiv_id = :arxiv OR arxiv_id GLOB :arxiv || 'v[0-9]*'))
-               OR (:openreview IS NOT NULL AND openreview_id = :openreview)
-               OR (:pmid IS NOT NULL AND pmid = :pmid)
-            ORDER BY id
-            """,
+            " UNION ".join(f"SELECT {columns} FROM papers WHERE {condition}" for condition in lookups) + " ORDER BY id",
             {"title": title_key, "doi": doi, "preprint": preprint, "arxiv": arxiv,
-             "openreview": openreview, "pmid": pmid},
+             "arxiv_versions": f"{arxiv}v[0-9]*", "openreview": openreview, "pmid": pmid},
         ).fetchall()
         found = []
         for rule in MATCH_RULES:
@@ -288,10 +291,6 @@ class PaperQueries(StoreBase):
             existing = conn.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
             if conflicts:
                 metadata = self._without_others(metadata, title_key, paper_id)
-            elif existing["norm_title"] != title_key and _BUCKET_PRIORITY[metadata["bucket"]] > _BUCKET_PRIORITY[
-                existing["bucket"]
-            ]:
-                metadata["norm_title"] = title_key  # the record's title replaces the feed paper's
             promoted = self._merge_metadata(existing, metadata, now, seed_only=seed_only)
             if promoted and existing["status"] == Status.AGED_OUT:
                 self.set_status(paper_id, Status.EMBEDDED, "new journal or conference source")
@@ -334,6 +333,12 @@ class PaperQueries(StoreBase):
             elif missing and (same_venue or name in portable):
                 changes[name] = value
         changes = {name: value for name, value in changes.items() if value != existing[name]}
+        if "title" in changes:
+            # The dedup key follows the title. No other paper holds the new key: it would have matched by title,
+            # and `_without_others` drops a title another paper holds.
+            changes["norm_title"] = normalize_title(changes["title"])
+            if changes["norm_title"] == existing["norm_title"]:
+                del changes["norm_title"]
         if changes:
             changes["updated_at"] = now
             updates = ", ".join(f"{name} = ?" for name in changes)

@@ -121,3 +121,23 @@ def test_an_identifier_match_brings_an_aged_out_feed_paper_back(db):
     db.upsert_paper_match(replace(_record("Conference title", Bucket.CONFERENCE, venue="ICLR", venue_year=2026),
                                   arxiv_id="2401.00002v3"))
     assert db.get_paper(feed.paper_id).status == Status.EMBEDDED
+
+
+def test_a_new_title_brings_its_key_also_when_rules_disagree(db):
+    first = db.upsert_paper_match(_preprint("First preprint title", doi="10.1/a"))
+    second = db.upsert_paper_match(_preprint("Second preprint title", pmid="111"))
+    journal = db.upsert_paper_match(_record("Published journal title", doi="10.1/a", pmid="111"))
+    assert journal.paper_id == first.paper_id and journal.conflicts == (second.paper_id,)
+    assert db.get_paper(first.paper_id).title == "Published journal title"
+    assert db.find_paper_by_title("Published journal title").id == first.paper_id
+    assert db.find_paper_by_title("First preprint title") is None
+    later = db.upsert_paper_match(_record("Published journal title"))
+    assert later.paper_id == first.paper_id and not later.added and db.count_papers() == 2
+
+
+def test_a_seed_replaced_by_a_listing_of_the_same_rank_takes_its_title_and_key(db):
+    seed = db.upsert_paper_match(_record("Seed title", doi="10.1/s"), seed_only=True)
+    listed = db.upsert_paper_match(_record("Listed title", doi="10.1/S"))
+    assert listed.paper_id == seed.paper_id
+    assert db.get_paper(seed.paper_id).title == "Listed title"
+    assert db.find_paper_by_title("Listed title").id == seed.paper_id
