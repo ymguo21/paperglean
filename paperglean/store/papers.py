@@ -70,6 +70,13 @@ class PaperQueries(StoreBase):
         ).fetchone()
         return row["id"] if row else None
 
+    def find_paper_id_by_doi(self, doi: str) -> int | None:
+        """Return the paper with this DOI (DOIs compare case-insensitively), the lowest id first."""
+        row = self.conn.execute(
+            "SELECT id FROM papers WHERE doi = ? COLLATE NOCASE ORDER BY id LIMIT 1", (doi.strip(),),
+        ).fetchone()
+        return row["id"] if row else None
+
     def venue_facts(self) -> list[dict[str, Any]]:
         """For every paper: id, bucket, venue, venue_year, rating_mean, decision_type and paper_date, by id."""
         return [dict(row) for row in self.conn.execute(

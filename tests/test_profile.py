@@ -242,3 +242,27 @@ def test_accept_chinese_output_language(tmp_path, gate_defaults):
     profile_file = tmp_path / "profile.yaml"
     profile_file.write_text(yaml.safe_dump(raw))
     assert load_profile(profile_file, gate_defaults).output_language == "zh"
+
+
+def test_seeds_accept_doi_refs_and_reject_bad_or_duplicate_ones(tmp_path, gate_defaults):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw["topics"][0]["seeds"].append("doi:10.1038/s41592-024-02523-z")
+    raw["topics"][0]["seeds"].append({"doi": "10.1101/2024.12.16.628673"})
+    profile_file = tmp_path / "profile.yaml"
+    profile_file.write_text(yaml.safe_dump(raw))
+    seeds = load_profile(profile_file, gate_defaults).active_topics[0].seeds
+    assert seeds[-2:] == ("doi:10.1038/s41592-024-02523-z", "doi:10.1101/2024.12.16.628673")
+    for extra, message in (
+        ("doi:not-a-doi", "Invalid DOI"),
+        ("DOI:10.1038/S41592-024-02523-Z", "must start with arxiv:, doi: or title:"),
+        ("pmid:39609566", "must start with arxiv:, doi: or title:"),
+    ):
+        raw["topics"][0]["seeds"].append(extra)
+        profile_file.write_text(yaml.safe_dump(raw))
+        with pytest.raises(ConfigError, match=message):
+            load_profile(profile_file, gate_defaults)
+        raw["topics"][0]["seeds"].pop()
+    raw["topics"][0]["seeds"].append("doi:10.1038/S41592-024-02523-Z")
+    profile_file.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="Duplicate seed"):
+        load_profile(profile_file, gate_defaults)

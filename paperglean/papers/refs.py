@@ -40,6 +40,10 @@ def is_arxiv_id(value: str) -> bool:
     return _ARXIV_ID.fullmatch(value) is not None
 
 
+def is_doi(value: str) -> bool:
+    return _DOI.fullmatch(value) is not None
+
+
 def unversioned(value: str) -> str:
     return _ARXIV_VERSION.sub("", value)
 

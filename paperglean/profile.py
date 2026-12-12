@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from paperglean.gate_settings import GateSettings, gate_settings
 from paperglean.models import PUBLISHED, Bucket, Path as ReadingPath
-from paperglean.papers.refs import is_arxiv_id, unversioned
+from paperglean.papers.refs import is_arxiv_id, is_doi, unversioned
 from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, number, read_yaml, strings, text
 from paperglean.sources import registry
 from paperglean.sources.builtin import ARXIV_CATEGORY
@@ -108,7 +108,7 @@ def _language(value: object) -> str:
 
 def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
     if not isinstance(raw, list):
-        raise ConfigError(f"{name} must be a list of arxiv: or title: references")
+        raise ConfigError(f"{name} must be a list of arxiv:, doi: or title: references")
     seeds = []
     unique_refs = set()
     for entry in raw:
@@ -116,17 +116,19 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
             kind, reference = next(iter(entry.items()))
         else:
             kind, _, reference = text(entry, name).partition(":")
-        if kind not in ("arxiv", "title"):
-            raise ConfigError(f"{name} entries must start with arxiv: or title:")
+        if kind not in ("arxiv", "doi", "title"):
+            raise ConfigError(f"{name} entries must start with arxiv:, doi: or title:")
         reference = text(reference, name).strip()
         if kind == "arxiv" and not is_arxiv_id(reference):
             raise ConfigError(f"Invalid arXiv ID in {name}: {reference}")
+        if kind == "doi" and not is_doi(reference):
+            raise ConfigError(f"Invalid DOI in {name}: {reference}")
         canonical = unversioned(reference) if kind == "arxiv" else reference.casefold()
         key = kind, canonical
         if key in unique_refs:
             raise ConfigError(f"Duplicate seed in {name}: {reference}")
         unique_refs.add(key)
-        seeds.append(f"arxiv:{reference}" if kind == "arxiv" else f"title: {reference}")
+        seeds.append(f"title: {reference}" if kind == "title" else f"{kind}:{reference}")
     if required and len(seeds) < MIN_TOPIC_SEEDS:
         raise ConfigError(
             f"{name} requires at least {MIN_TOPIC_SEEDS} seeds for an active topic (found {len(seeds)})"

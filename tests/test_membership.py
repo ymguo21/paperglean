@@ -21,7 +21,7 @@ from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.profile import load_profile
 from paperglean.review import status_report
 from paperglean.select import explore_candidates
-from paperglean.membership import profile_seed_ids
+from paperglean.membership import profile_seed_ids, resolve_profile_seeds
 from paperglean.sources.ingest import ingest_list
 from paperglean.paths import user_paths
 from paperglean.store.db import Database, utc_now
@@ -198,6 +198,31 @@ def test_membership_rejects_aliases_for_same_seed_and_reports_missing_refs(tmp_p
             train_membership(db, settings, profile, SeedEmbedder(), resolve, tmp_path)
         assert not membership_status(tmp_path)
         assert not (tmp_path / "models").exists()
+
+
+def test_doi_seeds_are_found_in_the_pool_by_doi_whatever_its_case(tmp_path):
+    settings = load_settings()
+    profile = load_profile(PROFILE_FILE, settings.gate)
+    alpha = replace(profile.topics[0], seeds=(
+        "doi:10.1038/S41592-024-02523-Z", "title: Third seed", "title: Fourth seed", "title: Fifth seed",
+        "doi:10.1101/2024.12.16.628673",
+    ))
+    profile = replace(profile, topics=(alpha,))
+    with Database(":memory:") as db:
+        db.upsert_paper(replace(_record("Journal seed"), doi="10.1038/s41592-024-02523-z"))
+        for title in ("Third seed", "Fourth seed", "Fifth seed"):
+            db.upsert_paper(_record(title))
+        asked = []
+
+        def resolve(ref):
+            asked.append(ref)
+            return replace(_record("Preprint seed"), doi="10.1101/2024.12.16.628673")
+
+        seeds = resolve_profile_seeds(db, profile, resolve)["t_alpha" if alpha.id == "t_alpha" else alpha.id]
+        assert asked == ["doi:10.1101/2024.12.16.628673"]
+        assert seeds["doi:10.1038/S41592-024-02523-Z"].title == "Journal seed"
+        assert seeds["doi:10.1101/2024.12.16.628673"].doi == "10.1101/2024.12.16.628673"
+        assert db.find_paper_id_by_doi("10.1101/2024.12.16.628673") == seeds["doi:10.1101/2024.12.16.628673"].id
 
 
 def test_a_model_without_background_has_no_members(tmp_path):

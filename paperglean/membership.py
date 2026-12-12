@@ -92,6 +92,9 @@ def _cached_seed_paper(db: Database, ref: str) -> Paper | None:
     if kind == "arxiv":
         paper_id = db.find_paper_id_by_arxiv_id(unversioned(value))
         return db.get_paper(paper_id) if paper_id is not None else None
+    if kind == "doi":
+        paper_id = db.find_paper_id_by_doi(value)
+        return db.get_paper(paper_id) if paper_id is not None else None
     return db.find_paper_by_title(value)
 
 

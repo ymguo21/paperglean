@@ -444,7 +444,9 @@ class _Grounding:
 
 
 def seed_ref(paper: Paper) -> str:
-    return f"arxiv:{paper.arxiv_id}" if paper.arxiv_id else f"title: {paper.title}"
+    if paper.arxiv_id:
+        return f"arxiv:{paper.arxiv_id}"
+    return f"doi:{paper.doi}" if paper.doi else f"title: {paper.title}"
 
 
 def _seed_candidate(paper: Paper, score: float) -> dict[str, Any]:

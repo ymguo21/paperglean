@@ -15,6 +15,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   articles only (`sources.<id>.dropped_types`) and skip records without an abstract; a PubMed search expression
   under `sources.<id>.query` narrows what is listed, and Nature Communications lists by default only records that
   mention ML or molecular-biology terms. `NCBI_API_KEY` is optional; NCBI is paced at 3 requests a second.
+- Topic seeds accept `doi:<doi>` beside `arxiv:` and `title:`, resolved as `paperglean paper show doi:...` does
+  (Semantic Scholar, then OpenAlex), so journal articles and bioRxiv preprints can seed a topic. `discover` proposes
+  a DOI seed for a paper that has a DOI but no arXiv ID.
 - PubMed search is built in: `pubmed` is a default search source, and `pmid:` and `pmcid:` refs and PubMed, PMC
   and bioRxiv URLs resolve in `paperglean paper show` and `fetch`. Listings show each paper's `pmid` and `pmcid`.
 

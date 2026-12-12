@@ -73,9 +73,23 @@ def test_seed_lookup_requires_exact_normalized_title_or_id(arxiv_feed):
     assert resolve_seed("title: Attention Is All You") is None
     assert resolve_seed("arxiv:unknown") is None
     assert resolve_seed("arxiv:1706.03333") is None
-    assert resolve_seed("doi:10.1234/sample") is None
+    assert resolve_seed("pmid:39609566") is None
     assert route.calls[0].request.url.params["id_list"] == "1706.03762v7"
     assert waits == [5, 5, 5]
+
+
+@respx.mock
+def test_seed_doi_resolves_through_semantic_scholar_then_openalex(source_clock):
+    s2 = respx.get(url__startswith="https://api.semanticscholar.org/graph/v1/paper/DOI:10.1038").respond(200, json={
+        "paperId": "s2id", "title": "Nucleotide Transformer", "abstract": "An abstract.", "authors": [],
+        "year": 2024, "publicationDate": "2024-11-28", "externalIds": {"DOI": "10.1038/s41592-024-02523-z"},
+        "venue": "Nature Methods",
+    })
+    respx.get(url__startswith="https://api.semanticscholar.org/graph/v1/paper/DOI:10.1234").respond(404)
+    respx.get(url__startswith="https://api.openalex.org/works").respond(500)
+    assert resolve_seed("doi:10.1038/s41592-024-02523-z").doi == "10.1038/s41592-024-02523-z"
+    assert s2.called
+    assert resolve_seed("doi:10.1234/missing") is None  # a failed fallback leaves the seed unresolved
 
 
 def test_seed_title_tries_arxiv_before_other_sources(arxiv_feed):

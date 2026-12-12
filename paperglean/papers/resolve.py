@@ -42,7 +42,7 @@ def resolve(
                 return None
             raise
     kind, value = ref.kind, ref.value
-    if seed and kind not in {"title", "arxiv"}:
+    if seed and kind not in {"title", "arxiv", "doi"}:
         return None
     if kind == "card":
         lookup = card_lookup()
@@ -78,6 +78,7 @@ def resolve(
         return _first(
             partial(s2.lookup, s2.graph_id(ref), s2_api_key),
             partial(openalex.lookup_doi, value, openalex_api_key),
+            seed=seed,
         )
     if kind in {"pmid", "pmcid"}:
         from .rate import source_client
