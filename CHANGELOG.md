@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The deep-read first message asks the explainer to end the explanation, after the Where to Go Next questions, with
+  one short `**Card check:**` line only when it sees, while explaining, that the Card gets the paper's main claim
+  wrong. It is told not to check the Card against the paper otherwise. The line stays out of the Takeaway, which the
+  archiver files as the note's Summary.
 - The first daily run after a topic is activated moves to it the Cards shown as **Other** that its Membership
   Model takes, as Membership does for unread papers, and those that are its own Seeds; no LLM is called. They show under the topic on the Cards
   page and in its summary, `discover` and the quality review stop counting them outside your topics, and a
@@ -20,6 +24,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A Card's text is a **gist** and three parts, **Background**, **Idea** and **Result**, written for an AI researcher
+  outside the paper's subfield. Background says what the paper works on, how the existing approaches it sets itself
+  against work and where they get stuck; Idea says what the paper does instead and why that removes the sticking
+  point; Result gives the main result with one key number and what it changes. The gist is written last, from the
+  three parts, and shown first: the gap, what the paper does about it and what that makes possible. The Cards page
+  and the deep-read first message show the gist, then Background, Idea and Result. Cards already stored keep their
+  text under the new names, and none is screened again. The database moves to schema version 7, which renames each
+  stored Screening's `summary.problem` to `summary.background` and `summary.contribution` to `summary.result`, with
+  a backup taken first.
+- **Breaking:** a rubric's schema must require `summary.background`, `summary.idea`, `summary.result` and
+  `summary.gist`. A plugin rubric that still requires `summary.problem`, `summary.idea`, `summary.contribution` and
+  `summary.gist` keeps registering and screening, and its `problem` and `contribution` are read as `background` and
+  `result`; see [Screening rubrics](docs/rubrics.md). The card JSON of `paperglean cards`, `deep-read list` and
+  `/api/cards` names the fields `background` and `result` instead of `problem` and `contribution`.
+- The deep-read skills follow Paper Reading 8.2.0. The explainer writes the Takeaway last, as four short
+  paragraphs: what the paper works on, how the approaches it sets itself against work and where they get stuck;
+  what it does instead and why that removes the sticking point; the main result with its key number and what it
+  changes; and how far to trust it. Background ends with how the approach the paper sets itself against works,
+  Core Idea opens with the key idea in plain words, and Results gives two to four findings, each saying whether it
+  is proved, measured or only argued. A soundness concern lowers the score only when it removes support from the
+  main result itself; overstated wording is a caveat in the Assessment. SVG visuals follow their own guide
+  (`references/visuals.md`). The archiver files the latest merged version of an idea card (`v3`, not a candidate
+  such as `v3-B`) unless the user names the candidate.
 - The Interest model is switched on for each topic separately. A topic's Slots draw Interest tiers once
   the Cards its own Slots picked have `interest.min_examples` engaged and not-engaged Cards and their
   own cross-validated AUC reaches `select.min_interest_auc`; other topics keep untiered picks, and a

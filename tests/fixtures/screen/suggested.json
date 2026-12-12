@@ -2,9 +2,9 @@
   "profile": "ai4science",
   "classification": "Scientific resource",
   "summary": {
-    "problem": "Cross-survey error comparisons are hard when instruments report different metadata.",
+    "background": "Cross-survey error comparisons are hard when instruments report different metadata.",
     "idea": "A common metadata representation exposes uncertainty across calibrated observations.",
-    "contribution": "The resulting atlas supports direct comparisons across sky surveys.",
+    "result": "The resulting atlas supports direct comparisons across sky surveys.",
     "gist": "The authors put separate sky surveys on the same map so researchers can compare what each survey saw."
   },
   "topic": {

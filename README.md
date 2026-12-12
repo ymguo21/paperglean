@@ -37,11 +37,12 @@ ratings and notes stay on your machine.
      conference edition. You decide whether diversity or quality comes first, or how to balance
      the two.
 3. **Screen.** PaperGlean fetches the paper and reads its abstract, outline, introduction and
-   conclusion, without seeing its authors, venue or reviews. It writes a one-line gist, a
-   **Problem / Idea / Contribution** breakdown and a **Quality** score from 1 to 5 with its reasons,
-   judged against your own quality preferences. A paper under your quality bar, or one that touches
-   something you never want to see, is never shown. One that passes becomes a card at once, so the
-   next pick already takes it into account.
+   conclusion, without seeing its authors, venue or reviews. It writes a short gist of what the
+   paper does and why it matters, a **Background / Idea / Result** account of where earlier work
+   gets stuck, how the paper gets past it and what came of it, and a **Quality** score from 1 to 5
+   with its reasons, judged against your own quality preferences. A paper under your quality bar, or
+   one that touches something you never want to see, is never shown. One that passes becomes a card
+   at once, so the next pick already takes it into account.
 4. **Read, rate and see where you stand.** Cards appear on a local reading page. Rate interest and
    quality, mark what you've read, and click a score to see why a paper was recommended. The
    **Map** shows how much of each topic, and of the field beyond it, your recent cards cover.

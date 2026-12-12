@@ -224,6 +224,25 @@ def test_a_card_moved_to_a_new_topic_shows_under_it_and_keeps_its_screening(serv
     assert screening["relabeled_to"] == "In-Context Learning" and cards[0]["why"]["screening"]["relabeled_to"] is None
 
 
+def test_a_card_stored_with_the_old_card_text_shows_it_under_the_new_names(cards_db):
+    """A rubric written for `problem` and `contribution` still stores them; the Card reads them as Background and
+    Result."""
+    paths, _, profile = cards_db
+    output = json.loads((FIXTURES / "screen" / "suggested.json").read_text())
+    text = output["summary"]
+    output["summary"] = {
+        "problem": text["background"], "idea": text["idea"], "contribution": text["result"], "gist": text["gist"],
+    }
+    with Database(paths.db) as db:
+        db.conn.execute("UPDATE screenings SET output_json = ? WHERE paper_id = ?",
+                        (json.dumps(output), db.card_paper_id(REF)))
+        payload = read_cards(db, profile, DAY)
+    Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text())).validate(payload)
+    card = next(card for card in payload["cards"] if card["ref"] == REF)
+    assert {key: card[key] for key in ("gist", "background", "idea", "result")} == text
+    assert "problem" not in card and "contribution" not in card
+
+
 @pytest.mark.parametrize(("path", "media"), [
     ("/map?path=explore", "text/html"), ("/map.css", "text/css"),
     ("/map.js", "text/javascript"), ("/theme.js", "text/javascript"), ("/theme-init.js", "text/javascript"),
@@ -683,7 +702,7 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert item["date"] == str(EARLIER)
     assert item["deep_marked_at"] == local_start
     assert item["deep_done_at"] == local_end
-    for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "problem", "idea", "contribution"):
+    for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "background", "idea", "result"):
         assert item[field] in item["prompt"]
     assert item["prompt"].startswith(
         "Use the `paperglean-explainer` skill to explain this paper. Write in Simplified Chinese.\n"
@@ -696,6 +715,12 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert f"Ref: {EARLIER}/1\nUser ID: {paths.user_id}\n" in item["prompt"]
     assert "Start by reading the paper itself" not in item["prompt"]
     assert f"\nContribution type: {item['classification']} ({item['profile']})\n" in item["prompt"]
+    assert ("Only if, while explaining, you see that it gets the paper's main claim wrong, end the explanation with "
+            "one short line after the Where to Go Next questions, `**Card check:** <what the card says> → <what the "
+            "paper shows>`.\n\nCard:\n") in item["prompt"]
+    assert item["prompt"].endswith(
+        f"Gist: {item['gist']}\nBackground: {item['background']}\nIdea: {item['idea']}\nResult: {item['result']}\n"
+    )
 
 
 def test_deep_read_cli_cannot_complete_unmarked_card(cards_db, capsys):
