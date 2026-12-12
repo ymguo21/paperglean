@@ -15,6 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   articles only (`sources.<id>.dropped_types`) and skip records without an abstract; a PubMed search expression
   under `sources.<id>.query` narrows what is listed, and Nature Communications lists by default only records that
   mention ML or molecular-biology terms. `NCBI_API_KEY` is optional; NCBI is paced at 3 requests a second.
+- A built-in bioRxiv feed, `biorxiv`, collects the first versions of new preprints from bioRxiv's API in the
+  categories under `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology,
+  biophysics, synthetic biology). It is off until listed in `feeds`. A preprint whose journal version bioRxiv names
+  is stored with that journal DOI and its bioRxiv DOI as `preprint_doi`.
 - Topic seeds accept `doi:<doi>` beside `arxiv:` and `title:`, resolved as `paperglean paper show doi:...` does
   (Semantic Scholar, then OpenAlex), so journal articles and bioRxiv preprints can seed a topic. `discover` proposes
   a DOI seed for a paper that has a DOI but no arXiv ID.

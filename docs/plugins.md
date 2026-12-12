@@ -38,7 +38,7 @@ A conference is a class with `editions(ctx)` (years with accepted papers) and `f
 
 ## Feeds
 
-A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API.
+A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API, and so is `biorxiv` (first versions of new bioRxiv preprints in the categories `sources.biorxiv.categories` names; off until a reader lists it in `feeds`).
 Use one for another preprint server, a stream of new submissions or a curated daily list. For a source you read once in a while, write a journal instead.
 
 ```python

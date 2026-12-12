@@ -54,6 +54,18 @@ def _arxiv_options(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {"categories": tuple(categories)}
 
 
+def _biorxiv(ctx: IngestContext) -> Iterator[SourceRecord]:
+    from paperglean.sources import biorxiv
+
+    return biorxiv.fetch(ctx.client, ctx.options["categories"], ctx.since, ctx.today, ctx.stats)
+
+
+def _biorxiv_options(raw: Mapping[str, Any]) -> dict[str, Any]:
+    from paperglean.sources.biorxiv import validate_options
+
+    return validate_options(raw)
+
+
 def _jmlr(ctx: IngestContext) -> Iterator[SourceRecord]:
     from paperglean.sources.jmlr import JmlrAdapter
 
@@ -82,6 +94,10 @@ def _natmi_options(raw: Mapping[str, Any]) -> dict[str, Any]:
 def register_builtins() -> None:
     for spec in (
         VenueSpec(id="arxiv", name="arXiv", bucket=Bucket.FEED, fetch=_arxiv, options=_arxiv_options),
+        VenueSpec(
+            id="biorxiv", name="bioRxiv", bucket=Bucket.FEED, fetch=_biorxiv, options=_biorxiv_options,
+            hosts={"api.biorxiv.org": 1.0},
+        ),
         openreview_venue("iclr", "ICLR"),
         openreview_venue("icml", "ICML"),
         openreview_venue("neurips", "NeurIPS"),

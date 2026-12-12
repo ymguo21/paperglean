@@ -100,7 +100,7 @@ def test_arxiv_is_a_builtin_feed_and_feeds_share_its_stored_bucket():
     spec = registry.get("arxiv")
     assert (spec.bucket, spec.kind, spec.origin, spec.name) == (Bucket.FEED, "feed", "builtin", "arXiv")
     assert Bucket.FEED is Bucket.ARXIV and str(Bucket.FEED) == "arxiv"
-    assert [spec.id for spec in registry.feeds()] == ["arxiv"]
+    assert [spec.id for spec in registry.feeds()] == ["arxiv", "biorxiv"]
     assert registry.id_for("arxiv", None) == "arxiv"
 
 
@@ -109,7 +109,7 @@ def test_a_plugin_feed_registers_like_any_venue_and_is_undone_by_plugin_scope():
         _register_preprints([])
         spec = registry.get("preprints")
         assert (spec.bucket, spec.kind, spec.origin) == (Bucket.FEED, "feed", __file__)
-        assert [spec.id for spec in registry.feeds()] == ["arxiv", "preprints"]
+        assert [spec.id for spec in registry.feeds()] == ["arxiv", "biorxiv", "preprints"]
         assert registry.id_for(Bucket.FEED, "Preprints") == "preprints"
         with pytest.raises(ValueError, match="already used by arxiv"):
             register(VenueSpec(id="other", name="arXiv", bucket=Bucket.FEED, fetch=lambda ctx: iter(())))
@@ -302,7 +302,7 @@ def test_feeds_setting_defaults_to_arxiv_and_accepts_registered_feeds_only():
     _user_settings("feeds: []\n")
     assert load_settings().feeds == ()
     _user_settings("feeds: [arxiv, preprints]\n")
-    with pytest.raises(ConfigError, match=r"Invalid feed id in feeds: 'preprints' \(registered feeds: arxiv\)"):
+    with pytest.raises(ConfigError, match=r"Invalid feed id in feeds: 'preprints' \(registered feeds: arxiv, biorxiv\)"):
         load_settings()
     with plugin_scope():
         _register_preprints([])

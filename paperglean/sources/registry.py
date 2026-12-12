@@ -22,7 +22,7 @@ VENUE_ID = re.compile(r"[a-z][a-z0-9_]*")
 ENTRY_POINT_GROUP = "paperglean.plugins"  # installed distributions advertise plugin modules here
 SUPPORTED_EDITIONS = 5  # conference editions ingest accepts: the newest year and the four before it
 BUILTIN_ORDER = (
-    "arxiv", "iclr", "icml", "neurips", "colt", "jmlr", "natmi",
+    "arxiv", "biorxiv", "iclr", "icml", "neurips", "colt", "jmlr", "natmi",
     "natmeth", "natbiotech", "natgenet", "genomebiol", "cellsyst", "natcomm",
 )
 _EMPTY: Mapping[str, Any] = MappingProxyType({})

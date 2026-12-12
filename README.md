@@ -17,7 +17,8 @@ ratings and notes stay on your machine.
 
 ![How PaperGlean works](docs/how-it-works.png)
 
-1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
+1. **Collect.** New arXiv preprints arrive every day in the categories you choose, and new bioRxiv
+   preprints too once you turn that feed on. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence, and
    through PubMed Nature Methods, Nature Biotechnology, Nature Genetics, Genome Biology, Cell Systems and
    Nature Communications) join the same local pool whenever you ask.
