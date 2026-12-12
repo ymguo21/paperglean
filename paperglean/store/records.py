@@ -48,3 +48,21 @@ class PaperLinks:
     title: str
     pdf_url: str | None
 
+
+
+@dataclass(frozen=True, kw_only=True)
+class Upserted:
+    """What `upsert_paper_match` did with one record.
+
+    `paper_id` is the stored paper the record was attached to (or inserted as); `status` that paper's
+    status before the record arrived (None when it was inserted); `conflicts` the other stored papers a
+    matching rule pointed at, which were left as they were.
+    """
+
+    paper_id: int
+    status: str | None
+    conflicts: tuple[int, ...] = ()
+
+    @property
+    def added(self) -> bool:
+        return self.status is None

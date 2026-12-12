@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS papers (
         'rejected', 'carded'
     )),
     status_detail TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL, pmid TEXT, pmcid TEXT, preprint_doi TEXT
 );
 
 CREATE TABLE IF NOT EXISTS embeddings (
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS embeddings (
 
 CREATE TABLE IF NOT EXISTS extractions (
     paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
-    method TEXT CHECK (method IN ('html', 'html_by_title', 'pdf')),
+    method TEXT CHECK (method IN ('html', 'html_by_title', 'pdf', 'xml')),
     outline_json TEXT NOT NULL DEFAULT '[]',
     intro TEXT,
     conclusion TEXT,
@@ -188,6 +188,10 @@ CREATE TABLE IF NOT EXISTS topic_activations (
 
 CREATE INDEX IF NOT EXISTS papers_status_bucket ON papers(status, bucket);
 CREATE INDEX IF NOT EXISTS papers_arxiv_id ON papers(arxiv_id);
+CREATE INDEX IF NOT EXISTS papers_doi ON papers(doi COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS papers_preprint_doi ON papers(preprint_doi COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS papers_pmid ON papers(pmid);
+CREATE INDEX IF NOT EXISTS papers_openreview_id ON papers(openreview_id);
 CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE INDEX IF NOT EXISTS runs_job_status ON runs(job, status);
 CREATE INDEX IF NOT EXISTS paper_clusters_cluster ON paper_clusters(cluster_id);

@@ -29,6 +29,11 @@ JOURNAL_CACHE_SECONDS = 6 * 60 * 60
 
 
 def collect(db: Database, records: Iterable[SourceRecord], stats: dict) -> set[int]:
+    """Store each record, counting `fetched`, `added` and `match_conflicts`; return the papers that need embedding.
+
+    A record whose matching rules point at different stored papers is attached to one of them and counted
+    under `match_conflicts`, with the titles involved under `match_conflict_titles` (see `upsert_paper_match`).
+    """
     pending = set()
     seen = set()
     stats.update(fetched=0, added=0, decision_types={}, decision_raw={})
@@ -38,11 +43,18 @@ def collect(db: Database, records: Iterable[SourceRecord], stats: dict) -> set[i
             continue
         seen.add(key)
         with db.transaction(immediate=True):
-            prior = db.find_paper_by_title(record.title)
-            paper_id = db.upsert_paper(record)
+            stored = db.upsert_paper_match(record)
+        paper_id = stored.paper_id
         stats["fetched"] += 1
-        stats["added"] += prior is None
-        if prior is None or prior.status == Status.INGESTED:
+        stats["added"] += stored.added
+        if stored.conflicts:
+            stats["match_conflicts"] = stats.get("match_conflicts", 0) + 1
+            titles = db.paper_titles([paper_id, *stored.conflicts])
+            stats.setdefault("match_conflict_titles", []).append(
+                {"record": record.title, "attached_to": titles.get(paper_id),
+                 "left_alone": [titles.get(other) for other in stored.conflicts]},
+            )
+        if stored.added or stored.status == Status.INGESTED:
             pending.add(paper_id)
         for name, value in (
             ("decision_types", record.decision_type or "unclassified"),

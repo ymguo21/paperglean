@@ -32,6 +32,7 @@ class ExtractionMethod(StrEnum):
     HTML = "html"
     HTML_BY_TITLE = "html_by_title"
     PDF = "pdf"
+    XML = "xml"  # JATS XML (PMC, bioRxiv)
 
 
 @dataclass(frozen=True, kw_only=True)

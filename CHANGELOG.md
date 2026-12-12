@@ -19,6 +19,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   categories under `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology,
   biophysics, synthetic biology). It is off until listed in `feeds`. A preprint whose journal version bioRxiv names
   is stored with that journal DOI and its bioRxiv DOI as `preprint_doi`.
+- Records of the same paper from different sources are matched by DOI, arXiv ID, OpenReview ID or PMID, and by a
+  preprint link (a PubMed `UpdateOf` entry or a bioRxiv record's journal DOI), besides the normalized title; the
+  journal or conference record wins as before. When the rules point at two different stored papers, the record
+  joins the one its DOI (else the next identifier) names and the other is left alone; ingest and feed statistics
+  count `match_conflicts`. The database moves to schema version 8, which adds `papers.pmid`, `papers.pmcid` and
+  `papers.preprint_doi` and the `xml` extraction method.
 - Topic seeds accept `doi:<doi>` beside `arxiv:` and `title:`, resolved as `paperglean paper show doi:...` does
   (Semantic Scholar, then OpenAlex), so journal articles and bioRxiv preprints can seed a topic. `discover` proposes
   a DOI seed for a paper that has a DOI but no arXiv ID.
