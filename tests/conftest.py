@@ -25,6 +25,8 @@ def isolated_home(monkeypatch, tmp_path):
         "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL", "EMBED_API_KEY", "EMBED_MODEL",
         "EMBED_BASE_URL", "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "S2_API_KEY",
         "OPENAI_API_KEY", "OPENAI_BASE_URL", "NCBI_API_KEY", "OPENALEX_API_KEY", "PAPER_FETCH_ORDER",
+        "PAPER_FETCH_ORDER_ML", "PAPER_FETCH_ORDER_AI4BIO", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
     ):
         monkeypatch.delenv(key, raising=False)
     home = tmp_path / "paperglean-home"

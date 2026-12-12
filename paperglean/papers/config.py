@@ -22,7 +22,7 @@ ROUTE_PAPERS = {  # which papers belong to each route, as help texts say it
 # proposal the owner may still change.
 DEFAULT_FETCH_ROUTES = MappingProxyType({
     "ml": ("arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"),
-    "ai4bio": ("pmc", "venue_pdf", "arxiv_html", "arxiv_pdf", "openalex_pdf", "s2_pdf"),
+    "ai4bio": ("pmc", "venue_pdf", "biorxiv", "arxiv_html", "arxiv_pdf", "openalex_pdf", "s2_pdf"),
 })
 
 

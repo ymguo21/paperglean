@@ -15,9 +15,10 @@ Every venue and feed declares its route, so screening uses the route of the pape
 | `openreview_pdf` | OpenReview PDF through the logged-in API |
 | `openalex_pdf` | Open-access PDF locations from OpenAlex, by DOI, arXiv DOI, or exact title (optional `OPENALEX_API_KEY`) |
 | `s2_pdf` | Semantic Scholar's open-access PDF link |
+| `biorxiv` | bioRxiv's requester-pays S3 bucket, read with the reader's AWS keys (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`) and billed to their account, a few hundred kilobytes a paper: the JATS XML of a bioRxiv record, or of the preprint a journal article names. Fails at once without the keys. **The bucket's layout is not verified yet** (see `paperglean/papers/biorxiv.py`) |
 | `pmc` | PubMed Central: the JATS XML from the open copy on AWS (else NCBI E-utilities), by PMC ID or through NCBI's ID converter from the DOI or PMID, with the PDF of the same version for figure pages |
 
-Default orders: `ml: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]` and `ai4bio: [pmc, venue_pdf, arxiv_html, arxiv_pdf, openalex_pdf, s2_pdf]`. The arXiv title lookup runs only when an arXiv fetcher's turn comes, so putting other sources first avoids it for papers they cover. A fetcher that lacks the identifier it needs (an OpenReview ID, a DOI or PMID for `pmc`) fails at once without a request.
+Default orders: `ml: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]` and `ai4bio: [pmc, venue_pdf, biorxiv, arxiv_html, arxiv_pdf, openalex_pdf, s2_pdf]`. The arXiv title lookup runs only when an arXiv fetcher's turn comes, so putting other sources first avoids it for papers they cover. A fetcher that lacks the identifier it needs (an OpenReview ID, a DOI or PMID for `pmc`) fails at once without a request.
 
 Journal articles reach PubMed Central two to six weeks after PubMed lists them. When every fetcher of the `ai4bio` route finds nothing for a paper published fewer than `fulltext.retry_days` (56) days before the run, screening leaves it for a later day instead of failing it for good.
 

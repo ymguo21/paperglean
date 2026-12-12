@@ -26,6 +26,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through NCBI's ID converter, converts it to Markdown, and adds the PDF of the same version for figure pages.
   `meta.json` records the `route` and `text_version` (published or preprint). On the `ai4bio` route a paper whose
   sources all found nothing is retried on later days until `fulltext.retry_days` (56) days after publication.
+- A `biorxiv` full-text fetcher, third on the `ai4bio` route: it reads a preprint's JATS XML (and its PDF for figure
+  pages) from bioRxiv's requester-pays S3 bucket with the reader's `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+  (optional `AWS_SESSION_TOKEN`), billed to their account, by signed byte ranges and without boto3. It serves
+  bioRxiv records and journal articles whose preprint is known, and fails at once without the keys. The bucket's
+  layout is not verified yet; `MecaIndex` in `paperglean/papers/biorxiv.py` holds what depends on it.
 - `paperglean mcp export` carries PubMed search, the `pmc` fetcher and both routes. The paper-server templates name
   `PAPER_FETCH_ORDER_ML`, `PAPER_FETCH_ORDER_AI4BIO` and `NCBI_API_KEY`, the deployment guide checks the `ai4bio`
   route on a journal article (`paper-server check <ref> --route ai4bio`), and the README describes the routes.

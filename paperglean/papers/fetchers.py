@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import arxiv, openalex, openreview, plugins, pmc, s2
+from . import arxiv, biorxiv, host, openalex, openreview, plugins, pmc, s2
 from .config import PaperSettings
 from .download import ExtractionError, TransientPDFError, download_pdf, fetch_html
 from .errors import SourceError, retryable_status, source_errors
@@ -30,6 +30,7 @@ from .jats import jats_markdown
 from .models import SourceRecord
 from .openreview_auth import LOGIN_COMMAND, OpenReviewAuthError
 from .rate import PacingError, pace_hosts
+from .s3 import S3, read_member
 from .titles import normalize_title
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -343,3 +344,27 @@ def pmc_text(ctx: FetchContext) -> Document:
             pdf = b""  # figure pages are optional; the text stands without them
     return Document("pmc", converted.markdown, pdf, version="preprint" if converted.preprint else "published",
                     jats=True)
+
+
+@fetcher("biorxiv", description="bioRxiv full text from its requester-pays S3 bucket (needs AWS keys)",
+         version="preprint", env=biorxiv.KEYS)
+def biorxiv_text(ctx: FetchContext) -> Document:
+    """A bioRxiv preprint's JATS XML from bioRxiv's bucket, for bioRxiv records and journal articles whose preprint
+    is known; its PDF too when figures are wanted. The bucket's layout is not verified yet (see `biorxiv`)."""
+    doi = biorxiv.preprint_doi(ctx.record)
+    if doi is None:
+        raise ExtractionError("no bioRxiv DOI")
+    bucket = S3(ctx.client, biorxiv.BUCKET, biorxiv.REGION, biorxiv.credentials(ctx.env), requester_pays=True)
+    index = biorxiv.MecaIndex(bucket, host.state_dir() / "biorxiv-index.json")
+    archive = index.find(doi, biorxiv.posted_on(doi, ctx.record.paper_date))
+    if archive is None or archive.xml is None:
+        raise ExtractionError("not found in bioRxiv's bucket")
+    reader = bucket.reader(archive.key, archive.size)
+    converted = jats_markdown(read_member(reader, archive.xml))
+    pdf = b""
+    if ctx.figures and archive.pdf:
+        try:
+            pdf = read_member(reader, archive.pdf, limit=ctx.settings.pdf.max_bytes)
+        except ExtractionError:
+            pdf = b""  # figure pages are optional
+    return Document("biorxiv", converted.markdown, pdf, version="preprint", jats=True)

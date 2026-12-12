@@ -62,7 +62,7 @@ screening:
 # Intelligence and bioRxiv. A source left out of a route is never used on it.
 fulltext:
   ml: [arxiv_html, arxiv_pdf, venue_pdf, openreview_pdf, openalex_pdf, s2_pdf]
-  ai4bio: [pmc, venue_pdf, arxiv_html, arxiv_pdf, openalex_pdf, s2_pdf]
+  ai4bio: [pmc, venue_pdf, biorxiv, arxiv_html, arxiv_pdf, openalex_pdf, s2_pdf]
   # An ai4bio paper published fewer than this many days before the run whose sources all found nothing is tried
   # again on a later day (journal articles reach PubMed Central weeks after PubMed lists them); after that, the
   # miss is final.

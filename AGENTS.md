@@ -54,7 +54,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | Papers similar to examples | `paperglean paper similar <ref>... [--not <ref>...]` |
 | Full text, outline and figure pages | `paperglean paper fetch <ref> --route ml\|ai4bio [--via <fetcher>...] [--sections <id>...]` |
 
-- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints; `pubmed` for biomedicine (`NCBI_API_KEY` is optional). `search.sources` in settings chooses which are offered and which is the default; plugins add more. `paperglean check` prints the list.
+- Sources: `s2` (Semantic Scholar) for broad search across fields and venues, and the only source for `citations`, `references`, and `similar`; `openalex` for broad search with DOIs and open-access links; `openreview` for conference papers, including those under review; `arxiv` for preprints; `pubmed` for biomedicine (`NCBI_API_KEY` is optional). bioRxiv full text needs the user's own `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `user/shared/.env` (requester-pays; ask the user to add them). `search.sources` in settings chooses which are offered and which is the default; plugins add more. `paperglean check` prints the list.
 - Some OpenReview requests need the cached token. If a command says to run `paperglean openreview-login`, ask the user to run it.
 - Write queries as plain keywords; PaperGlean translates them for each source.
 - `search`, `citations`, `references`, and `similar` share `--since YYYY`, `--sort relevance|date|citations`, and `--limit N` (default 10, max 100). Sorting reorders the top hits, not the whole source. Results include citation counts and full abstracts.
@@ -76,7 +76,8 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
 | `user/shared/venues.sqlite3` | Shared conference and journal records, reused by readers running `paperglean ingest` |
 | `user/shared/venue-locks/` | Per-venue locks for filling the shared venue cache |
-| `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,journals}.lock` | Shared request schedules and cooldowns for paper sources |
+| `user/shared/{arxiv_api,arxiv_web,s2,openalex,openreview,ncbi,journals,biorxiv_s3}.lock` | Shared request schedules and cooldowns for paper sources |
+| `user/shared/biorxiv-index.json` | The bioRxiv bucket archives the `biorxiv` fetcher has opened, with their DOIs, so each is read once |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
 | `user/<user_id>/profile.yaml` | Topics (with each one's Interest counts), seeds, schedule, categories, Explore quotas, and preferences |

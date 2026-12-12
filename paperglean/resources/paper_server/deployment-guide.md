@@ -13,7 +13,7 @@ Your job: deploy it on this machine for the user and hand them an endpoint their
 
 ## Deploy
 
-1. **Prerequisites.** Linux with systemd and outbound HTTPS to arxiv.org, export.arxiv.org, api.semanticscholar.org, api2.openreview.net, openreview.net, api.openalex.org, eutils.ncbi.nlm.nih.gov, pmc.ncbi.nlm.nih.gov and pmc-oa-opendata.s3.amazonaws.com, plus the publisher hosts that open-access PDF links point to.
+1. **Prerequisites.** Linux with systemd and outbound HTTPS to arxiv.org, export.arxiv.org, api.semanticscholar.org, api2.openreview.net, openreview.net, api.openalex.org, eutils.ncbi.nlm.nih.gov, pmc.ncbi.nlm.nih.gov, pmc-oa-opendata.s3.amazonaws.com and biorxiv-src-monthly.s3.amazonaws.com, plus the publisher hosts that open-access PDF links point to.
    Install [uv](https://docs.astral.sh/uv/) if it is missing; uv provides Python 3.12.
 2. **Place and install.** Put this directory where the service will run, for example `/opt/paper-server`, owned by an unprivileged user such as `paper-server`.
    Run `uv sync --frozen` (or `uv sync` when there is no `uv.lock`). It creates `.venv/`.

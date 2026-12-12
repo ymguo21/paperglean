@@ -27,6 +27,7 @@ SERVICES = {
     "openalex": ({"api.openalex.org"}, 0.2),
     # NCBI allows 3 requests a second without an API key, for E-utilities and the PMC ID converter alike.
     "ncbi": ({"eutils.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov"}, 0.34),
+    "biorxiv_s3": ({"biorxiv-src-monthly.s3.amazonaws.com"}, 0.1),
     "journals": ({
         "jmlr.org", "www.jmlr.org", "nature.com", "www.nature.com",
         "proceedings.mlr.press", "api.crossref.org", "genomebiology.biomedcentral.com",
@@ -44,6 +45,7 @@ COOLDOWNS = {
     "openreview": 5,
     "openalex": 2,
     "ncbi": 5,
+    "biorxiv_s3": 5,
     "journals": 5,
 }
 DEFAULT_COOLDOWN = 60

@@ -260,11 +260,12 @@ SEARCH_SCHEMA = {
 }
 SOURCES = ("s2 = Semantic Scholar (broad); arxiv = arXiv (preprints); openreview = OpenReview (conference "
            "submissions, including under review); openalex = OpenAlex (broad, all fields); pubmed = PubMed (biomedicine)")
-FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf", "pmc"]
+FETCHERS = ["arxiv_html", "arxiv_pdf", "venue_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf", "pmc", "biorxiv"]
 ML_CHAIN = ("arXiv HTML, arXiv PDF, the venue's PDF, OpenReview PDF, open-access PDF found by OpenAlex, open-access "
             "PDF found by Semantic Scholar")
-AI4BIO_CHAIN = ("PubMed Central (JATS XML, with its PDF for figure pages), the venue's PDF, arXiv HTML, arXiv PDF, "
-                "open-access PDF found by OpenAlex, open-access PDF found by Semantic Scholar")
+AI4BIO_CHAIN = ("PubMed Central (JATS XML, with its PDF for figure pages), the venue's PDF, bioRxiv full text from its "
+                "requester-pays S3 bucket (needs AWS keys), arXiv HTML, arXiv PDF, open-access PDF found by OpenAlex, "
+                "open-access PDF found by Semantic Scholar")
 
 
 def _tool(server, name):
