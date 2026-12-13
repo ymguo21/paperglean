@@ -1,4 +1,4 @@
-"""PaperGlean 1.7.0 reads no data from earlier versions: a database holding their Screenings is refused."""
+"""PaperGlean 1.6.0 reads no data from earlier versions: a database holding their Screenings is refused."""
 
 import json
 import sqlite3
@@ -31,7 +31,7 @@ def _at_version_8(path, *, screening: bool) -> None:
             """)
 
 
-def test_a_database_with_screenings_from_before_1_7_0_is_refused_unchanged(tmp_path):
+def test_a_database_with_screenings_from_before_1_6_0_is_refused_unchanged(tmp_path):
     path = tmp_path / "paperglean.sqlite3"
     _at_version_8(path, screening=True)
     with pytest.raises(OldScreeningsError, match="set the user up again"):

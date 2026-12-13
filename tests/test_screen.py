@@ -77,7 +77,7 @@ def test_the_built_in_rubric_sends_the_reviewed_prompt_and_schema(screen_input, 
     its own card rules, the card text with `evidence`, and quality preferences by profile.
 
     schema_v1.json (a model-computed total score) and schema_v2.json (`problem` and `contribution`) are rubrics from
-    before 1.7.0, kept to show that such a plugin rubric is refused (tests/test_quality.py).
+    before 1.6.0, kept to show that such a plugin rubric is refused (tests/test_quality.py).
     """
     paper, extraction, profile, settings = screen_input
     _, create = openai_client

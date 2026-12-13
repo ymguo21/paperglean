@@ -26,7 +26,7 @@ from paperglean.store.migrations.database import CARD_TEXT_VERSION, DATABASE, RE
 def migrate_old_screenings(monkeypatch):
     """These tests follow historical databases through every step, Screenings included.
 
-    `Database` refuses a database holding Screenings from before 1.7.0 (tests/test_rebuild.py); the steps
+    `Database` refuses a database holding Screenings from before 1.6.0 (tests/test_rebuild.py); the steps
     themselves still run for one without them, and are tested here with that refusal set aside.
     """
     monkeypatch.setattr("paperglean.store.db.refuse_old_screenings", lambda conn, path: None)

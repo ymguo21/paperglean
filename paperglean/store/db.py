@@ -38,7 +38,7 @@ class Database(
         try:
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.execute("PRAGMA busy_timeout = 5000")
-            # Migrate first: a database from a newer PaperGlean, or one holding Screenings from before 1.7.0, must be
+            # Migrate first: a database from a newer PaperGlean, or one holding Screenings from before 1.6.0, must be
             # refused before any write.
             check_version(self.conn, DATABASE, None if memory else Path(path))
             refuse_old_screenings(self.conn, None if memory else Path(path))

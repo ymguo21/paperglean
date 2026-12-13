@@ -420,8 +420,8 @@ def card_text(summary: Mapping[str, Any]) -> dict[str, str]:
     """
     if missing := [name for name in CARD_TEXT if not isinstance(summary.get(name), str)]:
         raise ValueError(
-            f"Screening summary lacks {', '.join(missing)}: it was not written by PaperGlean 1.7.0 or later "
-            "(see CHANGELOG 1.7.0: data from earlier versions is not read)"
+            f"Screening summary lacks {', '.join(missing)}: it was not written by PaperGlean 1.6.0 or later "
+            "(see CHANGELOG 1.6.0: data from earlier versions is not read)"
         )
     return {name: summary[name] for name in CARD_TEXT}
 

@@ -274,7 +274,7 @@ def _add_identifiers(conn: sqlite3.Connection) -> None:
         rebuild_table(conn, "extractions", _EXTRACTIONS_V8)
 
 
-# Version 9 (PaperGlean 1.7.0): Screenings carry an Evidence part and the Quality calibration is fitted per
+# Version 9 (PaperGlean 1.6.0): Screenings carry an Evidence part and the Quality calibration is fitted per
 # contribution profile. Screenings stored before cannot be read under the new rules, so a database that holds any is
 # refused (`refuse_old_screenings`, checked before any step runs); one without them only drops its stored
 # calibration, which the next daily run fits again.
@@ -282,7 +282,7 @@ REBUILD_VERSION = 9
 
 
 class OldScreeningsError(RuntimeError):
-    """The database holds Screenings written before PaperGlean 1.7.0."""
+    """The database holds Screenings written before PaperGlean 1.6.0."""
 
 
 def old_screenings(conn: sqlite3.Connection) -> bool:
@@ -293,12 +293,12 @@ def old_screenings(conn: sqlite3.Connection) -> bool:
 
 
 def refuse_old_screenings(conn: sqlite3.Connection, path: Path | None) -> None:
-    """Refuse a database whose Screenings were written before 1.7.0, before any step changes it."""
+    """Refuse a database whose Screenings were written before 1.6.0, before any step changes it."""
     if old_screenings(conn):
         where = f" at {path}" if path is not None else ""
         raise OldScreeningsError(
-            f"The PaperGlean database{where} holds Screenings written before PaperGlean 1.7.0, which this version "
-            "does not read. Move the user's data directory aside and set the user up again (CHANGELOG 1.7.0); "
+            f"The PaperGlean database{where} holds Screenings written before PaperGlean 1.6.0, which this version "
+            "does not read. Move the user's data directory aside and set the user up again (CHANGELOG 1.6.0); "
             "the file was not changed."
         )
 

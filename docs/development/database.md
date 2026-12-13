@@ -50,7 +50,7 @@ preprint version, from a PubMed `UpdateOf` entry or a bioRxiv record) with index
 extraction method (text converted from JATS XML). The columns are appended to `papers`; `extractions` is rebuilt
 for its new check, which takes the `.v7.bak` backup only when the table has rows.
 
-Step 9 (`REBUILD_VERSION`, PaperGlean 1.7.0) marks the end of compatibility with earlier data. 1.7.0 Screenings
+Step 9 (`REBUILD_VERSION`, PaperGlean 1.6.0) marks the end of compatibility with earlier data. 1.6.0 Screenings
 carry an Evidence part, and the Quality calibration is stored per contribution profile, so a database that holds any
 Screening from before cannot be read under the new rules. `Database` refuses such a file with `OldScreeningsError`
 before any step runs (`refuse_old_screenings`), leaving it unchanged, and the reader's data is set up again. A

@@ -179,7 +179,7 @@ the chosen profile (compared without case or extra spaces; others are dropped wi
 composes Quality,
 refusing ratings outside their scales. `validate` runs after these.
 
-### Rubrics written before 1.7.0
+### Rubrics written before 1.6.0
 
 A rubric whose schema lacks any field above is refused at registration with the field it misses.
 That includes rubrics written for earlier versions: one that asks for the model's total
@@ -266,9 +266,9 @@ To run `screen_paper` end to end, register a backend whose client returns canned
   `classification` and `profile` as plain strings, so a screening classified under a plugin profile
   still shows its type after the plugin is removed. Its Quality keeps that profile's calibration
   while the profile has scores.
-- **Screenings from before 1.7.0 are not read.** They lack the Evidence part, and some carry a
+- **Screenings from before 1.6.0 are not read.** They lack the Evidence part, and some carry a
   total `quality.score` or the old card text; PaperGlean refuses to open a database that holds any
-  and asks for the reader's data to be set up again (CHANGELOG 1.7.0).
+  and asks for the reader's data to be set up again (CHANGELOG 1.6.0).
 - **Quality review keeps counting them.** Agreement is grouped by the stored profile
   (`by_profile`) and classification (`by_classification`), not by the currently selected ones, and
   every rated card counts in the overall agreement and the `tau_q` suggestion. After a rubric

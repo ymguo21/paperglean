@@ -80,8 +80,8 @@ class Calibrations:
     def from_json(cls, data: dict[str, Any]) -> "Calibrations":
         """A stored calibration; one in another form was stored by an earlier PaperGlean and is refused."""
         if not isinstance(data, dict) or data.get("method") != METHOD or not isinstance(data.get("profiles"), dict):
-            raise ValueError("The stored Quality calibration is not one PaperGlean 1.7.0 or later wrote; rebuild the "
-                             "user's data (CHANGELOG 1.7.0)")
+            raise ValueError("The stored Quality calibration is not one PaperGlean 1.6.0 or later wrote; rebuild the "
+                             "user's data (CHANGELOG 1.6.0)")
         names = Calibration.__dataclass_fields__
         return cls({key: Calibration(**{name: value[name] for name in names if name in value})
                     for key, value in data["profiles"].items()})

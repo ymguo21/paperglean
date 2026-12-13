@@ -7,11 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [1.7.0] - 2026-12-12
+## [1.6.0] - 2026-12-12
 
 **This release reads no data or settings from earlier versions.** Move each reader's `user/<user_id>/data/` aside
 and set the reader up again (profile, seeds, ingests, daily runs): PaperGlean refuses to open a database that holds
-Screenings from before 1.7.0, and the profile and settings changes below are refused with a message giving the new
+Screenings from before 1.6.0, and the profile and settings changes below are refused with a message giving the new
 form. The shared caches in `user/shared/` (embeddings, venue records) and `.env` stay valid.
 
 ### Added
@@ -117,7 +117,7 @@ form. The shared caches in `user/shared/` (embeddings, venue records) and `.env`
 - **Breaking:** every rubric's schema must require `summary.evidence`, the 1–5 sub-scores and the other fields
   PaperGlean reads. Plugin rubrics written for earlier versions (a model's total `quality.score`, or `problem` and
   `contribution` for the card text) are refused at registration instead of read under the new names.
-- The database moves to schema version 9. A database holding Screenings from before 1.7.0 is refused, unchanged,
+- The database moves to schema version 9. A database holding Screenings from before 1.6.0 is refused, unchanged,
   with a message to set the reader up again; one without Screenings is upgraded and drops its stored calibration,
   which the next daily run fits again.
 - `ContributionProfile` gains an optional `card` (plugin API version 2, below), and the rubric rules above apply to
