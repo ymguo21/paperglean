@@ -12,7 +12,7 @@ Keep each field concise; when a field is not yet established, say so with the re
 | --- | --- |
 | `Title` | Short working title |
 | `Version` | `v1`, `v2` and so on for a merged version; a candidate adds its label, such as `v3-B` |
-| `Route` | `ml_method`, `ml_theory` or `ai4science` |
+| `Route` | `ml_method`, `ml_theory` or `ai4bio` |
 | `Venue` | Target lens, and whether the user chose it or it is the profile default |
 | `Claim` | One falsifiable sentence: in a setting, a named mechanism or assumption change moves a target quantity, for a stated reason |
 | `Bottleneck` | The problem and bottleneck addressed, with its opportunity type |

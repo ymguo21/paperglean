@@ -20,8 +20,9 @@ A complete explanation opens with exactly these four lines:
 - `<venue>`: the accepting venue; for a paper without a public acceptance, the host of the version read, such as `arXiv`, `bioRxiv` or `OpenReview`.
 - `<year>`: four digits.
 - `<full-text url>`: a bare direct PDF URL when one exists, otherwise the page the full text was read from; `Local` for an uploaded file.
-- `<version read and its review status>`: for example `arXiv v2 (2026-03-01), preprint, not peer-reviewed` or `ICLR 2027 submission, under review as of 2026-11-27`.
-- `<profile>`: `ml` or `ai4science`.
+- `<version read and its review status>`: the version read, saying whether it is the published version or a preprint, and its review status, for example `Genome Biology 2026, published version, peer-reviewed`, `arXiv v2 (2026-03-01), preprint, not peer-reviewed` or `ICLR 2027 submission, under review as of 2026-11-27`.
+  When a published version exists but only a preprint could be read, say so.
+- `<profile>`: `ml` or `ai4bio`.
 - `<classification>`: one contribution type from that profile.
 - `<topic>`: the research area the paper's main problem belongs to, named the way surveys, workshops and textbooks name it.
   Name the problem the paper addresses, not the method it resembles or its own method name.

@@ -32,7 +32,7 @@ When the databases do not exist yet, the user creates them in Notion under a pag
 1. The topics database, empty, with the properties Name (title), Scope (text), Aliases (text) and Source (url).
    Entries are added only through the topic flow of the archive contract, one confirmed entry at a time.
 2. The archive database, with the properties and types in the Properties table of the archive contract, Topic being a relation to the topics database, and:
-   - Classification options: `Theory`, `Method`, `Empirical analysis`, `Infrastructure`, `Computational method`, `Scientific discovery`, `Scientific resource`, `Evaluation study`;
+   - Classification options: `Theory`, `Method`, `Empirical analysis`, `Infrastructure`, `Computational method`, `Foundation model`, `Evaluation study`, `Resource`, `Biological discovery`;
    - the Status values listed under Controlled properties in the archive contract.
 
 ## Verify
