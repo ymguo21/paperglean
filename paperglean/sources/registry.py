@@ -136,7 +136,7 @@ def register(spec: VenueSpec) -> VenueSpec:
         raise ValueError(f"Invalid venue id {spec.id!r}: use lowercase letters, digits and _ (start with a letter)")
     if spec.id == PUBLISHED:
         raise ValueError(
-            f"Venue id {PUBLISHED!r} is reserved: a topic's `interest.{PUBLISHED}` names its published papers"
+            f"Venue id {PUBLISHED!r} is reserved (earlier profiles used `interest.{PUBLISHED}`)"
         )
     if spec.id in _specs:
         existing = _specs[spec.id]

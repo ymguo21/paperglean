@@ -41,7 +41,7 @@ from paperglean.read import Members, age_out_feed_papers, interest_queues, place
 from paperglean.quality import Calibrations, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.screen.llm import ScreeningError, screen_paper
 from paperglean.select import RoundQuota, explore_candidates, explore_venue_ids, explore_venues, slot_key
-from paperglean.sources.settings import explore_set_venues
+from paperglean.sources.settings import venue_set_venues
 from paperglean.sources import registry
 from paperglean.sources.ingest import PluginFailure, collect_feed
 from paperglean.papers.openreview_auth import OpenReviewAuthError, cached_token
@@ -283,11 +283,11 @@ def update_attributes(
 @dataclass
 class _Slot:
     path: QueuePath
-    name: str  # the queue after its path: an Explore set (`jmlr+icml`), or an Interest feed id or `published`
+    name: str  # the queue after its path: a feed id, venue id, or `+`-joined venue set (`jmlr+icml`)
     topic: str | None
     pool: list[int]
     tries: int
-    # Each pool paper's venue id, for a slot that picks from several venues (`interest.published`, an Explore set).
+    # Each pool paper's venue id, for a slot that picks from several venues (`jmlr+icml`).
     venues: dict[int, str] = field(default_factory=dict)
     interest: dict[int, InterestScore] = field(default_factory=dict)
     ranks: dict[int, int] = field(default_factory=dict)
@@ -334,7 +334,7 @@ def _open_slots(
         )
         for name in sets:
             venues = {
-                paper_id: venue for venue in explore_set_venues(name)
+                paper_id: venue for venue in venue_set_venues(name)
                 for paper_id in explore.get(venue, []) if paper_id in ctx.vectors
             }
             slots.append(_Slot(QueuePath.EXPLORE, name, None, list(venues), plan.remaining[f"explore.{name}"], venues))

@@ -16,11 +16,9 @@ tau_q: 3
 topics:
   - id: t_icl
     name: "In-Context Learning"
-    interest:                    # this topic's Interest cards a day
+    interest:                    # this topic's Interest cards a day: per daily feed, and per venue or + set
       arxiv: 3                   # from the daily arXiv feed
-      published:                 # published papers, picked from these venues together
-        count: 3
-        venues: [iclr, neurips, jmlr]
+      iclr+neurips+jmlr: 3       # picked from these venues together (a venue in one set at most per topic)
     description: |
       How and why models learn from examples or instructions in the prompt without
       weight updates: mechanisms, theory, emergence, capabilities and limits.
@@ -35,7 +33,7 @@ topics:
     name: "Single-Cell Perturbation Prediction"
     interest:
       arxiv: 1
-      published: { count: 3, venues: [natmi] }
+      natmi: 3
     description: |
       Predicting cellular responses to genetic or chemical perturbations from
       single-cell data, including generalization to unseen perturbations, cell

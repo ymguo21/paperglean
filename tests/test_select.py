@@ -14,7 +14,7 @@ from paperglean.profile import InterestQuota, load_profile
 from paperglean.read import InterestQueue, age_out_feed_papers, interest_queues
 from paperglean.read import screened_venue
 from paperglean.select import (
-    RoundQuota, explore_candidates, explore_venue_ids, explore_venues, quota_queues, round_quota,
+    RoundQuota, explore_candidates, explore_venue_ids, explore_venues, profile_venues, quota_queues, round_quota,
 )
 from paperglean.store.db import Database
 
@@ -129,54 +129,54 @@ def test_round_quota_reads_one_queue_and_rejects_the_rest():
     settings = load_settings()
     profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
     topic = profile.active_topics[0].id
-    assert round_quota("interest.published=3", topic, profile) == RoundQuota(Path.INTEREST, "published", 3, topic)
+    assert round_quota("interest.jmlr=3", topic, profile) == RoundQuota(Path.INTEREST, "jmlr", 3, topic)
+    assert round_quota("interest.icml+colt=5", topic, profile) == RoundQuota(Path.INTEREST, "icml+colt", 5, topic)
     assert round_quota("interest.arxiv=2", None, profile) == RoundQuota(Path.INTEREST, "arxiv", 2)
     assert round_quota("explore.iclr=2", None, profile) == RoundQuota(Path.EXPLORE, "iclr", 2)
-    unlisted = replace(profile, topics=tuple(
-        replace(item, interest=InterestQuota(counts={"arxiv": 1})) for item in profile.topics
-    ))
-    for value, topic_id, message, checked in [
-        ("jmlr=3", None, "interest.published=N", profile),
-        ("interest.published=0", None, "N >= 1", profile),
-        ("interest.nowhere=1", None, "Unknown feed", profile),
-        ("interest.jmlr=1", None, "a round asks for interest.published=N", profile),
-        ("explore.nowhere=1", None, "Unknown venue", profile),
-        ("explore.arxiv=1", None, "daily feed", profile),
-        ("explore.jmlr=1", topic, "only to an interest quota", profile),
-        ("interest.published=1", "t_missing", "not an active topic", profile),
-        ("interest.published=1", topic, "lists no venues in interest.published.venues", unlisted),
-        ("interest.published=1", None, "needs an active topic with interest.published.venues", unlisted),
+    for value, topic_id, message in [
+        ("jmlr=3", None, "interest.<venue>[+<venue>...]=N"),
+        ("interest.jmlr=0", None, "N >= 1"),
+        ("interest.published=1", None, "interest.published is replaced"),
+        ("interest.nowhere=1", None, "Unknown venue or feed"),
+        ("interest.jmlr+jmlr=1", None, "lists a venue twice"),
+        ("interest.arxiv+icml=1", None, "daily feed"),
+        ("interest.arxiv+biorxiv=1", None, "daily feed"),
+        ("explore.nowhere=1", None, "Unknown venue"),
+        ("explore.arxiv=1", None, "daily feed"),
+        ("explore.jmlr=1", topic, "only to an interest quota"),
+        ("interest.jmlr=1", "t_missing", "not an active topic"),
     ]:
         with pytest.raises(ValueError, match=re.escape(message)):
-            round_quota(value, topic_id, checked)
+            round_quota(value, topic_id, profile)
 
 
-def test_a_published_round_fills_the_topics_that_list_published_venues():
+def test_interest_queues_and_extra_rounds_support_venue_sets():
     settings = load_settings()
     profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
     topic = profile.active_topics[0]
-    listed = replace(topic, id="t_listed", interest=InterestQuota(counts={"published": 0}, venues=("colt",)))
-    unlisted = replace(topic, id="t_unlisted", interest=InterestQuota(counts={"arxiv": 2}))
-    profile = replace(profile, topics=(topic, listed, unlisted))
-    published = round_quota("interest.published=2", None, profile)
-    assert list(quota_queues(profile, published)) == [
-        (Path.INTEREST, "published", "interest.published", {"t_icl": 2, "t_listed": 2}),
+    grouped = replace(topic, id="t_grouped", interest=InterestQuota(counts={"jmlr": 3, "icml+colt": 5}))
+    arxiv_only = replace(topic, id="t_arxiv", interest=InterestQuota(counts={"arxiv": 2}))
+    profile = replace(profile, topics=(topic, grouped, arxiv_only))
+    extra_set = round_quota("interest.icml+colt=2", None, profile)
+    assert list(quota_queues(profile, extra_set)) == [
+        (Path.INTEREST, "icml+colt", "interest.icml+colt", {"t_icl": 2, "t_grouped": 2, "t_arxiv": 2}),
     ]
-    assert interest_queues(profile, "t_listed", published) == {"published": InterestQueue(2, frozenset({"colt"}))}
-    assert interest_queues(profile, "t_unlisted", published) == {}
-    arxiv = round_quota("interest.arxiv=1", None, profile)
-    assert list(quota_queues(profile, arxiv)) == [
-        (Path.INTEREST, "arxiv", "interest.arxiv", {"t_icl": 1, "t_listed": 1, "t_unlisted": 1}),
+    assert interest_queues(profile, "t_arxiv", extra_set) == {"icml+colt": InterestQueue(2, frozenset({"icml", "colt"}))}
+    one_topic = round_quota("interest.jmlr=1", "t_grouped", profile)
+    assert interest_queues(profile, "t_grouped", one_topic) == {"jmlr": InterestQueue(1, frozenset({"jmlr"}))}
+    assert interest_queues(profile, "t_arxiv", one_topic) == {}
+    # The profile's own queues follow profile order across active topics.
+    assert list(quota_queues(profile))[:4] == [
+        (Path.INTEREST, "arxiv", "interest.arxiv", {"t_icl": 3, "t_arxiv": 2}),
+        (Path.INTEREST, "iclr+neurips+jmlr", "interest.iclr+neurips+jmlr", {"t_icl": 3}),
+        (Path.INTEREST, "jmlr", "interest.jmlr", {"t_grouped": 3}),
+        (Path.INTEREST, "icml+colt", "interest.icml+colt", {"t_grouped": 5}),
     ]
-    # The profile's own queues: every feed with a count, then the published papers of each topic's venues.
-    assert list(quota_queues(profile))[:2] == [
-        (Path.INTEREST, "arxiv", "interest.arxiv", {"t_icl": 3, "t_unlisted": 2}),
-        (Path.INTEREST, "published", "interest.published", {"t_icl": 3}),
-    ]
-    assert interest_queues(profile, "t_icl") == {
-        "arxiv": InterestQueue(3, frozenset({"arxiv"})),
-        "published": InterestQueue(3, frozenset({"iclr", "neurips", "jmlr"})),
+    assert interest_queues(profile, "t_grouped") == {
+        "jmlr": InterestQueue(3, frozenset({"jmlr"})),
+        "icml+colt": InterestQueue(5, frozenset({"icml", "colt"})),
     }
+    assert profile_venues(profile) == {"iclr", "neurips", "jmlr", "icml", "colt"}
 
 
 def test_explore_venues_respect_profile_order_and_override():
@@ -184,7 +184,7 @@ def test_explore_venues_respect_profile_order_and_override():
     profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = replace(profile, paths={"interest": False, "explore": True}, quotas={"explore": {"jmlr": 1, "iclr": 3}})
     assert list(explore_venues(profile)) == ["jmlr", "iclr"]
-    assert explore_venues(profile, RoundQuota(Path.INTEREST, "published", 2)) == {}
+    assert explore_venues(profile, RoundQuota(Path.INTEREST, "jmlr", 2)) == {}
     assert explore_venues(profile, RoundQuota(Path.EXPLORE, "neurips", 2)) == {"neurips": 2}
 
 
@@ -199,3 +199,6 @@ def test_an_extra_round_may_fill_an_explore_set_and_its_papers_keep_their_own_ve
             round_quota(value, None, profile)
     assert screened_venue("explore.jmlr+icml", "conference", "ICML") == "icml"
     assert screened_venue("explore.jmlr", "conference", "ICML") == "jmlr"
+    assert screened_venue("interest.icml+colt", "conference", "COLT") == "colt"
+    assert screened_venue("interest.jmlr", "journal", "JMLR") == "jmlr"
+    assert screened_venue("interest.published", "conference", "ICLR") == "iclr"

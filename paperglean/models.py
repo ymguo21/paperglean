@@ -23,8 +23,8 @@ class Path(StrEnum):
     EXPLORE = "explore"
 
 
-# The Interest queue that picks a topic's published papers from all its conferences and journals together
-# (`interest.published` in the profile); every other Interest queue is a daily feed, named by its id.
+# Retired queue name for an earlier `interest.published` profile block; kept reserved so old profiles get a clear
+# error and earlier screening rows (`interest.published`) still resolve to each paper's own venue.
 PUBLISHED = "published"
 
 

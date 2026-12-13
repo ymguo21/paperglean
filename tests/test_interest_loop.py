@@ -250,9 +250,9 @@ def _paper(db, title, *, bucket=Bucket.ARXIV, venue=None, day=DAY):
     return paper_id
 
 
-def _set_interest(profile, counts, venues=()):
-    """The profile with every topic's `interest` set to `counts` (`published` picking from `venues`)."""
-    interest = InterestQuota(counts=counts, venues=tuple(venues))
+def _set_interest(profile, counts):
+    """The profile with every topic's `interest` set to `counts`."""
+    interest = InterestQuota(counts=counts)
     return replace(profile, topics=tuple(replace(topic, interest=interest) for topic in profile.topics))
 
 
@@ -260,7 +260,7 @@ def test_unread_members_are_never_screened_members_at_quota_venues():
     settings = load_settings(credentials=False)
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
     profile = _set_interest(replace(loaded, topics=(loaded.active_topics[0],), quotas={"explore": {}}),
-                            {"arxiv": 2, "published": 1}, ["jmlr"])
+                            {"arxiv": 2, "jmlr": 1})
     with Database(":memory:") as db:
         newest = _paper(db, "Newest", day=DAY)
         older = _paper(db, "Older", day=DAY - timedelta(days=2))
@@ -280,13 +280,12 @@ def test_unread_members_are_never_screened_members_at_quota_venues():
         unread = unread_members(db, profile, members, DAY)
         assert sorted(paper.id for paper, _ in unread[TOPIC]) == sorted([newest, older, journal])
         assert dict((paper.id, venue) for paper, venue in unread[TOPIC])[journal] == "jmlr"
-        # An extra round's one queue reads only its own venues and topic, even ones a published count of 0 leaves
-        # out.
-        quiet = _set_interest(profile, {"arxiv": 2, "published": 0}, ["jmlr", "iclr"])
+        # An extra round's one queue reads only its own venues and topic, even ones a count of 0 leaves out.
+        quiet = _set_interest(profile, {"arxiv": 2, "jmlr+iclr": 0})
         default = unread_members(db, quiet, members, DAY)
         assert sorted(paper.id for paper, _ in default[TOPIC]) == sorted([newest, older])
-        published = RoundQuota(QueuePath.INTEREST, "published", 1, TOPIC)
-        only = unread_members(db, quiet, members, DAY, only=published)
+        venue_set = RoundQuota(QueuePath.INTEREST, "jmlr+iclr", 1, TOPIC)
+        only = unread_members(db, quiet, members, DAY, only=venue_set)
         assert sorted(paper.id for paper, _ in only[TOPIC]) == sorted([journal, no_slot])
         arxiv = unread_members(db, quiet, members, DAY, only=RoundQuota(QueuePath.INTEREST, "arxiv", 1, TOPIC))
         assert sorted(paper.id for paper, _ in arxiv[TOPIC]) == sorted([newest, older])
@@ -414,40 +413,48 @@ def test_the_loop_covers_both_clusters_before_repeating_one(loop, tmp_path):
     assert coverage["interest"] == 0.5 and 0.5 <= coverage["membership"] <= 1
 
 
-def test_published_cards_are_picked_from_all_the_topics_venues_together(loop, tmp_path):
+def test_venue_set_cards_are_picked_together_and_separate_groups_keep_their_own_counts(loop, tmp_path):
     settings, profile, screened, _ = loop
-    profile = _set_interest(profile, {"published": 2}, ["iclr", "jmlr"])
+    profile = _set_interest(profile, {"iclr+jmlr": 2, "colt": 1})
     with Database(tmp_path / "db.sqlite") as db:
         _pool(db, arxiv=["A 9"], jmlr=["A 0", "B 0"])
         iclr = db.upsert_paper(SourceRecord(title="A 1", abstract="Abstract", authors=(), paper_date=DAY,
                                             url="https://example.test/p", bucket=Bucket.CONFERENCE, source="fixture",
                                             source_id="A 1", venue="ICLR"))
+        colt = db.upsert_paper(SourceRecord(title="B 1", abstract="Abstract", authors=(), paper_date=DAY,
+                                            url="https://example.test/c", bucket=Bucket.CONFERENCE, source="fixture",
+                                            source_id="B 1", venue="COLT"))
         stats = daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")
         # The arXiv paper is a Member too, but no queue of the topic picks from arXiv.
-        assert stats["topics"][TOPIC]["members"] == 4 and stats["topics"][TOPIC]["unread"] == 3
-        # One slot for the published papers, with no share per venue: cluster A first, at JMLR (q 0.85 against an
-        # ICLR paper without decisions at 0.5), then cluster B, also at JMLR, though an ICLR paper was left.
-        assert set(stats["queues"]) == {"interest.published/t_icl"}
-        assert stats["queues"]["interest.published/t_icl"]["cards"] == 2
-        assert screened == ["A 0", "B 0"]
+        assert stats["topics"][TOPIC]["members"] == 5 and stats["topics"][TOPIC]["unread"] == 4
+        # `iclr+jmlr` picks 2 together (no share per venue: JMLR wins both); `colt` keeps its own slot for 1.
+        assert set(stats["queues"]) == {"interest.iclr+jmlr/t_icl", "interest.colt/t_icl"}
+        assert stats["queues"]["interest.iclr+jmlr/t_icl"]["cards"] == 2
+        assert stats["queues"]["interest.colt/t_icl"]["cards"] == 1
+        assert screened == ["A 0", "B 1", "B 0"]
         assert db.get_paper(iclr).status == Status.EMBEDDED
+        assert db.get_paper(colt).status == Status.CARDED
         rows = db.conn.execute(
-            "SELECT queue, json_extract(selection_json, '$.venue') FROM screenings ORDER BY queue_pos"
+            "SELECT queue, json_extract(selection_json, '$.venue') FROM screenings ORDER BY card_no"
         ).fetchall()
-        assert [tuple(row) for row in rows] == [("interest.published", "jmlr")] * 2
+        assert [tuple(row) for row in rows] == [
+            ("interest.colt", "colt"), ("interest.iclr+jmlr", "jmlr"), ("interest.iclr+jmlr", "jmlr"),
+        ]
         assert [(card["why"]["coverage"]["queue"], card["why"]["coverage"]["venue"])
-                for card in _interest_cards(db, profile)] == [("published", "jmlr")] * 2
+                for card in _interest_cards(db, profile)] == [
+            ("colt", "colt"), ("iclr+jmlr", "jmlr"), ("iclr+jmlr", "jmlr"),
+        ]
         # Statistics and topic placement go by each paper's own venue.
         report = selection_report(db, settings, db.window_screenings(after=None, until=DAY))
-        assert list(report["interest"]["venues"]) == ["jmlr"]
-        placed = {db.find_paper_by_title(title).id for title in ("A 0", "B 0")}
+        assert sorted(report["interest"]["venues"]) == ["colt", "jmlr"]
+        placed = {db.find_paper_by_title(title).id for title in ("A 0", "B 0", "B 1")}
         assert set(placed_topics(db, profile)) == placed
-        assert placed_topics(db, _set_interest(profile, {"published": 2}, ["iclr"])) == {}
+        assert placed_topics(db, _set_interest(profile, {"iclr": 2})) == {}
 
 
 def test_the_covered_set_is_shared_across_venues_and_days(loop, tmp_path):
     settings, profile, screened, _ = loop
-    profile = _set_interest(profile, {"arxiv": 1, "published": 1}, ["jmlr"])
+    profile = _set_interest(profile, {"arxiv": 1, "jmlr": 1})
     with Database(tmp_path / "db.sqlite") as db:
         _pool(db, arxiv=["A 0", "A 1", "A 2", "B 0"], jmlr=["A 3", "B 1"])
         daily.run_daily(db, settings, profile, Clusters(), DAY, gate_dir=tmp_path / "gate")

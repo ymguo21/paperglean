@@ -312,7 +312,7 @@ def _profile_with(tmp_path, **changes):
 
 def test_a_reader_receives_exactly_the_feeds_their_profile_lists(tmp_path):
     assert _profile_with(tmp_path).feeds == ("arxiv",)
-    journal_only = {"published": {"count": 3, "venues": ["iclr", "neurips", "jmlr"]}}
+    journal_only = {"iclr+neurips+jmlr": 3}
     raw = yaml.safe_load((ROOT / "tests/fixtures/profile_with_seeds.yaml").read_text())
     topics = [{**raw["topics"][0], "interest": journal_only}, *raw["topics"][1:]]
     none = _profile_with(tmp_path, feeds=[], arxiv_categories=None, topics=topics)
@@ -365,10 +365,10 @@ def test_feed_quotas_work_for_interest_and_never_for_explore(tmp_path):
         assert ("interest.preprints", {topic.id: 2 for topic in profile.active_topics}) in [
             (queue, quotas) for _, _, queue, quotas in quota_queues(profile)
         ]
-        # A feed takes a count of its own; it is never one of the published venues.
-        raw["topics"][0]["interest"] = {"published": {"count": 1, "venues": ["jmlr", "preprints"]}}
+        # A feed takes a count of its own; it is never joined into a `+` venue set.
+        raw["topics"][0]["interest"] = {"jmlr+preprints": 1}
         path.write_text(yaml.safe_dump(raw))
-        with pytest.raises(ConfigError, match="'preprints' is a daily feed; give it its own count beside published"):
+        with pytest.raises(ConfigError, match="'preprints' is a daily feed; give it its own count instead of joining"):
             load_profile(path, gate)
         raw["topics"][0]["interest"] = {"arxiv": 1, "preprints": 2}
         for venue in ("arxiv", "preprints"):
@@ -387,7 +387,7 @@ def test_check_warns_about_listed_feeds_that_no_topic_counts(inputs):
 
     with plugin_scope():
         _register_preprints([])
-        journal_only = InterestQuota(counts={"published": 1}, venues=("jmlr",))
+        journal_only = InterestQuota(counts={"jmlr": 1})
         quiet = replace(profile, topics=tuple(replace(topic, interest=journal_only) for topic in profile.topics))
         _report_feeds(settings, replace(quiet, feeds=("arxiv",)), report)
         assert [name for name, *_ in warnings] == ["Feed arxiv"] and "never become cards" in warnings[0][3]

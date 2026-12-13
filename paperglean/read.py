@@ -1,8 +1,8 @@
 """The unread Members the Interest loop chooses from (the loop itself is in `paperglean/daily.py`).
 
 An unread Member is a Member of an active topic, embedded, never screened, and at a venue one of the topic's Interest
-queues picks from: a daily feed with a positive count, or a published venue when the published count is positive (a
-paper at any other venue could never become a card). A feed paper must be inside `arxiv_window_days`; older ones age
+queues picks from: a daily feed, conference, journal, or `+`-joined venue set with a positive count (a paper at any
+other venue could never become a card). A feed paper must be inside `arxiv_window_days`; older ones age
 out as before. Every Member is screened at most once. `unread_counts` counts what the next run would find, for
 `paperglean status`.
 """
@@ -18,7 +18,7 @@ from paperglean.models import PUBLISHED, Bucket, Paper, Status
 from paperglean.profile import Profile
 from paperglean.select import RoundQuota, round_topics
 from paperglean.sources import registry
-from paperglean.sources.settings import EXPLORE_SET
+from paperglean.sources.settings import VENUE_SET
 from paperglean.store.db import Database
 from paperglean.venues import venue_id, venue_id_for
 
@@ -98,9 +98,9 @@ def placed_topic(profile: Profile, topic_id: str | None, venue: str | None) -> s
 
 def screened_venue(queue: str, bucket: str | None, venue: str | None) -> str | None:
     """The venue a Screening's paper was picked at: its queue's (`interest.arxiv`, `explore.iclr`), or the paper's own
-    for `interest.published` and an Explore set of several venues (`explore.jmlr+icml`)."""
+    for a venue set (`interest.icml+colt`, `explore.jmlr+icml`) or an earlier `interest.published` row."""
     name = queue.split(".", 1)[-1]
-    return venue_id_for(bucket, venue) if name == PUBLISHED or EXPLORE_SET in name else name
+    return venue_id_for(bucket, venue) if name == PUBLISHED or VENUE_SET in name else name
 
 
 def placed_topics(db: Database, profile: Profile) -> dict[int, str]:
@@ -137,8 +137,8 @@ def unread_counts(
 
 
 def interest_queues(profile: Profile, topic_id: str, only: RoundQuota | None = None) -> dict[str, InterestQueue]:
-    """A topic's Interest queues this round, by name (a feed id or `published`) in the profile's order; an extra
-    round's one queue (`only`) replaces the profile's quotas, as it does for the slots."""
+    """A topic's Interest queues this round, by name (a feed id, venue id, or `+` venue set) in the profile's order;
+    an extra round's one queue (`only`) replaces the profile's quotas, as it does for the slots."""
     topic = next(item for item in profile.active_topics if item.id == topic_id)
     if only is None:
         counts = topic.interest.queues()

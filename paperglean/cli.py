@@ -51,10 +51,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     daily_mode.add_argument("--force", action="store_true")
     daily_mode.add_argument("--extra", action="store_true", help="Append another round of cards today")
     daily.add_argument("--quota", metavar="PATH.QUEUE=N",
-                       help="With --extra: fill only this queue, such as interest.published=3, interest.arxiv=3 "
-                            "or explore.jmlr=3 (a set: explore.jmlr+icml=3; Interest: N per active topic, published from each "
-                            "topic's venues)")
-    daily.add_argument("--topic", metavar="ID", help="With --quota interest.<published|feed id>=N: only this topic")
+                       help="With --extra: fill only this queue, such as interest.arxiv=3, interest.jmlr=3, "
+                            "interest.icml+colt=5, or explore.jmlr+icml=3 (Interest: N per active topic)")
+    daily.add_argument("--topic", metavar="ID", help="With --quota interest.<queue>=N: only this topic")
     ingestion = commands.add_parser(
         "ingest", help="Add a conference edition, new journal articles or a feed's recent papers to the pool",
     )
@@ -126,7 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.quota and not args.extra:
             parser.error("--quota needs --extra")
         if args.topic and not args.quota:
-            parser.error("--topic needs --quota interest.<published|feed id>=N")
+            parser.error("--topic needs --quota interest.<queue>=N")
     if args.command == "mcp":
         from paperglean.paper_server_export import export
 

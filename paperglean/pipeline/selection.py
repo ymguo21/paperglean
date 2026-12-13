@@ -15,7 +15,7 @@ from paperglean.pipeline.coverage import (
     Coverage, Diversity, coverage_tau, diversity_scores, pre_qualities, unit,
 )
 from paperglean.select import venue_pool
-from paperglean.sources.settings import explore_set_venues
+from paperglean.sources.settings import venue_set_venues
 from paperglean.venues import venue_id_for
 
 
@@ -66,7 +66,7 @@ class SelectionDiversity:
         sets = [name for name, quota in ctx.profile.quotas["explore"].items() if quota > 0]
         if extra_explore_set is not None:
             sets.append(extra_explore_set)
-        self._venues = {venue for name in sets for venue in explore_set_venues(name)}
+        self._venues = {venue for name in sets for venue in venue_set_venues(name)}
 
     @cached_property
     def membership(self) -> dict[int, str]:

@@ -24,12 +24,12 @@ def _unknown_venue(kind: str, name: str, venue: Any) -> ConfigError:
     return ConfigError(f"Invalid {kind} in {name}: {venue!r}{registry.plugin_hint()}")
 
 
-EXPLORE_SET = "+"  # joins the venues of one Explore set, as in `jmlr+icml`
+VENUE_SET = "+"  # joins the venues of one Interest or Explore set, as in `jmlr+icml`
 
 
-def explore_set_venues(name: str) -> tuple[str, ...]:
-    """The venue ids of an Explore set, from its name (`colt`, `jmlr+icml`)."""
-    return tuple(name.split(EXPLORE_SET))
+def venue_set_venues(name: str) -> tuple[str, ...]:
+    """The venue ids of an Interest or Explore set, from its name (`colt`, `jmlr+icml`)."""
+    return tuple(name.split(VENUE_SET))
 
 
 def explore_sets(value: Any, name: str) -> dict[str, int]:
@@ -43,8 +43,8 @@ def explore_sets(value: Any, name: str) -> dict[str, int]:
     for key, count in raw.items():
         if not isinstance(key, str) or not key.strip():
             raise ConfigError(f"Invalid Explore set in {name}: {key!r}")
-        venues = [part.strip() for part in key.split(EXPLORE_SET)]
-        label = EXPLORE_SET.join(venues)
+        venues = [part.strip() for part in key.split(VENUE_SET)]
+        label = VENUE_SET.join(venues)
         for venue in venues:
             spec = registry.get(venue)
             if spec is None:

@@ -55,7 +55,7 @@ def _outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _venue(row: dict[str, Any]) -> str:
-    """The venue a Screening's paper was picked at; `interest.published` picks from several, so its paper's own."""
+    """The venue a Screening's paper was picked at; a multi-venue set picks from several, so its paper's own."""
     return screened_venue(row["queue"], row["bucket"], row["venue"]) or row["queue"]
 
 

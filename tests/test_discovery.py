@@ -487,7 +487,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
     monkeypatch.setenv("LLM_MODEL", "offline-model")
     settings = _settings()
     loaded = load_profile(ROOT / "tests/fixtures/profile_with_seeds.yaml", settings.gate)
-    topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"published": 1}, venues=("iclr",)))
+    topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"iclr": 1}))
     profile = replace(
         loaded, topics=(topic,), paths={"interest": True, "explore": True}, quotas={"explore": {"iclr": 3}},
     )
@@ -529,7 +529,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
         # Screening places every paper outside the topics; Membership decides, so the Interest card fills its slot.
         assert len(interest) == 1 and len(explore) == 3
         assert not interest[0]["screening"]["adjacent"] and interest[0]["screening"]["queue_topic_id"] == "t_icl"
-        assert stats["queues"]["interest.published/t_icl"]["cards"] == 1
+        assert stats["queues"]["interest.iclr/t_icl"]["cards"] == 1
         assert interest[0]["recorded"] and interest[0]["method"] == "coverage" and interest[0]["topics"][0]["id"] == "t_icl"
         assert interest[0]["coverage"]["tier"] is None and interest[0]["coverage"]["nearest_covered"] is None
         assert interest[0]["topics"][0]["score"] >= 0.5 and interest[0]["pool"] >= 1

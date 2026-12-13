@@ -9,7 +9,7 @@ quotas:
 topics:
   - id: t_icl
     name: In-Context Learning
-    interest: { arxiv: 3, published: { count: 3, venues: [iclr, neurips, jmlr] } }
+    interest: { arxiv: 3, iclr+neurips+jmlr: 3 }
     description: Mechanisms and theory of learning from examples in the prompt.
     seeds:
       - arxiv:2601.98761

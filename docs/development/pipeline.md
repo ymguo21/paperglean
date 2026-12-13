@@ -87,8 +87,8 @@ topic (`membership.choose_topic`): a paper not screened yet to the topic with th
 a paper the Interest path screened to the topic its Screening placed it under (`screenings.topic_id`) when
 that topic is active, accepts the paper and has an Interest queue that picks from the paper's venue (any other
 topic could never show it), and otherwise to the highest probability. The venue is the Screening's queue's
-(`interest.arxiv`, or `interest.iclr` from before the published queue), or for `interest.published` the paper's
-own (`read.screened_venue`). `find_members` recomputes the Members
+(`interest.arxiv`, `interest.iclr`), or for a venue set (`interest.icml+colt`, `explore.jmlr+icml`) or an earlier
+`interest.published` row the paper's own (`read.screened_venue`). `find_members` recomputes the Members
 every run, keeping every accepting topic's probability in `run.accepted`. Screened Members stay Members: they
 are not screened again, but they count in the topic's coverage (below).
 
@@ -133,12 +133,11 @@ stage stores `regated` and checkpoints in the same transaction as its writes.
 
 `screen_slots` ages out feed papers past `arxiv_window_days`, then opens Interest Slots in profile Topic order
 and the order of each Topic's `interest` (`read.interest_queues`), followed by Explore Slots in profile venue
-order. A Topic has one Interest Slot per daily feed with a positive count (`interest.arxiv/<topic_id>`), drawing
-from its unread Members at that feed, and one for its published papers (`interest.published/<topic_id>`) while its
-published count is positive, drawing from its unread Members at every venue in `published.venues` as one pool:
-no venue has a share, the pick below ranks the whole pool, and each pick's `selection.venue` records its paper's
-venue. There is one Explore Slot per Explore set (`explore.colt`, `explore.jmlr+icml`), drawing from all the set's
-venues as one pool in the same way, its picks also recording their venue. Explore Slots draw from embedded papers that have never been screened and
+order. A Topic has one Interest Slot per positive entry in its `interest` (`interest.arxiv/<topic_id>`,
+`interest.jmlr/<topic_id>`, `interest.icml+colt/<topic_id>`), drawing from its unread Members at that feed, venue,
+or `+`-joined venue set as one pool: no venue in a set has a share, the pick below ranks the whole pool, and each
+pick's `selection.venue` records its paper's venue. There is one Explore Slot per Explore set (`explore.colt`,
+`explore.jmlr+icml`), drawing from all the set's venues as one pool in the same way, its picks also recording their venue. Explore Slots draw from embedded papers that have never been screened and
 are outside the Topics' Members and Seeds. A conference paper whose edition has in-venue signal enters when its
 edition percentile (step 3) is at least `select.explore_min_percentile` (0.9); every paper of an edition without
 in-venue signal (such as COLT) and every journal paper enters. Daily feeds have Interest Slots only.
@@ -327,7 +326,7 @@ second daily or extra run fails at once with "A daily run is already active".
 | `embedded` | int | Papers embedded in this run |
 | `embedding_cache_hits` | int | Of those, vectors reused from the shared cache |
 | `embedding_retries` | int | Retries the embedding client made |
-| `queues` | object | One entry per slot (`interest.<feed id>/<topic_id>`, `interest.published/<topic_id>` or `explore.<set>` for an Explore set such as `explore.jmlr+icml`; runs before the published queue have `interest.<venue>/<topic_id>`), see below |
+| `queues` | object | One entry per slot (`interest.<feed id>/<topic_id>`, `interest.<set>/<topic_id>` such as `interest.icml+colt/<topic_id>`, or `explore.<set>` such as `explore.jmlr+icml`; earlier runs may have `interest.published/<topic_id>`), see below |
 | `discovery` | object | `map`: the research map update (`status` is `rebuilt`, `current`, `too_small` or `failed`, with counts or `error`); `labels`: `{labeled, failed}` cluster labels. Each appears once its stage ran |
 | `llm` | object | `calls`, `tokens_in`, `tokens_cached`, `tokens_out` for screening and labels |
 | `llm_first_call` | object, optional | `tokens_in`, `tokens_cached`, `tokens_out` of the first attempt of the run's first screening that made an LLM call; set once |

@@ -8,7 +8,7 @@
    | Field | Default |
    |---|---|
    | `output_language` | `en` (English) or `zh` (Simplified Chinese): the language of card text and deep reads only; topics, constraints and cluster labels stay in English |
-   | each topic's `interest` | `{arxiv: 3, published: {count: 3, venues: [iclr, neurips, jmlr]}}` |
+   | each topic's `interest` | `{arxiv: 3, iclr+neurips+jmlr: 3}` |
    | `quotas.explore` | `{iclr: 2, neurips: 2, jmlr: 1}`: a count per conference or journal, or per set of them joined by `+` (`jmlr+natmi: 1`) that share it; a venue belongs to one set at most |
    | `tau_q` | 3 out of 5 |
 

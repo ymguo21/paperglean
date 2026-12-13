@@ -90,7 +90,7 @@ your approval first. No YAML by hand.
 | Shape | What you can change |
 |---|---|
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
-| **How much you see** | For each topic, how many arXiv and published papers a day, and the conferences and journals to pick the published ones from; Explore cards per venue or per set of venues, or Explore off; extra rounds on demand |
+| **How much you see** | For each topic, Interest cards per daily feed and per conference, journal or `+`-joined set of venues; Explore cards per venue or per set of venues, or Explore off; extra rounds on demand |
 | **What counts as good** | Your quality bar and written preferences for ML and for biology papers, calibrated against your own ratings and deep-read scores, for each kind separately; how a journal compares with the top ML conferences; how deep into each conference Explore reaches |
 | **How cards are chosen** | Diversity first, quality first or a balance of the two, for both paths at once; how strongly your Interest steers the picks; how long a card counts as recent; how many papers a slot may try |
 | **Your field** | Built-in profiles for machine learning and for AI in biology (single-cell, genomics), another field's profile as a plugin, or your own rubric |

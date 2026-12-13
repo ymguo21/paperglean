@@ -30,9 +30,9 @@ EXPLORE = "explore.jmlr"
 OUTPUT = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
 
-def _set_interest(profile, counts, venues=()):
-    """The profile with every topic's `interest` set to `counts` (`published` picking from `venues`)."""
-    interest = InterestQuota(counts=counts, venues=tuple(venues))
+def _set_interest(profile, counts):
+    """The profile with every topic's `interest` set to `counts`."""
+    interest = InterestQuota(counts=counts)
     return replace(profile, topics=tuple(replace(topic, interest=interest) for topic in profile.topics))
 
 
@@ -59,18 +59,18 @@ def _stored(db, run: DailyRun) -> dict:
 
 def test_open_queues_carries_failures_over_from_the_days_previous_run(inputs):
     _, profile = inputs
-    profile = _set_interest(profile, {"published": 1, "arxiv": 2}, ["jmlr", "iclr"])
+    profile = _set_interest(profile, {"jmlr+iclr": 1, "arxiv": 2})
     prior = {
         SLOT: {**QueueStats(quota=2).to_json(), "screened": 3, "cards": 2, "candidates": 4,
                "screen_failed": 1, "permanent_extract_failed": 2, "extract_failed": 3},
         "interest.removed/t_icl": QueueStats(quota=1, screen_failed=5).to_json(),
     }
     queues = open_queues(profile, prior)
-    # Feeds come first, then the published papers of every listed venue as one queue.
-    assert list(queues) == [SLOT, "interest.published/t_icl"]
+    # Profile order is preserved across the topic's queues.
+    assert list(queues) == ["interest.jmlr+iclr/t_icl", SLOT]
     # Only failures carry over; screenings are counted again from the day's screenings.
     assert queues[SLOT] == QueueStats(quota=2, screen_failed=1, permanent_extract_failed=2, extract_failed=2)
-    assert queues["interest.published/t_icl"] == QueueStats(quota=1)
+    assert queues["interest.jmlr+iclr/t_icl"] == QueueStats(quota=1)
 
 
 def test_open_queues_accepts_a_previous_run_stored_before_adjacent_was_counted(inputs):

@@ -47,7 +47,7 @@
    - After any of these: run `paperglean check`. It lists each plugin with its origin and what it registered, fails on a plugin that does not import, and warns about a declared variable that is unset. Then run `--dry-run` and compare titles, dates and decisions against the source before a `--limit N` trial and the full ingest. Built-in changes to PaperGlean itself still need offline fixture tests and `uv run python -m pytest`.
 
 Report the new-paper count and any source or embedding issues. Ingest adds papers to the pool for later `paperglean daily` screening.
-Ask whether to add the venue to `quotas.explore`, on its own (`natmeth: 2`) or in a set with other venues that share one count (`jmlr+natmeth: 2`; a venue belongs to one set at most), and to which topics' `interest.published.venues`. A topic picks its published papers from all its listed venues together, so adding a venue widens what its published count draws from without raising it; ask whether that count should change too. Show the proposed profile diff and get confirmation before writing.
+Ask whether to add the venue to `quotas.explore` and to which topics' `interest`, on its own (`natmeth: 2`) or in a set with other venues that share one count (`jmlr+natmeth: 2`; a venue belongs to one set at most in Explore and in each topic's `interest`). Adding a venue to an existing set widens what that set's count draws from without raising it; ask whether that count should change too. Show the proposed profile diff and get confirmation before writing.
 
 ## PubMed journals
 
@@ -84,5 +84,5 @@ A feed is collected by every `paperglean daily` run for each reader whose `profi
      <id>: {...}                 # the feed's options, if it has any
    ```
 
-   Give `<id>` its own count in the `interest` of each topic that should read it (`interest: {arxiv: 1, <id>: 1, published: {...}}`). Never list it in `published.venues` or `quotas.explore`, which reject feeds. A profile whose topic counts a feed that `feeds` does not list fails to load; `paperglean check` warns when a listed feed has no count in any active topic.
+   Give `<id>` its own count in the `interest` of each topic that should read it (`interest: {arxiv: 1, <id>: 1, iclr+icml: 3}`). Never join a feed with `+` or list it in `quotas.explore`, which reject feeds. A profile whose topic counts a feed that `feeds` does not list fails to load; `paperglean check` warns when a listed feed has no count in any active topic.
 4. After the next daily run, check `paperglean status`: a feed that failed is named with its error under `feed_errors` in `recent_runs`, while the run and the other feeds go on, and the next run retries it from the same date. Once the cause is fixed, `paperglean daily --force` retries it today and fills only the slots still short of their quota. On failure, run `paperglean check`.

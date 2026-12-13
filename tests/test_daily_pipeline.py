@@ -59,9 +59,9 @@ def _second_topic(topic):
     return replace(topic, id="t_second", seeds=tuple(f"title: Second seed {number}" for number in range(5)))
 
 
-def _set_interest(profile, counts, venues=()):
-    """The profile with every topic's `interest` set to `counts` (`published` picking from `venues`)."""
-    interest = InterestQuota(counts=counts, venues=tuple(venues))
+def _set_interest(profile, counts):
+    """The profile with every topic's `interest` set to `counts`."""
+    interest = InterestQuota(counts=counts)
     return replace(profile, topics=tuple(replace(topic, interest=interest) for topic in profile.topics))
 
 
@@ -646,12 +646,12 @@ def test_status_counts_only_on_topic_cards_toward_a_quota_and_reads_older_runs(t
 def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
     topic, = profile.active_topics
-    # Both topics list JMLR as a published venue with no daily count, so only an extra round picks from it.
+    # Neither topic counts JMLR daily, so only an extra round picks from it.
     profile = _set_interest(replace(
         profile, paths={"interest": True, "explore": True},
         topics=(topic, _second_topic(topic)),
         quotas={"explore": {"jmlr": 1}},
-    ), {"arxiv": 1, "published": 0}, ["jmlr"])
+    ), {"arxiv": 1, "jmlr": 0})
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
     def extract(_db, _client, _settings, paper_id, **_):
@@ -671,7 +671,7 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
             db.upsert_paper(_record(f"Second journal {number}", Bucket.JOURNAL, venue="JMLR"))
             db.upsert_paper(_record(f"Background journal {number}", Bucket.JOURNAL, venue="JMLR"))
         _background(db)
-        interest = RoundQuota(PathKind.INTEREST, "published", 2, "t_second")
+        interest = RoundQuota(PathKind.INTEREST, "jmlr", 2, "t_second")
         with pytest.raises(RuntimeError, match="run `paperglean daily` first"):
             run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
         assert db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
@@ -679,8 +679,8 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
         assert len(read_cards(db, profile, DAY)["cards"]) == 3
 
         stats = run_daily(db, settings, profile, Embeddings(), DAY, extra=True, gate_dir=gate_dir, quota=interest)
-        assert set(stats["queues"]) == {"interest.published/t_second"}
-        assert stats["queues"]["interest.published/t_second"]["cards"] == 2
+        assert set(stats["queues"]) == {"interest.jmlr/t_second"}
+        assert stats["queues"]["interest.jmlr/t_second"]["cards"] == 2
         # The round screens only its queue's Members: t_second's journal papers, which the profile's counts skip.
         assert (stats["topics"]["t_second"]["read"], stats["topics"]["t_icl"]["read"]) == (2, 0)
         assert stats["topics"]["t_second"]["unread"] == 3
@@ -691,7 +691,7 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
         assert [tuple(row) for row in db.conn.execute("""
             SELECT queue, queue_topic, COUNT(*) FROM screenings WHERE card_no > 3
             GROUP BY queue, queue_topic ORDER BY queue
-        """)] == [("explore.jmlr", None, 1), ("interest.published", "t_second", 2)]
+        """)] == [("explore.jmlr", None, 1), ("interest.jmlr", "t_second", 2)]
         assert len(read_cards(db, profile, DAY)["cards"]) == 6
         jobs = [row["job"] for row in db.conn.execute("SELECT job FROM runs ORDER BY id")]
         assert jobs == ["daily", "extra", "extra"]
@@ -700,7 +700,7 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
 @pytest.mark.parametrize("removed", [{}, {"arxiv": 0}])
 def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeypatch, tmp_path, removed):
     settings, profile = inputs
-    profile = _set_interest(profile, {"arxiv": 1, "published": 1}, ["jmlr"])
+    profile = _set_interest(profile, {"arxiv": 1, "jmlr": 1})
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
     def extract(_db, _client, _settings, paper_id, **_):
@@ -712,7 +712,7 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
-    edited = _set_interest(profile, {"published": 1, **removed}, ["jmlr"])
+    edited = _set_interest(profile, {"jmlr": 1, **removed})
     with Database(":memory:") as db:
         for number in range(3):
             db.upsert_paper(_record(f"arXiv {number}"))
@@ -720,24 +720,24 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
         _background(db)
         gate_dir = tmp_path / "gate"
         initial = run_daily(db, settings, profile, Embeddings(), DAY, gate_dir=gate_dir)
-        assert set(initial["queues"]) == {"interest.arxiv/t_icl", "interest.published/t_icl"}
+        assert set(initial["queues"]) == {"interest.arxiv/t_icl", "interest.jmlr/t_icl"}
         write_feedback(db, f"{DAY}/1", read=True, interest=4)
         cards = read_cards(db, profile, DAY)["cards"]
         assert len(cards) == 2
 
         extra = run_daily(db, settings, edited, Embeddings(), DAY, extra=True, gate_dir=gate_dir)
-        assert set(extra["queues"]) == {"interest.published/t_icl"}
-        assert extra["queues"]["interest.published/t_icl"]["cards"] == 2
+        assert set(extra["queues"]) == {"interest.jmlr/t_icl"}
+        assert extra["queues"]["interest.jmlr/t_icl"]["cards"] == 2
         after_extra = read_cards(db, edited, DAY)["cards"]
         assert len(after_extra) == 3
         assert after_extra[:2] == cards
         assert [tuple(row) for row in db.conn.execute("""
             SELECT queue, queue_topic, card_no FROM screenings WHERE card_no IS NOT NULL ORDER BY card_no
-        """)] == [("interest.arxiv", "t_icl", 1), ("interest.published", "t_icl", 2),
-                  ("interest.published", "t_icl", 3)]
+        """)] == [("interest.arxiv", "t_icl", 1), ("interest.jmlr", "t_icl", 2),
+                  ("interest.jmlr", "t_icl", 3)]
 
         forced = run_daily(db, settings, edited, Embeddings(), DAY, force=True, gate_dir=gate_dir)
-        assert set(forced["queues"]) == {"interest.published/t_icl"}
+        assert set(forced["queues"]) == {"interest.jmlr/t_icl"}
         assert forced["topics"]["t_icl"]["cards"] == 0
         assert read_cards(db, edited, DAY)["cards"] == after_extra
 
@@ -1027,7 +1027,7 @@ def test_render_scheduling_templates():
 
 
 @pytest.mark.parametrize(("argv", "message"), [
-    (["daily", "--quota", "interest.published=3"], "--quota needs --extra"),
+    (["daily", "--quota", "interest.jmlr=3"], "--quota needs --extra"),
     (["daily", "--extra", "--topic", "t_icl"], "--topic needs --quota"),
 ])
 def test_daily_quota_options_need_an_extra_round(argv, message, capsys):
