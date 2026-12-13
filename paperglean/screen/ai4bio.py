@@ -40,31 +40,42 @@ AI4BIO_PROFILE = ContributionProfile(
     ),
     card=(
         ("Reader: an AI researcher moving into biology reads the card to understand the paper's core and decide "
-         "whether to read the paper in depth. Explain the data, how they are measured and each biological term in a "
-         "few plain words where it first matters; do not explain ML basics. The `gist` says what this paper does in "
-         "terms of the biological question, with the computational approach in a few words."),
-        ("`background`: open with the biological question this paper works on, said concretely: what is given and "
-         "what is wanted. Then the data and how they are measured: what the assay measures and the unit of "
-         "observation, such as a cell, a perturbation, a sequence window, a gene or a variant, and the main source "
-         "of noise when the question turns on it. Then the existing approach this paper sets itself against, or the "
-         "two or three of them: how each works, in a clause, and where it gets stuck. Call an approach by the name "
-         "the field uses when the visible text gives one, written as the field writes it and never translated. A "
-         "reader who has never worked on this problem should finish this part knowing why it is not already solved."),
+         "whether to read the paper in depth; do not explain ML basics. Describe the data as an ML dataset in the "
+         "opening sentence of `background`: what one sample is, what its features are and what a value means, said "
+         "as what the number counts or measures in everyday words; a word such as count, read, signal, abundance or "
+         "expression level is not by itself an explanation. Explain a biological term, and each technical factor "
+         "the card names, such as a per-sample total or a batch, by what it means for the values, never by another "
+         "field term or by its literal translation in the output language; the term may stay in English beside "
+         "that explanation. Once a value or term is explained, keep using the same plain words for it in every "
+         "part, rather than switching back to the field word."),
+        ("In the `gist`, the first sentence names the one problem that this paper's main change acts on, with the "
+         "data said in a few plain words inside it, explained as in `background`. The second sentence says, in ML "
+         "terms, what this paper changes in the model, the data or the evaluation to act on that problem, stated "
+         "in full rather than by the kind of model it is, and in a clause why the problem then stops."),
+        ("`background`: open with one sentence that gives the biological question this paper works on, said "
+         "concretely: what is given, with the data described in a clause of that same sentence, and what is wanted. "
+         "From the second sentence on, the existing approach this paper sets itself against, or the two or three of "
+         "them: how each works, in a clause, and where it gets stuck, in the same sentence. Name a source of noise only when the gap "
+         "turns on it, inside the sentence that states the gap. Call an approach by the name the field uses when "
+         "the visible text gives one, written as the field writes it and never translated. A reader who has never "
+         "worked on this problem should finish this part knowing why it is not already solved."),
         ("`idea`: what this paper does instead, whether a method, a model, an evaluation design or a resource, set "
          "against that approach, and why that removes the sticking point; give the reason, not a list of steps. "
          "Then the single design choice it rests on, such as a modelling step, a split or a baseline, and stop "
          "there."),
-        ("`result`: the main result with its key number, what it is compared against, including the simplest "
+        ("`result`: the main result with its key number when the visible text gives one, what it is compared against, including the simplest "
          "baseline when the visible text gives one (such as predicting no change from control, the mean of the "
          "training data or a linear model), and the data it was measured on; take it from the setting the paper's "
          "own claim leads with. Then what this changes: the biological question it makes answerable, the analysis "
          "practice it revises or what the resource makes possible."),
-        ("`evidence`: two or three sentences on what the main result rests on: its evidence level, by the names "
-         "below, with the group or dataset held out; the kinds of method it is compared against, such as simple "
-         "baselines, models trained from scratch on the task data, the field's standard methods or models of the "
-         "same kind; and whether laboratory validation checked its predictions, with the assay and the number of "
-         "cases. When the visible text describes no laboratory validation, say in a clause that the evidence is "
-         "computational. Leave the key number to `result`."),
+        ("`evidence`: two or three plain sentences. First, what the model or method was trained or fitted on, what "
+         "it was tested on and how the test data differ from the training data, with the English name of the "
+         "evidence level in parentheses after that description; for an evaluation or a resource, the data the "
+         "methods were compared or run on. Then what it is compared against, such as simple baselines, models "
+         "trained from scratch on the task data, the field's standard methods or models of the same kind. Last, "
+         "whether laboratory validation checked its predictions, with the assay and the number of cases, or, when "
+         "the visible text describes none, a clause saying the evidence is computational. Leave the key number to "
+         "`result`."),
         ("Evidence levels: `benchmark split`, a random or standard split of established datasets; `held-out group`, "
          "a test on a biological group absent from training, such as unseen perturbations, cell types, donors, "
          "technologies, chromosomes, sequence families or individuals; `independent dataset`, data from another "
@@ -73,8 +84,8 @@ AI4BIO_PROFILE = ContributionProfile(
          "assays or targeted perturbation screens, outside the data the model was trained and tested on; "
          "`prospective assay`, new laboratory measurements made to test predictions fixed beforehand. The first "
          "three are computational evidence and the last two laboratory validation; a test split of the training "
-         "data is computational evidence even though a laboratory measured it. Name the highest level the main "
-         "result reaches, keeping the name in English."),
+         "data is computational evidence even though a laboratory measured it. The name in parentheses is the "
+         "highest level the main result reaches."),
         ("Read `background`, `idea` and `result` by the contribution type. For a `Computational method`, the existing "
          "approach is the earlier method for this task, and the result is the gain at the evidence level its use "
          "needs. For a `Foundation model`, it is what models trained for one task cannot do; the idea is the "
