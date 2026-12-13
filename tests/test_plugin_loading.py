@@ -72,7 +72,7 @@ def _files(**files):
 VENUE = '''
 from paperglean.plugin import journal
 
-@journal("{id}", name="{name}", env=({env}))
+@journal("{id}", name="{name}", route="ml", env=({env}))
 def fetch(ctx):
     yield from ()
 '''
@@ -109,7 +109,7 @@ def test_a_broken_entry_point_is_skipped_and_its_partial_registrations_undone(in
     installed("broken-dist", "broken", "broken_plugin", '''
         from paperglean.plugin import fetcher, journal
 
-        @journal("halfj", name="Half")
+        @journal("halfj", name="Half", route="ml")
         def fetch(ctx):
             yield from ()
 
@@ -133,7 +133,7 @@ def test_a_broken_plugin_file_keeps_nothing_it_registered():
     _files(half='''
         from paperglean.plugin import journal
 
-        @journal("halfj", name="Half")
+        @journal("halfj", name="Half", route="ml")
         def fetch(ctx):
             yield from ()
 
@@ -187,7 +187,9 @@ def test_declared_variables_reach_settings_env_from_dotenv_and_process(monkeypat
         assert settings.env["KEYJ_TOKEN"] == "from-process"
         assert "UNDECLARED_KEY" not in settings.env
         assert registry.get("keyj").env == ("KEYJ_TOKEN", "LIB_API_KEY")
-        assert set(plugins.declared_env()) == {"LIB_API_KEY", "KEYJ_TOKEN"}
+        assert set(plugins.declared_env()) == {
+            "LIB_API_KEY", "KEYJ_TOKEN", "NCBI_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        }  # NCBI_API_KEY: PubMed; the AWS keys: the biorxiv fetcher
         assert [item.name for item in plugins.declared_env()["LIB_API_KEY"]] == ["lib_pdf", "keyj"]
     finally:
         fetchers.unregister_fetcher("lib_pdf")
@@ -198,12 +200,12 @@ def test_invalid_variable_names_are_rejected(env):
     with pytest.raises(ValueError, match="env"):
         fetchers.register_fetcher("bad_env_pdf", lambda ctx: None, env=env)
     with pytest.raises(ValueError, match="env"):
-        register(VenueSpec(id="badenv", name="Bad env", bucket="journal", fetch=lambda ctx: iter(()), env=env))
+        register(VenueSpec(id="badenv", name="Bad env", bucket="journal", fetch=lambda ctx: iter(()), route="ml", env=env))
     assert "bad_env_pdf" not in fetchers.registered_fetchers() and registry.get("badenv") is None
 
 
 def test_a_single_name_and_duplicates_are_accepted():
-    spec = register(VenueSpec(id="onekey", name="One key", bucket="journal", fetch=lambda ctx: iter(()),
+    spec = register(VenueSpec(id="onekey", name="One key", bucket="journal", fetch=lambda ctx: iter(()), route="ml",
                               env="ONE_KEY"))
     assert spec.env == ("ONE_KEY",)
     fetchers.register_fetcher("twice_pdf", lambda ctx: None, env=["A_KEY", "A_KEY"])
@@ -264,7 +266,7 @@ def test_cli_ingests_a_venue_from_an_installed_package(installed, capsys):
         from datetime import date
         from paperglean.plugin import Record, journal
 
-        @journal("feedj", name="Feed Journal", hosts={"feed.example": 1.0}, env=("FEED_KEY",))
+        @journal("feedj", name="Feed Journal", route="ml", hosts={"feed.example": 1.0}, env=("FEED_KEY",))
         def fetch(ctx):
             items = ctx.client.get("https://feed.example/list", headers={"X-Key": ctx.env["FEED_KEY"]}).json()
             for item in items:
@@ -315,13 +317,13 @@ def test_paper_server_loads_its_own_entry_point_group_and_declared_keys(installe
                                                                            env="PG_KEY"))
     home = tmp_path / "server"
     home.mkdir()
-    (home / ".env").write_text(f"SERVER_LIB_KEY={SECRET}\nPAPER_FETCH_ORDER=server_lib_pdf,s2_pdf\n")
+    (home / ".env").write_text(f"SERVER_LIB_KEY={SECRET}\nPAPER_FETCH_ORDER_ML=server_lib_pdf,s2_pdf\n")
     try:
         assert standalone.load_server_plugins(home) == []
         assert "pg_only_pdf" not in fetchers.registered_fetchers()
         env = paper_config.load_env(home / ".env")
         assert env["SERVER_LIB_KEY"] == SECRET
-        assert standalone.fetch_order(home) == ("server_lib_pdf", "s2_pdf")
+        assert standalone.fetch_routes(home)["ml"] == ("server_lib_pdf", "s2_pdf")
         assert standalone._settings(home).env["SERVER_LIB_KEY"] == SECRET
         assert standalone._plugin_report({}) == [{
             "origin": "server-fetch 1.0 (entry point lib)", "registered": ["fetcher server_lib_pdf"],
@@ -349,7 +351,7 @@ def test_paper_server_check_reports_plugins_and_key_presence_only(installed, tmp
     monkeypatch.setattr(mcp_server, "build_server", lambda service, **_: Broken())
     try:
         standalone.load_server_plugins(home)
-        assert standalone._check(home, SimpleNamespace(ref="arxiv:1706.03762")) == 1
+        assert standalone._check(home, SimpleNamespace(ref="arxiv:1706.03762", route="ml")) == 1
     finally:
         fetchers.unregister_fetcher("server_lib2_pdf")
     output = capsys.readouterr().out

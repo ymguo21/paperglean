@@ -512,7 +512,7 @@ def test_daily_records_selections_and_reports_explore_hit_rates(monkeypatch, tmp
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr(
         "paperglean.daily.extract_paper",
-        lambda _db, _client, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),
+        lambda _db, _client, _settings, paper_id, **_: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),
     )
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     with Database(":memory:") as db:
@@ -635,7 +635,7 @@ def test_provider_outages_leave_papers_eligible_and_fail_the_run(monkeypatch, tm
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr(
         "paperglean.daily.extract_paper",
-        lambda _db, _client, _settings, paper_id: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),
+        lambda _db, _client, _settings, paper_id, **_: Extraction(paper_id=paper_id, method=ExtractionMethod.HTML),
     )
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
     with Database(":memory:") as db:

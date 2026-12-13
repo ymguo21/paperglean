@@ -33,10 +33,13 @@ def card_lookup(ref: Ref, user: str | None) -> tuple[Ref, dict, str | None]:
     with Database.read_only(path) as db:
         paper_id = db.card_paper_id(ref.value)
         paper = db.paper_links(paper_id)
+        more = db.paper_source_ids(paper_id) if paper is not None else {}
     if paper is None:
         raise CardNotFound(f"No card matches {ref.value}")
     ids = {kind: value for kind, value in (
         ("arxiv", paper.arxiv_id), ("doi", paper.doi), ("openreview", paper.openreview_id),
+        ("pmid", more.get("pmid")),
     ) if value}
     kind, value = next(iter(ids.items()), ("title", paper.title))
+    ids.update({name: more[name] for name in ("pmcid", "preprint_doi") if name in more})
     return Ref(kind, value), ids, paper.pdf_url

@@ -50,6 +50,18 @@ def test_export_writes_the_project(exported):
     assert json.loads((target / "EXPORT.json").read_text())["commit"] == summary["commit"]
 
 
+def test_export_carries_both_routes_and_the_ncbi_key(exported):
+    from paperglean.papers.config import DEFAULT_FETCH_ROUTES
+
+    target, _ = exported
+    env = (target / ".env.example").read_text()
+    for route, order in DEFAULT_FETCH_ROUTES.items():
+        assert f"# PAPER_FETCH_ORDER_{route.upper()}={','.join(order)}\n" in env
+    assert "NCBI_API_KEY=\n" in env and "PAPER_FETCH_ORDER=" not in env
+    assert {"pmc.py", "pubmed.py", "jats.py"} <= {path.name for path in (target / "paper_server").glob("*.py")}
+    assert "--route ai4bio" in (target / "AGENTS.md").read_text()
+
+
 def test_export_pins_every_distribution_and_names_the_entry_point(exported):
     target, _ = exported
     project = tomllib.loads((target / "pyproject.toml").read_text())["project"]

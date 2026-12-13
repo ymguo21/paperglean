@@ -11,11 +11,11 @@ import inspect
 
 from paperglean import plugin
 
-API_VERSION = 1
+API_VERSION = 2
 NAMES = [
     "API_VERSION", "Bucket", "DecisionType", "Document", "ExtractionError", "FetchContext", "IngestContext", "Record",
     "SourceRecord", "TransientPDFError", "VenueSpec", "conference", "crossref_journal", "fetcher", "journal",
-    "openreview_venue", "pmlr_venue", "register",
+    "openreview_venue", "pmlr_venue", "pubmed_journal", "register",
     "EmbeddingClient", "EmbeddingContext", "EmbeddingError", "EmbeddingRateLimitError", "HttpEmbeddingClient",
     "embedding_provider", "normalize_vectors",
     "SearchContext", "SourceError", "search_source",
@@ -29,27 +29,30 @@ FUNCTIONS = {
     "llm_backend": ["name", "*options=None", "*needs_api_key=True", "*env=()"],
     "register_profile": ["profile"],
     "register_rubric": ["rubric"],
-    "conference": ["id", "*name", "*hosts=None", "*options=None", "*editions=None",
+    "conference": ["id", "*name", "*route", "*hosts=None", "*options=None", "*editions=None",
                    "*default_decision=<DecisionType.UNTIERED: 'untiered'>", "*env=()"],
-    "journal": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
-    "feed": ["id", "*name", "*hosts=None", "*options=None", "*env=()"],
-    "fetcher": ["name", "*hosts=None", "*env=()", "*description=''"],
+    "journal": ["id", "*name", "*route", "*hosts=None", "*options=None", "*env=()"],
+    "feed": ["id", "*name", "*route", "*hosts=None", "*options=None", "*env=()"],
+    "fetcher": ["name", "*hosts=None", "*env=()", "*description=''", "*version=None"],
     "register": ["spec"],
     "search_source": ["name", "*description=''", "*hosts=None", "*env=()"],
-    "crossref_journal": ["id", "name", "issn", "*types=('journal-article',)", "*origin='builtin'"],
+    "crossref_journal": ["id", "name", "issn", "*route", "*types=('journal-article',)", "*origin='builtin'"],
     "openreview_venue": ["id", "name", "*venue_id='{name}.cc/{year}/Conference'", "*rating_field=None",
-                         "*origin='builtin'"],
-    "pmlr_venue": ["id", "name", "match", "*decision=<DecisionType.UNTIERED: 'untiered'>", "*origin='builtin'"],
+                         "*route='ml'", "*origin='builtin'"],
+    "pmlr_venue": ["id", "name", "match", "*decision=<DecisionType.UNTIERED: 'untiered'>", "*route='ml'",
+                   "*origin='builtin'"],
+    "pubmed_journal": ["id", "name", "abbreviation", "*pdf_url=None", "*query=None", "*route='ai4bio'",
+                       "*origin='builtin'"],
 }
 CLASSES = {
     "Record": {
         "fields": ["title", "abstract", "url", "paper_date", "authors=", "pdf_url=", "doi=", "arxiv_id=",
                    "openreview_id=", "source_id=", "decision_raw=", "decision_type=", "rating_mean=",
-                   "article_type=", "venue_year=", "raw="],
+                   "article_type=", "venue_year=", "raw=", "pmid=", "pmcid=", "preprint_doi="],
         "members": {"to_source_record": ["spec", "ctx", "*default_decision=None"]},
     },
     "VenueSpec": {
-        "fields": ["id", "name", "bucket", "fetch", "editions=", "hosts=", "options=", "origin=", "env="],
+        "fields": ["id", "name", "bucket", "fetch", "editions=", "hosts=", "options=", "origin=", "env=", "route="],
         "members": {"kind": "property", "validate_options": ["raw"]},
     },
     "IngestContext": {
@@ -58,7 +61,7 @@ CLASSES = {
         "members": {"client": "property", "count": ["name", "amount=1"], "close": []},
     },
     "FetchContext": {
-        "fields": ["client", "record", "settings"],
+        "fields": ["client", "record", "settings", "route=", "figures="],
         "members": {"env": "property", "resolved_arxiv_id": "property", "arxiv_id": [],
                     "download": ["url", "missing", "*headers=None"]},
     },
@@ -66,7 +69,7 @@ CLASSES = {
         "fields": ["source", "keywords", "since=", "env=", "max_results="],
         "members": {"client": "property", "record": ["*title", "*url", "fields"], "close": []},
     },
-    "Document": {"fields": ["source", "markdown", "pdf=", "pages="], "members": {}},
+    "Document": {"fields": ["source", "markdown", "pdf=", "pages=", "version=", "jats="], "members": {}},
     "EmbeddingContext": {
         "fields": ["provider", "model", "dimensions", "api_key=", "base_url=", "options=", "env="],
         "members": {},
@@ -83,8 +86,8 @@ CLASSES = {
     "Rubric": {"fields": ["name", "template", "schema", "profiles", "validate=", "origin="], "members": {}},
     "SourceRecord": {
         "fields": ["title", "abstract", "authors", "paper_date", "bucket", "url", "pdf_url=", "arxiv_id=", "doi=",
-                   "openreview_id=", "venue=", "venue_year=", "decision_raw=", "decision_type=", "rating_mean=",
-                   "source", "source_id", "s2_id=", "openalex_id=", "citation_count=", "article_type=", "raw="],
+                   "openreview_id=", "pmid=", "pmcid=", "preprint_doi=", "venue=", "venue_year=", "decision_raw=",
+                   "decision_type=", "rating_mean=", "source", "source_id", "s2_id=", "openalex_id=", "citation_count=", "article_type=", "raw="],
         "members": {},
     },
 }

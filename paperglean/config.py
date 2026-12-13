@@ -21,6 +21,7 @@ from paperglean.settings import registry as sections
 if TYPE_CHECKING:
     from paperglean.deep_read_settings import DeepReadSettings
     from paperglean.discovery_settings import DiscoverySettings
+    from paperglean.fulltext_settings import FulltextSettings
     from paperglean.embed.settings import EmbeddingSettings
     from paperglean.gate_settings import GateSettings
     from paperglean.interest_settings import InterestSettings
@@ -80,7 +81,7 @@ class Settings:
     llm: "LLMSettings"
     screening: "ScreeningSettings"  # selected rubric and extra contribution profiles
     pdf: PDFSettings
-    fetch_order: tuple[str, ...]  # `fulltext.order`
+    fulltext: "FulltextSettings"  # each route's full-text fetchers (`fulltext.ml`, `fulltext.ai4bio`), `retry_days`
     search_sources: tuple[str, ...]  # `search.sources`
     web_port: int  # `web.port`
     deep_read: "DeepReadSettings"  # skills deep-read conversations use
@@ -88,6 +89,11 @@ class Settings:
     select: "SelectSettings"  # how the Interest path picks the next Member to screen
     env: Mapping[str, str] = field(repr=False)
     warnings: tuple[str, ...] = ()  # ignored keys in settings.yaml, reported by `paperglean check`
+
+    @property
+    def fetch_routes(self) -> Mapping[str, tuple[str, ...]]:
+        """Each full-text route's fetchers, as the paper tools read them (`PaperSettings.fetch_routes`)."""
+        return self.fulltext.routes
 
     def require_llm_model(self) -> str:
         return self.llm.require_model()

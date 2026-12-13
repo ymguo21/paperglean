@@ -34,14 +34,15 @@ Exclude:
 
 1. **Split facets:** break `description` into 2–4 facets (one sentence each).
 2. **Gather 15–25 candidates:**
-   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|arxiv|openreview|openalex`; `paperglean check` lists the sources `search.sources` enables, including ones plugins add, such as the optional PubMed plugin for biomedical topics).
+   - Search with 2–3 keyword sets per facet using your own tools or [PaperGlean's paper tools](../AGENTS.md#paper-tools) (e.g., `paperglean paper search s2|arxiv|openreview|openalex|pubmed`, with `pubmed` for biology and biomedical topics; `paperglean check` lists the sources `search.sources` enables, including ones plugins add).
    - From 1–2 recognized landmark papers, inspect citing and similar papers (e.g., `paperglean paper citations <ref>`, `paperglean paper similar <ref>...`).
    - Add user-specified must-include papers directly.
 3. **Screen abstracts:** read each candidate's title and abstract; log facet, year, venue, citations, on-target status, and exclusion reason (if excluded).
 4. **Select 5–8 seeds** meeting all Section 3 criteria.
 5. **Verify identifiers** (never write IDs from memory): run `paperglean paper show` on each seed; it resolves refs exactly as `paperglean check` does.
    - With arXiv ID: `paperglean paper show arxiv:<id>` must return the intended title; record `arxiv:<id>`.
-   - Without arXiv ID: `paperglean paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, Semantic Scholar, then OpenAlex; requires an exact normalized-title match with an abstract).
+   - Without arXiv ID but with a DOI (journal articles, bioRxiv preprints): `paperglean paper show doi:<doi>` must return the intended title; record `doi:<doi>` (resolved via Semantic Scholar, then OpenAlex).
+   - With neither: `paperglean paper show title:"<exact title>"` must succeed; record the printed title as `title:` (resolved via arXiv, OpenReview, Semantic Scholar, then OpenAlex; requires an exact normalized-title match with an abstract).
 6. **Write the proposal** (Section 5).
 
 ## 5. Proposal output

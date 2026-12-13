@@ -127,6 +127,10 @@ def test_opening_an_older_database_adds_the_selection_column(tmp_path):
         # A database from before versioning has neither column; later steps add the topic a Card was moved to.
         db.conn.execute("ALTER TABLE screenings DROP COLUMN selection_json")
         db.conn.execute("ALTER TABLE screenings DROP COLUMN relabeled_topic")
+        for index in ("papers_doi", "papers_preprint_doi", "papers_pmid", "papers_openreview_id"):
+            db.conn.execute(f"DROP INDEX {index}")  # and version 8 the paper identifiers
+        for column in ("pmid", "pmcid", "preprint_doi"):
+            db.conn.execute(f"ALTER TABLE papers DROP COLUMN {column}")
         db.conn.execute("PRAGMA user_version = 0")
     with Database(path) as db, Database(path) as again:
         columns = [row["name"] for row in again.conn.execute("PRAGMA table_info(screenings)")]

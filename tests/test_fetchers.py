@@ -15,7 +15,7 @@ from paperglean.config import ConfigError, load_settings
 from paperglean.extract.sections import extract_paper
 from paperglean.models import Bucket, SourceRecord, Status
 from paperglean.papers import arxiv, fetchers, openalex, s2, standalone
-from paperglean.papers.config import DEFAULT_FETCH_ORDER, PaperSettings
+from paperglean.papers.config import DEFAULT_FETCH_ROUTES, PaperSettings
 from paperglean.papers.fetchers import Document, register_fetcher, registered_fetchers, unregister_fetcher
 from paperglean.papers.fulltext import documents, http_client, is_transient
 from paperglean.paths import user_paths
@@ -61,13 +61,18 @@ def run(paper: SourceRecord, *, order=None, env=None, settings=None):
     settings = settings or PaperSettings(env=env or {})
     failures = {}
     with http_client(settings) as client:
-        found = list(documents(client, paper, settings, failures, order=order))
+        found = list(documents(client, paper, settings, failures, route="ml", order=order))
     return found, failures
 
 
+def ml_only(*names):
+    return PaperSettings(fetch_routes={"ml": names, "ai4bio": DEFAULT_FETCH_ROUTES["ai4bio"]})
+
+
 def test_builtin_fetchers_register_in_default_order():
-    assert registered_fetchers() == DEFAULT_FETCH_ORDER
-    assert PaperSettings().fetch_order == DEFAULT_FETCH_ORDER
+    assert registered_fetchers()[:6] == DEFAULT_FETCH_ROUTES["ml"]
+    assert set(DEFAULT_FETCH_ROUTES["ai4bio"]) <= set(registered_fetchers())
+    assert PaperSettings().fetch_routes == DEFAULT_FETCH_ROUTES
 
 
 @pytest.mark.parametrize("name", ["Bad", "1st", "with-dash", "", "arxiv_html"])
@@ -86,7 +91,7 @@ def test_order_decides_which_source_wins_and_skips_unlisted_fetchers(remote):
     assert [document.source for document in found] == ["s2_pdf", "venue_pdf"]
     assert failures == {} and not html.called
 
-    found, _ = run(paper, settings=PaperSettings(fetch_order=("venue_pdf",)))
+    found, _ = run(paper, settings=ml_only("venue_pdf"))
     assert [document.source for document in found] == ["venue_pdf"]
     assert venue.call_count == 2 and mirror.call_count == 1 and not html.called
 
@@ -96,10 +101,10 @@ def test_title_lookup_waits_for_an_arxiv_fetcher(remote):
     remote.get(VENUE_PDF).respond(200, content=make_pdf())
     remote.get(S2_PDF).respond(200, content=make_pdf())
     paper = record(raw={"venue_pdf": VENUE_PDF, "s2_pdf": S2_PDF})
-    settings = PaperSettings(fetch_order=("venue_pdf", "arxiv_html", "arxiv_pdf"))
+    settings = ml_only("venue_pdf", "arxiv_html", "arxiv_pdf")
     failures = {}
     with http_client(settings) as client:
-        first = next(documents(client, paper, settings, failures))
+        first = next(documents(client, paper, settings, failures, route="ml"))
     assert first.source == "venue_pdf" and not lookup.called
 
     found, failures = run(record(raw={"venue_pdf": "https://venue.test/missing.pdf", "s2_pdf": S2_PDF}),
@@ -151,7 +156,8 @@ def test_buggy_fetcher_is_transient_and_the_chain_continues(register, remote, ca
 
 def test_screening_retries_a_paper_whose_fetcher_crashed(register, remote):
     register("test_broken", lambda ctx: 1 / 0)
-    settings = replace(load_settings(), fetch_order=("test_broken",))
+    settings = load_settings()
+    settings = replace(settings, fulltext=replace(settings.fulltext, routes={"ml": ("test_broken",), "ai4bio": ()}))
     with Database(":memory:") as db, http_client(settings) as client:
         paper_id = db.upsert_paper(record(source="journal"))
         db.set_status(paper_id, Status.EMBEDDED)
@@ -289,22 +295,27 @@ def test_openalex_skips_pdfs_an_earlier_fetcher_tried(remote):
 # Settings
 
 
-def test_settings_default_and_user_fetch_order():
-    assert load_settings().fetch_order == DEFAULT_FETCH_ORDER
-    user_paths().user_settings.write_text("fulltext:\n  order: [openalex_pdf, arxiv_pdf]\n")
-    assert load_settings().fetch_order == ("openalex_pdf", "arxiv_pdf")
-    assert load_settings(shared_only=True).fetch_order == DEFAULT_FETCH_ORDER
+def test_settings_default_and_user_fetch_routes():
+    settings = load_settings()
+    assert dict(settings.fetch_routes) == dict(DEFAULT_FETCH_ROUTES) and settings.fulltext.retry_days == 56
+    user_paths().user_settings.write_text("fulltext:\n  ai4bio: [openalex_pdf, arxiv_pdf]\n  retry_days: 30\n")
+    settings = load_settings()
+    assert settings.fetch_routes["ai4bio"] == ("openalex_pdf", "arxiv_pdf") and settings.fulltext.retry_days == 30
+    assert settings.fetch_routes["ml"] == DEFAULT_FETCH_ROUTES["ml"]
+    assert dict(load_settings(shared_only=True).fetch_routes) == dict(DEFAULT_FETCH_ROUTES)
 
 
-@pytest.mark.parametrize(("order", "message"), [
-    ("[arxiv_pdf, unknown_pdf]", r"fulltext\.order: Unknown full-text fetcher 'unknown_pdf'; registered fetchers: arxiv_html, "),
-    ("[arxiv_pdf, arxiv_pdf]", r"fulltext\.order: lists fetcher 'arxiv_pdf' more than once"),
-    ("[]", r"fulltext\.order: must be a nonempty list"),
-    ("arxiv_pdf", r"fulltext\.order: must be a nonempty list"),
-    ("[1]", r"fulltext\.order: must list fetcher names"),
+@pytest.mark.parametrize(("value", "message"), [
+    ("ml: [arxiv_pdf, unknown_pdf]", r"fulltext\.ml: Unknown full-text fetcher 'unknown_pdf'; registered fetchers: arxiv_html, "),
+    ("ai4bio: [pmc, pmc]", r"fulltext\.ai4bio: lists fetcher 'pmc' more than once"),
+    ("ml: []", r"fulltext\.ml: must be a nonempty list"),
+    ("ai4bio: pmc", r"fulltext\.ai4bio: must be a nonempty list"),
+    ("ml: [1]", r"fulltext\.ml: must list fetcher names"),
+    ("order: [arxiv_pdf]", r"fulltext contains unknown parameters: order"),
+    ("retry_days: -1", r"fulltext\.retry_days"),
 ])
-def test_settings_reject_invalid_fetch_order(order, message):
-    user_paths().user_settings.write_text(f"fulltext:\n  order: {order}\n")
+def test_settings_reject_invalid_fetch_routes(value, message):
+    user_paths().user_settings.write_text(f"fulltext:\n  {value}\n")
     with pytest.raises(ConfigError, match=message):
         load_settings()
 
@@ -323,14 +334,16 @@ def test_fetch_via_runs_only_the_named_fetchers(remote, capsys, tmp_path):
     html = remote.get("https://arxiv.org/html/1706.03762").respond(200, content=b"<article><p>HTML</p></article>")
     remote.get("https://arxiv.org/pdf/1706.03762").respond(200, content=make_pdf())
     target = tmp_path / "out"
-    assert main(["paper", "fetch", "arxiv:1706.03762", "--via", "arxiv_pdf", "--via", "arxiv_html",
+    assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--via", "arxiv_pdf", "--via", "arxiv_html",
                  "--out", str(target)]) == 0
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == meta["figure_source"] == "arxiv_pdf"
+    assert (meta["route"], meta["text_version"]) == ("ml", "preprint")
     assert not html.called
     capsys.readouterr()
 
-    assert main(["paper", "fetch", "arxiv:1706.03762", "--via", "nope", "--out", str(tmp_path / "x")]) == 1
+    assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--via", "nope",
+                 "--out", str(tmp_path / "x")]) == 1
     assert "via: Unknown full-text fetcher 'nope'" in capsys.readouterr().err
     assert not (tmp_path / "x").exists()
 
@@ -343,22 +356,26 @@ def test_fetch_records_an_arxiv_id_found_by_title(remote, tmp_path):
     remote.get("https://arxiv.org/pdf/1706.03762v7").respond(404)
     paper = record(title="Attention Is All You Need")
     metadata = {"ids": {}}
-    fetch(paper, metadata, PaperSettings(fetch_order=("arxiv_html", "arxiv_pdf")), tmp_path)
+    fetch(paper, metadata, ml_only("arxiv_html", "arxiv_pdf"), tmp_path, route="ml")
     assert metadata["ids"]["arxiv"] == "1706.03762v7"
     assert json.loads((tmp_path / "meta.json").read_text())["ids"]["arxiv"] == "1706.03762v7"
 
 
-def test_paper_server_fetch_order(tmp_path, monkeypatch):
-    assert standalone.fetch_order(tmp_path) == DEFAULT_FETCH_ORDER
-    (tmp_path / ".env").write_text("PAPER_FETCH_ORDER= openalex_pdf , s2_pdf\nOPENALEX_API_KEY=offline-key\n")
-    assert standalone.fetch_order(tmp_path) == ("openalex_pdf", "s2_pdf")
+def test_paper_server_fetch_routes(tmp_path, monkeypatch):
+    assert standalone.fetch_routes(tmp_path) == dict(DEFAULT_FETCH_ROUTES)
+    (tmp_path / ".env").write_text("PAPER_FETCH_ORDER_AI4BIO= pmc , s2_pdf\nOPENALEX_API_KEY=offline-key\n")
+    assert standalone.fetch_routes(tmp_path) == {"ml": DEFAULT_FETCH_ROUTES["ml"], "ai4bio": ("pmc", "s2_pdf")}
     settings = standalone._settings(tmp_path)
-    assert settings.fetch_order == ("openalex_pdf", "s2_pdf") and settings.env["OPENALEX_API_KEY"] == "offline-key"
+    assert settings.fetch_routes["ai4bio"] == ("pmc", "s2_pdf") and settings.env["OPENALEX_API_KEY"] == "offline-key"
+    monkeypatch.setenv("PAPER_FETCH_ORDER_ML", "arxiv_pdf")
+    assert standalone.fetch_routes(tmp_path)["ml"] == ("arxiv_pdf",)
+    monkeypatch.setenv("PAPER_FETCH_ORDER_ML", "arxiv_pdf,unknown_pdf")
+    with pytest.raises(ValueError, match=r"PAPER_FETCH_ORDER_ML: Unknown full-text fetcher 'unknown_pdf'"):
+        standalone.fetch_routes(tmp_path)
+    monkeypatch.delenv("PAPER_FETCH_ORDER_ML")
     monkeypatch.setenv("PAPER_FETCH_ORDER", "arxiv_pdf")
-    assert standalone.fetch_order(tmp_path) == ("arxiv_pdf",)
-    monkeypatch.setenv("PAPER_FETCH_ORDER", "arxiv_pdf,unknown_pdf")
-    with pytest.raises(ValueError, match=r"PAPER_FETCH_ORDER: Unknown full-text fetcher 'unknown_pdf'"):
-        standalone.fetch_order(tmp_path)
+    with pytest.raises(ValueError, match="PAPER_FETCH_ORDER: replaced by PAPER_FETCH_ORDER_ML and PAPER_FETCH_ORDER_AI4BIO"):
+        standalone.fetch_routes(tmp_path)
 
 
 # Fetcher plugins
@@ -398,10 +415,12 @@ def test_shared_plugin_fetcher_runs_in_paper_fetch_and_settings(remote, capsys, 
     remote.get("https://lib.example/1706.03762.pdf").respond(200, content=make_pdf())
     target = tmp_path / "out"
     try:
-        assert main(["paper", "fetch", "arxiv:1706.03762", "--via", "lib_pdf", "--out", str(target)]) == 0
-        assert json.loads((target / "meta.json").read_text())["text_source"] == "lib_pdf"
-        user_paths().user_settings.write_text("fulltext:\n  order: [lib_pdf, arxiv_pdf]\n")
-        assert load_settings(credentials=False).fetch_order == ("lib_pdf", "arxiv_pdf")
+        assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--via", "lib_pdf",
+                     "--out", str(target)]) == 0
+        meta = json.loads((target / "meta.json").read_text())
+        assert (meta["text_source"], meta["text_version"]) == ("lib_pdf", None)
+        user_paths().user_settings.write_text("fulltext:\n  ml: [lib_pdf, arxiv_pdf]\n")
+        assert load_settings(credentials=False).fetch_routes["ml"] == ("lib_pdf", "arxiv_pdf")
     finally:
         unregister_fetcher("lib_pdf")
     capsys.readouterr()
@@ -414,10 +433,10 @@ def test_paper_server_loads_fetcher_plugins_and_reports_broken_ones(tmp_path):
         "from paperglean.papers.fetchers import fetcher\n\n@fetcher('server_pdf')\ndef server_pdf(ctx):\n    return None\n"
     )
     (plugins / "broken.py").write_text("raise RuntimeError('boom')\n")
-    (tmp_path / ".env").write_text("PAPER_FETCH_ORDER=server_pdf,s2_pdf\n")
+    (tmp_path / ".env").write_text("PAPER_FETCH_ORDER_ML=server_pdf,s2_pdf\n")
     try:
         errors = standalone.load_server_plugins(tmp_path)
         assert [(error.path.name, error.message) for error in errors] == [("broken.py", "RuntimeError: boom")]
-        assert standalone.fetch_order(tmp_path) == ("server_pdf", "s2_pdf")
+        assert standalone.fetch_routes(tmp_path)["ml"] == ("server_pdf", "s2_pdf")
     finally:
         unregister_fetcher("server_pdf")

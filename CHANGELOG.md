@@ -9,6 +9,48 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Six biology journals listed through PubMed: `natmeth` (Nature Methods), `natbiotech` (Nature Biotechnology),
+  `natgenet` (Nature Genetics), `genomebiol` (Genome Biology), `cellsyst` (Cell Systems) and `natcomm` (Nature
+  Communications), and the venue family `pubmed_journal` for any journal indexed in PubMed. They keep research
+  articles only (`sources.<id>.dropped_types`) and skip records without an abstract; a PubMed search expression
+  under `sources.<id>.query` narrows what is listed, and Nature Communications lists by default only records that
+  mention ML or molecular-biology terms. `NCBI_API_KEY` is optional; NCBI is paced at 3 requests a second.
+- A built-in bioRxiv feed, `biorxiv`, collects the first versions of new preprints from bioRxiv's API in the
+  categories under `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology,
+  biophysics, synthetic biology). It is off until listed in `feeds`. A preprint whose journal version bioRxiv names
+  is stored with that journal DOI and its bioRxiv DOI as `preprint_doi`.
+- Full text comes through two routes. `ml` (arXiv first, as before) serves arXiv, ICLR, ICML, NeurIPS, COLT and
+  JMLR; `ai4bio` (the published version first: the new `pmc` fetcher, then the publisher's PDF, then preprints)
+  serves Nature Machine Intelligence, the PubMed journals and bioRxiv. Every venue and feed declares its route.
+  `pmc` reads JATS XML from the PubMed Central open copy on AWS (else NCBI E-utilities), found by PMC ID or
+  through NCBI's ID converter, converts it to Markdown, and adds the PDF of the same version for figure pages.
+  `meta.json` records the `route` and `text_version` (published or preprint). On the `ai4bio` route a paper whose
+  sources all found nothing is retried on later days until `fulltext.retry_days` (56) days after publication.
+- A `biorxiv` full-text fetcher, third on the `ai4bio` route: it reads a preprint's JATS XML (and its PDF for figure
+  pages) from bioRxiv's requester-pays S3 bucket with the reader's `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+  (optional `AWS_SESSION_TOKEN`), billed to their account, by signed byte ranges and without boto3. It serves
+  bioRxiv records and journal articles whose preprint is known, and fails at once without the keys. The bucket's
+  layout is not verified yet; `MecaIndex` in `paperglean/papers/biorxiv.py` holds what depends on it.
+- `paperglean mcp export` carries PubMed search, the `pmc` fetcher and both routes. The paper-server templates name
+  `PAPER_FETCH_ORDER_ML`, `PAPER_FETCH_ORDER_AI4BIO` and `NCBI_API_KEY`, the deployment guide checks the `ai4bio`
+  route on a journal article (`paper-server check <ref> --route ai4bio`), and the README describes the routes.
+- Screening extraction decides by a paper's route, not by the name Nature Machine Intelligence, whether its body
+  may open without an Introduction heading. On the `ai4bio` route it skips an abstract that the PDF split into
+  pieces, front-page affiliations, licences and figure labels, ends the introduction at the first section heading,
+  and reads a first Background section (BMC journals) as the introduction. Checked on 35 recent articles of the
+  seven `ai4bio` journals, from PMC XML and, for 23 of them, the PDF.
+- Records of the same paper from different sources are matched by DOI, arXiv ID, OpenReview ID or PMID, and by a
+  preprint link (a PubMed `UpdateOf` entry or a bioRxiv record's journal DOI), besides the normalized title; the
+  journal or conference record wins as before. When the rules point at two different stored papers, the record
+  joins the one its DOI (else the next identifier) names and the other is left alone; ingest and feed statistics
+  count `match_conflicts`. The database moves to schema version 8, which adds `papers.pmid`, `papers.pmcid` and
+  `papers.preprint_doi` and the `xml` extraction method.
+- Topic seeds accept `doi:<doi>` beside `arxiv:` and `title:`, resolved as `paperglean paper show doi:...` does
+  (Semantic Scholar, then OpenAlex), so journal articles and bioRxiv preprints can seed a topic. `discover` proposes
+  a DOI seed for a paper that has a DOI but no arXiv ID.
+- PubMed search is built in: `pubmed` is a default search source, and `pmid:` and `pmcid:` refs and PubMed, PMC
+  and bioRxiv URLs resolve in `paperglean paper show` and `fetch`. Listings show each paper's `pmid` and `pmcid`.
+
 - The deep-read first message asks the explainer to end the explanation, after the Where to Go Next questions, with
   one short `**Card check:**` line only when it sees, while explaining, that the Card gets the paper's main claim
   wrong. It is told not to check the Card against the paper otherwise. The line stays out of the Takeaway, which the
@@ -23,6 +65,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   adds `screenings.relabeled_topic` and `topic_activations`.
 
 ### Changed
+
+- The plugin API is version 2. `@journal`, `@conference`, `@feed`, `VenueSpec` and `crossref_journal` need a
+  `route` (`"ml"` or `"ai4bio"`): add `route="ml"` to an ML venue plugin, `route="ai4bio"` to a biology one.
+  `openreview_venue` and `pmlr_venue` default to `ml` and `pubmed_journal` to `ai4bio`. `SourceRecord` and `Record`
+  gain `pmid`, `pmcid` and `preprint_doi`; `@fetcher` takes an optional `version`, `FetchContext` gains `route` and
+  `figures`, and `Document` gains `version` and `jats`.
+- `fulltext.order` is replaced by `fulltext.ml` and `fulltext.ai4bio`; a `fulltext.order` left in a user's
+  settings is rejected. `paperglean paper fetch` needs `--route ml|ai4bio`, and the deep-read message passes the
+  Card's route. paper-server reads `PAPER_FETCH_ORDER_ML` and `PAPER_FETCH_ORDER_AI4BIO` instead of
+  `PAPER_FETCH_ORDER`, and its `fetch` tool takes a required `route`.
 
 - A Card's text is a **gist** and three parts, **Background**, **Idea** and **Result**, written for an AI researcher
   outside the paper's subfield. Background says what the paper works on, how the existing approaches it sets itself
@@ -88,6 +140,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Explore's **Quality share** is now **High Quality probability**, the name of what it measures: the chance
   that one of a Cluster's papers is in the top 30% by Quality percentile, from its ICLR, ICML and NeurIPS
   papers. The value is unchanged; the map's API calls it `quality_probability`.
+
+### Removed
+
+- The optional plugin `paperglean/resources/plugins/pubmed_search.py`: PubMed search is built in. Delete a copy in
+  `user/shared/plugins/`, which would now fail to load because the name `pubmed` is taken.
 
 ## [1.5.1] - 2026-12-09
 

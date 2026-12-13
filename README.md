@@ -17,9 +17,11 @@ ratings and notes stay on your machine.
 
 ![How PaperGlean works](docs/how-it-works.png)
 
-1. **Collect.** New arXiv preprints arrive every day in the categories you choose. Accepted papers
-   from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence)
-   join the same local pool whenever you ask.
+1. **Collect.** New arXiv preprints arrive every day in the categories you choose, and new bioRxiv
+   preprints too once you turn that feed on. Accepted papers
+   from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence, and
+   through PubMed Nature Methods, Nature Biotechnology, Nature Genetics, Genome Biology, Cell Systems and
+   Nature Communications) join the same local pool whenever you ask.
 2. **Choose, along two paths.** The **Interest path** stays inside your topics: each topic learns
    from its seed papers which papers in the pool belong to it. The **Explore path** looks beyond
    them, at accepted conference and journal papers outside your topics, mapped into research
@@ -250,10 +252,10 @@ entry-point group; [docs/plugins.md](docs/plugins.md) is the author's guide.
 
 | To add | Write | Guide |
 |---|---|---|
-| A conference or journal | A venue plugin, often two lines for OpenReview, PMLR or Crossref venues | [Plugins](docs/plugins.md) |
+| A conference or journal | A venue plugin, often two lines for OpenReview, PMLR, Crossref or PubMed venues | [Plugins](docs/plugins.md) |
 | A source collected every day, like arXiv | A feed plugin | [Plugins](docs/plugins.md#feeds) |
 | Another place to find a paper's PDF or text | A full-text fetcher | [Plugins](docs/plugins.md) |
-| Another index for `paperglean paper search` | A search source; PubMed ships as the optional plugin `pubmed_search.py` | [Plugins](docs/plugins.md#search-sources) |
+| Another index for `paperglean paper search` | A search source | [Plugins](docs/plugins.md#search-sources) |
 | An LLM provider that does not speak the Responses API | An LLM backend | [LLM backends](docs/llm-backends.md) |
 | Scoring guidance for another field | A contribution profile or a whole rubric | [Screening rubrics](docs/rubrics.md) |
 

@@ -130,7 +130,7 @@ def test_documents_skips_a_long_arxiv_cooldown_without_retrying_pdf(source_clock
         html = router.get(f"https://arxiv.org/html/{identifier}").respond(503, headers={"Retry-After": "301"})
         arxiv_pdf = router.get(f"https://arxiv.org/pdf/{identifier}").respond(200)
         publisher_pdf = router.get(venue_url).respond(200, content=make_pdf())
-        versions = documents(client, record, settings, failures)
+        versions = documents(client, record, settings, failures, route="ml")
         assert next(versions).source == "venue_pdf"
         versions.close()
     assert html.call_count == publisher_pdf.call_count == 1

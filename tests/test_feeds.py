@@ -72,7 +72,7 @@ def arxiv(monkeypatch):
 
 
 def _register_preprints(fetch_log: list, *, fail: bool = False, records=()):
-    @feed("preprints", name="Preprints", hosts={"preprints.example": 1.0})
+    @feed("preprints", name="Preprints", route="ml", hosts={"preprints.example": 1.0})
     def fetch(ctx):
         fetch_log.append((ctx.since, ctx.today))
         yield from records
@@ -89,7 +89,7 @@ def inputs(monkeypatch):
     topic = replace(loaded.active_topics[0], interest=InterestQuota(counts={"arxiv": 2, "preprints": 1}))
     profile = replace(loaded, topics=(topic,), paths={"interest": True, "explore": False}, quotas={"explore": {}})
     monkeypatch.setattr("paperglean.daily.resolve_seed", lambda ref, **_: _paper(ref.partition(":")[2].strip()))
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_, **__: None)
     return settings, profile
 
 
@@ -100,7 +100,7 @@ def test_arxiv_is_a_builtin_feed_and_feeds_share_its_stored_bucket():
     spec = registry.get("arxiv")
     assert (spec.bucket, spec.kind, spec.origin, spec.name) == (Bucket.FEED, "feed", "builtin", "arXiv")
     assert Bucket.FEED is Bucket.ARXIV and str(Bucket.FEED) == "arxiv"
-    assert [spec.id for spec in registry.feeds()] == ["arxiv"]
+    assert [spec.id for spec in registry.feeds()] == ["arxiv", "biorxiv"]
     assert registry.id_for("arxiv", None) == "arxiv"
 
 
@@ -109,10 +109,10 @@ def test_a_plugin_feed_registers_like_any_venue_and_is_undone_by_plugin_scope():
         _register_preprints([])
         spec = registry.get("preprints")
         assert (spec.bucket, spec.kind, spec.origin) == (Bucket.FEED, "feed", __file__)
-        assert [spec.id for spec in registry.feeds()] == ["arxiv", "preprints"]
+        assert [spec.id for spec in registry.feeds()] == ["arxiv", "biorxiv", "preprints"]
         assert registry.id_for(Bucket.FEED, "Preprints") == "preprints"
         with pytest.raises(ValueError, match="already used by arxiv"):
-            register(VenueSpec(id="other", name="arXiv", bucket=Bucket.FEED, fetch=lambda ctx: iter(())))
+            register(VenueSpec(id="other", name="arXiv", bucket=Bucket.FEED, fetch=lambda ctx: iter(()), route="ml"))
     assert registry.get("preprints") is None
 
 
@@ -302,7 +302,7 @@ def test_feeds_setting_defaults_to_arxiv_and_accepts_registered_feeds_only():
     _user_settings("feeds: []\n")
     assert load_settings().feeds == ()
     _user_settings("feeds: [arxiv, preprints]\n")
-    with pytest.raises(ConfigError, match=r"Invalid feed id in feeds: 'preprints' \(registered feeds: arxiv\)"):
+    with pytest.raises(ConfigError, match=r"Invalid feed id in feeds: 'preprints' \(registered feeds: arxiv, biorxiv\)"):
         load_settings()
     with plugin_scope():
         _register_preprints([])
@@ -379,7 +379,7 @@ PREPRINTS_PLUGIN = '''
 from datetime import date
 from paperglean.plugin import Record, feed
 
-@feed("preprints", name="Preprints", hosts={"preprints.example": 1.0})
+@feed("preprints", name="Preprints", route="ml", hosts={"preprints.example": 1.0})
 def fetch(ctx):
     for item in ctx.client.get("https://preprints.example/new.json", params={"from": str(ctx.since)}).json():
         yield Record(title=item["title"], abstract="A.", url=item["url"], paper_date=date.fromisoformat(item["date"]))

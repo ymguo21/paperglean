@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import openreview, resolve, s2, search_sources
+from . import openreview, pubmed, resolve, s2, search_sources
 from .config import PaperSettings
 from .errors import SourceError
 from .listing import listed, record_dict
@@ -39,11 +39,15 @@ class PaperService:
 
     def _context(self, refs: list[Ref]) -> tuple[PaperSettings, str | None, str | None]:
         settings = self.settings(refs)
+        self._pubmed_key = settings.env.get(pubmed.KEY)
         return settings, settings.env.get("S2_API_KEY"), settings.env.get("OPENALEX_API_KEY")
 
     def _resolve(self, ref: Ref, s2_key: str | None, openalex_key: str | None) -> SourceRecord:
         try:
-            record = resolve.resolve(ref, s2_api_key=s2_key, openalex_api_key=openalex_key, user=self.user)
+            record = resolve.resolve(
+                ref, s2_api_key=s2_key, openalex_api_key=openalex_key, user=self.user,
+                pubmed_key=getattr(self, "_pubmed_key", None),
+            )
         except sqlite3.Error:
             raise ValueError(f"Could not read paper card {ref.value}") from None
         if record is None:
@@ -80,21 +84,27 @@ class PaperService:
         shown.data = record_dict(shown.record)
         return shown, settings
 
-    def fetch(self, ref: Ref, out: Path | None, *, via: Sequence[str] | None = None) -> tuple[Path, dict]:
+    def fetch(
+        self, ref: Ref, out: Path | None, *, route: str, via: Sequence[str] | None = None,
+    ) -> tuple[Path, dict]:
         """Save the full text and figure pages, returning the directory and the record data.
 
-        `via` runs only those full-text fetchers, in that order, instead of the settings' order.
+        `route` (`ml` or `ai4bio`) picks the fetchers from settings; `via` runs only those fetchers, in that
+        order, instead.
         """
+        from .config import check_route
         from .fetchers import validate_order
         from .fulltext import fetch
 
+        route = check_route(route)
         try:
             order = validate_order(list(via)) if via else None
         except ValueError as exc:
             raise ValueError(f"via: {exc}") from None
         shown, settings = self.show(ref, for_fetch=True)
         directory = fetch(
-            shown.record, shown.data, settings, out, metadata_failures=shown.metadata_failures, order=order,
+            shown.record, shown.data, settings, out, route=route, metadata_failures=shown.metadata_failures,
+            order=order,
         )
         return directory, shown.data
 

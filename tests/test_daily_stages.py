@@ -239,7 +239,7 @@ def _screen_loop(monkeypatch, inputs, db, titles, outcomes, *, target=2, adjacen
     profile = replace(profile, paths={"interest": False, "explore": True}, quotas={"explore": {"jmlr": 2}})
     extracted = []
 
-    def extract(db, _client, _settings, paper_id):
+    def extract(db, _client, _settings, paper_id, **_):
         title = db.get_paper(paper_id).title
         extracted.append(title)
         if title.startswith("Permanent"):
@@ -321,7 +321,7 @@ def test_slots_round_robin_and_share_only_passed_cards(inputs, monkeypatch):
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=output)
 
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, pid: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, pid, **_: Extraction(
         paper_id=pid, method=ExtractionMethod.HTML,
     ))
     with Database(":memory:") as db:
@@ -366,7 +366,7 @@ def test_unvalidated_explore_uses_the_prior_and_records_the_drawn_window(inputs,
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash, output=OUTPUT)
 
     monkeypatch.setattr("paperglean.daily.screen_paper", screen)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, pid: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _http, _settings, pid, **_: Extraction(
         paper_id=pid, method=ExtractionMethod.HTML,
     ))
     with Database(":memory:") as db:

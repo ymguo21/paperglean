@@ -435,7 +435,7 @@ def screen_slots(run: DailyRun, attributes: Attributes, ctx: RunContext, plan: Q
                     if tier is not None:
                         topic_entry.tiers[tier] = topic_entry.tiers.get(tier, 0) + 1
                     topic_entry.fallback += scores[chosen].fallback
-                extraction = extract_paper(db, http, settings, paper_id)
+                extraction = extract_paper(db, http, settings, paper_id, today=run.run_date)
                 paper = db.get_paper(paper_id)
                 if extraction is None:
                     entry.extract_failed += 1

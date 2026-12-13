@@ -231,6 +231,48 @@ def _rename_card_text(conn: sqlite3.Connection) -> None:
                      (json.dumps(output, ensure_ascii=False), paper_id))
 
 
+# Version 8: papers keep their PubMed and PMC ids and the DOI of a preprint version, so records of the same paper
+# from PubMed, bioRxiv and the ML sources can be matched by identifier; extractions may come from JATS XML.
+IDENTIFIERS_VERSION = 8
+_EXTRACTIONS_V8 = """
+CREATE TABLE extractions (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id),
+    method TEXT CHECK (method IN ('html', 'html_by_title', 'pdf', 'xml')),
+    outline_json TEXT NOT NULL DEFAULT '[]',
+    intro TEXT,
+    conclusion TEXT,
+    error TEXT
+)
+"""
+_IDENTIFIER_COLUMNS = ("pmid", "pmcid", "preprint_doi")
+_IDENTIFIER_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS papers_doi ON papers(doi COLLATE NOCASE)",
+    "CREATE INDEX IF NOT EXISTS papers_preprint_doi ON papers(preprint_doi COLLATE NOCASE)",
+    "CREATE INDEX IF NOT EXISTS papers_pmid ON papers(pmid)",
+    "CREATE INDEX IF NOT EXISTS papers_openreview_id ON papers(openreview_id)",
+)
+
+
+def _extractions_outdated(conn: sqlite3.Connection) -> bool:
+    return "'xml'" not in (stored_sql(conn, "extractions") or "'xml'")
+
+
+def _rewrites_extractions(conn: sqlite3.Connection) -> bool:
+    return _extractions_outdated(conn) and conn.execute("SELECT EXISTS (SELECT 1 FROM extractions)").fetchone()[0] == 1
+
+
+def _add_identifiers(conn: sqlite3.Connection) -> None:
+    """Add the paper identifiers and their indexes, and allow the `xml` extraction method."""
+    present = {row[1] for row in conn.execute("PRAGMA table_info(papers)")}
+    for column in _IDENTIFIER_COLUMNS:
+        if column not in present:
+            conn.execute(f"ALTER TABLE papers ADD COLUMN {column} TEXT")
+    for statement in _IDENTIFIER_INDEXES:
+        conn.execute(statement)
+    if _extractions_outdated(conn):
+        rebuild_table(conn, "extractions", _EXTRACTIONS_V8)
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
@@ -243,6 +285,8 @@ MIGRATIONS = (
               _add_topic_activations),
     Migration(CARD_TEXT_VERSION, "Rename the card text to background, idea, result and gist", _rename_card_text,
               rewrites_data=_has_old_card_text),
+    Migration(IDENTIFIERS_VERSION, "Add PubMed, PMC and preprint identifiers and the xml extraction method",
+              _add_identifiers, rewrites_data=_rewrites_extractions),
 )
 
 DATABASE = Schema(

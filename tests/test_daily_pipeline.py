@@ -128,7 +128,7 @@ def test_daily_reuses_embeddings_across_user_databases(inputs, monkeypatch):
     second_user = user_paths("bob")
     record = _record("Shared paper")
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda db, *_: db.upsert_paper(record))
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_, **__: None)
 
     class NoProviderCalls:
         def embed(self, texts):
@@ -171,7 +171,7 @@ def test_explicit_cli_user_binds_daily_extra_and_status(inputs, isolated_home, m
     monkeypatch.setattr("paperglean.embed.create_embedding_client", lambda _: Embeddings())
     monkeypatch.setattr("paperglean.cards.local_date", lambda _: DAY)
     monkeypatch.setattr("paperglean.daily.collect_feed", collect)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_, **__: None)
     for options in ([], ["--extra"]):
         assert main(["--user", "bob", "daily", *options]) == 0
         assert "run_date" in json.loads(capsys.readouterr().out)
@@ -207,7 +207,7 @@ def test_daily_continues_and_revisits_the_arxiv_window_after_a_partial_fetch(inp
                 raise SourceError("arXiv", "incomplete results page", 503)
 
     monkeypatch.setattr("paperglean.papers.arxiv.ArxivAdapter", Adapter)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_: None)
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda *_, **__: None)
 
     gate_dir = tmp_path / "gate"
     with Database(":memory:") as db:
@@ -252,7 +252,7 @@ def test_daily_counts_retryable_extraction_only_for_the_current_run(inputs, monk
     settings = replace(settings, try_factor=1)
     selections = []
 
-    def extract(db, _client, _settings, paper_id):
+    def extract(db, _client, _settings, paper_id, **_):
         if not selections:
             db.set_status(paper_id, Status.EXTRACT_FAILED, "PDF: HTTP 403")
         selections.append(paper_id)
@@ -284,7 +284,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
     quality = output["quality"]
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
     def screen(paper, _extraction, _profile, _settings):
@@ -348,7 +348,7 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     quality = output["quality"]
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
 
     def screen(paper, _extraction, _profile, _settings):
@@ -401,7 +401,7 @@ def test_each_topic_draws_interest_tiers_only_when_it_ranks_by_interest(inputs, 
     profile = _set_interest(replace(profile, topics=(topic, _second_topic(topic))), {"arxiv": 2})
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id, **_: Extraction(
         paper_id=paper_id, method=ExtractionMethod.HTML))
     monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, _extraction, active, _settings: Screening(
         paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=output))
@@ -434,7 +434,7 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     screened = []
     extracted = []
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         extracted.append(paper_id)
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML,
                           outline=("Intro",), intro="Intro", conclusion="Conclusion")
@@ -511,7 +511,7 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
     profile = _set_interest(replace(profile, topics=(topic, _second_topic(topic))), {"arxiv": 1})
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id, **_: Extraction(
         paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="Conclusion",
     ))
     monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, *_: Screening(
@@ -563,7 +563,7 @@ def test_status_counts_the_unread_members_the_next_run_reads(inputs, monkeypatch
         # The next run finds exactly what status counted.
         for name, value in kept.items():
             monkeypatch.setattr(daily, name, value)
-        monkeypatch.setattr(daily, "extract_paper", lambda *_: None)
+        monkeypatch.setattr(daily, "extract_paper", lambda *_, **__: None)
         following = run_daily(db, settings, profile, Embeddings(), DAY + timedelta(days=1), gate_dir=gate_dir)
         assert {topic_id: entry["unread"] for topic_id, entry in following["topics"].items()} == {
             "t_icl": 4, "t_second": 2,
@@ -586,7 +586,7 @@ def test_daily_run_validates_interest_and_records_its_probability(inputs, monkey
             ])
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
-    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id: Extraction(
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id, **_: Extraction(
         paper_id=paper_id, method=ExtractionMethod.HTML, outline=("Intro",), intro="Intro", conclusion="Conclusion",
     ))
     monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, *_: Screening(
@@ -657,7 +657,7 @@ def test_extra_round_with_quota_fills_only_that_queue(inputs, monkeypatch, tmp_p
     ), {"arxiv": 1, "published": 0}, ["jmlr"])
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
     def screen(paper, _extraction, active_profile, _settings):
@@ -706,7 +706,7 @@ def test_same_day_quota_edits_preserve_cards_for_extra_and_force(inputs, monkeyp
     profile = _set_interest(profile, {"arxiv": 1, "published": 1}, ["jmlr"])
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
     def screen(paper, _extraction, active_profile, _settings):
@@ -757,7 +757,7 @@ def test_explore_daily_uses_gate_when_topics_have_enough_seeds(inputs, monkeypat
     )
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
     def screen(paper, _extraction, _profile, _settings):
@@ -797,7 +797,7 @@ def test_forced_daily_on_a_filled_day_points_to_an_extra_round(inputs, monkeypat
     settings, profile = inputs
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
 
-    def extract(_db, _client, _settings, paper_id):
+    def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML)
 
     def screen(paper, _extraction, active, _settings):

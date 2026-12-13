@@ -67,13 +67,21 @@ def paper(identifier, year=2024, count=10):
     ('title:"Exact title"', "title", "Exact title"),
     ("title: Exact title", "title", "Exact title"),
     ("2024-03-04/2", "card", "2024-03-04/2"),
+    ("pmid:39609566", "pmid", "39609566"),
+    ("https://pubmed.ncbi.nlm.nih.gov/39609566/", "pmid", "39609566"),
+    ("pmcid:pmc11810778", "pmcid", "PMC11810778"),
+    ("pmcid:11810778", "pmcid", "PMC11810778"),
+    ("https://pmc.ncbi.nlm.nih.gov/articles/PMC11810778/", "pmcid", "PMC11810778"),
+    ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11810778/", "pmcid", "PMC11810778"),
+    ("https://www.biorxiv.org/content/10.1101/2024.12.16.628673v2.full", "doi", "10.1101/2024.12.16.628673"),
+    ("https://www.biorxiv.org/content/10.1101/2024.12.16.628673v1", "doi", "10.1101/2024.12.16.628673"),
 ])
 def test_single_ref_parser(raw, kind, value):
     assert parse_ref(raw) == Ref(kind, value)
 
 
 @pytest.mark.parametrize("ref", [
-    "2212.07677", "https://example.org", "2024-02-30/1", "pmid:126", "https://pubmed.ncbi.nlm.nih.gov/126/",
+    "2212.07677", "https://example.org", "2024-02-30/1", "pmid:12a", "pmcid:PMCX1",
     "openalex:A123", "title:",
 ])
 def test_unknown_refs_list_the_accepted_forms(ref):
@@ -131,7 +139,7 @@ def test_openalex_search_rebuilds_abstracts_and_fills_ids(remote, capsys, monkey
     first, preprint, undated = json.loads(capsys.readouterr().out)["results"]
     assert first["abstract"] == "Despite growing interest in Open Access (OA), little Open Access"
     assert first["ids"] == {"arxiv": None, "doi": "10.7717/peerj.4375", "openreview": None, "s2": None,
-                            "openalex": "W2741809807"}
+                            "openalex": "W2741809807", "pmid": None, "pmcid": None}
     assert (first["date"], first["venue"], first["authors"], first["url"], first["pdf_url"]) == (
         "2018-02-13", "PeerJ", ["Heather Piwowar", "Stefanie Haustein"], "https://doi.org/10.7717/peerj.4375",
         "https://peerj.com/articles/4375.pdf")
@@ -165,17 +173,6 @@ def test_openalex_refs_and_dois_resolve_through_openalex(remote, capsys):
     assert main(["paper", "show", "doi:10.7717/peerj.4375", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["ids"]["openalex"] == "W2741809807"
     assert s2_doi.called and by_doi.called
-
-
-def test_pubmed_is_no_longer_a_source_or_ref(capsys, monkeypatch):
-    monkeypatch.setenv("NCBI_API_KEY", "left-over-key")
-    assert main(["paper", "search", "pubmed", "signal"]) == 1
-    assert capsys.readouterr().err.strip() == (
-        "paperglean: Unknown source pubmed; use one of s2, arxiv, openreview, openalex")
-    assert main(["paper", "show", "pmid:123"]) == 1
-    err = capsys.readouterr().err
-    assert "Invalid paper reference 'pmid:123'" in err and "openalex:<W id>" in err and "pmid" not in err.split(".", 1)[1]
-    assert "NCBI_API_KEY" not in load_settings().env
 
 
 def test_citation_batch_failure_has_single_notice_and_retains_order(remote, capsys):
@@ -353,7 +350,7 @@ def test_card_fetch_uses_venue_pdf_from_pool(remote, capsys, tmp_path):
     get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
     venue = get(remote, "https://jmlr.test/paper.pdf").respond(content=make_pdf())
     target = tmp_path / "output"
-    assert main(["paper", "fetch", "2024-03-04/1", "--out", str(target)]) == 0
+    assert main(["paper", "fetch", "2024-03-04/1", "--route", "ml", "--out", str(target)]) == 0
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == meta["figure_source"] == "venue_pdf"
     assert venue.call_count == 1
@@ -366,6 +363,35 @@ def test_card_fetch_uses_venue_pdf_from_pool(remote, capsys, tmp_path):
     ]
     lines = (target / "paper.md").read_text().split("\n")
     assert lines[outline["sections"][1]["lines"][0] - 1].endswith("1 Introduction")
+
+
+def test_card_fetch_on_ai4bio_uses_the_stored_pmc_id(remote, capsys, tmp_path):
+    from paperglean.papers import pmc
+
+    nature = (Path(__file__).parent / "fixtures" / "jats" / "nature-style.xml").read_bytes()
+    with Database(user_paths().db) as db:
+        db.conn.executescript("""
+            DROP TABLE screenings;
+            DROP TABLE papers;
+            CREATE TABLE screenings (paper_id, run_date, card_no);
+            CREATE TABLE papers (id, arxiv_id, doi, openreview_id, title, pdf_url, pmid, pmcid, preprint_doi);
+            INSERT INTO papers VALUES (1, NULL, '10.1038/s00000-026-00001-x', NULL,
+                                       'A synthetic sequence model for test genomes', NULL, '1', 'PMC100001', NULL);
+            INSERT INTO screenings VALUES (1, '2026-12-01', 1);
+        """)
+    get(remote, f"{s2.GRAPH}/paper/DOI:10.1038%2Fs00000-026-00001-x").respond(json=paper("abc"))
+    remote.post(f"{s2.GRAPH}/paper/batch").respond(json=[None])
+    converter = get(remote, pmc.IDCONV).respond(json={"records": []})
+    get(remote, f"{pmc.OPEN_DATA}/PMC100001.1/PMC100001.1.xml").respond(content=nature)
+    get(remote, f"{pmc.OPEN_DATA}/").respond(content=(
+        b'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        b"<Contents><Key>PMC100001.1/PMC100001.1.xml</Key></Contents></ListBucketResult>"))
+    target = tmp_path / "output"
+    assert main(["paper", "fetch", "2026-12-01/1", "--route", "ai4bio", "--out", str(target)]) == 0
+    meta = json.loads((target / "meta.json").read_text())
+    assert (meta["route"], meta["text_source"], meta["text_version"]) == ("ai4bio", "pmc", "published")
+    assert not converter.called
+    capsys.readouterr()
 
 
 def test_public_lookup_needs_no_selected_user(remote, capsys, isolated_home, monkeypatch):
@@ -424,7 +450,7 @@ def test_fetch_html_downloads_pdf_for_figures_and_stops(remote, capsys, tmp_path
             return [SimpleNamespace(page_num=2, image_bytes=b"png")]
 
     monkeypatch.setattr(fulltext, "pdf_parser", Parser)
-    assert main(["paper", "fetch", "arxiv:1706.03762", "--out", str(target)]) == 0
+    assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--out", str(target)]) == 0
     assert capsys.readouterr().out.splitlines()[0] == str(target.resolve())
     assert arxiv_pdf.call_count == 1 and rendered == [2]
     assert (target / "paper.md").read_text() == "# Paper body\n"
@@ -448,7 +474,7 @@ def test_fetch_openreview_pdf_stops_after_success(remote, capsys, tmp_path, monk
     )
     redirected = remote.get("https://files.example.test/forum01.pdf").respond(content=make_pdf())
     target = tmp_path / "output"
-    assert main(["paper", "fetch", "openreview:forum01", "--out", str(target)]) == 0
+    assert main(["paper", "fetch", "openreview:forum01", "--route", "ml", "--out", str(target)]) == 0
     meta = json.loads((target / "meta.json").read_text())
     assert meta["text_source"] == meta["figure_source"] == "openreview_pdf"
     assert meta["failures"]["openreview_rating"] == "OpenReview: HTTP 403"
@@ -485,7 +511,7 @@ def test_openreview_pdf_auth_failure_is_transient(remote, monkeypatch, status, v
     settings = load_settings()
     failures = {}
     with http_client(settings) as client:
-        result = list(documents(client, record, settings, failures))
+        result = list(documents(client, record, settings, failures, route="ml"))
 
     assert [document.source for document in result] == ["s2_pdf"]
     assert "venue_pdf" not in failures
@@ -509,7 +535,7 @@ def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys,
     get(remote, "https://arxiv.org/pdf/1706.03762").respond(404)
     get(remote, f"{openalex.WORKS}/doi:10.48550/arXiv.1706.03762").respond(404)
     (tmp_path / "figures").mkdir()
-    assert main(["paper", "fetch", "arxiv:1706.03762", "--out", str(tmp_path)]) == 0
+    assert main(["paper", "fetch", "arxiv:1706.03762", "--route", "ml", "--out", str(tmp_path)]) == 0
     data = json.loads((tmp_path / "meta.json").read_text())
     assert data["text_source"] == "arxiv_html" and data["figure_source"] is None
     assert data["failures"]["figures"] == "no usable PDF"
@@ -520,7 +546,7 @@ def test_fetch_html_survives_missing_pdf_and_removes_old_figures(remote, capsys,
 def test_fetch_reports_every_failed_text_step(remote, capsys, tmp_path):
     get(remote, arxiv.API_URL).respond(content=EMPTY_ATOM)
     get(remote, f"{s2.GRAPH}/paper/abc").respond(json=paper("abc"))
-    assert main(["paper", "fetch", "s2:abc", "--out", str(tmp_path / "absent")]) == 1
+    assert main(["paper", "fetch", "s2:abc", "--route", "ml", "--out", str(tmp_path / "absent")]) == 1
     error = capsys.readouterr().err
     assert all(f"{step}:" in error for step in ("arxiv_html", "arxiv_pdf", "openreview_pdf", "openalex_pdf", "s2_pdf"))
     assert not (tmp_path / "absent").exists()

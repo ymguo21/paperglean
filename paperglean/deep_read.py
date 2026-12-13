@@ -8,6 +8,7 @@ from paperglean.deep_read_settings import DeepReadSettings
 from paperglean.paths import RESOURCES
 from paperglean.profile import OUTPUT_LANGUAGES, Profile
 from paperglean.screen.rubrics import card_text
+from paperglean.sources.registry import route_for
 from paperglean.store.db import Database
 
 
@@ -36,6 +37,7 @@ def list_deep_reads(
             "url": row["url"],
             "arxiv_id": row["arxiv_id"],
             "venue": row["venue"] or "arXiv",
+            "route": route_for(row["bucket"], row["venue"]),
             "date": row["paper_date"],
             "profile": output["profile"],
             "classification": output["classification"],

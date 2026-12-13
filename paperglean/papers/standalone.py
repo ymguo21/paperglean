@@ -2,8 +2,8 @@
 
 `paperglean mcp export` copies this package as `paper_server`; this module is its command line.
 Settings come from `.env` in the server directory (PAPER_SERVER_HOME, default: the working
-directory), including PAPER_FETCH_ORDER (comma-separated full-text fetchers to try) and
-PAPER_SEARCH_SOURCES (comma-separated search sources to offer, the default first); plugins
+directory), including PAPER_FETCH_ORDER_ML and PAPER_FETCH_ORDER_AI4BIO (comma-separated full-text
+fetchers each route tries, in order) and PAPER_SEARCH_SOURCES (comma-separated search sources to offer, the default first); plugins
 (full-text fetchers and search sources) in `plugins/*.py` are imported at startup, then the modules
 installed distributions name in the `paper_server.plugins` entry-point group; variables those
 plugins declare (`env=`) are read from the environment or `.env` like the built-in keys; and state
@@ -19,7 +19,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from . import host
-from .config import DEFAULT_FETCH_ORDER, DEFAULT_PDF, DEFAULT_SEARCH_SOURCES, PaperSettings, load_env
+from .config import DEFAULT_FETCH_ROUTES, DEFAULT_PDF, DEFAULT_SEARCH_SOURCES, ROUTES, PaperSettings, load_env
 from .plugins import PluginError, declared_env, load_all, loaded_plugins
 
 LOGIN_COMMAND = "Run `paper-server openreview-login` in a terminal on the server."
@@ -69,17 +69,28 @@ def _option(home: Path, name: str, default: str) -> str:
     return os.environ.get(name) or dotenv.get(name) or default
 
 
-def fetch_order(home: Path) -> tuple[str, ...]:
-    """The full-text fetchers to try, from PAPER_FETCH_ORDER (comma-separated), else the default order."""
+def fetch_routes(home: Path) -> dict[str, tuple[str, ...]]:
+    """Each route's full-text fetchers, from PAPER_FETCH_ORDER_ML and PAPER_FETCH_ORDER_AI4BIO (comma-separated).
+
+    A route whose variable is unset or empty keeps its default order.
+    """
     from .fetchers import validate_order
 
-    value = _option(home, "PAPER_FETCH_ORDER", "")
-    if not value.strip():
-        return DEFAULT_FETCH_ORDER
-    try:
-        return validate_order([name.strip() for name in value.split(",")])
-    except ValueError as exc:
-        raise ValueError(f"PAPER_FETCH_ORDER: {exc}") from None
+    if _option(home, "PAPER_FETCH_ORDER", "").strip():
+        raise ValueError("PAPER_FETCH_ORDER: replaced by PAPER_FETCH_ORDER_ML and PAPER_FETCH_ORDER_AI4BIO; "
+                         "see .env.example")
+    routes = {}
+    for route in ROUTES:
+        name = f"PAPER_FETCH_ORDER_{route.upper()}"
+        value = _option(home, name, "")
+        try:
+            routes[route] = (
+                validate_order([item.strip() for item in value.split(",")]) if value.strip()
+                else DEFAULT_FETCH_ROUTES[route]
+            )
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from None
+    return routes
 
 
 def search_sources(home: Path) -> tuple[str, ...]:
@@ -97,7 +108,7 @@ def search_sources(home: Path) -> tuple[str, ...]:
 
 def _settings(home: Path) -> PaperSettings:
     return PaperSettings(
-        pdf=DEFAULT_PDF, env=load_env(home / ".env"), fetch_order=fetch_order(home),
+        pdf=DEFAULT_PDF, env=load_env(home / ".env"), fetch_routes=fetch_routes(home),
         search_sources=search_sources(home),
     )
 
@@ -144,11 +155,12 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     report = {
         "home": str(home),
         "keys": {key: key in env for key in ("S2_API_KEY", "OPENALEX_API_KEY", "OPENREVIEW_USERNAME", *declared_env())},
-        "fetch_order": list(fetch_order(home)),
+        "fetch_routes": {route: list(order) for route, order in fetch_routes(home).items()},
         "search_sources": list(search_sources(home)),
         "plugins": _plugin_report(env),
         "plugin_errors": [str(error) for error in errors],
         "ref": args.ref,
+        "route": args.route,
     }
     server = _server(home)
 
@@ -159,7 +171,7 @@ def _check(home: Path, args: argparse.Namespace) -> int:
     try:
         shown = json.loads(call("show", {"ref": args.ref}).content[0].text)
         report["show"] = {"title": shown.get("title"), "notices": shown.get("notices")}
-        fetched = call("fetch", {"ref": args.ref, "refresh": True})
+        fetched = call("fetch", {"ref": args.ref, "route": args.route, "refresh": True})
         summary = json.loads(fetched.content[0].text)
         report["fetch"] = {key: summary.get(key) for key in ("text_source", "figure_source", "total_chars", "failures")}
         report["fetch"]["sections"] = len(summary.get("outline") or [])
@@ -167,7 +179,8 @@ def _check(home: Path, args: argparse.Namespace) -> int:
         report["fetch"]["figures"] = len(figures)
         if figures:
             page = figures[0]["page"]
-            images = [block for block in call("fetch", {"ref": args.ref, "pages": [page]}).content if block.type == "image"]
+            images = [block for block in call("fetch", {"ref": args.ref, "route": args.route, "pages": [page]}).content
+                      if block.type == "image"]
             report["figure_page"] = {"page": page, "returned": len(images) == 1}
             ok = ok and len(images) == 1
         ok = ok and bool(summary.get("total_chars"))
@@ -203,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="Host header a reverse proxy sends (env PAPER_SERVER_ALLOWED_HOSTS, comma-separated)")
     check = commands.add_parser("check", help="Look up, fetch and read a figure page of a known paper")
     check.add_argument("ref", nargs="?", default=CHECK_REF, help=f"Paper reference (default {CHECK_REF})")
+    check.add_argument("--route", choices=ROUTES, default="ml",
+                       help="The full-text route for the paper: ml (the default, for the default paper) or ai4bio")
     commands.add_parser("openreview-login", help="Sign in to OpenReview with 2FA and cache a refreshable token")
     args = parser.parse_args(argv)
 
@@ -213,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         for error in errors:
             print(f"paper-server: plugin {error.source} failed to load: {error.message}", file=sys.stderr)
         try:
-            fetch_order(home)
+            fetch_routes(home)
             search_sources(home)
         except ValueError as error:
             print(f"paper-server: {error}", file=sys.stderr)

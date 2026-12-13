@@ -7,25 +7,28 @@ and entry-point name, before reading settings and profiles, so the venue ids the
 used in the profile, `decision_overrides`, `sources.<id>` options and `paperglean ingest`. See
 `docs/plugins.md` for the author's guide and `paperglean.testing` for offline tests.
 
-Compatibility: `API_VERSION` is 1. Within one API version, changes to the names exported here,
+Compatibility: `API_VERSION` is 2. Within one API version, changes to the names exported here,
 the decorator and factory signatures, and the public fields of the classes exported here (`Record`,
 `VenueSpec`, `IngestContext`, `FetchContext`, `Document`, `SearchContext`, ...) are additive only: new names, new optional keyword
 arguments, new fields with defaults. Anything else raises `API_VERSION`.
 
     from paperglean.plugin import Record, conference, journal
 
-    @journal("tmlr", name="TMLR", hosts={"api2.openreview.net": 1.0})
+    @journal("tmlr", name="TMLR", route="ml", hosts={"api2.openreview.net": 1.0})
     def fetch(ctx):
         response = ctx.client.get("https://...")      # paced per host
         for item in response.json():
             yield Record(title=..., abstract=..., authors=(...), paper_date=..., url=..., pdf_url=...)
 
-    @conference("aistats", name="AISTATS")
+    @conference("aistats", name="AISTATS", route="ml")
     class Aistats:
         def editions(self, ctx) -> list[int]:          # years with accepted papers, newest first
             ...
         def fetch(self, ctx):                          # ctx.year is the edition being ingested
             yield Record(..., decision_raw="Oral")
+
+Every venue names its full-text `route`: `ml` (arXiv first; for ML papers) or `ai4bio` (PubMed Central
+and the publisher first, preprints after; for journal articles with a DOI, PubMed records and bioRxiv).
 
 `ctx` is an `IngestContext`: `year`, `since`, `limit`, `options` (validated `sources.<id>`),
 `env`, `decision_overrides`, `today`, `client` and `count(name)` for extra ingest stats.
@@ -37,7 +40,7 @@ records published before `ctx.since`, stops at `ctx.limit`, and then applies
 To reuse a source family with other parameters, register one of its factories:
 
     from paperglean.plugin import openreview_venue, register
-    register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
+    register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))   # route ml
 
 A feed is a source of new papers that every daily run collects, like arXiv. Its papers follow the
 recency window (`arxiv_window_days`), fill a topic's Interest count of their own (`interest.<id>`; feeds
@@ -45,25 +48,28 @@ have no Explore queue), and are collected only when the user lists the id in `fe
 
     from paperglean.plugin import Record, feed
 
-    @feed("my_preprints", name="My Preprints", hosts={"api.preprints.example": 1.0})
+    @feed("my_preprints", name="My Preprints", route="ml", hosts={"api.preprints.example": 1.0})
     def fetch(ctx):                                    # papers published from ctx.since to ctx.today
         for item in ctx.client.get("https://api.preprints.example/new", params={"from": ctx.since}).json():
             yield Record(title=..., abstract=..., authors=(...), paper_date=..., url=..., pdf_url=...)
 
 A full-text fetcher tries one more place to find a paper's PDF or text. Register it by name and
-add the name to `fulltext.order` in settings (fetchers not listed there never run):
+add the name to a route in settings, `fulltext.ml` or `fulltext.ai4bio` (fetchers not listed there never run):
 
     from paperglean.plugin import ExtractionError, fetcher
 
-    @fetcher("my_library", hosts={"library.example.org": 1.0}, description="My Library PDF")
+    @fetcher("my_library", hosts={"library.example.org": 1.0}, description="My Library PDF", version="published")
     def my_library(ctx):                               # ctx: FetchContext
         if not ctx.record.doi:
             raise ExtractionError("no DOI")            # permanent miss for this paper
         return ctx.download(f"https://library.example.org/pdf/{ctx.record.doi}", "no PDF URL")
 
 Return PDF bytes, a text-only `Document`, or None to step aside. Raise `ExtractionError` when the
-source will never have the paper and `TransientPDFError` when a later day may succeed. Use
-`ctx.arxiv_id()` (a lazy arXiv lookup), `ctx.client` (paced) and `ctx.env` for provider keys.
+source will never have the paper (at once, without a request, when the record lacks the identifier
+the source needs) and `TransientPDFError` when a later day may succeed. Use `ctx.arxiv_id()` (a lazy
+arXiv lookup), `ctx.client` (paced), `ctx.env` for provider keys, `ctx.route` (`ml` or `ai4bio`) and
+`ctx.figures` (False when only the text is wanted). `version` says whether the source holds the
+published version or a preprint.
 
 A search source finds papers by keywords for `paperglean paper search <name>` and the MCP
 `search` tool once the user lists its name in `search.sources`. Return the index's best hits, most
@@ -161,7 +167,7 @@ from paperglean.papers.search_sources import SearchContext, SourceError, search_
 from paperglean.screen import rubrics as _rubrics
 from paperglean.screen.rubrics import ContributionProfile, ContributionType, Rubric
 from paperglean.sources import registry
-from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue
+from paperglean.sources.families import crossref_journal, openreview_venue, pmlr_venue, pubmed_journal
 from paperglean.sources.registry import IngestContext, VenueSpec
 
 __all__ = [
@@ -170,11 +176,11 @@ __all__ = [
     "HttpEmbeddingClient", "IngestContext", "LLMContext", "LLMError", "LLMOutputError", "LLMRequest", "LLMResult",
     "Record", "Rubric", "SearchContext", "SourceError", "SourceRecord", "TransientPDFError", "Usage", "VenueSpec",
     "conference", "crossref_journal", "embedding_provider", "feed", "fetcher", "journal", "llm_backend",
-    "normalize_vectors", "openreview_venue", "pmlr_venue", "register", "register_profile", "register_rubric",
+    "normalize_vectors", "openreview_venue", "pmlr_venue", "pubmed_journal", "register", "register_profile", "register_rubric",
     "search_source",
 ]
 
-API_VERSION = 1
+API_VERSION = 2
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -197,6 +203,9 @@ class Record:
     article_type: str | None = None
     venue_year: int | None = None  # default: ctx.year for conferences
     raw: dict[str, Any] = field(default_factory=dict)
+    pmid: str | None = None
+    pmcid: str | None = None  # "PMC" and digits
+    preprint_doi: str | None = None  # the DOI of the preprint this record publishes (bioRxiv, medRxiv, ...)
 
     def to_source_record(
         self, spec: VenueSpec, ctx: IngestContext, *, default_decision: DecisionType | None = None,
@@ -222,6 +231,9 @@ class Record:
             doi=self.doi,
             arxiv_id=self.arxiv_id,
             openreview_id=self.openreview_id,
+            pmid=self.pmid,
+            pmcid=self.pmcid,
+            preprint_doi=self.preprint_doi,
             venue=spec.name,
             venue_year=(self.venue_year or ctx.year) if conference else None,
             decision_raw=self.decision_raw,
@@ -298,7 +310,7 @@ def register_rubric(rubric: Rubric) -> Rubric:
 
 
 def _decorator(
-    bucket: Bucket, id: str, *, name: str, hosts: Mapping[str, float] | None,
+    bucket: Bucket, id: str, *, name: str, route: str, hosts: Mapping[str, float] | None,
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None,
     editions: Callable[[IngestContext], list[int]] | None, default_decision: DecisionType | None,
     env: Iterable[str],
@@ -313,7 +325,7 @@ def _decorator(
             id=id, name=name, bucket=bucket, fetch=_records(fetch, default_decision),
             editions=found_editions if bucket == Bucket.CONFERENCE else None,
             hosts=dict(hosts or {}), options=_options(instance, options), origin=_origin(target, 3),
-            env=_plugins.env_names(env, f"Venue {id}"),
+            env=_plugins.env_names(env, f"Venue {id}"), route=route,
         ))
         return target
 
@@ -321,23 +333,25 @@ def _decorator(
 
 
 def journal(
-    id: str, *, name: str, hosts: Mapping[str, float] | None = None,
+    id: str, *, name: str, route: str, hosts: Mapping[str, float] | None = None,
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     env: Iterable[str] = (),
 ):
     """Register a journal from a `fetch(ctx)` function or a class with a `fetch` method.
 
-    `hosts` maps each host the source requests to the minimum seconds between requests.
+    `route` is the full-text route of the journal's papers: `ml` (arXiv first; ML papers) or `ai4bio`
+    (PubMed Central and the publisher first, preprints after; journal articles with a DOI, PubMed records,
+    bioRxiv). `hosts` maps each host the source requests to the minimum seconds between requests.
     `options` (or an `options(self, raw)` method) validates `sources.<id>` from settings and
     returns the mapping passed as `ctx.options`; raise ValueError to reject it. `env` names the
     environment variables the venue reads from `ctx.env`.
     """
-    return _decorator(Bucket.JOURNAL, id, name=name, hosts=hosts, options=options, editions=None,
+    return _decorator(Bucket.JOURNAL, id, name=name, route=route, hosts=hosts, options=options, editions=None,
                       default_decision=None, env=env)
 
 
 def feed(
-    id: str, *, name: str, hosts: Mapping[str, float] | None = None,
+    id: str, *, name: str, route: str, hosts: Mapping[str, float] | None = None,
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     env: Iterable[str] = (),
 ):
@@ -348,12 +362,12 @@ def feed(
     `ctx.today`; yield the papers published in between. A failing feed is reported and the run
     goes on. `paperglean ingest <id> --dry-run` tries it. The arguments are as for `journal`.
     """
-    return _decorator(Bucket.FEED, id, name=name, hosts=hosts, options=options, editions=None,
+    return _decorator(Bucket.FEED, id, name=name, route=route, hosts=hosts, options=options, editions=None,
                       default_decision=None, env=env)
 
 
 def conference(
-    id: str, *, name: str, hosts: Mapping[str, float] | None = None,
+    id: str, *, name: str, route: str, hosts: Mapping[str, float] | None = None,
     options: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     editions: Callable[[IngestContext], list[int]] | None = None,
     default_decision: DecisionType | str = DecisionType.UNTIERED,
@@ -365,5 +379,5 @@ def conference(
     years with accepted papers; PaperGlean ingests the newest by default and accepts `--year`
     within the latest five editions. The other arguments are as for `journal`.
     """
-    return _decorator(Bucket.CONFERENCE, id, name=name, hosts=hosts, options=options, editions=editions,
-                      default_decision=DecisionType(default_decision), env=env)
+    return _decorator(Bucket.CONFERENCE, id, name=name, route=route, hosts=hosts, options=options,
+                      editions=editions, default_decision=DecisionType(default_decision), env=env)

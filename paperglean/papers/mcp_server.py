@@ -22,7 +22,7 @@ from pydantic import Field
 
 from . import search_sources
 from . import sections as paper_sections
-from .config import PaperSettings
+from .config import ROUTE_PAPERS, ROUTES, PaperSettings, check_route
 from .fetchers import fetcher_description, registered_fetchers, validate_order
 from .host import card_lookup, state_dir
 from .listing import record_dict, review_status
@@ -45,10 +45,20 @@ def _source_list(settings: PaperSettings) -> str:
     )
 
 
+def _routes(settings: PaperSettings, *, names: bool = False) -> str:
+    """Each route with the papers it is for and its fetchers in order."""
+    def chain(route: str) -> str:
+        return ", ".join(
+            f"{fetcher_description(name)} ({name})" if names else fetcher_description(name)
+            for name in settings.fetch_routes[route]
+        )
+
+    return "; ".join(f"{route} for {ROUTE_PAPERS[route]}: {chain(route)}" for route in ROUTES)
+
+
 def instructions(settings: PaperSettings) -> str:
-    """The server instructions, naming the enabled search sources and the full-text chain in settings order."""
+    """The server instructions, naming the enabled search sources and each full-text route in settings order."""
     default = settings.search_sources[0]
-    chain = ", ".join(fetcher_description(name) for name in settings.fetch_order)
     return f"""Paper tools: find research papers, inspect their records, follow citations and read full text.
 
 Usual flow: search (or similar, citations, references) to find papers, then fetch to read one. Every \
@@ -60,7 +70,7 @@ show only for a paper that did not come from a listing.
 - show: the record of one known paper, from an identifier, a URL or its exact title.
 - citations, references, similar: expand from papers you already have, through Semantic Scholar.
 - fetch: a paper's full text as Markdown, read by section from its outline, with an index of its figures. \
-It tries, in order: {chain}.
+Every call names a route, which sets the sources tried in order: {_routes(settings)}.
 
 Refs: every tool that takes a paper accepts {accepted_refs(cards=card_lookup() is not None)}. Prefer an \
 identifier from a result's ids, such as arxiv:2212.07677, or its url; use title:"..." only with the exact title.
@@ -82,14 +92,15 @@ source's top hits and does not query again, so keep the query specific when sort
 With no useful results, try fewer or different keywords, or another source."""
 
 
-def fetch_description(order: tuple[str, ...]) -> str:
-    """The `fetch` tool's description for this full-text chain."""
-    chain = ", ".join(f"{fetcher_description(name)} ({name})" for name in order)
-    return f"""Read a paper's full text as Markdown, section by section. Sources are tried in this order until \
-one has the paper: {chain}.
+def fetch_description(settings: PaperSettings) -> str:
+    """The `fetch` tool's description for these full-text routes."""
+    return f"""Read a paper's full text as Markdown, section by section. route chooses the sources, tried in \
+order until one has the paper: {_routes(settings, names=True)}. When a route finds nothing, the error says so; \
+try the other route only for papers it is for.
 
 The first call downloads and caches the paper; later calls read that copy. A call with sections=["main"] \
-returns a JSON summary (title, ids, venue, decision and status, text_source, sizes, figures, failures), the \
+returns a JSON summary (title, ids, venue, decision and status, route, text_source, text_version (published or \
+preprint, null when unknown), sizes, figures, failures), the \
 outline, and the main text from the front matter on, as far as it fits. A call without sections returns the \
 same summary and outline with the front matter (title block and abstract) and the introduction, for choosing \
 what to read. Each outline line gives a section's id, title, kind (front, main, back, references, appendix) \
@@ -108,7 +119,8 @@ sections to get those rendered pages as images, from the same cached copy. failu
 did not have the paper and why.
 
 Set refresh to download the paper again, for example after a new version. Pass via to try only the named \
-sources in that order (it may name one outside the chain above); later calls for that copy pass the same via."""
+sources in that order (it may name one outside the routes above); later calls for that copy pass the same route \
+and via."""
 
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
@@ -121,6 +133,10 @@ Sort = Annotated[SortName, Field(
     description="relevance keeps the source's order; date puts the newest first; citations the most cited first.",
 )]
 Limit = Annotated[int, Field(description="Number of records to return, 1 to 100.")]
+RouteName = Literal["ml", "ai4bio"]
+Route = Annotated[RouteName, Field(
+    description=f"The full-text route: ml for {ROUTE_PAPERS['ml']}; ai4bio for {ROUTE_PAPERS['ai4bio']}.",
+)]
 _RECORDS = "Returns the same records as search (title, authors, year, venue, abstract, citation count, url, ids)."
 SHOW = (
     "Return one paper's record: title, authors, date, venue, abstract, citation count, url, pdf_url, ids, and its "
@@ -173,11 +189,11 @@ class FetchCache:
         self.root = root
         self.max_age = max_age_days * 86_400
 
-    def directory(self, ref: str, via: tuple[str, ...] = ()) -> Path:
-        """One directory per ref, and per explicit fetcher list (`via`), so each keeps its own copy."""
+    def directory(self, ref: str, route: str, via: tuple[str, ...] = ()) -> Path:
+        """One directory per ref and route, and per explicit fetcher list (`via`), so each keeps its own copy."""
         parsed = parse_ref(ref)
         label = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{parsed.kind}-{parsed.value}")[:80].strip("-")
-        key = f"{parsed.kind}:{parsed.value}" + (f"|via={','.join(via)}" if via else "")
+        key = f"{parsed.kind}:{parsed.value}|route={route}" + (f"|via={','.join(via)}" if via else "")
         digest = hashlib.sha256(key.encode()).hexdigest()[:12]
         return self.root / f"{label}-{digest}"
 
@@ -185,10 +201,13 @@ class FetchCache:
         meta = directory / "meta.json"
         return (directory / "paper.md").is_file() and meta.is_file() and time.time() - meta.stat().st_mtime < self.max_age
 
-    def get(self, ref: str, *, refresh: bool = False, via: list[str] | None = None) -> tuple[Path, bool]:
+    def get(
+        self, ref: str, route: str, *, refresh: bool = False, via: list[str] | None = None,
+    ) -> tuple[Path, bool]:
         """Return the cached directory and whether this call downloaded it."""
+        route = check_route(route)
         via = validate_order(list(via)) if via else ()
-        directory = self.directory(ref, via)
+        directory = self.directory(ref, route, via)
         if not refresh and self._fresh(directory):
             return directory, False
         directory.mkdir(parents=True, exist_ok=True)
@@ -198,7 +217,7 @@ class FetchCache:
         with lock_directory(lock):
             if not refresh and self._fresh(directory):
                 return directory, False
-            self.service.fetch(parse_ref(ref), directory, **({"via": list(via)} if via else {}))
+            self.service.fetch(parse_ref(ref), directory, route=route, **({"via": list(via)} if via else {}))
         return directory, True
 
 
@@ -290,10 +309,11 @@ def build_server(
             since=since, sort=sort, limit=_bounded(limit),
         ))
 
-    @server.tool(annotations=READ_ONLY, structured_output=False, description=fetch_description(settings.fetch_order))
+    @server.tool(annotations=READ_ONLY, structured_output=False, description=fetch_description(settings))
     @_reported
     def fetch(
         ref: PaperRef,
+        route: Route,
         sections: Annotated[list[str] | None, Field(
             description="main, outline ids (3, B.1), ranges (2..5) or part ids (B.2#2); omit for the outline with "
                         "the front matter and introduction.",
@@ -308,7 +328,7 @@ def build_server(
     ) -> list[str | Image]:
         if sections and pages:
             raise ValueError("Pass sections or pages, not both")
-        directory, downloaded = cache.get(ref, refresh=refresh, via=via)
+        directory, downloaded = cache.get(ref, route, refresh=refresh, via=via)
         meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
         figures = _figures(directory)
         summary = {"ref": ref, "title": meta.get("title"), "cached": not downloaded}
@@ -336,7 +356,9 @@ def build_server(
                 "venue": meta.get("venue"),
                 "decision": meta.get("decision"),
                 "status": review_status(meta),
+                "route": meta.get("route"),
                 "text_source": meta.get("text_source"),
+                "text_version": meta.get("text_version"),
                 "figure_source": meta.get("figure_source"),
                 "total_chars": len(text),
                 "total_tokens": paper_sections.tokens(len(text)),

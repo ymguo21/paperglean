@@ -46,6 +46,24 @@ some Screening still has an old key, and it never overwrites a text already stor
 for the old names still stores them after the upgrade; `card_text` in `paperglean/screen/rubrics.py` reads them
 under the new names.
 
+Step 8 (`IDENTIFIERS_VERSION`) adds `papers.pmid`, `papers.pmcid` and `papers.preprint_doi` (the DOI of a
+preprint version, from a PubMed `UpdateOf` entry or a bioRxiv record) with indexes on `doi` and `preprint_doi`
+(case-insensitive), `pmid` and `openreview_id` for matching records across sources, and allows the `xml`
+extraction method (text converted from JATS XML). The columns are appended to `papers`; `extractions` is rebuilt
+for its new check, which takes the `.v7.bak` backup only when the table has rows.
+
+### Matching the same paper
+
+`upsert_paper_match` (`store/papers.py`) decides whether a record is a paper already stored. Two records are the
+same paper when any rule of `MATCH_RULES` holds, tried in this order: equal DOI (case-insensitive), equal arXiv ID
+(ignoring the version), equal OpenReview ID, equal PMID, a preprint link (the record's `preprint_doi` is the
+stored paper's DOI or preprint DOI, or its DOI is the stored paper's preprint DOI), equal normalized title. When the
+rules point at different stored papers, the record joins the paper the earliest rule found, the others are left
+untouched, and the record's title and identifiers that another stored paper holds are not copied, so one identifier
+keeps naming one paper; `collect` counts the record under `match_conflicts` and lists the titles under
+`match_conflict_titles`. A journal or conference record replaces a feed paper's metadata by bucket priority, its
+title included (`norm_title` follows it when no other paper holds that title).
+
 ## Add a migration
 
 1. Change `paperglean/resources/schema.sql` so it describes the new latest schema. It stays the

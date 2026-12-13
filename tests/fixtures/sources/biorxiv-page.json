@@ -1,0 +1,59 @@
+{
+ "messages": [
+  {
+   "status": "ok",
+   "category": "genomics",
+   "interval": "2025-01-10:2025-01-11",
+   "cursor": 0,
+   "count": 3,
+   "total": "4"
+  }
+ ],
+ "collection": [
+  {
+   "title": "Genomic and metagenomic survey of microbial carbonic anhydrase genes reveals novel clades, high diversity, and biome-specificity",
+   "authors": "Franco, M. E. E.; Singer, E.; Roux, S.; Meredith, L. K.; U'Ren, J. M.",
+   "author_corresponding": "Jana M. U'Ren",
+   "author_corresponding_institution": "Washington State University",
+   "doi": "10.1101/2025.01.09.631809",
+   "date": "2025-01-10",
+   "version": "1",
+   "type": "new results",
+   "license": "cc_by_nc_nd",
+   "category": "genomics",
+   "abstract": "Carbonic anhydrase (CA) enzymes catalyze the interconversion of carbon dioxide and bicarbonate with an efficiency exceeded only by superoxide dismutase. CA enzymes have convergently evolved multiple times from phylogenetically distant organisms into structurally unrelated classes (, {beta}, {gamma},{delta} ,{zeta} , , {theta}, {iota}) with conserved physiological functions involved in photosynthesis, respiration, pH homeostasis, CO2 transport, and carbonyl sulfide hydrolysis that play central roles in medicine and the environment. Here, we leverage the recent surge in publicly available genomes and metagenomes to re-examine our understanding of the abundance, diversity, and phylogenetic relationships of the three major CA classes in Bacteria/Archaea and microbial Eukaryotes (Fungi, algae). We recovered a total of 57,218 -, {beta}-, and {gamma}-CA sequences from 24,184 metagenomes and genomes, including the first detection of -CA from an Archaeal species. CA sequences formed 3,859 protein clusters (1,188 with [&ge;] 3 sequences) that were taxonomically conserved at higher levels (i.e., Superkingdom, Phylum, Class). When viewed within a phylogenetic framework, the majority of subclades contained CAs representing multiple Superkingdoms, although numerous novel {beta}-CA clades appear unique to Fungi. Queries of CA Hidden Markov models (HMMs) against all public meta-genome and -transcriptome datasets revealed that CA is a ubiquitous enzyme present in virtually all sampled environments. However, CA clusters that were taxonomically conserved also appeared environment-specific, generating high CA diversity. This work represents an important contribution to the evolution, diversity, and environmental distribution of an enzyme that is key for life and has broad environmental and industrial applications.",
+   "published": "10.1093/ismeco/ycag054",
+   "server": "bioRxiv"
+  },
+  {
+   "title": "Differential Expression Analysis for Spatially Correlated Data",
+   "authors": "Vasconcelos, A. G.; McGuire, D.; Simon, N.; Danaher, P.; Shojaie, A.",
+   "author_corresponding": "Patrick Danaher",
+   "author_corresponding_institution": "NanoString Technologies",
+   "doi": "10.1101/2024.08.02.606405",
+   "date": "2025-01-11",
+   "version": "2",
+   "type": "new results",
+   "license": "cc_by_nc_nd",
+   "category": "genomics",
+   "abstract": "Differential expression is a key application of imaging spatial transcriptomics, moving analysis beyond cell type localization to examining cell state responses to microenvironments. However, spatial data poses new challenges to differential expression: segmentation errors cause bias in fold-change estimates, and correlation among neighboring cells leads standard models to inflate statistical significance. We find that ignoring these issues can result in considerable false discoveries that greatly outnumber true findings. We present a suite of solutions to these fundamental challenges, and implement them in the R package smiDE. spatial transcriptomics, differential expression, segmentation error mitigation, spatial correlation, spatial random effects model",
+   "published": "NA",
+   "server": "bioRxiv"
+  },
+  {
+   "title": "Treatment-aware multiscale graph neural networks for trajectory-informed risk propagation in single-cell transcriptomics",
+   "authors": "Igwezeke, F. O.; Onyeto, C. A.",
+   "author_corresponding": "Favour O. Igwezeke",
+   "author_corresponding_institution": "University of Nigeria",
+   "doi": "10.64898/2026.12.08.772281",
+   "date": "2026-12-10",
+   "version": "1",
+   "type": "new results",
+   "license": "cc_by_nc_nd",
+   "category": "bioinformatics",
+   "abstract": "Single-cell profiles capture how hepatocytes respond to acetaminophen, but it remains difficult to connect the states observed during injury and recovery. We developed TrajRisk to learn directed transition graphs between successive sampling times and integrate gene expression across these graphs with a multiscale graph neural network. The resulting score estimates a hepatocyte's position along a mouse injury-recovery reference. At 24 h, TrajRisk had higher average precision for identifying cells with elevated pseudotime than an expression-only model. Performance varied across external mouse cohorts. Scores from a mouse-trained model distinguished human donors with acetaminophen-associated acute liver failure from healthy donors. The associated gene signature was enriched along mouse injury boundaries. Graph flux identified a candidate 24-48 h recovery gateway connecting states associated with persistent compensation to states closer to recovery. TrajRisk prioritizes transitions and gene programs for experimental studies of liver repair.",
+   "published": "NA",
+   "server": "bioRxiv"
+  }
+ ]
+}

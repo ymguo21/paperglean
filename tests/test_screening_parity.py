@@ -76,16 +76,16 @@ Some supporting details.
     "inline-no-headings": "Just one paragraph of text without any heading at all.",
     "inline-empty": "",
 }
-# name -> (markdown loader, title, abstract, venue)
+# name -> (markdown loader, title, abstract, whether the body may open without an Introduction heading)
 CASES = {
     "html-2411.15771": (
         "2411.15771.html.gz", "A semi-supervised framework for diverse multiple hypothesis testing scenarios", "", None,
     ),
-    "html-2412.02866": ("2412.02866.html.gz", "A note on the no-$(d+2)$-on-a-sphere problem", "", None),
+    "html-2412.02866": ("2412.02866.html.gz", "A note on the no-$(d+2)$-on-a-sphere problem", "", False),
     "html-2404.02965-run-in-intro": (
         "2404.02965.html.gz", "Quantum thermodynamics of nonequilibrium processes in lattice gauge theories", "", None,
     ),
-    "pdf-synthetic-liteparse": ("make_pdf", "A Synthetic Paper", "", None),
+    "pdf-synthetic-liteparse": ("make_pdf", "A Synthetic Paper", "", False),
     "pdf-theory-appendix-after-references": (
         "screening/pdf-theory-appendix-after-references.md",
         "Learning Sparse Linear Maps with Shallow Attention: Critical Points and Limits", "", None,
@@ -99,14 +99,14 @@ CASES = {
     ),
     "journal-without-abstract-nature-venue": (
         "screening/journal-unnumbered-methods-after-references.md",
-        "Protein language models predict enzyme stability", "", "Nature Machine Intelligence",
+        "Protein language models predict enzyme stability", "", True,
     ),
-    "journal-without-metadata": ("screening/journal-unnumbered-methods-after-references.md", "", "", None),
+    "journal-without-metadata": ("screening/journal-unnumbered-methods-after-references.md", "", "", False),
     "ieee-roman-no-references": (
         "screening/ieee-roman-no-references.md", "Robust Control of Quadrotors in Gusty Wind", "", None,
     ),
-    "run-in-bold-headings": ("screening/run-in-bold-headings.md", "A Short Workshop Paper on Sampling", "", None),
-    **{name: (f"inline:{name}", "A Synthetic Paper" if "run-in" in name else "", "", None) for name in INLINE},
+    "run-in-bold-headings": ("screening/run-in-bold-headings.md", "A Short Workshop Paper on Sampling", "", False),
+    **{name: (f"inline:{name}", "A Synthetic Paper" if "run-in" in name else "", "", False) for name in INLINE},
 }
 
 
@@ -122,10 +122,10 @@ def load(source: str) -> str:
 
 
 def screening(name: str) -> dict:
-    source, title, abstract, venue = CASES[name]
+    source, title, abstract, untitled_intro = CASES[name]
     try:
         result = markdown_sections(
-            load(source), 1, ExtractionMethod.PDF, title=title, abstract=abstract, venue=venue,
+            load(source), 1, ExtractionMethod.PDF, title=title, abstract=abstract, untitled_intro=untitled_intro,
         )
     except ExtractionError as exc:
         return {"error": str(exc)}

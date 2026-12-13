@@ -13,7 +13,7 @@ Declaring credentials with `env=` (below) exposes them to a plugin through `ctx.
 
 | You want to | Write |
 |---|---|
-| Add a conference on OpenReview, a conference in PMLR, or a journal with abstracts in Crossref | One family factory call: `openreview_venue`, `pmlr_venue` or `crossref_journal` |
+| Add a conference on OpenReview, a conference in PMLR, a journal with abstracts in Crossref, or a journal indexed in PubMed | One family factory call: `openreview_venue`, `pmlr_venue`, `crossref_journal` or `pubmed_journal` |
 | Add any other conference or journal | A venue plugin: `@journal` or `@conference` |
 | Add a source of new papers to collect every day, like arXiv | A feed plugin: `@feed` |
 | Find PDFs or text in another place | A fetcher plugin: `@fetcher` |
@@ -30,20 +30,31 @@ from paperglean.plugin import openreview_venue, register
 register(openreview_venue("colm", "COLM", venue_id="colmweb.org/{year}/Conference"))
 ```
 
+`pubmed_journal(id, name, abbreviation, *, pdf_url=None, query=None)` lists a journal indexed in PubMed by its title abbreviation (`"Mol Syst Biol"`), research articles only, dated by the day PubMed entered each record. `pdf_url` is a template for openly available publisher PDFs (`{doi}`, `{doi_suffix}`), and `query` a PubMed search expression ANDed to the listing, which readers can replace under `sources.<id>.query`; `sources.<id>.dropped_types` lists the publication types it skips. Its records carry `pmid`, `pmcid` and, when PubMed names the preprint the article updates, `preprint_doi`.
+
 A venue plugin yields `Record`s; PaperGlean fills in the source, bucket and venue name, drops records before `ctx.since`, stops at `ctx.limit` and applies `decision_overrides`.
 Start from [`example_journal.py`](../paperglean/resources/plugins/example_journal.py) (an RSS journal with a validated `sources.<id>` option).
 A conference is a class with `editions(ctx)` (years with accepted papers) and `fetch(ctx)` (papers of `ctx.year`).
 
+### Full-text routes
+
+Every venue and feed states the full-text route its papers are read through, so screening knows where to look:
+
+- `route="ml"`: arXiv first, then the venue's PDF, OpenReview and open-access copies (`fulltext.ml`). For arXiv and OpenReview papers and ML conferences and journals.
+- `route="ai4bio"`: PubMed Central and the publisher's PDF first, preprints after (`fulltext.ai4bio`). For journal articles with a DOI, PubMed or PMC records, and bioRxiv. A paper on this route that no source has yet, published fewer than `fulltext.retry_days` days ago, is tried again on a later day.
+
+`@journal`, `@conference`, `@feed`, `VenueSpec` and `crossref_journal` take `route` without a default, because a plugin's field is not something PaperGlean can guess, and registering a venue without one fails with a message naming both routes. The families tied to one field set it for you: `openreview_venue` and `pmlr_venue` are on `ml`, `pubmed_journal` on `ai4bio`; each accepts `route=` to override. A record's identifiers (`doi`, `pmid`, `pmcid`, `preprint_doi`, `arxiv_id`) are what the route's fetchers look papers up by, so fill in every one the source gives.
+
 ## Feeds
 
-A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API.
+A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API, and so is `biorxiv` (first versions of new bioRxiv preprints in the categories `sources.biorxiv.categories` names; off until a reader lists it in `feeds`).
 Use one for another preprint server, a stream of new submissions or a curated daily list. For a source you read once in a while, write a journal instead.
 
 ```python
 from datetime import date
 from paperglean.plugin import Record, feed
 
-@feed("my_preprints", name="My Preprints", hosts={"api.preprints.example": 1.0})
+@feed("my_preprints", name="My Preprints", route="ml", hosts={"api.preprints.example": 1.0})
 def fetch(ctx):
     listing = ctx.client.get("https://api.preprints.example/new",
                              params={"from": ctx.since.isoformat(), "to": ctx.today.isoformat()})
@@ -64,7 +75,7 @@ def fetch(ctx):
 
   arXiv's categories stay in `arxiv_categories` in `profile.yaml`; `sources.arxiv` is rejected.
 - Feed papers follow arXiv's rules: they stay eligible for `arxiv_window_days` after publication and then age out, they fill a topic's Interest count of their own (`interest.<id>` in a topic of the profile; never one of its `published.venues`), and a later journal or conference record of the same paper takes it over. Feeds have no Explore queue: Explore orders papers by an editorial signal (journal acceptance or a conference tier) that a feed does not have, so `quotas.explore.<feed id>` is rejected.
-- Papers are matched by title. When two feeds yield the same paper, the feed that stored it first keeps it (and its Interest queue); the other only fills identifiers the paper lacks, such as `arxiv_id` or `doi`.
+- Papers are matched by normalized title, by an equal DOI, arXiv ID, OpenReview ID or PMID, and by a preprint link (a record's `preprint_doi`, or a bioRxiv record that carries its journal DOI); fill every identifier the source gives. When two feeds yield the same paper, the feed that stored it first keeps it (and its Interest queue); the other only fills identifiers the paper lacks, such as `arxiv_id` or `doi`. When the rules point at two different stored papers, the record joins the one its DOI (else arXiv ID, OpenReview ID, PMID, preprint link, title) names, the other is left alone, and ingest counts `match_conflicts` ([database.md](development/database.md#matching-the-same-paper)).
 - A feed that raises is reported under its id in the run's `feeds` statistics and in `paperglean status`; the other feeds and the run go on, and the next run retries from the same `since`.
 - Try a feed with `paperglean ingest <id> --dry-run`, then `--since YYYY-MM-DD --limit N` for a trial or a backfill. This adds papers to the pool but leaves the daily run's progress alone.
 - In the database every feed's papers have bucket `arxiv` (`Bucket.FEED` is the same value as `Bucket.ARXIV`): arXiv was the only feed when that column was defined, and keeping the value spared rewriting every stored paper. arXiv's papers have no `venue`; other feeds' papers store the feed's name there.
@@ -72,7 +83,7 @@ def fetch(ctx):
 Start from [`example_feed.py`](../paperglean/resources/plugins/example_feed.py) (a paged JSON listing with options), and test it with `run_feed` below.
 
 A fetcher returns PDF bytes, a text-only `Document`, or `None` to step aside, and raises `ExtractionError` when its source will never have the paper or `TransientPDFError` when a later day may succeed.
-Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only when the user lists its name in `fulltext.order`. Give it a short `description=` such as "the library's PDF": paper-server's `fetch` tool lists the configured chain by these descriptions (default: the name).
+Start from [`example_fetcher.py`](../paperglean/resources/plugins/example_fetcher.py). A fetcher runs only on a route whose list names it: `fulltext.ml` or `fulltext.ai4bio` (paper-server: `PAPER_FETCH_ORDER_ML`, `PAPER_FETCH_ORDER_AI4BIO`). Give it a short `description=` such as "the library's PDF": paper-server's `fetch` tool lists the configured routes by these descriptions (default: the name). `version="published"` or `"preprint"` says which version of a paper its source holds; `meta.json` reports it as `text_version` (a `Document` may set its own `version`). `ctx.route` names the route the chain runs and `ctx.figures` whether the caller wants figure pages. A fetcher that lacks the identifier it needs raises `ExtractionError` at once, without a request.
 
 A search source returns `SourceRecord`s for the keywords, most relevant first; see [Search sources](#search-sources).
 
@@ -84,7 +95,7 @@ Rules for every plugin:
 
 ## Search sources
 
-A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. Like a fetcher, it is offered only when the user lists its name in `search.sources` (paper-server: `PAPER_SEARCH_SOURCES`); the first listed source is the default. Once listed, it appears in the MCP tool's `source` choices and in the server's instructions, and `paperglean check` shows the list. The built-in sources are `s2`, `arxiv`, `openreview` and `openalex`; PubMed ships as the optional plugin [`pubmed_search.py`](../paperglean/resources/plugins/pubmed_search.py).
+A search source adds an index to `paperglean paper search <name>` and to paper-server's `search` tool. Like a fetcher, it is offered only when the user lists its name in `search.sources` (paper-server: `PAPER_SEARCH_SOURCES`); the first listed source is the default. Once listed, it appears in the MCP tool's `source` choices and in the server's instructions, and `paperglean check` shows the list. The built-in sources are `s2`, `arxiv`, `openreview`, `openalex` and `pubmed`.
 
 ```python
 from paperglean.plugin import SearchContext, search_source
@@ -108,7 +119,7 @@ def europepmc(ctx: SearchContext):
 - `description` names the index and what it covers, like the built-in "arXiv (preprints)"; agents choose a source by it.
 - HTTP errors are reported as `europepmc: HTTP 503`, without the URL. Raise `SourceError("Europe PMC", "...")` for a failure the index reports in its response.
 
-Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key) or [`pubmed_search.py`](../paperglean/resources/plugins/pubmed_search.py) (a real two-step API). Test a source with `run_search` (below), which runs any registered source whether or not settings list it, then add its name to `search.sources`.
+Start from [`example_search.py`](../paperglean/resources/plugins/example_search.py) (a catalogue with an optional API key) or the built-in `pubmed` source in [`paperglean/papers/pubmed.py`](../paperglean/papers/pubmed.py) (a real two-step API). Test a source with `run_search` (below), which runs any registered source whether or not settings list it, then add its name to `search.sources`.
 `citations`, `references` and `similar` stay with Semantic Scholar, and `paper show` resolves refs through the built-in sources; a search source adds keyword search only.
 
 ## LLM backends and screening rubrics
@@ -270,7 +281,7 @@ A plugin that raises during import is reported and skipped. Anything it register
 
 ## API stability
 
-`paperglean.plugin.API_VERSION` is `1`. Within one version, changes are additive only: new exports, new optional keyword arguments, and new fields with defaults on `Record`, `VenueSpec`, `IngestContext`, `FetchContext`, `SearchContext` and `Document`.
+`paperglean.plugin.API_VERSION` is `2`. Version 2 made `route` a required argument of `@journal`, `@conference`, `@feed` and `crossref_journal` (and a field `VenueSpec` must set), and added `pmid`, `pmcid` and `preprint_doi` to `Record` and `SourceRecord`: add `route="ml"` to an ML plugin, or `route="ai4bio"` to a biology one. Within one version, changes are additive only: new exports, new optional keyword arguments, and new fields with defaults on `Record`, `VenueSpec`, `IngestContext`, `FetchContext`, `SearchContext` and `Document`.
 Anything else, such as a removed or renamed name, parameter or field, raises `API_VERSION`, and the changelog explains how to migrate.
 `tests/test_plugin_api.py` freezes this surface, so an accidental break fails PaperGlean's own test suite.
 A plugin that needs a newer feature can check it at import time, for example `if not hasattr(paperglean.plugin, "name"): raise ImportError("needs a newer PaperGlean")`, and PaperGlean will report that message.

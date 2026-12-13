@@ -94,7 +94,7 @@ CONFERENCE = '''
 from datetime import date
 from paperglean.plugin import Record, conference
 
-@conference("testconf", name="TestConf", hosts={"conf.example": 1.0}, env=("CONF_TOKEN",))
+@conference("testconf", name="TestConf", route="ml", hosts={"conf.example": 1.0}, env=("CONF_TOKEN",))
 class TestConf:
     def editions(self, ctx):
         return ctx.client.get("https://conf.example/years").json()

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from paperglean.paths import RESOURCES
 from paperglean.store.db import Database
 from paperglean.store.migrations import (
     Migration,
@@ -24,7 +23,8 @@ from paperglean.store.migrations.database import CARD_TEXT_VERSION, DATABASE, RE
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "db"
-CURRENT = (RESOURCES / "schema.sql").read_text(encoding="utf-8")
+# The last code before schema versions ran the version-1 schema on every open.
+CURRENT = (ROOT / "paperglean" / "store" / "migrations" / "baseline_v1.sql").read_text(encoding="utf-8")
 # What the last code before versioning wrote: version 1, frozen. Later steps add columns it never had.
 VERSION_1 = (ROOT / "paperglean" / "store" / "migrations" / "baseline_v1.sql").read_text(encoding="utf-8")
 
