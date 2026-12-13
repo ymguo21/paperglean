@@ -44,7 +44,7 @@ To reuse a source family with other parameters, register one of its factories:
 
 A feed is a source of new papers that every daily run collects, like arXiv. Its papers follow the
 recency window (`arxiv_window_days`), fill a topic's Interest count of their own (`interest.<id>`; feeds
-have no Explore queue), and are collected only when the user lists the id in `feeds` in settings:
+have no Explore queue), and are collected only for a reader who lists the id in `feeds` in profile.yaml:
 
     from paperglean.plugin import Record, feed
 
@@ -357,7 +357,7 @@ def feed(
 ):
     """Register a daily feed from a `fetch(ctx)` function or a class with a `fetch` method.
 
-    Every daily run that lists the id in the user's `feeds` setting calls `fetch` with `ctx.since`
+    Every daily run whose reader lists the id in `feeds` in profile.yaml calls `fetch` with `ctx.since`
     (the day after the feed's last completed collection, within the recency window) and
     `ctx.today`; yield the papers published in between. A failing feed is reported and the run
     goes on. `paperglean ingest <id> --dry-run` tries it. The arguments are as for `journal`.
