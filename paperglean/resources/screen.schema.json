@@ -13,11 +13,12 @@
     "summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["background", "idea", "result", "gist"],
+      "required": ["background", "idea", "result", "evidence", "gist"],
       "properties": {
         "background": {"type": "string"},
         "idea": {"type": "string"},
         "result": {"type": "string"},
+        "evidence": {"type": "string"},
         "gist": {"type": "string"}
       }
     },

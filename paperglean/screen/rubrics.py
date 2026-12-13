@@ -25,8 +25,9 @@ PROFILE_KIND = "contribution profile"
 # Placeholders a template may use. The profile ones are filled from the selected contribution profiles.
 PROFILE_CHOICES = "profile choices"
 PROFILE_SOUNDNESS = "profile soundness checks"
+PROFILE_CARD_RULES = "profile card rules"
 CONTRIBUTION_TYPES = "contribution types"
-PROFILE_PLACEHOLDERS = (PROFILE_CHOICES, PROFILE_SOUNDNESS, CONTRIBUTION_TYPES)
+PROFILE_PLACEHOLDERS = (PROFILE_CHOICES, PROFILE_SOUNDNESS, PROFILE_CARD_RULES, CONTRIBUTION_TYPES)
 PROFILE_PLACEHOLDERS_REQUIRED = (PROFILE_CHOICES, CONTRIBUTION_TYPES)
 USER_PLACEHOLDERS = (
     "output_language",
@@ -38,8 +39,12 @@ USER_PLACEHOLDERS = (
 PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 _FILL = re.compile(r"^\{([^{}]+)\}\n|\{([^{}]+)\}", re.MULTILINE)
 
-# The card text, in the order the model writes it: three parts, then the gist distilled from them.
-SUMMARY_FIELDS = (("summary", "background"), ("summary", "idea"), ("summary", "result"), ("summary", "gist"))
+# The card text, in the order the model writes it: four parts, then the gist distilled from them.
+SUMMARY_FIELDS = (
+    ("summary", "background"), ("summary", "idea"), ("summary", "result"), ("summary", "evidence"), ("summary", "gist"),
+)
+# A rubric written before the card text had `evidence` may leave it out; registration requires the other four.
+OPTIONAL_SUMMARY_FIELDS = (("summary", "evidence"),)
 # A rubric written before the card text was renamed may keep `problem` and `contribution` (LEGACY_SUMMARY_FIELDS);
 # its output is read under the new names (`card_text`).
 LEGACY_SUMMARY_FIELDS = (("summary", "problem"), ("summary", "idea"), ("summary", "contribution"), ("summary", "gist"))
@@ -48,7 +53,7 @@ LEGACY_SUMMARY_NAMES = {"background": "problem", "result": "contribution"}
 # them required. Each path is a chain of object properties.
 CORE_FIELDS = (
     ("profile",), ("classification",),
-    *SUMMARY_FIELDS,
+    *(path for path in SUMMARY_FIELDS if path not in OPTIONAL_SUMMARY_FIELDS),
     ("topic", "reason"), ("topic", "topic_id"), ("topic", "suggested_topic"),
     ("negative_hits",),
     ("quality", "reason"), ("quality", "soundness", "rating"),
@@ -78,6 +83,8 @@ class ContributionProfile:
 
     `choice` tells the model when to pick this profile; `calibration` opens the profile's guidance (where the ratings sit
     for this field, at least what a rating of 4 means); `types` are the classifications it allows; `soundness` adds visible-issue checks for this profile.
+    `card` are the profile's own card rules (its reader and what each part of the card text says); a profile without
+    them follows the card rules of the first offered profile that has them.
     `id` is stored with every screening, so it is permanent.
     """
 
@@ -88,6 +95,7 @@ class ContributionProfile:
     soundness: tuple[str, ...] = ()
     rubric: str = DEFAULT
     origin: str = "builtin"
+    card: tuple[str, ...] = ()
 
     def type_names(self) -> tuple[str, ...]:
         return tuple(item.name for item in self.types)
@@ -149,11 +157,19 @@ class ActiveRubric:
                 lines.append(f"- **{kind.name}:** {kind.definition}")
                 lines.extend(f"  - {line}" for line in kind.guidance)
             sections.append("\n".join(lines))
+        lead = next((item for item in self.profiles if item.card), None)
+        card_rules = []
+        for item in self.profiles:
+            if item.card:
+                card_rules.append("\n".join((f"Card rules for `{item.id}`:", *(f"- {line}" for line in item.card))))
+            elif lead is not None:
+                card_rules.append(f"Card rules for `{item.id}`: those for `{lead.id}`.")
         return {
             PROFILE_CHOICES: "\n".join(f"- `{item.id}`: {item.choice}" for item in self.profiles),
             PROFILE_SOUNDNESS: "\n".join(
                 f"  - (`{item.id}`) {check}" for item in self.profiles for check in item.soundness
             ),
+            PROFILE_CARD_RULES: "\n\n".join(card_rules),
             CONTRIBUTION_TYPES: "\n\n".join(sections),
         }
 
@@ -175,13 +191,14 @@ _builtins_loaded = False
 
 
 def _ml_rubric() -> Rubric:
+    from paperglean.screen.ai4bio import AI4BIO_PROFILE
     from paperglean.screen.ml import ML_PROFILE
 
     return Rubric(
         name=DEFAULT,
         template=(RESOURCES / "screen.md").read_text(encoding="utf-8"),
         schema=json.loads((RESOURCES / "screen.schema.json").read_text(encoding="utf-8")),
-        profiles=(ML_PROFILE,),
+        profiles=(ML_PROFILE, AI4BIO_PROFILE),
     )
 
 
@@ -230,7 +247,8 @@ def _check_profile(profile: ContributionProfile) -> ContributionProfile:
     return ContributionProfile(
         id=profile.id, choice=_text(profile.choice, f"{where}: choice"),
         calibration=_text(profile.calibration, f"{where}: calibration"), types=types,
-        soundness=_texts(profile.soundness, f"{where}: soundness"), rubric=profile.rubric, origin=profile.origin,
+        soundness=_texts(profile.soundness, f"{where}: soundness"), card=_texts(profile.card, f"{where}: card"),
+        rubric=profile.rubric, origin=profile.origin,
     )
 
 
