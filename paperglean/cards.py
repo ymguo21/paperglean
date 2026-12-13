@@ -32,12 +32,9 @@ def assign_card_numbers(db: Database, run_date: date) -> None:
             db.set_status(paper_id, Status.CARDED)
 
 
-def _quality_scores(output: dict) -> dict | None:
-    """The sub-scores the card's Quality was composed from; None for a screening in the old format."""
-    try:
-        return compose(output).subscores()
-    except (KeyError, TypeError, ValueError):
-        return None
+def _quality_scores(output: dict) -> dict:
+    """The sub-scores the card's Quality was composed from."""
+    return compose(output).subscores()
 
 
 def read_cards(db: Database, profile: Profile, day: date, *, unread: bool = False) -> dict:

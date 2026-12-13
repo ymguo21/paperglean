@@ -8,10 +8,6 @@ scales, and lists the researcher's preferences the work matches. The model compu
                    - weak_presentation  when presentation is low (it prevents understanding the contribution)
                    + preference x (1 for a Prefer match, -1 for an Avoid match, 0 for both or none)
     then clipped to 1..5, and capped at 2 when soundness has major concerns.
-
-A screening stored before this scale (or made by a plugin rubric that still asks for a total) carries
-`quality.score`, the model's own 1-5 total with its preference adjustment and cap applied. Its Quality is that
-score, capped at 2 for major concerns: the stated mapping for the old format.
 """
 
 from dataclasses import dataclass
@@ -27,30 +23,22 @@ PRESENTATION = ("high", "medium", "low")
 
 @dataclass(frozen=True, kw_only=True)
 class Composition:
-    """A screening's Quality and the parts it was made of; sub-scores are None for the old format."""
+    """A screening's Quality and the parts it was made of."""
 
     value: float
     capped: bool  # major soundness concerns lowered the value to the cap
-    legacy: bool  # composed from an old-format total score
-    originality: int | None = None
-    significance: int | None = None
+    originality: int
+    significance: int
     soundness: str
-    presentation: str | None = None
+    presentation: str
     preference: int = 0  # 1 for a Prefer match, -1 for an Avoid match, 0 otherwise
 
-    def subscores(self) -> dict[str, Any] | None:
-        """The sub-scores as a card shows them, or None for the old format."""
-        if self.legacy:
-            return None
+    def subscores(self) -> dict[str, Any]:
+        """The sub-scores as a card shows them."""
         return {
             "originality": self.originality, "significance": self.significance, "soundness": self.soundness,
             "presentation": self.presentation, "preference": self.preference,
         }
-
-
-def is_legacy(quality: dict[str, Any]) -> bool:
-    """Whether a screening's `quality` block is in the old format, with a total `score` from the model."""
-    return "score" in quality
 
 
 def _rating(value: Any, name: str) -> int:
@@ -73,15 +61,6 @@ def compose(output: dict[str, Any], settings: QualitySettings | None = None) -> 
     if soundness not in SOUNDNESS:
         raise ValueError(f"quality.soundness.rating must be one of {', '.join(SOUNDNESS)}")
     major = soundness == "major_concerns"
-    if is_legacy(quality):
-        score = quality["score"]
-        if type(score) is not int or not 1 <= score <= 5:
-            raise ValueError("quality.score must be an integer from 1 to 5")
-        capped = major and score > MAJOR_CONCERNS_CAP
-        return Composition(
-            value=MAJOR_CONCERNS_CAP if capped else float(score), capped=capped, legacy=True, soundness=soundness,
-        )
-
     originality = _rating(quality["originality"]["rating"], "originality")
     significance = _rating(quality["significance"]["rating"], "significance")
     presentation = quality["presentation"]["rating"]
@@ -98,7 +77,7 @@ def compose(output: dict[str, Any], settings: QualitySettings | None = None) -> 
     value = min(HIGH, max(LOW, value))
     capped = major and value > MAJOR_CONCERNS_CAP
     return Composition(
-        value=round(MAJOR_CONCERNS_CAP if capped else value, 4), capped=capped, legacy=False,
+        value=round(MAJOR_CONCERNS_CAP if capped else value, 4), capped=capped,
         originality=originality, significance=significance, soundness=soundness, presentation=presentation,
         preference=preference,
     )

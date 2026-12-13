@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator, ValidationError
 from paperglean.config import Settings
 from paperglean.llm import LLMError, LLMOutputError, LLMRequest, Usage, open_llm
 from paperglean.models import Extraction, Paper, Screening
-from paperglean.profile import OUTPUT_LANGUAGES, Profile
+from paperglean.profile import OUTPUT_LANGUAGES, Profile, QualityPreferences
 from paperglean.quality import compose, quality_settings
 from paperglean.screen import rubrics
 from paperglean.screen.rubrics import ActiveRubric
@@ -55,13 +55,26 @@ def _instructions(profile: Profile, active: ActiveRubric) -> str:
         "negative_constraints": "\n".join(
             f"- {_single_line(constraint)}" for constraint in profile.negative_constraints
         ) or "(none)",
-        "quality_preferences.prefer, one bullet per line": "\n".join(
-            f"- {_single_line(preference)}" for preference in profile.quality_preferences.prefer
-        ) or "(none)",
-        "quality_preferences.avoid, one bullet per line": "\n".join(
-            f"- {_single_line(preference)}" for preference in profile.quality_preferences.avoid
-        ) or "(none)",
+        "quality_preferences: prefer and avoid for each offered profile": _preferences(profile, active),
     })
+
+
+def _preferences(profile: Profile, active: ActiveRubric) -> str:
+    """The researcher's Prefer and Avoid lists under each offered contribution profile, `(none)` when empty."""
+    offered = [item.id for item in active.profiles]
+    if unknown := [key for key in profile.quality_preferences if key not in offered]:
+        raise ValueError(
+            f"quality_preferences names profiles that screening does not offer: {', '.join(unknown)} "
+            f"(offered: {', '.join(offered)})"
+        )
+    sections = []
+    for profile_id in offered:
+        lists = profile.preferences_for(profile_id)
+        lines = [f"## {profile_id}"]
+        for label, items in (("Prefer", lists.prefer), ("Avoid", lists.avoid)):
+            lines += [f"{label}:", "\n".join(f"- {_single_line(item)}" for item in items) or "(none)"]
+        sections.append("\n".join(lines))
+    return "\n\n".join(sections)
 
 
 def _paper_input(paper: Paper, extraction: Extraction) -> str:
@@ -104,7 +117,7 @@ def _validate_output(
 
     quality = output["quality"]
     if "preferences" in quality:
-        _keep_known_preferences(quality["preferences"], profile, paper.id)
+        _keep_known_preferences(quality["preferences"], profile.preferences_for(output["profile"]), paper.id)
     if active.rubric.validate is not None:
         active.rubric.validate(output, paper, profile)
     composition = compose(output, quality_settings(settings))
@@ -113,9 +126,9 @@ def _validate_output(
     return composition.capped
 
 
-def _keep_known_preferences(matched: dict[str, list[str]], profile: Profile, paper_id: int) -> None:
-    """Keep the matched preference items that are the profile's own, as the profile writes them; drop others."""
-    for key, items in (("prefer", profile.quality_preferences.prefer), ("avoid", profile.quality_preferences.avoid)):
+def _keep_known_preferences(matched: dict[str, list[str]], lists: QualityPreferences, paper_id: int) -> None:
+    """Keep the matched items that are the chosen contribution profile's own, as the profile writes them; drop others."""
+    for key, items in (("prefer", lists.prefer), ("avoid", lists.avoid)):
         known = {_single_line(item).casefold(): item for item in items}
         kept = []
         for item in matched[key]:

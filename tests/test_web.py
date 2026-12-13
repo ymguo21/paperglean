@@ -224,23 +224,27 @@ def test_a_card_moved_to_a_new_topic_shows_under_it_and_keeps_its_screening(serv
     assert screening["relabeled_to"] == "In-Context Learning" and cards[0]["why"]["screening"]["relabeled_to"] is None
 
 
-def test_a_card_stored_with_the_old_card_text_shows_it_under_the_new_names(cards_db):
-    """A rubric written for `problem` and `contribution` still stores them; the Card reads them as Background and
-    Result."""
+def test_a_card_carries_its_evidence_after_the_result(cards_db):
     paths, _, profile = cards_db
-    output = json.loads((FIXTURES / "screen" / "suggested.json").read_text())
-    text = output["summary"]
-    output["summary"] = {
-        "problem": text["background"], "idea": text["idea"], "contribution": text["result"], "gist": text["gist"],
-    }
+    text = json.loads((FIXTURES / "screen" / "suggested.json").read_text())["summary"]
     with Database(paths.db) as db:
-        db.conn.execute("UPDATE screenings SET output_json = ? WHERE paper_id = ?",
-                        (json.dumps(output), db.card_paper_id(REF)))
         payload = read_cards(db, profile, DAY)
     Draft202012Validator(json.loads((RESOURCES / "cards.schema.json").read_text())).validate(payload)
     card = next(card for card in payload["cards"] if card["ref"] == REF)
-    assert {key: card[key] for key in ("gist", "background", "idea", "result")} == text
-    assert "problem" not in card and "contribution" not in card
+    assert {key: card[key] for key in ("gist", "background", "idea", "result", "evidence")} == text
+    page = (RESOURCES / "web" / "cards.js").read_text()
+    assert '["result", "Result"], ["evidence", "Evidence"]]' in page
+
+
+def test_a_card_stored_without_evidence_is_refused(cards_db):
+    paths, _, profile = cards_db
+    output = json.loads((FIXTURES / "screen" / "suggested.json").read_text())
+    del output["summary"]["evidence"]
+    with Database(paths.db) as db:
+        db.conn.execute("UPDATE screenings SET output_json = ? WHERE paper_id = ?",
+                        (json.dumps(output), db.card_paper_id(REF)))
+        with pytest.raises(ValueError, match="lacks evidence"):
+            read_cards(db, profile, DAY)
 
 
 @pytest.mark.parametrize(("path", "media"), [
@@ -523,7 +527,7 @@ def test_summary(server, cards_db, monkeypatch):
         ],
         "other": {"cards": 2, "rated": 2, "read": 0, "mean_interest": 3},
         "quality_alignment": {"count": 2, "mean_difference": 0.5, "within_one": 0.5},
-        "preferences": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]},
+        "preferences": {"ml": {"prefer": ["Explanatory principles"], "avoid": ["Routine benchmark comparisons"]}},
         "pool": {"papers": 1, "last_run": {
             "date": str(EARLIER - timedelta(days=1)), "job": "daily", "status": "succeeded", "finished_at": "2026-11-22T12:00:00Z",
             "arxiv_error": "arXiv: HTTP 503", "feed_errors": {"arxiv": "arXiv: HTTP 503"},
@@ -702,7 +706,7 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
     assert item["date"] == str(EARLIER)
     assert item["deep_marked_at"] == local_start
     assert item["deep_done_at"] == local_end
-    for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "background", "idea", "result"):
+    for field in ("title", "url", "arxiv_id", "venue", "date", "gist", "background", "idea", "result", "evidence"):
         assert item[field] in item["prompt"]
     assert item["prompt"].startswith(
         "Use the `paperglean-explainer` skill to explain this paper. Write in Simplified Chinese.\n"
@@ -720,6 +724,7 @@ def test_deep_read_cli_lists_marks_by_profile_date(cards_db, capsys, monkeypatch
             "paper shows>`.\n\nCard:\n") in item["prompt"]
     assert item["prompt"].endswith(
         f"Gist: {item['gist']}\nBackground: {item['background']}\nIdea: {item['idea']}\nResult: {item['result']}\n"
+        f"Evidence: {item['evidence']}\n"
     )
 
 

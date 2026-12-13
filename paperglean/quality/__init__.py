@@ -1,8 +1,8 @@
 """Quality: a paper's value as work, a number from 1 to 5 (docs/development/attributes.md).
 
 - `compose` turns one screening's sub-scores into the composed Quality (`paperglean.quality.compose`);
-- `update_calibration` refits the correction from the reader's quality scores, once per daily run
-  (`paperglean.quality.calibrate`), and stores it;
+- `update_calibration` refits the correction from the reader's quality scores, once per daily run and separately
+  for each contribution profile (`paperglean.quality.calibrate`), and stores it;
 - `paper_qualities` gives each screened paper its Quality: the composed value through the stored calibration;
 - `record_deep_read_score` stores the score a deep read ended with, which weighs more in the calibration.
 
@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from paperglean.attributes.base import Quality, RunContext
-from paperglean.quality.calibrate import NEUTRAL, Calibration, Observation, fit
+from paperglean.quality.calibrate import NO_CALIBRATION, Calibration, Calibrations, Observation, fit_profiles
 from paperglean.quality.compose import Composition, compose
 from paperglean.quality.settings import DEFAULT_QUALITY, QualitySettings
 from paperglean.store.encoding import utc_now
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 DEEP_READ_SOURCES = ("agent", "reader")
 
 __all__ = [
-    "Calibration", "Composition", "QualitySettings", "ScreenedQuality", "compose", "load_calibration",
+    "Calibration", "Calibrations", "Composition", "QualitySettings", "ScreenedQuality", "compose", "load_calibration",
     "paper_qualities", "quality_settings", "record_deep_read_score", "update_calibration",
 ]
 
@@ -35,10 +35,10 @@ def quality_settings(settings: Any) -> QualitySettings:
     return getattr(settings, "quality", None) or DEFAULT_QUALITY
 
 
-def load_calibration(db: "Database") -> Calibration:
-    """The calibration the last daily run stored, or the neutral one."""
+def load_calibration(db: "Database") -> Calibrations:
+    """The calibrations the last daily run stored, or none before the first fit."""
     stored = db.quality_calibration()
-    return Calibration.from_json(stored[1]) if stored else NEUTRAL
+    return Calibrations.from_json(stored[1]) if stored else NO_CALIBRATION
 
 
 def observations(db: "Database", settings: QualitySettings) -> list[Observation]:
@@ -49,23 +49,23 @@ def observations(db: "Database", settings: QualitySettings) -> list[Observation]
     """
     found = []
     for row in db.quality_scored_papers():
-        try:
-            composed = compose(json.loads(row["output_json"]), settings).value
-        except (KeyError, TypeError, ValueError):
-            continue
+        output = json.loads(row["output_json"])
+        composed, profile = compose(output, settings).value, output["profile"]
         if row["deep_score"] is not None:
             found.append(Observation(
                 composed=composed, score=float(row["deep_score"]), weight=settings.calibration.deep_read_weight,
-                source="deep_read",
+                source="deep_read", profile=profile,
             ))
         else:
-            found.append(Observation(composed=composed, score=float(row["card_quality"]), weight=1.0, source="card"))
+            found.append(Observation(
+                composed=composed, score=float(row["card_quality"]), weight=1.0, source="card", profile=profile,
+            ))
     return found
 
 
 def update_calibration(db: "Database", settings: QualitySettings) -> dict[str, Any]:
     """Refit the calibration from every quality score the reader has given, store it, and return it as stored."""
-    calibration = fit(observations(db, settings), settings.calibration.prior_weight)
+    calibration = fit_profiles(observations(db, settings), settings.calibration.prior_weight)
     model = calibration.to_json()
     with db.transaction():
         db.set_quality_calibration(model, now=utc_now())
@@ -73,20 +73,17 @@ def update_calibration(db: "Database", settings: QualitySettings) -> dict[str, A
 
 
 def paper_qualities(
-    db: "Database", settings: QualitySettings, paper_ids: Iterable[int], calibration: Calibration | None = None,
+    db: "Database", settings: QualitySettings, paper_ids: Iterable[int], calibration: Calibrations | None = None,
 ) -> dict[int, float]:
-    """Each screened paper's Quality, 1 to 5: its composed value through the calibration.
+    """Each screened paper's Quality, 1 to 5: its composed value through its contribution profile's calibration.
 
-    Papers without a Screening, or whose stored output cannot be composed, are left out.
+    Papers without a Screening are left out.
     """
     calibration = load_calibration(db) if calibration is None else calibration
-    found = {}
-    for paper_id, output in db.screening_outputs(paper_ids).items():
-        try:
-            found[paper_id] = calibration.apply(compose(output, settings).value)
-        except (KeyError, TypeError, ValueError):
-            continue
-    return found
+    return {
+        paper_id: calibration.apply(output["profile"], compose(output, settings).value)
+        for paper_id, output in db.screening_outputs(paper_ids).items()
+    }
 
 
 def record_deep_read_score(

@@ -18,7 +18,7 @@ from paperglean.papers.refs import is_arxiv_id, is_doi, unversioned
 from paperglean.settings import ConfigError, boolean, integer, iso_date, mapping, number, read_yaml, strings, text
 from paperglean.sources import registry
 from paperglean.sources.builtin import ARXIV_CATEGORY
-from paperglean.sources.settings import venue_quotas
+from paperglean.sources.settings import explore_sets, feed_ids
 
 MIN_TOPIC_SEEDS = 5
 INTEREST_EXAMPLE = "interest: {arxiv: 1, published: {count: 3, venues: [iclr, icml, neurips]}}"
@@ -66,8 +66,14 @@ class Topic:
 
 @dataclass(frozen=True, kw_only=True)
 class QualityPreferences:
-    prefer: tuple[str, ...]
-    avoid: tuple[str, ...]
+    """What the researcher prefers and avoids in the papers of one contribution profile."""
+
+    prefer: tuple[str, ...] = ()
+    avoid: tuple[str, ...] = ()
+
+
+NO_PREFERENCES = QualityPreferences()
+PREFERENCES_EXAMPLE = "quality_preferences: {ml: {prefer: [...], avoid: [...]}, ai4bio: {prefer: [...], avoid: [...]}}"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,18 +89,25 @@ class Profile:
     updated_by: str | None
     output_language: str
     schedule: Schedule
-    arxiv_categories: tuple[str, ...]
+    feeds: tuple[str, ...]  # the feeds the reader's daily runs collect, in order
+    arxiv_categories: tuple[str, ...]  # the `arxiv` feed's categories; empty when it is not listed
     paths: dict[str, bool]
-    quotas: dict[str, dict[str, int]]  # `explore`: cards a day per venue (Interest counts are each topic's `interest`)
+    # `explore`: cards a day per Explore set, named by its venues joined with `+` (`colt`, `jmlr+icml`); Interest
+    # counts are each topic's `interest`
+    quotas: dict[str, dict[str, int]]
     tau_q: float  # the Quality floor, 1 to 5
     topics: tuple[Topic, ...]
     negative_constraints: tuple[str, ...]
-    quality_preferences: QualityPreferences
+    quality_preferences: Mapping[str, QualityPreferences]  # by contribution profile id
     hash: str
 
     @property
     def active_topics(self) -> tuple[Topic, ...]:
         return tuple(topic for topic in self.topics if topic.active)
+
+    def preferences_for(self, profile_id: str) -> QualityPreferences:
+        """The Prefer and Avoid lists of one contribution profile; empty lists when the profile sets none."""
+        return self.quality_preferences.get(profile_id, NO_PREFERENCES)
 
 
 OUTPUT_LANGUAGES = {"en": "English", "zh": "Simplified Chinese"}
@@ -134,6 +147,30 @@ def _seeds(raw: object, name: str, *, required: bool) -> tuple[str, ...]:
             f"{name} requires at least {MIN_TOPIC_SEEDS} seeds for an active topic (found {len(seeds)})"
         )
     return tuple(seeds)
+
+
+def _quality_preferences(value: object) -> dict[str, QualityPreferences]:
+    """`quality_preferences`: a `prefer` and an `avoid` list under each contribution profile id."""
+    raw = mapping(value, "quality_preferences")
+    if raw.keys() & {"prefer", "avoid"}:
+        raise ConfigError(
+            "quality_preferences is grouped by contribution profile: put prefer and avoid under each profile id, "
+            f"for example {PREFERENCES_EXAMPLE}"
+        )
+    found = {}
+    for profile_id, entry in raw.items():
+        if not isinstance(profile_id, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", profile_id):
+            raise ConfigError(f"quality_preferences: {profile_id!r} is not a contribution profile id")
+        lists = mapping(entry, f"quality_preferences.{profile_id}")
+        if unknown := lists.keys() - {"prefer", "avoid"}:
+            raise ConfigError(
+                f"quality_preferences.{profile_id} may only define prefer and avoid (got {', '.join(map(str, unknown))})"
+            )
+        found[profile_id] = QualityPreferences(
+            prefer=strings(lists.get("prefer"), f"quality_preferences.{profile_id}.prefer"),
+            avoid=strings(lists.get("avoid"), f"quality_preferences.{profile_id}.avoid"),
+        )
+    return found
 
 
 def _published_venues(value: object, name: str) -> tuple[str, ...]:
@@ -234,7 +271,6 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
     if paths["interest"] and not any(topic.active for topic in topics):
         raise ConfigError("The interest path requires at least one active topic")
 
-    prefs = mapping(raw.get("quality_preferences"), "quality_preferences")
     updated_at = raw.get("updated_at")
     updated_by = raw.get("updated_by")
     if updated_by is not None and updated_by not in ("user", "agent"):
@@ -248,11 +284,29 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ConfigError("schedule.timezone must be an IANA time zone") from exc
-    categories = strings(raw.get("arxiv_categories", ["cs.LG", "cs.AI", "stat.ML"]), "arxiv_categories")
-    if not categories or len(set(categories)) != len(categories) or any(
-        not ARXIV_CATEGORY.fullmatch(category) for category in categories
-    ):
-        raise ConfigError("arxiv_categories must contain distinct arXiv category codes")
+    if "feeds" not in raw:
+        raise ConfigError("feeds is required: list the daily feeds to collect, as in `feeds: [arxiv]` ([] for none)")
+    feeds = feed_ids(raw["feeds"], "feeds")
+    categories: tuple[str, ...] = ()
+    if "arxiv" in feeds:
+        if "arxiv_categories" not in raw:
+            raise ConfigError("arxiv_categories is required when feeds lists arxiv, as in "
+                              "`arxiv_categories: [cs.LG, cs.AI, stat.ML]`")
+        categories = strings(raw["arxiv_categories"], "arxiv_categories")
+        if not categories or len(set(categories)) != len(categories) or any(
+            not ARXIV_CATEGORY.fullmatch(category) for category in categories
+        ):
+            raise ConfigError("arxiv_categories must contain distinct arXiv category codes")
+    elif "arxiv_categories" in raw:
+        raise ConfigError("arxiv_categories is set, but feeds does not list arxiv")
+    for topic in topics:
+        if topic.active and paths["interest"] and (unlisted := [
+            name for name in topic.interest.queues() if name != PUBLISHED and name not in feeds
+        ]):
+            raise ConfigError(
+                f"{topic.id}.interest counts {', '.join(unlisted)}, which feeds does not list; add it to feeds or "
+                "remove the count"
+            )
     quota_data = mapping(raw.get("quotas", {}), "quotas")
     if ReadingPath.INTEREST in quota_data:
         raise ConfigError(
@@ -267,16 +321,14 @@ def load_profile(path: Path | str, gate_defaults: GateSettings) -> Profile:
         updated_by=updated_by,
         output_language=_language(raw.get("output_language")),
         schedule=Schedule(daily_at=daily_at, timezone=timezone),
+        feeds=feeds,
         arxiv_categories=categories,
         paths=paths,
-        quotas={"explore": venue_quotas(quota_data.get(ReadingPath.EXPLORE, {}), "quotas.explore", explore=True)},
+        quotas={"explore": explore_sets(quota_data.get(ReadingPath.EXPLORE, {}), "quotas.explore")},
         tau_q=_quality_floor(raw.get("tau_q", 3)),
         topics=tuple(topics),
         negative_constraints=strings(raw.get("negative_constraints"), "negative_constraints"),
-        quality_preferences=QualityPreferences(
-            prefer=strings(prefs.get("prefer"), "quality_preferences.prefer"),
-            avoid=strings(prefs.get("avoid"), "quality_preferences.avoid"),
-        ),
+        quality_preferences=_quality_preferences(raw.get("quality_preferences")),
         hash=sha256(content).hexdigest(),
     )
     if paths["interest"] and not any(topic.interest.queues() for topic in profile.active_topics):

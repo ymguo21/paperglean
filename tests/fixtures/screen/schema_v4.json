@@ -13,7 +13,7 @@
     "profile": {
       "enum": [
         "ml",
-        "ai4science"
+        "ai4bio"
       ],
       "type": "string"
     },
@@ -25,9 +25,10 @@
         "Empirical analysis",
         "Infrastructure",
         "Computational method",
-        "Scientific discovery",
-        "Scientific resource",
-        "Evaluation study"
+        "Foundation model",
+        "Evaluation study",
+        "Resource",
+        "Biological discovery"
       ]
     },
     "summary": {
@@ -37,6 +38,7 @@
         "background",
         "idea",
         "result",
+        "evidence",
         "gist"
       ],
       "properties": {
@@ -47,6 +49,9 @@
           "type": "string"
         },
         "result": {
+          "type": "string"
+        },
+        "evidence": {
           "type": "string"
         },
         "gist": {

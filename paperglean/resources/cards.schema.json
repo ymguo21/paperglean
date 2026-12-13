@@ -13,7 +13,7 @@
         "additionalProperties": false,
         "required": [
           "ref", "paper_id", "path", "title", "url", "venue", "decision", "rating_mean",
-          "date", "classification", "topic_id", "topic", "gist", "background", "idea", "result",
+          "date", "classification", "topic_id", "topic", "gist", "background", "idea", "result", "evidence",
           "interest", "quality", "quality_scores", "reason", "why", "diversity", "feedback"
         ],
         "properties": {
@@ -34,10 +34,11 @@
           "background": {"type": "string"},
           "idea": {"type": "string"},
           "result": {"type": "string"},
+          "evidence": {"type": "string"},
           "interest": {"type": ["number", "null"], "minimum": 1, "maximum": 5},
           "interest_prior": {"type": ["boolean", "null"]},
           "quality": {"type": "number", "minimum": 1, "maximum": 5},
-          "quality_scores": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/quality_scores"}]},
+          "quality_scores": {"$ref": "#/$defs/quality_scores"},
           "reason": {"type": "string"},
           "why": {"$ref": "#/$defs/why"},
           "diversity": {

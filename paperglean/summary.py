@@ -52,7 +52,8 @@ def read_summary(
         "other": counts.get(None, empty),
         "quality_alignment": quality_alignment(pairs),
         "preferences": {
-            "prefer": list(profile.quality_preferences.prefer), "avoid": list(profile.quality_preferences.avoid),
+            profile_id: {"prefer": list(lists.prefer), "avoid": list(lists.avoid)}
+            for profile_id, lists in profile.quality_preferences.items()
         },
         "pool": {"papers": papers, "last_run": _last_run(last_run)},
         "discovery": emerging_summary(db, profile, gate_dir.parent / TOPIC_THEMES_FILE),

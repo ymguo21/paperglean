@@ -456,7 +456,7 @@ function renderCard(card) {
   if (card.gist) main.append(node("p", "gist", card.gist));
 
   const breakdown = node("dl", "breakdown");
-  for (const [key, label] of [["background", "Background"], ["idea", "Idea"], ["result", "Result"]]) {
+  for (const [key, label] of [["background", "Background"], ["idea", "Idea"], ["result", "Result"], ["evidence", "Evidence"]]) {
     breakdown.append(node("dt", "", label), node("dd", "", card[key]));
   }
   main.append(breakdown);

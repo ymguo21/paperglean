@@ -10,7 +10,7 @@ from paperglean.store.encoding import decode_vector, encode_vector, utc_now  # n
 from paperglean.store.extractions import ExtractionQueries
 from paperglean.store.feedback import FeedbackQueries
 from paperglean.store.migrations import check_version, migrate, schema_version
-from paperglean.store.migrations.database import DATABASE
+from paperglean.store.migrations.database import DATABASE, OldScreeningsError, refuse_old_screenings  # noqa: F401
 from paperglean.store.papers import (  # noqa: F401  (re-exported for callers)
     STATUS_TRANSITIONS,
     InvalidStatusTransition,
@@ -38,7 +38,10 @@ class Database(
         try:
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.execute("PRAGMA busy_timeout = 5000")
-            # Migrate first: a database from a newer PaperGlean must be refused before any write.
+            # Migrate first: a database from a newer PaperGlean, or one holding Screenings from before 1.7.0, must be
+            # refused before any write.
+            check_version(self.conn, DATABASE, None if memory else Path(path))
+            refuse_old_screenings(self.conn, None if memory else Path(path))
             migrate(self.conn, DATABASE, None if memory else Path(path))
             self.conn.execute("PRAGMA journal_mode = WAL")
         except BaseException:

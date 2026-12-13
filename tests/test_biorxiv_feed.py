@@ -67,11 +67,10 @@ def test_biorxiv_asks_each_default_category_and_validates_options():
             spec.validate_options(options)
 
 
-def test_biorxiv_is_off_until_a_reader_lists_it():
-    assert load_settings().feeds == ("arxiv",)
-    user_paths().user_settings.write_text("feeds: [arxiv, biorxiv]\nsources:\n  biorxiv: {categories: [genomics]}\n")
+def test_biorxiv_takes_its_categories_from_settings():
+    """It is collected only for a reader whose profile lists it in `feeds` (tests/test_feeds.py)."""
+    user_paths().user_settings.write_text("sources:\n  biorxiv: {categories: [genomics]}\n")
     settings = load_settings()
-    assert settings.feeds == ("arxiv", "biorxiv")
     assert settings.sources["biorxiv"] == {"categories": ("genomics",)}
     user_paths().user_settings.write_text("sources:\n  biorxiv: {categories: [geology]}\n")
     with pytest.raises(ConfigError, match="sources.biorxiv: unknown bioRxiv categories geology"):

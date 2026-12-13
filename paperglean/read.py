@@ -18,6 +18,7 @@ from paperglean.models import PUBLISHED, Bucket, Paper, Status
 from paperglean.profile import Profile
 from paperglean.select import RoundQuota, round_topics
 from paperglean.sources import registry
+from paperglean.sources.settings import EXPLORE_SET
 from paperglean.store.db import Database
 from paperglean.venues import venue_id, venue_id_for
 
@@ -96,10 +97,10 @@ def placed_topic(profile: Profile, topic_id: str | None, venue: str | None) -> s
 
 
 def screened_venue(queue: str, bucket: str | None, venue: str | None) -> str | None:
-    """The venue a Screening's paper was picked at: its queue's (`interest.arxiv`, `explore.iclr`, or an older
-    `interest.iclr`), or the paper's own for `interest.published`, which picks from several venues."""
+    """The venue a Screening's paper was picked at: its queue's (`interest.arxiv`, `explore.iclr`), or the paper's own
+    for `interest.published` and an Explore set of several venues (`explore.jmlr+icml`)."""
     name = queue.split(".", 1)[-1]
-    return venue_id_for(bucket, venue) if name == PUBLISHED else name
+    return venue_id_for(bucket, venue) if name == PUBLISHED or EXPLORE_SET in name else name
 
 
 def placed_topics(db: Database, profile: Profile) -> dict[int, str]:

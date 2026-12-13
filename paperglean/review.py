@@ -16,7 +16,7 @@ from paperglean.membership import membership_status, profile_seed_ids
 from paperglean.paths import user_paths
 from paperglean.profile import Profile
 from paperglean.read import unread_counts
-from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
+from paperglean.quality import Calibrations, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.sources.ingest import feed_errors, ingest_list
 from paperglean.store.db import Database
 
@@ -44,28 +44,23 @@ def _agreement(pairs: list[tuple[int, int]]) -> dict:
     return {**alignment, "spearman": _spearman(llm, user), "mean_bias": bias}
 
 
-def _composed(output: dict, settings: QualitySettings, stored: float) -> float:
-    """The screening's Quality as composed now; the stored value when the output cannot be composed."""
-    try:
-        return compose(output, settings).value
-    except (KeyError, TypeError, ValueError):
-        return stored
+def _composed(output: dict, settings: QualitySettings) -> float:
+    """The screening's Quality as composed now."""
+    return compose(output, settings).value
 
 
 # Quality floors the threshold suggestion considers.
 _FLOORS = tuple(1 + step / 2 for step in range(9))
 
 
-def _threshold_effect(db: Database, settings: QualitySettings, calibration: Calibration, floor: float) -> dict:
+def _threshold_effect(db: Database, settings: QualitySettings, calibration: Calibrations, floor: float) -> dict:
     """How many past cards a floor on today's Quality would have published, dropped (`fewer`) and added (`more`)."""
     published = fewer = more = 0
     for row in db.screening_decisions():
         if row["card_no"] is None and row["reject_reason"] != "low_quality":
             continue
-        try:
-            value = calibration.apply(compose(json.loads(row["output_json"]), settings).value)
-        except (KeyError, TypeError, ValueError):
-            continue
+        output = json.loads(row["output_json"])
+        value = calibration.apply(output["profile"], compose(output, settings).value)
         if row["card_no"] is not None:
             published += 1
             fewer += value < floor
@@ -90,10 +85,10 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
     clusters = db.paper_cluster_names()
     for row in rows:
         output = json.loads(row["output_json"])
-        composed = _composed(output, quality, row["quality"])
+        composed = _composed(output, quality)
         pair = composed, row["user_quality"]
         pairs.append(pair)
-        calibrated.append((calibration.apply(composed), row["user_quality"]))
+        calibrated.append((calibration.apply(output["profile"], composed), row["user_quality"]))
         classification = output["classification"]
         classifications[classification].append(pair)
         profiles[output["profile"]].append(pair)
@@ -140,7 +135,7 @@ def quality_review(db: Database, settings: Settings, profile: Profile) -> dict:
         simulated = _threshold_effect(db, quality, calibration, suggestion)
         simulated["net_change"] = simulated["more"] - simulated["fewer"]
     deep = [
-        (_composed(json.loads(row["output_json"]), quality, 3.0), row["deep_score"])
+        (_composed(json.loads(row["output_json"]), quality), row["deep_score"])
         for row in db.quality_scored_papers() if row["deep_score"] is not None
     ]
     return {

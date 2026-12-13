@@ -1,4 +1,7 @@
-"""Calibrate the composed Quality to the reader's own quality scores.
+"""Calibrate the composed Quality to the reader's own quality scores, separately for each contribution profile.
+
+Each profile rates on its own bar (`ml` against ML venues, `ai4bio` against its field's journals), so each gets its
+own fit, from the scores of papers screened under it only. A profile without scores is not corrected.
 
 The reader scores quality in two ways: the Quality rating on a card, and the score recorded at the end of a deep
 read, which counts `deep_read_weight` times as much. Each scored paper gives an observation: its composed Quality
@@ -17,7 +20,7 @@ offset at 0 and the slope at 1. So:
 """
 
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from paperglean.quality.compose import HIGH, LOW
@@ -33,6 +36,7 @@ class Observation:
     score: float
     weight: float
     source: str  # "card" (a Quality rating) or "deep_read"
+    profile: str  # the contribution profile the paper was screened under
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -51,19 +55,47 @@ class Calibration:
         value = composed + self.offset + (self.slope - 1) * (composed - CENTER)
         return round(min(HIGH, max(LOW, value)), 4)
 
-    def to_json(self) -> dict[str, Any]:
-        return {"method": METHOD, **asdict(self)}
-
-    @classmethod
-    def from_json(cls, data: dict[str, Any] | None) -> "Calibration":
-        """A stored calibration; an unknown method or a missing one is neutral."""
-        if not data or data.get("method") != METHOD:
-            return NEUTRAL
-        fields = cls.__dataclass_fields__
-        return cls(**{key: value for key, value in data.items() if key in fields})
 
 
 NEUTRAL = Calibration()
+
+
+@dataclass(frozen=True)
+class Calibrations:
+    """One calibration per contribution profile; a profile without one keeps its composed Quality."""
+
+    profiles: dict[str, Calibration] = field(default_factory=dict)
+
+    def get(self, profile_id: str) -> Calibration:
+        return self.profiles.get(profile_id, NEUTRAL)
+
+    def apply(self, profile_id: str, composed: float) -> float:
+        """The calibrated Quality of a composed value screened under `profile_id`."""
+        return self.get(profile_id).apply(composed)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"method": METHOD, "profiles": {key: asdict(value) for key, value in sorted(self.profiles.items())}}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "Calibrations":
+        """A stored calibration; one in another form was stored by an earlier PaperGlean and is refused."""
+        if not isinstance(data, dict) or data.get("method") != METHOD or not isinstance(data.get("profiles"), dict):
+            raise ValueError("The stored Quality calibration is not one PaperGlean 1.7.0 or later wrote; rebuild the "
+                             "user's data (CHANGELOG 1.7.0)")
+        names = Calibration.__dataclass_fields__
+        return cls({key: Calibration(**{name: value[name] for name in names if name in value})
+                    for key, value in data["profiles"].items()})
+
+
+NO_CALIBRATION = Calibrations()
+
+
+def fit_profiles(observations: Iterable[Observation], prior_weight: float) -> Calibrations:
+    """Fit each contribution profile on its own observations."""
+    groups: dict[str, list[Observation]] = {}
+    for item in observations:
+        groups.setdefault(item.profile, []).append(item)
+    return Calibrations({key: fit(items, prior_weight) for key, items in sorted(groups.items())})
 
 
 def fit(observations: Iterable[Observation], prior_weight: float) -> Calibration:

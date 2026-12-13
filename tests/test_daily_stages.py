@@ -572,3 +572,29 @@ def test_a_topics_first_activation_moves_the_other_cards_its_membership_model_ta
         assert "t_unseeded" not in db.activated_topics()
         relabel_other_cards(run, SimpleNamespace(topics={**models.topics, "t_unseeded": None}), found)
         assert run.stats.relabeled == {"t_unseeded": 0} and "t_unseeded" in db.activated_topics()
+
+
+def test_an_explore_set_picks_from_all_its_venues_and_records_each_papers_venue(inputs, monkeypatch):
+    """`jmlr+natmi: 2` is one Slot whose pool holds both venues' papers; each pick names its own venue."""
+    settings, profile = inputs
+    settings = replace(settings, select=replace(settings.select, tier_step=4))
+    profile = replace(profile, paths={"interest": False, "explore": True}, quotas={"explore": {"jmlr+natmi": 2}})
+    queue = "explore.jmlr+natmi"
+    monkeypatch.setattr("paperglean.daily.extract_paper", lambda _db, _client, _settings, paper_id, **_: Extraction(
+        paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro"))
+    monkeypatch.setattr("paperglean.daily.screen_paper", lambda paper, _extraction, active, _settings: Screening(
+        paper_id=paper.id, llm_model="offline", profile_hash=active.hash, output=OUTPUT))
+    with Database(":memory:") as db:
+        run = open_run(db, settings, profile, DAY, force=False, extra=False)
+        assert set(run.stats.queues) == {queue}
+        for title, venue in (("A JMLR paper", "JMLR"), ("A Nature MI paper", "Nature Machine Intelligence")):
+            paper_id = db.upsert_paper(replace(_record(title), bucket=Bucket.JOURNAL, venue=venue))
+            db.save_embedding(paper_id, settings.embedding.space, np.ones(settings.embedding.dimensions))
+            db.set_status(paper_id, Status.EMBEDDED)
+        attributes = replace(load_attributes(settings), interest=ConstantInterest())
+        plan = QueuePlan(targets={queue: 2}, remaining={queue: 2}, adjacent_caps={queue: 2})
+        screen_slots(run, attributes, RunContext(db, settings, profile, DAY), plan)
+        rows = db.conn.execute("SELECT queue, selection_json FROM screenings ORDER BY paper_id").fetchall()
+    assert [row["queue"] for row in rows] == [queue, queue]
+    assert {json.loads(row["selection_json"])["venue"] for row in rows} == {"jmlr", "natmi"}
+    assert run.stats.queues[queue].cards == 2

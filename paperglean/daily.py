@@ -38,9 +38,10 @@ from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read
 from paperglean.pipeline.state import RunStats, TopicStats
 from paperglean.profile import Profile
 from paperglean.read import Members, age_out_feed_papers, interest_queues, placed_topics, unread_members
-from paperglean.quality import Calibration, QualitySettings, compose, load_calibration, quality_settings
+from paperglean.quality import Calibrations, QualitySettings, compose, load_calibration, quality_settings
 from paperglean.screen.llm import ScreeningError, screen_paper
-from paperglean.select import RoundQuota, explore_candidates, explore_venues, slot_key
+from paperglean.select import RoundQuota, explore_candidates, explore_venue_ids, explore_venues, slot_key
+from paperglean.sources.settings import explore_set_venues
 from paperglean.sources import registry
 from paperglean.sources.ingest import PluginFailure, collect_feed
 from paperglean.papers.openreview_auth import OpenReviewAuthError, cached_token
@@ -72,12 +73,12 @@ _EXCLUDED = {"low_quality": "below_floor", "negative": "negative"}
 
 def _record_screening(
     db: Database, candidate: Candidate, screen: Screening, tau_q: float, quality: QualitySettings,
-    calibration: Calibration,
+    calibration: Calibrations,
 ) -> Decision:
     """Store a screening with its composed Quality and return the decision; the floor applies to the calibrated
     Quality."""
     composition = compose(screen.output, quality)
-    decision = decide(candidate, screen, tau_q, calibration.apply(composition.value))
+    decision = decide(candidate, screen, tau_q, calibration.apply(screen.output["profile"], composition.value))
     scores = candidate.topic_scores
     best_topic = max(sorted(scores), key=scores.__getitem__) if scores else None
     db.insert_screening(
@@ -157,7 +158,7 @@ def open_run(
     extra = extra and has_daily_success
     settings.require_llm_model()
     prior_queues = _carried_queues(prior_runs[-1]) if prior_runs else {}
-    stats = RunStats.start(day, settings.feeds, open_queues(profile, prior_queues, quota))
+    stats = RunStats.start(day, profile.feeds, open_queues(profile, prior_queues, quota))
     # The run lock is held, so any other running daily or extra row belongs to a process that died.
     for row in db.running_daily_runs():
         db.close_interrupted_run(row["id"], _INTERRUPTED[row["job"]])
@@ -171,7 +172,7 @@ def collect_feeds(run: DailyRun) -> None:
         # Keep a cached OpenReview login alive by refreshing it when due; a failed refresh does not stop the run.
         with suppress(OpenReviewAuthError):
             cached_token()
-    for feed_id in run.settings.feeds:
+    for feed_id in run.profile.feeds:
         spec = registry.get(feed_id)
         try:
             collect_feed(run.db, run.settings, run.profile, spec, run.run_date, run.stats.feeds[feed_id])
@@ -282,11 +283,11 @@ def update_attributes(
 @dataclass
 class _Slot:
     path: QueuePath
-    name: str  # the queue after its path: an Explore venue, or an Interest feed id or `published`
+    name: str  # the queue after its path: an Explore set (`jmlr+icml`), or an Interest feed id or `published`
     topic: str | None
     pool: list[int]
     tries: int
-    # Each pool paper's venue id, for a slot that picks from several venues (`interest.published`).
+    # Each pool paper's venue id, for a slot that picks from several venues (`interest.published`, an Explore set).
     venues: dict[int, str] = field(default_factory=dict)
     interest: dict[int, InterestScore] = field(default_factory=dict)
     ranks: dict[int, int] = field(default_factory=dict)
@@ -325,15 +326,18 @@ def _open_slots(
             if key in plan.remaining:
                 venues = {paper.id: at for paper, at in entries if at in queue.venues}
                 slots.append(_Slot(QueuePath.INTEREST, name, topic_id, sorted(venues), plan.remaining[key], venues))
-    venues = explore_venues(run.profile, run.quota)
-    if venues:
+    sets = explore_venues(run.profile, run.quota)
+    if sets:
         explore = explore_candidates(
-            run.db, venues, excluded=seeds | diversity.membership.keys(),
+            run.db, explore_venue_ids(run.profile, run.quota), excluded=seeds | diversity.membership.keys(),
             min_percentile=config.explore_min_percentile,
         )
-        for venue in venues:
-            pool = [paper_id for paper_id in explore.get(venue, []) if paper_id in ctx.vectors]
-            slots.append(_Slot(QueuePath.EXPLORE, venue, None, pool, plan.remaining[f"explore.{venue}"]))
+        for name in sets:
+            venues = {
+                paper_id: venue for venue in explore_set_venues(name)
+                for paper_id in explore.get(venue, []) if paper_id in ctx.vectors
+            }
+            slots.append(_Slot(QueuePath.EXPLORE, name, None, list(venues), plan.remaining[f"explore.{name}"], venues))
     for slot in slots:
         slot.rng = Random(f"{run.run_date.isoformat()}/{run.run_id}/{slot.key}")
         if not slot.tries or not slot.pool:
@@ -395,8 +399,8 @@ def _candidate(
 def screen_slots(run: DailyRun, attributes: Attributes, ctx: RunContext, plan: QueuePlan) -> None:
     """Screen one pick per open Slot in profile order, Interest first, then Explore."""
     db, stats, settings, profile = run.db, run.stats, run.settings, run.profile
-    extra_venue = run.quota.name if run.quota and run.quota.path == QueuePath.EXPLORE else None
-    diversity = SelectionDiversity(ctx, extra_venue)
+    extra_set = run.quota.name if run.quota and run.quota.path == QueuePath.EXPLORE else None
+    diversity = SelectionDiversity(ctx, extra_set)
     slots = _open_slots(run, attributes, ctx, plan, diversity)
     open_slots = [slot for slot in slots if slot.tries and slot.pool]
     if not open_slots:
@@ -514,10 +518,7 @@ def regate_rejections(run: DailyRun) -> None:
     passed = []
     for row in rows:
         output = json.loads(row["output_json"])
-        try:
-            value = calibration.apply(compose(output, quality).value)
-        except (KeyError, TypeError, ValueError):
-            continue
+        value = calibration.apply(output["profile"], compose(output, quality).value)
         if reject_reason(output, run.profile.tau_q, value) is None:
             passed.append(row)
     with db.transaction():

@@ -55,7 +55,7 @@ def _record(title, bucket=Bucket.ARXIV, **metadata):
 
 def _screening(paper, profile, score=4, **usage):
     return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
-                     output={**OUTPUT, "quality": {**OUTPUT["quality"], "score": score}}, **usage)
+                     output=_scored(OUTPUT, score), **usage)
 
 
 def _feed(monkeypatch, titles, error=None):
@@ -267,3 +267,12 @@ def test_daily_run_matches_recorded_statistics(setup, monkeypatch, caplog, name)
     # are compared to 6 decimals: the float32 arithmetic behind them differs in the last digits between machines.
     for key in expected:
         assert actual[key] == expected[key], key
+
+
+def _scored(output, score):
+    """`output` with originality and significance both rated `score`, so its composed Quality is `score`."""
+    quality = output["quality"]
+    return {**output, "quality": {
+        **quality, "originality": {**quality["originality"], "rating": score},
+        "significance": {**quality["significance"], "rating": score},
+    }}

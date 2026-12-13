@@ -79,7 +79,7 @@ CLASSES = {
     "LLMResult": {"fields": ["output", "usage="], "members": {}},
     "Usage": {"fields": ["input_tokens=", "cached_tokens=", "output_tokens="], "members": {}},
     "ContributionProfile": {
-        "fields": ["id", "choice", "calibration", "types", "soundness=", "rubric=", "origin="],
+        "fields": ["id", "choice", "calibration", "types", "soundness=", "rubric=", "origin=", "card="],
         "members": {"type_names": []},
     },
     "ContributionType": {"fields": ["name", "definition", "guidance="], "members": {}},

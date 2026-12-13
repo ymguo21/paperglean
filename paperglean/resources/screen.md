@@ -53,7 +53,7 @@ For all five fields:
 {profile soundness checks}
   Rate `major_concerns` only when the central claim is visibly unsupported or contradicted by the text.
 - `presentation`: whether the claim, setting, and contribution are understandable. Rate `low` only when the presentation prevents understanding the contribution.
-- `preferences`: the items under "Researcher's quality preferences" that the work clearly matches, copied verbatim: `prefer` from Prefer, `avoid` from Avoid (`[]` when none). General qualities (e.g., "principled") do not match unless named by an item. If unclear, leave the item out.
+- `preferences`: the items under "Researcher's quality preferences" for the profile you chose that the work clearly matches, copied verbatim: `prefer` from its Prefer, `avoid` from its Avoid (`[]` when none). General qualities (e.g., "principled") do not match unless named by an item. If unclear, leave the item out.
 - `reason`: overall judgment: the contribution, the point that decided each rating, and your uncertainty.
 
 # Contribution types
@@ -62,13 +62,9 @@ Guides the `originality` and `significance` ratings. Where the guidance says hig
 {contribution types}
 
 # Researcher's quality preferences
-Apply only in `quality.preferences`.
+Apply only in `quality.preferences`, and only the lists of the profile you chose.
 
-Prefer:
-{quality_preferences.prefer, one bullet per line}
-
-Avoid:
-{quality_preferences.avoid, one bullet per line}
+{quality_preferences: prefer and avoid for each offered profile}
 
 # Researcher's topics
 Each line is id | name | description.

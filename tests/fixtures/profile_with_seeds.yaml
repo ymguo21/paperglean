@@ -1,6 +1,8 @@
 version: 1
 updated_at: 2026-11-21
 updated_by: agent
+feeds: [arxiv]
+arxiv_categories: [cs.LG, cs.AI, stat.ML]
 output_language: en
 quotas:
   explore: { iclr: 2, neurips: 2, jmlr: 1 }
@@ -26,5 +28,6 @@ topics:
 negative_constraints:
   - Fake negative constraint for tests.
 quality_preferences:
-  prefer: [Explanatory principles]
-  avoid: [Routine benchmark comparisons]
+  ml:
+    prefer: [Explanatory principles]
+    avoid: [Routine benchmark comparisons]

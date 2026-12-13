@@ -33,8 +33,7 @@ USER_PLACEHOLDERS = (
     "output_language",
     "topics: id, name, description for each active topic",
     "negative_constraints",
-    "quality_preferences.prefer, one bullet per line",
-    "quality_preferences.avoid, one bullet per line",
+    "quality_preferences: prefer and avoid for each offered profile",
 )
 PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 _FILL = re.compile(r"^\{([^{}]+)\}\n|\{([^{}]+)\}", re.MULTILINE)
@@ -43,29 +42,23 @@ _FILL = re.compile(r"^\{([^{}]+)\}\n|\{([^{}]+)\}", re.MULTILINE)
 SUMMARY_FIELDS = (
     ("summary", "background"), ("summary", "idea"), ("summary", "result"), ("summary", "evidence"), ("summary", "gist"),
 )
-# A rubric written before the card text had `evidence` may leave it out; registration requires the other four.
-OPTIONAL_SUMMARY_FIELDS = (("summary", "evidence"),)
-# A rubric written before the card text was renamed may keep `problem` and `contribution` (LEGACY_SUMMARY_FIELDS);
-# its output is read under the new names (`card_text`).
-LEGACY_SUMMARY_FIELDS = (("summary", "problem"), ("summary", "idea"), ("summary", "contribution"), ("summary", "gist"))
-LEGACY_SUMMARY_NAMES = {"background": "problem", "result": "contribution"}
+# The card text in the order a Card shows it: the gist first, then the four parts.
+CARD_TEXT = ("gist", "background", "idea", "result", "evidence")
 # Output fields PaperGlean itself reads (decisions, cards, deep reads, quality review); every rubric's schema keeps
 # them required. Each path is a chain of object properties.
 CORE_FIELDS = (
     ("profile",), ("classification",),
-    *(path for path in SUMMARY_FIELDS if path not in OPTIONAL_SUMMARY_FIELDS),
+    *SUMMARY_FIELDS,
     ("topic", "reason"), ("topic", "topic_id"), ("topic", "suggested_topic"),
     ("negative_hits",),
     ("quality", "reason"), ("quality", "soundness", "rating"),
 )
-# The sub-scores Quality is composed from (paperglean/quality/compose.py). A rubric written before them may keep the
-# model's total `quality.score` instead (LEGACY_QUALITY_FIELDS); its score is then the paper's Quality.
+# The sub-scores Quality is composed from (paperglean/quality/compose.py).
 QUALITY_FIELDS = (
     ("quality", "originality", "rating"), ("quality", "significance", "rating"), ("quality", "presentation", "rating"),
     ("quality", "preferences", "prefer"), ("quality", "preferences", "avoid"),
 )
 QUALITY_SCALES = (("quality", "originality", "rating"), ("quality", "significance", "rating"))
-LEGACY_QUALITY_FIELDS = (("quality", "score"),)
 
 
 @dataclass(frozen=True)
@@ -111,12 +104,9 @@ class Rubric:
     `template` is the instruction text. Besides the researcher's placeholders (`{output_language}`, ...), it holds
     `{profile choices}` and `{contribution types}`, and optionally `{profile soundness checks}`, each on a line of
     its own. `schema` is the output JSON schema; PaperGlean fills the `profile` and `classification` enums from the
-    selected profiles, and it must keep `CORE_FIELDS` and either the sub-scores of `QUALITY_FIELDS` (the model rates
-    `originality` and `significance` from 1 to 5; PaperGlean composes Quality from them) or, in a rubric written
-    before them, the model's total `quality.score` (`LEGACY_QUALITY_FIELDS`). A rubric written before the card text was
-    renamed may keep `summary.problem` and `summary.contribution` in place of `summary.background` and
-    `summary.result` (`LEGACY_SUMMARY_FIELDS`). `profiles` are the rubric's own contribution profiles, always
-    offered. `validate(output, paper, profile)` adds checks after PaperGlean's own (raise ValueError to reject the
+    selected profiles, and it must require `CORE_FIELDS` and the sub-scores of `QUALITY_FIELDS` (the model rates
+    `originality` and `significance` from 1 to 5; PaperGlean composes Quality from them). `profiles` are the rubric's
+    own contribution profiles, always offered. `validate(output, paper, profile)` adds checks after PaperGlean's own (raise ValueError to reject the
     output; it may repair `output` in place).
     """
 
@@ -301,19 +291,12 @@ def _check_schema(name: str, schema: Any) -> dict[str, Any]:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ValueError(f"Rubric {name} has an invalid schema: {exc.message}") from None
-    legacy_summary = all(_requires(schema, path) for path in LEGACY_SUMMARY_FIELDS)
-    for path in CORE_FIELDS:
-        if legacy_summary and path in SUMMARY_FIELDS:
-            continue
+    for path in (*CORE_FIELDS, *QUALITY_FIELDS):
         if not _requires(schema, path):
             raise ValueError(f"Rubric {name} schema must require {'.'.join(path)}")
-    if not all(_requires(schema, path) for path in LEGACY_QUALITY_FIELDS):
-        for path in QUALITY_FIELDS:
-            if not _requires(schema, path):
-                raise ValueError(f"Rubric {name} schema must require {'.'.join(path)}")
-        for path in QUALITY_SCALES:
-            if not _integer_scale(schema, path):
-                raise ValueError(f"Rubric {name} schema: {'.'.join(path)} must be an integer scale from 1 to 5")
+    for path in QUALITY_SCALES:
+        if not _integer_scale(schema, path):
+            raise ValueError(f"Rubric {name} schema: {'.'.join(path)} must be an integer scale from 1 to 5")
     for part in ("profile", "classification"):
         if "enum" not in schema["properties"][part]:
             raise ValueError(f"Rubric {name} schema needs an enum on {part} for PaperGlean to fill")
@@ -431,18 +414,19 @@ def describe(item: Rubric | ContributionProfile) -> str:
 
 
 def card_text(summary: Mapping[str, Any]) -> dict[str, str]:
-    """A screening's card text under the current names, `gist`, `background`, `idea` and `result`.
+    """A screening's card text in display order: `gist`, `background`, `idea`, `result` and `evidence`.
 
-    A rubric written before the rename outputs `problem` and `contribution`; they are read as `background` and
-    `result`.
+    Every rubric's schema requires all five, so a summary without one was not written by this PaperGlean.
     """
-    return {
-        name: summary.get(name, summary.get(LEGACY_SUMMARY_NAMES.get(name, name), ""))
-        for name in ("gist", "background", "idea", "result")
-    }
+    if missing := [name for name in CARD_TEXT if not isinstance(summary.get(name), str)]:
+        raise ValueError(
+            f"Screening summary lacks {', '.join(missing)}: it was not written by PaperGlean 1.7.0 or later "
+            "(see CHANGELOG 1.7.0: data from earlier versions is not read)"
+        )
+    return {name: summary[name] for name in CARD_TEXT}
 
 
 __all__ = [
-    "CORE_FIELDS", "LEGACY_QUALITY_FIELDS", "LEGACY_SUMMARY_FIELDS", "QUALITY_FIELDS", "SUMMARY_FIELDS", "ActiveRubric",
+    "CARD_TEXT", "CORE_FIELDS", "QUALITY_FIELDS", "SUMMARY_FIELDS", "ActiveRubric",
     "ContributionProfile", "ContributionType", "Rubric", "added_profiles", "card_text", "get", "names", "register_profile", "register_rubric", "rubrics", "select", "unregister_profile", "unregister_rubric",
 ]

@@ -364,7 +364,7 @@ def loop(monkeypatch):
             raise verdict
         score = 1 if verdict == "low" else 4
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=active.hash,
-                         output={**OUTPUT, "quality": {**OUTPUT["quality"], "score": score}})
+                         output=_scored(OUTPUT, score))
 
     monkeypatch.setattr("paperglean.daily.resolve_seed", resolve)
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -547,3 +547,12 @@ def test_picks_draw_interest_tiers_only_when_their_topic_ranks_by_interest(loop,
         else:
             assert coverage["tier_size"] is None
         ids.remove(card["paper_id"])
+
+
+def _scored(output, score):
+    """`output` with originality and significance both rated `score`, so its composed Quality is `score`."""
+    quality = output["quality"]
+    return {**output, "quality": {
+        **quality, "originality": {**quality["originality"], "rating": score},
+        "significance": {**quality["significance"], "rating": score},
+    }}

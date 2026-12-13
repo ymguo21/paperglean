@@ -21,6 +21,16 @@ from paperglean.store.migrations import (
 )
 from paperglean.store.migrations.database import CARD_TEXT_VERSION, DATABASE, RESERVE_VERSION
 
+
+@pytest.fixture(autouse=True)
+def migrate_old_screenings(monkeypatch):
+    """These tests follow historical databases through every step, Screenings included.
+
+    `Database` refuses a database holding Screenings from before 1.7.0 (tests/test_rebuild.py); the steps
+    themselves still run for one without them, and are tested here with that refusal set aside.
+    """
+    monkeypatch.setattr("paperglean.store.db.refuse_old_screenings", lambda conn, path: None)
+
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "db"
 # The last code before schema versions ran the version-1 schema on every open.
