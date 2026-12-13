@@ -10,7 +10,7 @@ registered section in turn; it knows no section's keys.
 
 | Section (`Settings` attribute) | Declared in | Value |
 |---|---|---|
-| `ingest`, `sources`, `feeds`, `decision_overrides`, `arxiv_window_days` | `paperglean/sources/settings.py` | `IngestSettings`, plugin option mappings, ids |
+| `ingest`, `sources`, `decision_overrides`, `arxiv_window_days` (a reader's `feeds` are in `profile.yaml`; `feeds` in settings is retired) | `paperglean/sources/settings.py` | `IngestSettings`, plugin option mappings, ids |
 | `embedding` | `paperglean/embed/settings.py` | `EmbeddingSettings` |
 | `llm` | `paperglean/llm/settings.py` | `LLMSettings` |
 | `gate` | `paperglean/gate_settings.py` | `GateSettings` (the Membership Models' weights) |

@@ -61,7 +61,7 @@ names.
 | # | Stage | Reads | Writes | Returns |
 |---|---|---|---|---|
 | 0 | `open_run` | `runs` rows of the run date; `running` daily and extra rows | `runs`: closes interrupted daily and extra runs, inserts this run's row as `running`. Stats: `run_date`, `feeds` (empty), `queues` (opened) | `DailyRun`, or `None` when today's daily run already succeeded |
-| 1 | `collect_feeds` | OpenReview token cache; each feed in `settings.feeds`; `runs` (where each feed resumes) | `papers` (new feed papers, matched to stored ones by title and identifiers, see [database.md](database.md#matching-the-same-paper)). Stats: `feeds.<id>`, plus `feeds.<id>.error` when a feed fails and `feeds.<id>.match_conflicts` when matching rules disagreed | — |
+| 1 | `collect_feeds` | OpenReview token cache; each feed in the profile's `feeds`; `runs` (where each feed resumes) | `papers` (new feed papers, matched to stored ones by title and identifiers, see [database.md](database.md#matching-the-same-paper)). Stats: `feeds.<id>`, plus `feeds.<id>.error` when a feed fails and `feeds.<id>.match_conflicts` when matching rules disagreed | — |
 | 2 | `resolve_seeds` | Profile seeds; the seed resolver (arXiv, OpenReview, Semantic Scholar, OpenAlex) | `papers` (seed papers) | Seeds per topic and ref |
 | 3 | `embed_new_papers` | `papers` without a vector; the shared embedding cache | `embeddings`, `papers.status` (`embedded`), `user/shared/embeddings.sqlite3`. Stats: `embedded`, `embedding_cache_hits`, `embedding_retries` | — |
 | 4 | `train_membership_models` | `papers`, `embeddings`, `screenings` (screening agreement), seeds | `data/gate/<topic_id>.yaml`, `data/gate/models/` | Membership Models, or `None` |
@@ -110,7 +110,7 @@ a Card for the Slot that picked it, read the Screening or nothing, so the move c
 ### Attributes
 
 `update_attributes` calls Quality and then Interest once per run. Quality refits the calibration applied at
-Screening. Interest computes from feedback on both paths and validates each Interest Topic on its own Cards and
+Screening, one per contribution profile from the scores of that profile's papers. Interest computes from feedback on both paths and validates each Interest Topic on its own Cards and
 Explore as a whole. The results appear
 under `attributes.<name>` with the report fields described in [Attributes](attributes.md). `attributes.diversity`
 remains a skipped entry with zero LLM usage for readers of stored statistics.
@@ -120,7 +120,7 @@ remains a skipped entry with zero LLM usage for readers of stored statistics.
 `regate_rejections` runs once per daily or extra run, after the attributes and before the pick loop. It takes
 every Screening rejected for `low_quality` whose run date falls in the coverage window (the last `select.window_days`
 calendar days through the run date; every date when it is zero) and whose paper is still `rejected`, composes its
-Quality with the current `quality` settings, applies the calibration `update_attributes` just refitted, and decides it
+Quality with the current `quality` settings, applies its profile's calibration that `update_attributes` just refitted, and decides it
 again with the profile's current `tau_q` by the same rule as `paperglean/decide.py` (`reject_reason`). A Screening
 that now passes becomes a Card: `passed = 1`, `reject_reason` cleared, numbered under its own run date after that
 date's existing Cards (`assign_card_numbers`), and its paper moves from `rejected` to `carded`
@@ -137,7 +137,8 @@ order. A Topic has one Interest Slot per daily feed with a positive count (`inte
 from its unread Members at that feed, and one for its published papers (`interest.published/<topic_id>`) while its
 published count is positive, drawing from its unread Members at every venue in `published.venues` as one pool:
 no venue has a share, the pick below ranks the whole pool, and each pick's `selection.venue` records its paper's
-venue. Explore Slots draw from embedded papers that have never been screened and
+venue. There is one Explore Slot per Explore set (`explore.colt`, `explore.jmlr+icml`), drawing from all the set's
+venues as one pool in the same way, its picks also recording their venue. Explore Slots draw from embedded papers that have never been screened and
 are outside the Topics' Members and Seeds. A conference paper whose edition has in-venue signal enters when its
 edition percentile (step 3) is at least `select.explore_min_percentile` (0.9); every paper of an edition without
 in-venue signal (such as COLT) and every journal paper enters. Daily feeds have Interest Slots only.
@@ -243,9 +244,9 @@ The database keeps the historical Reserve and Diversity tables. A Reserve paper 
   (the CLI prints "Daily already completed"). `--force` runs the daily pass again.
 - `--extra` is an extra round only once today's daily run has succeeded; before that it runs as
   the daily run (`job = 'daily'`).
-- `--extra --quota interest.<published|feed id>=N [--topic ID]` or `--extra --quota explore.<venue>=N`
+- `--extra --quota interest.<published|feed id>=N [--topic ID]` or `--extra --quota explore.<venue>[+<venue>...]=N`
   (a `RoundQuota`, validated by `select.round_quota`) is an extra round that opens only that queue's
-  slots instead of the profile's: `explore.<venue>`, or `interest.<name>/<topic_id>` for `--topic` or else
+  slots instead of the profile's: `explore.<set>`, or `interest.<name>/<topic_id>` for `--topic` or else
   for each active topic (`select.round_topics`; for `published`, each one that lists published venues, which
   it picks from even when its published count is 0), each with quota N. An Interest round for a single
   conference or journal is refused. It does not depend on `paths`. Before today's daily run has succeeded it
@@ -326,7 +327,7 @@ second daily or extra run fails at once with "A daily run is already active".
 | `embedded` | int | Papers embedded in this run |
 | `embedding_cache_hits` | int | Of those, vectors reused from the shared cache |
 | `embedding_retries` | int | Retries the embedding client made |
-| `queues` | object | One entry per slot (`interest.<feed id>/<topic_id>`, `interest.published/<topic_id>` or `explore.<venue>`; runs before the published queue have `interest.<venue>/<topic_id>`), see below |
+| `queues` | object | One entry per slot (`interest.<feed id>/<topic_id>`, `interest.published/<topic_id>` or `explore.<set>` for an Explore set such as `explore.jmlr+icml`; runs before the published queue have `interest.<venue>/<topic_id>`), see below |
 | `discovery` | object | `map`: the research map update (`status` is `rebuilt`, `current`, `too_small` or `failed`, with counts or `error`); `labels`: `{labeled, failed}` cluster labels. Each appears once its stage ran |
 | `llm` | object | `calls`, `tokens_in`, `tokens_cached`, `tokens_out` for screening and labels |
 | `llm_first_call` | object, optional | `tokens_in`, `tokens_cached`, `tokens_out` of the first attempt of the run's first screening that made an LLM call; set once |
