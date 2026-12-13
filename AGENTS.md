@@ -44,7 +44,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (the ones each
 ## Paper tools
 
 You can run PaperGlean's paper commands alongside your own search and fetch tools whenever they help; they use the shared API keys, OpenReview token, and rate limits.
-In this repository, use these commands rather than a `papers` (paper-server) MCP server, even when one is registered: the commands share this checkout's cache, keys, and card references.
+In this repository, use these commands rather than a paper-server MCP server, even when one is registered: the commands share this checkout's cache, keys, and card references.
 
 | Need | Command |
 |---|---|
