@@ -1106,15 +1106,18 @@ function renderSummary() {
     }
   }
 
+  // Preferences are grouped by contribution profile (ml, ai4bio, ...); each group is labelled with its profile.
   const preferences = $("preferences");
-  const preferCount = summary.preferences.prefer.length;
-  const avoidCount = summary.preferences.avoid.length;
+  const groups = Object.entries(summary.preferences);
+  const preferCount = groups.reduce((sum, [, lists]) => sum + lists.prefer.length, 0);
+  const avoidCount = groups.reduce((sum, [, lists]) => sum + lists.avoid.length, 0);
   const totalPrefs = preferCount + avoidCount;
   $("pref-count").textContent = totalPrefs ? `${preferCount}+ / ${avoidCount}−` : "None";
-  const items = [
-    ...summary.preferences.prefer.map(text => node("li", "prefer", text)),
-    ...summary.preferences.avoid.map(text => node("li", "avoid", text)),
-  ];
+  const items = groups.filter(([, lists]) => lists.prefer.length + lists.avoid.length).flatMap(([profile, lists]) => [
+    node("li", "pref-profile", profile),
+    ...lists.prefer.map(text => node("li", "prefer", text)),
+    ...lists.avoid.map(text => node("li", "avoid", text)),
+  ]);
   preferences.replaceChildren(...(items.length ? items : [node("li", "", "No preferences in your profile.")]));
 
   const poolCount = $("pool-count");

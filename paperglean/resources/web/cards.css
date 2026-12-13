@@ -1698,6 +1698,13 @@ button.score[aria-expanded="true"]::after {
 
 .pref-list li.prefer::before { background: var(--good); }
 .pref-list li.avoid::before { background: var(--danger); }
+.pref-list li.pref-profile {
+  padding-left: 0;
+  font-family: var(--mono);
+  font-size: 0.78em;
+  color: var(--muted);
+}
+.pref-list li.pref-profile::before { content: none; }
 
 /* Prominent System Status block */
 

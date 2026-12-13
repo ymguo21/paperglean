@@ -234,6 +234,8 @@ def test_a_card_carries_its_evidence_after_the_result(cards_db):
     assert {key: card[key] for key in ("gist", "background", "idea", "result", "evidence")} == text
     page = (RESOURCES / "web" / "cards.js").read_text()
     assert '["result", "Result"], ["evidence", "Evidence"]]' in page
+    # The summary's preferences are grouped by contribution profile; the sidebar lists each group under its id.
+    assert "Object.entries(summary.preferences)" in page and "summary.preferences.prefer" not in page
 
 
 def test_a_card_stored_without_evidence_is_refused(cards_db):
