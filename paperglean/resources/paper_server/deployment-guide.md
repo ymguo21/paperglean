@@ -25,7 +25,7 @@ Your job: deploy it on this machine for the user and hand them an endpoint their
    Continue when both report `"ok": true`; otherwise report the `error` and `failures` to the user.
    A rate-limit failure from Semantic Scholar usually means `S2_API_KEY` is missing.
 5. **Access path.** Ask the user which one they want:
-   - **Reverse proxy with authentication** (an existing OAuth or SSO gateway): keep `127.0.0.1`, route an HTTPS path such as `https://<host>/papers` to `http://127.0.0.1:<port><path>`, and set `PAPER_SERVER_ALLOWED_HOSTS=<host>` so the server accepts the proxy's Host header.
+   - **Reverse proxy with authentication** (an existing OAuth or SSO gateway): keep `127.0.0.1`, route an HTTPS path such as `https://<host>/paper-server` to `http://127.0.0.1:<port><path>`, and set `PAPER_SERVER_ALLOWED_HOSTS=<host>` so the server accepts the proxy's Host header.
      claude.ai and other cloud clients need this path, because they reach the server over the public internet.
    - **Private network** (Tailscale or a VPN): set `PAPER_SERVER_HOST` to the private interface address and add that address to `PAPER_SERVER_ALLOWED_HOSTS`.
    - **SSH tunnel** for one user's local agent: keep `127.0.0.1`; the user runs `ssh -N -L <port>:127.0.0.1:<port> <server>` and connects to `http://127.0.0.1:<port><path>`.
@@ -41,10 +41,10 @@ Your job: deploy it on this machine for the user and hand them an endpoint their
    A reply containing `"serverInfo":{"name":"paper-server"` means it works; HTTP 421 means the Host header is missing from `PAPER_SERVER_ALLOWED_HOSTS`.
 8. **OpenReview, optional.** For OpenReview PDFs that need an account, the user fills `OPENREVIEW_USERNAME` and `OPENREVIEW_PASSWORD`, then runs `.venv/bin/paper-server openreview-login` in an interactive terminal to enter the 2FA code.
    The token is cached in `state/` and refreshed automatically; rerun the login when `check` reports an expired session.
-9. **Hand off.** Give the user the endpoint and how to register it under the name `papers`:
+9. **Hand off.** Give the user the endpoint and how to register it under the name `paper-server`:
    - claude.ai, Cowork and the Claude apps: add it as a custom connector.
-   - Claude Code: `claude mcp add --transport http --scope user papers <endpoint>`.
-   - Codex: `codex mcp add papers --url <endpoint>`.
+   - Claude Code: `claude mcp add --transport http --scope user paper-server <endpoint>`.
+   - Codex: `codex mcp add paper-server --url <endpoint>`.
 
 ## Update
 

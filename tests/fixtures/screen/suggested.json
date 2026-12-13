@@ -1,11 +1,12 @@
 {
-  "profile": "ai4science",
-  "classification": "Scientific resource",
+  "profile": "ai4bio",
+  "classification": "Resource",
   "summary": {
-    "background": "Cross-survey error comparisons are hard when instruments report different metadata.",
-    "idea": "A common metadata representation exposes uncertainty across calibrated observations.",
-    "result": "The resulting atlas supports direct comparisons across sky surveys.",
-    "gist": "The authors put separate sky surveys on the same map so researchers can compare what each survey saw."
+    "background": "Cell atlases from different labs are hard to compare when each lab measures and labels cells its own way.",
+    "idea": "A shared table of cells and their measured genes, with one set of cell labels, puts the atlases side by side.",
+    "result": "The combined atlas supports direct comparisons of the same cell type across labs.",
+    "evidence": "The atlas is built from twelve published studies and checked on two studies left out of it (independent dataset); no laboratory validation is described.",
+    "gist": "The authors put separate cell atlases on one map so researchers can compare what each lab measured."
   },
   "topic": {
     "reason": "The work concerns astronomical data calibration.",

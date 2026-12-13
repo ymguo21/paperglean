@@ -25,7 +25,7 @@ from paperglean.pipeline.coverage import VenueFacts, edition_percentiles, intere
 from paperglean.pipeline.selection import SelectionDiversity, Universe, pre_read_quality
 from paperglean.profile import Profile, load_profile
 from paperglean.read import placed_topics
-from paperglean.select import explore_candidates, explore_venues, venue_pool
+from paperglean.select import explore_candidates, explore_venue_ids, venue_pool
 from paperglean.select_settings import TIERS, SelectSettings
 from paperglean.sources import registry
 from paperglean.store.db import Database, decode_vector
@@ -474,7 +474,7 @@ class MapView:
         self.paths = paths
         self.cache = {} if cache is None else cache
         self.today = local_date(profile)
-        self.venues = explore_venues(profile)
+        self.venues = explore_venue_ids(profile)
         self.topics = {topic.id: topic.name for topic in profile.active_topics}
 
     def _cached(self, key: tuple, build: Callable[[], Any]):

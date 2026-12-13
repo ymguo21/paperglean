@@ -17,6 +17,7 @@ from paperglean.store.migrations.engine import (
     objects,
     rebuild_table,
     run_script,
+    schema_version,
     stored_sql,
 )
 
@@ -273,6 +274,39 @@ def _add_identifiers(conn: sqlite3.Connection) -> None:
         rebuild_table(conn, "extractions", _EXTRACTIONS_V8)
 
 
+# Version 9 (PaperGlean 1.6.0): Screenings carry an Evidence part and the Quality calibration is fitted per
+# contribution profile. Screenings stored before cannot be read under the new rules, so a database that holds any is
+# refused (`refuse_old_screenings`, checked before any step runs); one without them only drops its stored
+# calibration, which the next daily run fits again.
+REBUILD_VERSION = 9
+
+
+class OldScreeningsError(RuntimeError):
+    """The database holds Screenings written before PaperGlean 1.6.0."""
+
+
+def old_screenings(conn: sqlite3.Connection) -> bool:
+    """Whether a database below version 9 holds any Screening."""
+    if schema_version(conn) >= REBUILD_VERSION or stored_sql(conn, "screenings") is None:
+        return False
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM screenings)").fetchone()[0] == 1
+
+
+def refuse_old_screenings(conn: sqlite3.Connection, path: Path | None) -> None:
+    """Refuse a database whose Screenings were written before 1.6.0, before any step changes it."""
+    if old_screenings(conn):
+        where = f" at {path}" if path is not None else ""
+        raise OldScreeningsError(
+            f"The PaperGlean database{where} holds Screenings written before PaperGlean 1.6.0, which this version "
+            "does not read. Move the user's data directory aside and set the user up again (CHANGELOG 1.6.0); "
+            "the file was not changed."
+        )
+
+
+def _drop_calibration(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM quality_calibration")
+
+
 MIGRATIONS = (
     Migration(1, "Adopt unversioned databases", _baseline, rewrites_data=lambda conn: bool(_outdated_tables(conn))),
     Migration(
@@ -287,6 +321,7 @@ MIGRATIONS = (
               rewrites_data=_has_old_card_text),
     Migration(IDENTIFIERS_VERSION, "Add PubMed, PMC and preprint identifiers and the xml extraction method",
               _add_identifiers, rewrites_data=_rewrites_extractions),
+    Migration(REBUILD_VERSION, "Refit the Quality calibration per contribution profile", _drop_calibration),
 )
 
 DATABASE = Schema(

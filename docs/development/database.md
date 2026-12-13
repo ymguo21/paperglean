@@ -42,15 +42,21 @@ Step 7 (`CARD_TEXT_VERSION`) renames the card text in every stored Screening, Ca
 becomes `summary.background` and `summary.contribution` becomes `summary.result`, each key in its place and its
 text untouched; `idea` and `gist` keep their names. Outputs are stored with `json.dumps(output, ensure_ascii=False)`,
 so the two keys are the only bytes that change. It rewrites data, so it takes the `.v6.bak` backup, but only when
-some Screening still has an old key, and it never overwrites a text already stored under a new name. A rubric written
-for the old names still stores them after the upgrade; `card_text` in `paperglean/screen/rubrics.py` reads them
-under the new names.
+some Screening still has an old key, and it never overwrites a text already stored under a new name.
 
 Step 8 (`IDENTIFIERS_VERSION`) adds `papers.pmid`, `papers.pmcid` and `papers.preprint_doi` (the DOI of a
 preprint version, from a PubMed `UpdateOf` entry or a bioRxiv record) with indexes on `doi` and `preprint_doi`
 (case-insensitive), `pmid` and `openreview_id` for matching records across sources, and allows the `xml`
 extraction method (text converted from JATS XML). The columns are appended to `papers`; `extractions` is rebuilt
 for its new check, which takes the `.v7.bak` backup only when the table has rows.
+
+Step 9 (`REBUILD_VERSION`, PaperGlean 1.6.0) marks the end of compatibility with earlier data. 1.6.0 Screenings
+carry an Evidence part, and the Quality calibration is stored per contribution profile, so a database that holds any
+Screening from before cannot be read under the new rules. `Database` refuses such a file with `OldScreeningsError`
+before any step runs (`refuse_old_screenings`), leaving it unchanged, and the reader's data is set up again. A
+database without Screenings (only ingested papers, say) goes through every step; step 9 deletes its stored
+calibration, which the next daily run fits again. The migration tests set the refusal aside to keep exercising steps
+1 to 8 on historical files.
 
 ### Matching the same paper
 

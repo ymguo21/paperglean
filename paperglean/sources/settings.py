@@ -1,4 +1,6 @@
-"""Settings sections for venues and feeds: `ingest`, `sources`, `feeds`, `decision_overrides`, `arxiv_window_days`.
+"""Settings sections for venues and feeds: `ingest`, `sources`, `decision_overrides`, `arxiv_window_days`.
+
+A reader's feeds and arXiv categories are in profile.yaml (`paperglean.profile`).
 
 Venue ids are checked against the venue registry, so plugins must be loaded first.
 """
@@ -22,17 +24,42 @@ def _unknown_venue(kind: str, name: str, venue: Any) -> ConfigError:
     return ConfigError(f"Invalid {kind} in {name}: {venue!r}{registry.plugin_hint()}")
 
 
-def venue_quotas(value: Any, name: str, *, explore: bool = False) -> dict[str, int]:
-    """Validate a mapping of registered venue ids to card quotas (the profile's `quotas` and topic `quota`)."""
+EXPLORE_SET = "+"  # joins the venues of one Explore set, as in `jmlr+icml`
+
+
+def explore_set_venues(name: str) -> tuple[str, ...]:
+    """The venue ids of an Explore set, from its name (`colt`, `jmlr+icml`)."""
+    return tuple(name.split(EXPLORE_SET))
+
+
+def explore_sets(value: Any, name: str) -> dict[str, int]:
+    """Validate Explore quotas: sets of conference or journal ids joined by `+`, each with its cards a day.
+
+    Returns each set's name, written without spaces (`jmlr+icml`), with its count. A venue belongs to one set at most.
+    """
     raw = mapping(value, name)
-    for venue in raw:
-        spec = registry.get(venue) if isinstance(venue, str) else None
-        if spec is None:
-            raise _unknown_venue("venue ID", name, venue)
-        if explore and spec.bucket == Bucket.FEED:
-            # Explore orders papers by an editorial signal (journal acceptance, conference tier); feeds have none.
-            raise ConfigError(f"Invalid venue ID in {name}: {venue!r} is a daily feed, and feeds have no Explore queue")
-    return {venue: integer(quota, f"{name}.{venue}", 0) for venue, quota in raw.items()}
+    sets: dict[str, int] = {}
+    owner: dict[str, str] = {}
+    for key, count in raw.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ConfigError(f"Invalid Explore set in {name}: {key!r}")
+        venues = [part.strip() for part in key.split(EXPLORE_SET)]
+        label = EXPLORE_SET.join(venues)
+        for venue in venues:
+            spec = registry.get(venue)
+            if spec is None:
+                raise _unknown_venue("venue ID", f"{name}.{label}", venue)
+            if spec.bucket == Bucket.FEED:
+                # Explore orders papers by an editorial signal (journal acceptance, conference tier); feeds have none.
+                raise ConfigError(
+                    f"Invalid venue ID in {name}.{label}: {venue!r} is a daily feed, and feeds have no Explore queue"
+                )
+            if venue in owner:
+                where = "twice in that set" if owner[venue] == label else f"in both {owner[venue]} and {label}"
+                raise ConfigError(f"{name}: {venue} is listed {where}; a venue belongs to one Explore set at most")
+            owner[venue] = label
+        sets[label] = integer(count, f"{name}.{label}", 0)
+    return sets
 
 
 def _ingest(raw: dict) -> IngestSettings:
@@ -60,17 +87,17 @@ def _sources(value: Any) -> dict[str, Mapping[str, Any]]:
     return result
 
 
-def _feeds(value: Any) -> tuple[str, ...]:
-    """The enabled feeds: registered feed ids without duplicates; an empty list collects none."""
+def feed_ids(value: Any, name: str) -> tuple[str, ...]:
+    """A reader's feeds: registered feed ids without duplicates; an empty list collects none."""
     registered = [spec.id for spec in registry.feeds()]
     choices = f"registered feeds: {', '.join(registered) or 'none'}"
     if not isinstance(value, list):
-        raise ConfigError(f"feeds must be a list of feed ids ({choices}){registry.plugin_hint()}")
+        raise ConfigError(f"{name} must be a list of feed ids ({choices}){registry.plugin_hint()}")
     for feed_id in value:
         if not isinstance(feed_id, str) or feed_id not in registered:
-            raise ConfigError(f"Invalid feed id in feeds: {feed_id!r} ({choices}){registry.plugin_hint()}")
+            raise ConfigError(f"Invalid feed id in {name}: {feed_id!r} ({choices}){registry.plugin_hint()}")
     if len(set(value)) != len(value):
-        raise ConfigError(f"feeds lists a feed more than once: {', '.join(value)}")
+        raise ConfigError(f"{name} lists a feed more than once: {', '.join(value)}")
     return tuple(value)
 
 
@@ -111,7 +138,9 @@ retire("journals", (
 ))
 register(Section("ingest", _ingest, keys=("journal_backfill_years",)))
 register(Section("sources", _sources))
-register(Section("feeds", _feeds))
+retire("feeds", (
+    "{file} sets `feeds`, which moved to profile.yaml: list the reader's feeds there, as in `feeds: [arxiv]`"
+))
 register(Section("decision_overrides", _decision_overrides, missing={}))
 # Days a feed paper (arXiv or another feed) stays eligible.
 register(Section("arxiv_window_days", lambda value: integer(value, "arxiv_window_days", 1)))

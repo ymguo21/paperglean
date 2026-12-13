@@ -10,7 +10,7 @@ from itertools import islice
 from time import time
 from typing import Any
 
-from paperglean.config import Settings
+from paperglean.config import ConfigError, Settings
 from paperglean.embed.base import EmbeddingClient
 from paperglean.embed.service import embed_papers
 from paperglean.models import Bucket, DecisionType, SourceRecord, Status
@@ -74,7 +74,9 @@ def feed_errors(data: dict[str, Any]) -> dict[str, str]:
 def feed_options(spec: VenueSpec, settings: Settings, profile: Profile | None) -> Mapping[str, Any]:
     """A feed's validated options: arXiv's categories come from the profile, other feeds' from `sources.<id>`."""
     if spec.id == "arxiv" and spec.origin == "builtin":
-        return spec.validate_options({"categories": list(profile.arxiv_categories)} if profile else None)
+        if profile is None or not profile.arxiv_categories:
+            raise ConfigError("arXiv's categories come from arxiv_categories in profile.yaml, which needs arxiv in feeds")
+        return spec.validate_options({"categories": list(profile.arxiv_categories)})
     options = settings.sources.get(spec.id)
     return spec.validate_options(None) if options is None else options
 

@@ -47,7 +47,7 @@
    - After any of these: run `paperglean check`. It lists each plugin with its origin and what it registered, fails on a plugin that does not import, and warns about a declared variable that is unset. Then run `--dry-run` and compare titles, dates and decisions against the source before a `--limit N` trial and the full ingest. Built-in changes to PaperGlean itself still need offline fixture tests and `uv run python -m pytest`.
 
 Report the new-paper count and any source or embedding issues. Ingest adds papers to the pool for later `paperglean daily` screening.
-Ask whether to add the venue to `quotas.explore`, and to which topics' `interest.published.venues`. A topic picks its published papers from all its listed venues together, so adding a venue widens what its published count draws from without raising it; ask whether that count should change too. Show the proposed profile diff and get confirmation before writing.
+Ask whether to add the venue to `quotas.explore`, on its own (`natmeth: 2`) or in a set with other venues that share one count (`jmlr+natmeth: 2`; a venue belongs to one set at most), and to which topics' `interest.published.venues`. A topic picks its published papers from all its listed venues together, so adding a venue widens what its published count draws from without raising it; ask whether that count should change too. Show the proposed profile diff and get confirmation before writing.
 
 ## PubMed journals
 
@@ -69,18 +69,20 @@ A first ingest reaches back `ingest.journal_backfill_years`; for Nature Communic
 
 ## Add a daily feed
 
-A feed is collected by every `paperglean daily` run, like arXiv, rather than ingested on request. bioRxiv is built in as the feed `biorxiv`: turn it on with `feeds: [arxiv, biorxiv]` and choose its subject categories with `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology, biophysics, synthetic biology). It keeps each preprint's first version only, and a preprint whose journal version bioRxiv knows carries that journal DOI, so a later journal record of it is the same paper. Its papers stay eligible for `arxiv_window_days` after publication, fill a topic's Interest count of their own only (feeds have no Explore queue), and then age out.
+A feed is collected by every `paperglean daily` run for each reader whose `profile.yaml` lists it in `feeds`, like arXiv, rather than ingested on request; a reader receives exactly the feeds listed. bioRxiv is built in as the feed `biorxiv`, with subject categories in `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology, biophysics, synthetic biology), but do not propose it for daily use yet: its full text comes from bioRxiv's requester-pays S3 bucket, which needs the reader's own `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `user/shared/.env` (billed to them), and that bucket's layout is not verified. Add it only when the reader asks and accepts both; say so before writing. It keeps each preprint's first version only, and a preprint whose journal version bioRxiv knows carries that journal DOI, so a later journal record of it is the same paper. Its papers stay eligible for `arxiv_window_days` after publication, fill a topic's Interest count of their own only (feeds have no Explore queue), and then age out.
 
 1. Find or write the feed. A feed plugin uses `@feed` from `paperglean.plugin`; copy [`paperglean/resources/plugins/example_feed.py`](../paperglean/resources/plugins/example_feed.py) into `user/shared/plugins/<id>.py` and adapt it (author's guide: [docs/plugins.md](../docs/plugins.md#feeds)). `fetch(ctx)` yields `Record(...)`s published from `ctx.since` to `ctx.today` through `ctx.client`, with every host in `hosts`. Test it offline with `paperglean.testing.run_feed`. For an installed package, confirm the user trusts it before `uv pip install`.
 2. Run `paperglean check`, then `paperglean ingest <id> --dry-run` and compare titles and dates against the source. `--since YYYY-MM-DD --limit N` adds a trial or backfill to the pool (default start: `arxiv_window_days` ago) without changing the daily run's progress; `paperglean ingest arxiv --dry-run` previews arXiv with the profile's `arxiv_categories`.
-3. Propose the settings and profile changes together, show the diffs and get confirmation before writing:
+3. Propose the profile and settings changes together, show the diffs and get confirmation before writing:
 
    ```yaml
-   # user/<user_id>/settings.yaml
+   # user/<user_id>/profile.yaml
    feeds: [arxiv, <id>]          # keep arxiv unless the user drops it; [] collects no feed
+
+   # user/<user_id>/settings.yaml
    sources:
      <id>: {...}                 # the feed's options, if it has any
    ```
 
-   Give `<id>` its own count in the `interest` of each topic that should read it (`interest: {arxiv: 1, <id>: 1, published: {...}}`). Never list it in `published.venues` or `quotas.explore`, which reject feeds. `paperglean check` warns when a topic counts a feed that `feeds` does not enable, and when an enabled feed has no count in any active topic.
+   Give `<id>` its own count in the `interest` of each topic that should read it (`interest: {arxiv: 1, <id>: 1, published: {...}}`). Never list it in `published.venues` or `quotas.explore`, which reject feeds. A profile whose topic counts a feed that `feeds` does not list fails to load; `paperglean check` warns when a listed feed has no count in any active topic.
 4. After the next daily run, check `paperglean status`: a feed that failed is named with its error under `feed_errors` in `recent_runs`, while the run and the other feeds go on, and the next run retries it from the same date. Once the cause is fixed, `paperglean daily --force` retries it today and fills only the slots still short of their quota. On failure, run `paperglean check`.

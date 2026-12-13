@@ -18,8 +18,8 @@ also reports the prior and evidence weight.
 
 ## Quality
 
-`ScreenedQuality` composes the Screening's sub-scores and refits a calibration from the reader's
-Quality scores. The [Screening rubrics](../rubrics.md#how-quality-is-composed) describe composition.
+`ScreenedQuality` composes the Screening's sub-scores and refits a calibration per contribution profile from the
+reader's Quality scores of that profile's papers. The [Screening rubrics](../rubrics.md#how-quality-is-composed) describe composition.
 The raw score is stored on the Screening. The calibrated score is compared with `tau_q`, and a
 negative-constraint hit also rejects a paper.
 

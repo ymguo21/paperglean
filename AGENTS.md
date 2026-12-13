@@ -1,6 +1,6 @@
 # PaperGlean agent guide
 
-PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by default; bioRxiv built in), conferences and journals (ingested on request). Interest and Explore Slots take turns picking and screening one paper at a time based on coverage of the pool, pre-read quality and Interest tiers. Each Card that passes Screening counts toward coverage for both paths. Open the local reading page and summarize Cards in chat. The user reads Cards and enters feedback at `/card`, and sees what recent Cards cover on the Map at `/map`.
+PaperGlean maintains a local per-user paper pool from daily feeds (the ones each reader lists in `profile.yaml`; arXiv and bioRxiv built in), conferences and journals (ingested on request). Interest and Explore Slots take turns picking and screening one paper at a time based on coverage of the pool, pre-read quality and Interest tiers. Each Card that passes Screening counts toward coverage for both paths. Open the local reading page and summarize Cards in chat. The user reads Cards and enters feedback at `/card`, and sees what recent Cards cover on the Map at `/map`.
 
 ## Playbooks
 
@@ -22,7 +22,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 | "What settings can I tune?" / "Adjust my quotas / quality bar" | [Explain or tune settings](playbooks/settings.md) |
 | "Use a different embedding model" | [Explain or tune settings](playbooks/settings.md), [Embedding providers](docs/embedding-providers.md) |
 | "Use another LLM provider" | [Explain or tune settings](playbooks/settings.md), [LLM backends](docs/llm-backends.md) |
-| "Score AI4Science papers" / "Add scoring guidance for my field" | [Screening rubrics](docs/rubrics.md) |
+| "Score biology papers" / "Add scoring guidance for my field" | [Screening rubrics](docs/rubrics.md) |
 | "Write a plugin" / "Install this plugin" | [Writing plugins](docs/plugins.md) |
 | "Review PR #12" / "Review my change before I open a PR" | [Reviewing pull requests](docs/development/reviewing.md) |
 
@@ -44,7 +44,7 @@ PaperGlean maintains a local per-user paper pool from daily feeds (arXiv by defa
 ## Paper tools
 
 You can run PaperGlean's paper commands alongside your own search and fetch tools whenever they help; they use the shared API keys, OpenReview token, and rate limits.
-In this repository, use these commands rather than a `papers` (paper-server) MCP server, even when one is registered: the commands share this checkout's cache, keys, and card references.
+In this repository, use these commands rather than a paper-server MCP server, even when one is registered: the commands share this checkout's cache, keys, and card references.
 
 | Need | Command |
 |---|---|
@@ -72,7 +72,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/openreview_token.json` | Shared OpenReview token cache |
 | `user/shared/plugins/*.py` | User plugins (venues, feeds, full-text fetchers, search sources, embedding providers, LLM backends, rubrics), loaded by every command before settings (API: `paperglean/plugin.py`; guide: `docs/plugins.md`) |
 | `paperglean.plugins` entry points | Plugins from installed packages, loaded after the plugin files |
-| `paperglean/resources/plugins/*.py` | Example plugins to copy, and the AI4Science contribution profile (`ai4science.py`) |
+| `paperglean/resources/plugins/*.py` | Example plugins to copy |
 | `user/shared/embeddings.sqlite3` | Shared embedding cache |
 | `user/shared/venues.sqlite3` | Shared conference and journal records, reused by readers running `paperglean ingest` |
 | `user/shared/venue-locks/` | Per-venue locks for filling the shared venue cache |
@@ -80,7 +80,7 @@ In this repository, use these commands rather than a `papers` (paper-server) MCP
 | `user/shared/biorxiv-index.json` | The bioRxiv bucket archives the `biorxiv` fetcher has opened, with their DOIs, so each is read once |
 | `user/alice.example/profile.yaml` | Onboarding profile template |
 | `user/alice.example/settings.yaml` | Example per-user settings override |
-| `user/<user_id>/profile.yaml` | Topics (with each one's Interest counts), seeds, schedule, categories, Explore quotas, and preferences |
+| `user/<user_id>/profile.yaml` | Topics (with each one's Interest counts), seeds, schedule, feeds and arXiv categories, Explore quotas (by venue or set of venues), and quality preferences by contribution profile |
 | `user/<user_id>/settings.yaml` | Optional per-user overrides (web port, venue decision mappings, etc.) |
 | `user/<user_id>/seed-proposals/` | Seed research reports (one per topic) |
 | `user/<user_id>/archive/` | Markdown notes from deep-reading conversations |
@@ -104,7 +104,7 @@ Pass `--user <user_id>` before the command to select a user (overrides `PAPERGLE
 | Command | Runner | Purpose |
 |---|---|---|
 | `paperglean check` | Agent | Verify selected user, plugins (origin, what each registered, unset declared variables), settings (warning about keys it ignores), database schema version, credentials, the LLM backend and rubric, the embedding provider and papers waiting to be re-embedded, feeds and the topics' counts that use them, profile, seeds, OpenReview login (a warning only), and whether the daily schedule is registered |
-| `paperglean daily [--force \| --extra [--quota interest.<published\|feed id>=N [--topic ID] \| --quota explore.<venue>=N]]` | Scheduler / agent | Collect the enabled feeds (arXiv by default), train the Membership Models, screen each topic's unread Members one at a time by coverage for Interest cards (each daily feed's count on its own, and the published count from all the topic's listed venues together), screen Explore candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one queue: Interest's published papers or one feed, or one Explore venue; `--topic` to one topic for Interest) |
+| `paperglean daily [--force \| --extra [--quota interest.<published\|feed id>=N [--topic ID] \| --quota explore.<venue>[+<venue>...]=N]]` | Scheduler / agent | Collect the feeds the profile lists, train the Membership Models, screen each topic's unread Members one at a time by coverage for Interest cards (each daily feed's count on its own, and the published count from all the topic's listed venues together), screen Explore candidates, emit cards (`--force` reruns today's daily run and fills only slots still short of their quota; `--extra` appends another round today without affecting the daily schedule; `--quota` limits that round to one queue: Interest's published papers or one feed, or one Explore venue or set; `--topic` to one topic for Interest) |
 | `paperglean web [--date D \| --unread]` | Agent / user | Open local card/feedback page |
 | `paperglean cards [--date D \| --unread]` | Agent | List cards for today, date `D`, or unread across dates |
 | `paperglean deep-read list [--date D]` | Agent | List pending deep reads, or all marks made on date `D` (profile timezone) |

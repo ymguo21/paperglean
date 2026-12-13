@@ -6,13 +6,14 @@ load this file. To use it as a starting point, copy it into `<PAPERGLEAN_HOME>/s
 server's listing, and enable it for a user:
 
     # user/<user_id>/settings.yaml
-    feeds: [arxiv, example_feed]        # the daily run collects these, in this order
     sources:
       example_feed:
         api_url: https://preprints.example.org/api/new
         subjects: [bioinformatics]
 
-    # user/<user_id>/profile.yaml: each active topic's Interest count (feeds have no Explore queue)
+    # user/<user_id>/profile.yaml: the reader's feeds, and each active topic's Interest count (feeds have no
+    # Explore queue)
+    feeds: [arxiv, example_feed]        # the daily run collects exactly these, in this order
     topics:
       - id: t_example
         interest: { arxiv: 3, example_feed: 1 }

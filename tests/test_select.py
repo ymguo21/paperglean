@@ -12,7 +12,10 @@ from paperglean.models import Bucket, DecisionType, Path, SourceRecord, Status
 from paperglean.pipeline.selection import SelectionDiversity, paper_scores
 from paperglean.profile import InterestQuota, load_profile
 from paperglean.read import InterestQueue, age_out_feed_papers, interest_queues
-from paperglean.select import RoundQuota, explore_candidates, explore_venues, quota_queues, round_quota
+from paperglean.read import screened_venue
+from paperglean.select import (
+    RoundQuota, explore_candidates, explore_venue_ids, explore_venues, quota_queues, round_quota,
+)
 from paperglean.store.db import Database
 
 TODAY = date(2026, 11, 21)
@@ -183,3 +186,16 @@ def test_explore_venues_respect_profile_order_and_override():
     assert list(explore_venues(profile)) == ["jmlr", "iclr"]
     assert explore_venues(profile, RoundQuota(Path.INTEREST, "published", 2)) == {}
     assert explore_venues(profile, RoundQuota(Path.EXPLORE, "neurips", 2)) == {"neurips": 2}
+
+
+def test_an_extra_round_may_fill_an_explore_set_and_its_papers_keep_their_own_venue():
+    settings = load_settings()
+    profile = load_profile("tests/fixtures/profile_with_seeds.yaml", settings.gate)
+    assert round_quota("explore.jmlr+icml=4", None, profile) == RoundQuota(Path.EXPLORE, "jmlr+icml", 4)
+    assert explore_venue_ids(profile, RoundQuota(Path.EXPLORE, "jmlr+icml", 4)) == ["jmlr", "icml"]
+    for value, message in (("explore.jmlr+jmlr=1", "lists a venue twice"), ("explore.jmlr+arxiv=1", "daily feed"),
+                           ("explore.jmlr+nope=1", "Unknown venue")):
+        with pytest.raises(ValueError, match=message):
+            round_quota(value, None, profile)
+    assert screened_venue("explore.jmlr+icml", "conference", "ICML") == "icml"
+    assert screened_venue("explore.jmlr", "conference", "ICML") == "jmlr"

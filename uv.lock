@@ -652,7 +652,7 @@ wheels = [
 
 [[package]]
 name = "paperglean"
-version = "1.5.1"
+version = "1.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

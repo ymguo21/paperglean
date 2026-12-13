@@ -6,7 +6,7 @@ import yaml
 
 from paperglean.config import ConfigError, load_settings, load_web_port
 from paperglean.paths import REPO_ROOT, UserPaths, user_ids
-from paperglean.profile import InterestQuota, load_profile
+from paperglean.profile import InterestQuota, QualityPreferences, load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/profile_with_seeds.yaml"
@@ -41,9 +41,10 @@ def test_example_template_includes_seeds_and_venue_quotas(gate_defaults):
     assert all(len(topic.seeds) >= 5 for topic in profile.active_topics)
     assert profile.schedule.daily_at == "09:00"
     assert profile.schedule.timezone == "America/Los_Angeles"
-    assert profile.arxiv_categories == ("cs.LG", "cs.AI", "stat.ML")
+    assert profile.feeds == ("arxiv",) and profile.arxiv_categories == ("cs.LG", "cs.AI", "stat.ML")
     assert profile.paths == {"interest": True, "explore": True}
-    assert profile.quotas == {"explore": {"iclr": 2, "neurips": 2, "jmlr": 1}}
+    assert profile.quotas == {"explore": {"iclr": 2, "neurips": 2, "jmlr+natmi": 1}}
+    assert list(profile.quality_preferences) == ["ml", "ai4bio"]
     assert [topic.interest for topic in profile.active_topics] == [
         InterestQuota(counts={"arxiv": 3, "published": 3}, venues=("iclr", "neurips", "jmlr")),
         InterestQuota(counts={"arxiv": 1, "published": 3}, venues=("natmi",)),
@@ -266,3 +267,40 @@ def test_seeds_accept_doi_refs_and_reject_bad_or_duplicate_ones(tmp_path, gate_d
     profile_file.write_text(yaml.safe_dump(raw))
     with pytest.raises(ConfigError, match="Duplicate seed"):
         load_profile(profile_file, gate_defaults)
+
+
+def _with(tmp_path, gate_defaults, **changes):
+    raw = yaml.safe_load(FIXTURE.read_text())
+    raw.update(changes)
+    path = tmp_path / "profile.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    return load_profile(path, gate_defaults)
+
+
+def test_explore_quotas_are_sets_of_venues_each_with_a_count(tmp_path, gate_defaults):
+    profile = _with(tmp_path, gate_defaults, quotas={"explore": {"colt": 3, "jmlr + icml": 5}})
+    assert profile.quotas["explore"] == {"colt": 3, "jmlr+icml": 5}
+    for explore, message in (
+        ({"jmlr+icml": 2, "icml": 1}, r"icml is listed in both jmlr\+icml and icml"),
+        ({"jmlr+jmlr": 2}, "jmlr is listed twice in that set"),
+        ({"jmlr+arxiv": 2}, "'arxiv' is a daily feed"),
+        ({"jmlr+nope": 2}, r"Invalid venue ID in quotas\.explore\.jmlr\+nope: 'nope'"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            _with(tmp_path, gate_defaults, quotas={"explore": explore})
+
+
+def test_quality_preferences_are_grouped_by_contribution_profile(tmp_path, gate_defaults):
+    profile = _with(tmp_path, gate_defaults, quality_preferences={
+        "ml": {"prefer": ["A"], "avoid": []}, "ai4bio": {"prefer": [], "avoid": ["B"]},
+    })
+    assert profile.preferences_for("ai4bio").avoid == ("B",)
+    assert profile.preferences_for("statistics") == QualityPreferences()
+    for value, message in (
+        ({"prefer": ["A"], "avoid": []}, "grouped by contribution profile"),
+        ({"ml": {"prefer": ["A"]}}, r"quality_preferences\.ml\.avoid must be a list"),
+        ({"ml": {"prefer": [], "avoid": [], "neutral": []}}, "may only define prefer and avoid"),
+        ({"Bad-Id": {"prefer": [], "avoid": []}}, "is not a contribution profile id"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            _with(tmp_path, gate_defaults, quality_preferences=value)

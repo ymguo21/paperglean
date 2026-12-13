@@ -29,13 +29,14 @@ from paperglean.quality import (
     record_deep_read_score,
     update_calibration,
 )
-from paperglean.quality.calibrate import MAX_SLOPE, MIN_SLOPE, NEUTRAL, Calibration, Observation, fit
+from paperglean.quality.calibrate import (
+    MAX_SLOPE, MIN_SLOPE, NEUTRAL, NO_CALIBRATION, Calibrations, Observation, fit, fit_profiles,
+)
 from paperglean.quality.compose import compose
 from paperglean.quality.settings import DEFAULT_QUALITY
 from paperglean.review import quality_review
 from paperglean.screen import rubrics
 from paperglean.screen.llm import ScreeningError, screen_paper
-from paperglean.screen.settings import ScreeningSettings
 from paperglean.store.db import Database
 from paperglean.store.feedback import CardNotFound
 from paperglean.store.migrations import migrate, schema_snapshot, schema_version
@@ -78,7 +79,7 @@ def _rated(originality=4, significance=4, soundness="no_concerns", presentation=
 ])
 def test_quality_is_composed_from_the_sub_scores(ratings, expected):
     composition = compose(_rated(**ratings))
-    assert composition.value == expected and not composition.capped and not composition.legacy
+    assert composition.value == expected and not composition.capped
 
 
 def test_weights_and_points_come_from_settings():
@@ -106,30 +107,16 @@ def test_sub_scores_for_the_card():
     assert compose(_rated(avoid=["x"])).subscores() == {
         "originality": 4, "significance": 4, "soundness": "no_concerns", "presentation": "high", "preference": -1,
     }
-    assert compose(_output("legacy_matched")).subscores() is None
 
 
-# The old format
-
-
-@pytest.mark.parametrize(("score", "soundness", "expected", "capped"), [
-    (4, "no_concerns", 4.0, False), (3, "minor_concerns", 3.0, False), (5, "major_concerns", 2.0, True),
-    (1, "major_concerns", 1.0, False),
-])
-def test_old_format_screenings_keep_their_score_as_quality(score, soundness, expected, capped):
-    output = _output("legacy_matched")
-    output["quality"]["score"] = score
-    output["quality"]["soundness"]["rating"] = soundness
-    composition = compose(output)
-    assert (composition.value, composition.capped, composition.legacy) == (expected, capped, True)
-
-
-def test_old_format_screenings_get_a_quality_value_like_new_ones():
-    with Database(":memory:") as db:
-        legacy, new = _paper(db, "Old"), _paper(db, "New")
-        _screen(db, legacy, _output("legacy_matched"), quality=4)
-        _screen(db, new, _rated(5, 3))
-        assert paper_qualities(db, DEFAULT_QUALITY, [legacy, new, 999]) == {legacy: 4.0, new: 4.0}
+def test_a_screening_with_the_models_total_score_is_not_composed():
+    """The 1.x form, a total `quality.score` without sub-scores, is refused rather than read."""
+    output = _output()
+    quality = output["quality"]
+    del quality["originality"], quality["significance"]
+    quality["score"] = 4
+    with pytest.raises(KeyError):
+        compose(output)
 
 
 # The rubric and its schema
@@ -190,68 +177,47 @@ def test_matched_preferences_are_kept_as_the_profile_writes_them(fake_llm, caplo
     assert compose(screening.output).value == 4.5
 
 
-def test_an_old_format_answer_is_refused_by_the_new_schema(fake_llm):
+def test_an_answer_without_evidence_is_refused_by_the_schema(fake_llm):
     register, paper, extraction, profile, settings = fake_llm
     settings = replace(settings, llm=replace(settings.llm, invalid_output_retries=0))
-    register([_output("legacy_matched")])
+    output = _output()
+    del output["summary"]["evidence"]
+    register([output])
     with pytest.raises(ScreeningError, match="ValidationError"):
         screen_paper(paper, extraction, profile, settings)
 
 
-def test_a_plugin_rubric_in_the_old_format_still_registers_and_screens(fake_llm):
-    """A rubric written before the sub-scores, whose model still gives `quality.score`, keeps working."""
-    register, paper, extraction, profile, settings = fake_llm
-    schema = json.loads((FIXTURES / "screen" / "schema_v1.json").read_text())
+def test_a_plugin_rubric_must_require_the_sub_scores_and_the_whole_card_text():
+    """Rubrics written for 1.x (a total `quality.score`, `problem` and `contribution`, no `evidence`) are refused."""
     template = "Rate it.\n{profile choices}\n{contribution types}\n"
-    own = replace(rubrics.get("ml").profiles[0], id="old_ml", rubric="old_style")
-    rubrics.register_rubric(Rubric(name="old_style", template=template, schema=schema, profiles=(own,)))
-    output = {**_output("legacy_matched"), "profile": "old_ml"}
-    output["quality"]["soundness"]["rating"] = "major_concerns"
-    register([output])
-    settings = replace(settings, screening=ScreeningSettings(rubric="old_style"))
-    screening = screen_paper(paper, extraction, profile, settings)
-    assert screening.score_capped and compose(screening.output).value == 2.0
+    own = replace(rubrics.get("ml").profiles[0], id="strict_ml", rubric="strict")
+    current = json.loads(json.dumps(rubrics.get("ml").schema))
 
-    broken = json.loads(json.dumps(schema))
-    del broken["properties"]["quality"]["properties"]["score"]
-    broken["properties"]["quality"]["required"].remove("score")
-    with pytest.raises(ValueError, match=r"schema must require quality\.preferences\.prefer"):
-        rubrics.register_rubric(Rubric(name="neither", template=template, schema=broken,
-                                       profiles=(replace(own, id="neither_ml", rubric="neither"),)))
-    broken["properties"]["quality"]["properties"]["preferences"] = {
-        "type": "object", "required": ["prefer", "avoid"],
-        "properties": {"prefer": {"type": "array"}, "avoid": {"type": "array"}},
-    }
-    broken["properties"]["quality"]["required"].append("preferences")
-    with pytest.raises(ValueError, match=r"quality\.originality\.rating must be an integer scale from 1 to 5"):
-        rubrics.register_rubric(Rubric(name="neither", template=template, schema=broken,
-                                       profiles=(replace(own, id="neither_ml", rubric="neither"),)))
+    def refused(schema, match):
+        with pytest.raises(ValueError, match=match):
+            rubrics.register_rubric(Rubric(name="strict", template=template, schema=schema, profiles=(own,)))
+
+    refused(json.loads((FIXTURES / "screen" / "schema_v1.json").read_text()), r"schema must require summary\.")
+    refused(json.loads((FIXTURES / "screen" / "schema_v2.json").read_text()), r"schema must require summary\.")
+    no_evidence = json.loads(json.dumps(current))
+    del no_evidence["properties"]["summary"]["properties"]["evidence"]
+    no_evidence["properties"]["summary"]["required"].remove("evidence")
+    refused(no_evidence, r"schema must require summary\.evidence")
+    total = json.loads(json.dumps(current))
+    total["properties"]["quality"]["properties"]["score"] = {"type": "integer", "enum": [1, 2, 3, 4, 5]}
+    total["properties"]["quality"]["required"] = ["score", "soundness", "reason"]
+    refused(total, r"schema must require quality\.originality\.rating")
+    loose = json.loads(json.dumps(current))
+    loose["$defs"]["level"] = {"type": "integer"}
+    refused(loose, r"quality\.originality\.rating must be an integer scale from 1 to 5")
 
 
-def test_a_plugin_rubric_with_the_old_card_text_still_registers_and_is_read_under_the_new_names(fake_llm):
-    """A rubric written before the card text was renamed outputs `summary.problem` and `summary.contribution`."""
-    register, paper, extraction, profile, settings = fake_llm
-    schema = json.loads((FIXTURES / "screen" / "schema_v2.json").read_text())
-    template = "Rate it.\n{profile choices}\n{contribution types}\n"
-    own = replace(rubrics.get("ml").profiles[0], id="old_text_ml", rubric="old_text")
-    rubrics.register_rubric(Rubric(name="old_text", template=template, schema=schema, profiles=(own,)))
-    output = {**_output(), "profile": "old_text_ml"}
-    text = output["summary"]
-    output["summary"] = {
-        "problem": text["background"], "idea": text["idea"], "contribution": text["result"], "gist": text["gist"],
-    }
-    register([output])
-    screening = screen_paper(paper, extraction, profile, replace(settings, screening=ScreeningSettings(rubric="old_text")))
-    assert rubrics.card_text(screening.output["summary"]) == {
-        "gist": text["gist"], "background": text["background"], "idea": text["idea"], "result": text["result"],
-    }
-
-    broken = json.loads(json.dumps(schema))
-    del broken["properties"]["summary"]["properties"]["contribution"]
-    broken["properties"]["summary"]["required"].remove("contribution")
-    with pytest.raises(ValueError, match=r"schema must require summary\.background"):
-        rubrics.register_rubric(Rubric(name="half_old", template=template, schema=broken,
-                                       profiles=(replace(own, id="half_old_ml", rubric="half_old"),)))
+def test_card_text_refuses_a_summary_without_every_part():
+    summary = _output()["summary"]
+    assert list(rubrics.card_text(summary)) == ["gist", "background", "idea", "result", "evidence"]
+    old = {"problem": "P", "idea": "I", "contribution": "C", "gist": "G"}
+    with pytest.raises(ValueError, match="lacks background, result, evidence"):
+        rubrics.card_text(old)
 
 
 def test_contribution_profiles_from_plugins_need_no_change():
@@ -264,8 +230,11 @@ def test_contribution_profiles_from_plugins_need_no_change():
 # Calibration
 
 
-def _observations(pairs, weight=1.0, source="card"):
-    return [Observation(composed=composed, score=score, weight=weight, source=source) for composed, score in pairs]
+def _observations(pairs, weight=1.0, source="card", profile="ml"):
+    return [
+        Observation(composed=composed, score=score, weight=weight, source=source, profile=profile)
+        for composed, score in pairs
+    ]
 
 
 def test_no_scores_leave_quality_at_the_composed_value():
@@ -315,11 +284,23 @@ def test_unscored_papers_with_similar_sub_scores_get_similar_corrections():
     assert abs(calibration.apply(2.0) - 2.0) < 0.3
 
 
-def test_calibration_round_trips_and_ignores_an_unknown_method():
-    calibration = fit(_observations([(3.0, 4.0)] * 5), 10)
-    assert Calibration.from_json(json.loads(json.dumps(calibration.to_json()))) == calibration
-    assert Calibration.from_json({"method": "pairwise", "offset": 3}) == NEUTRAL
-    assert Calibration.from_json(None) == NEUTRAL
+def test_each_profile_is_fitted_on_its_own_scores():
+    """`ml` and `ai4bio` rate on different bars, so one profile's scores never move the other's Quality."""
+    calibrations = fit_profiles(
+        _observations([(3.0, 4.5)] * 40) + _observations([(3.0, 2.0)] * 40, profile="ai4bio"), 10,
+    )
+    assert set(calibrations.profiles) == {"ml", "ai4bio"}
+    assert calibrations.apply("ml", 3.0) > 4.0 and calibrations.apply("ai4bio", 3.0) < 2.5
+    assert calibrations.apply("statistics", 3.0) == 3.0  # a profile without scores keeps its composed value
+    assert calibrations.get("ml") == fit(_observations([(3.0, 4.5)] * 40), 10)
+
+
+def test_calibration_round_trips_and_refuses_another_form():
+    calibrations = fit_profiles(_observations([(3.0, 4.0)] * 5), 10)
+    assert Calibrations.from_json(json.loads(json.dumps(calibrations.to_json()))) == calibrations
+    for stored in ({"method": "linear_shrinkage", "offset": 0.4, "slope": 1.0}, {"method": "pairwise", "profiles": {}}):
+        with pytest.raises(ValueError, match="rebuild"):
+            Calibrations.from_json(stored)
 
 
 # Storage, the daily update and the attribute
@@ -353,7 +334,7 @@ def _screen(db, paper_id, output, *, quality=None, card=False, path="interest"):
 
 def test_the_daily_update_fits_and_stores_the_calibration_from_the_readers_scores():
     with Database(":memory:") as db:
-        assert load_calibration(db) == NEUTRAL
+        assert load_calibration(db) == NO_CALIBRATION
         refs = []
         for index in range(12):
             paper_id = _paper(db, f"Paper {index}")
@@ -365,13 +346,17 @@ def test_the_daily_update_fits_and_stores_the_calibration_from_the_readers_score
         write_feedback(db, refs[0], quality=5)
         record_deep_read_score(db, refs[0], 5, source="reader")
         model = update_calibration(db, DEFAULT_QUALITY)
-        assert (model["card_scores"], model["deep_read_scores"], model["weight"]) == (7, 2, 11.0)
-        assert model["method"] == "linear_shrinkage" and model["offset"] > 0.5
+        fitted = model["profiles"]["ml"]
+        assert (fitted["card_scores"], fitted["deep_read_scores"], fitted["weight"]) == (7, 2, 11.0)
+        assert model["method"] == "linear_shrinkage" and fitted["offset"] > 0.5 and list(model["profiles"]) == ["ml"]
         calibration = load_calibration(db)
-        unscored = _paper(db, "Unscored")
+        unscored, other = _paper(db, "Unscored"), _paper(db, "Other profile")
         _screen(db, unscored, _rated(3, 3))
-        assert paper_qualities(db, DEFAULT_QUALITY, [unscored]) == {unscored: calibration.apply(3.0)}
-        assert calibration.apply(3.0) > 3.5
+        _screen(db, other, {**_rated(3, 3), "profile": "ai4bio", "classification": "Computational method"})
+        assert paper_qualities(db, DEFAULT_QUALITY, [unscored, other]) == {
+            unscored: calibration.apply("ml", 3.0), other: 3.0,
+        }
+        assert calibration.apply("ml", 3.0) > 3.5
 
 
 def test_load_attributes_uses_the_quality_module(isolated_home):
@@ -387,7 +372,7 @@ def test_load_attributes_uses_the_quality_module(isolated_home):
         before = attributes.quality.values(ctx, "t_icl", [unscored, scored, 999])
         assert before == {unscored: 4.0, scored: 4.0}
         statistics = attributes.quality.update(ctx)
-        assert json.loads(json.dumps(statistics)) == statistics and statistics["card_scores"] == 1
+        assert json.loads(json.dumps(statistics)) == statistics and statistics["profiles"]["ml"]["card_scores"] == 1
         after = attributes.quality.values(ctx, "t_icl", [unscored])
         assert after[unscored] < 4.0
 
@@ -489,9 +474,9 @@ def test_the_explore_gate_applies_the_floor_to_calibrated_quality_and_stores_the
         for paper_id in (low, high, shifted):
             db.set_status(paper_id, Status.EMBEDDED)
         for paper_id, output, calibration in (
-            (low, _rated(3, 2), NEUTRAL),
-            (high, _rated(4, 3, soundness="major_concerns"), NEUTRAL),
-            (shifted, _rated(3, 3), Calibration(offset=-0.6)),
+            (low, _rated(3, 2), NO_CALIBRATION),
+            (high, _rated(4, 3, soundness="major_concerns"), NO_CALIBRATION),
+            (shifted, _rated(3, 3), Calibrations({"ml": replace(NEUTRAL, offset=-0.6)})),
         ):
             screening = Screening(paper_id=paper_id, llm_model="m", profile_hash="h", output=output)
             _record_screening(db, _explore_candidate(paper_id), screening, 3, DEFAULT_QUALITY, calibration)
@@ -535,7 +520,8 @@ def test_quality_review_reports_the_calibration_and_half_point_floors():
         record_deep_read_score(db, refs[4], 4)
         update_calibration(db, settings.quality)
         report = quality_review(db, settings, profile)
-    assert report["calibration"]["card_scores"] == 4 and report["calibration"]["deep_read_scores"] == 1
+    fitted = report["calibration"]["profiles"]["ml"]
+    assert fitted["card_scores"] == 4 and fitted["deep_read_scores"] == 1
     assert report["calibration"]["fitted_at"] is not None
     assert report["agreement"]["overall"]["count"] == 5
     assert report["agreement"]["deep_read_scores"]["count"] == 1
@@ -585,7 +571,7 @@ def test_a_daily_run_floors_the_quality_module_and_refits_its_calibration(monkey
             db.upsert_paper(record(f"Background {number}", Bucket.CONFERENCE, venue="Unlisted venue"))
         stats = run_daily(db, settings, profile, _Embeddings(), DAY, gate_dir=tmp_path / "gate")
         assert stats["attributes"]["quality"]["method"] == "linear_shrinkage"
-        assert stats["attributes"]["quality"]["card_scores"] == 0
+        assert stats["attributes"]["quality"]["profiles"] == {}
         card, = read_cards(db, profile, DAY)["cards"]
         # Identical papers: the loop takes the lowest paper id first.
         assert card["title"] == "Paper strong" and card["why"]["method"] == "coverage"
@@ -594,13 +580,13 @@ def test_a_daily_run_floors_the_quality_module_and_refits_its_calibration(monkey
         # The reader thinks much less of it: the next round's calibration lowers every composed value.
         write_feedback(db, card["ref"], read=True, quality=1)
         extra = run_daily(db, settings, profile, _Embeddings(), DAY, extra=True, gate_dir=tmp_path / "gate")
-        assert extra["attributes"]["quality"]["card_scores"] == 1
+        assert extra["attributes"]["quality"]["profiles"]["ml"]["card_scores"] == 1
         calibration = load_calibration(db)
         cards = read_cards(db, profile, DAY)["cards"]
         assert [item["title"] for item in cards] == ["Paper strong", "Paper middle"]
-        assert profile.tau_q <= calibration.apply(3.0) < 3.0
+        assert profile.tau_q <= calibration.apply("ml", 3.0) < 3.0
         # The weak paper falls under the floor once calibrated: screened, but not a card.
-        assert calibration.apply(1.5) < profile.tau_q
+        assert calibration.apply("ml", 1.5) < profile.tau_q
         last = run_daily(db, settings, profile, _Embeddings(), DAY, extra=True, gate_dir=tmp_path / "gate")
         assert last["topics"]["t_icl"]["excluded"] == {"below_floor": 1} and last["topics"]["t_icl"]["cards"] == 0
         assert last["topics"]["t_icl"]["empty"] == {"interest.arxiv/t_icl": {"missing": 1, "reason": "ran_out"}}

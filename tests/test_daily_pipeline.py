@@ -282,7 +282,6 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
     # The screenings place every paper outside the topics; Membership decides, so they are cards all the same.
     calls = []
     output = json.loads((ROOT / "tests/fixtures/screen/suggested.json").read_text())
-    quality = output["quality"]
 
     def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
@@ -293,7 +292,7 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
             raise RuntimeError("interrupted")
         score = {1: 3, 2: 5}[paper.id]
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
-                         output={**output, "quality": {**quality, "score": score}},
+                         output=_scored(output, score),
                          tokens_in=100, tokens_cached=25, tokens_out=10)
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -346,7 +345,6 @@ def test_daily_resumes_and_cards_feedback_and_review_stay_consistent(inputs, mon
 def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatch, tmp_path):
     settings, profile = inputs
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
-    quality = output["quality"]
 
     def extract(_db, _client, _settings, paper_id, **_):
         return Extraction(paper_id=paper_id, method=ExtractionMethod.HTML, intro="Intro")
@@ -354,7 +352,7 @@ def test_daily_keeps_rejected_screenings_without_card_numbers(inputs, monkeypatc
     def screen(paper, _extraction, _profile, _settings):
         score = 2 if paper.title == "Paper 0" else 4
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
-                         output={**output, "quality": {**quality, "score": score}})
+                         output=_scored(output, score))
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
     monkeypatch.setattr("paperglean.daily.extract_paper", extract)
@@ -430,7 +428,6 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     ), {"arxiv": 1})
     # Screening places every paper under t_icl; Membership decides, so t_second's cards still fill its slot.
     output = json.loads((ROOT / "tests/fixtures/screen/matched.json").read_text())
-    quality = output["quality"]
     screened = []
     extracted = []
 
@@ -442,7 +439,7 @@ def test_daily_extra_appends_round_without_disrupting_daily(inputs, monkeypatch,
     def screen(paper, _extraction, _profile, _settings):
         screened.append(paper.id)
         return Screening(paper_id=paper.id, llm_model="offline", profile_hash=profile.hash,
-                         output={**output, "quality": {**quality, "score": 4}},
+                         output=_scored(output, 4),
                          tokens_in=50, tokens_cached=10, tokens_out=10)
 
     monkeypatch.setattr("paperglean.daily.collect_feed", lambda *_: None)
@@ -1040,3 +1037,12 @@ def test_daily_quota_options_need_an_extra_round(argv, message, capsys):
         main(argv)
     assert exit_info.value.code == 2
     assert message in capsys.readouterr().err
+
+
+def _scored(output, score):
+    """`output` with originality and significance both rated `score`, so its composed Quality is `score`."""
+    quality = output["quality"]
+    return {**output, "quality": {
+        **quality, "originality": {**quality["originality"], "rating": score},
+        "significance": {**quality["significance"], "rating": score},
+    }}

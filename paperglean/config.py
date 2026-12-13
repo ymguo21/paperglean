@@ -70,7 +70,6 @@ class Settings:
 
     ingest: "IngestSettings"
     sources: dict[str, Mapping[str, Any]]  # validated per-venue options (`sources.<id>`)
-    feeds: tuple[str, ...]  # feed ids every daily run collects, in order
     decision_overrides: dict[str, dict[str, DecisionType]]
     try_factor: int
     arxiv_window_days: int

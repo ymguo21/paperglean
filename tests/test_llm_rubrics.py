@@ -77,6 +77,17 @@ STATISTICS = ContributionProfile(
 )
 
 
+STATISTICS_PLUGIN = """
+from paperglean.plugin import ContributionProfile, ContributionType, register_profile
+
+register_profile(ContributionProfile(
+    id="statistics", rubric="ml", choice="new statistical methodology or theory is the main contribution.",
+    calibration="Calibrate so score 4 = solid work in a top statistics journal.",
+    types=(ContributionType("Methodology", "estimator, test, or inference procedure."),),
+))
+"""
+
+
 class FakeBackend:
     """An in-memory backend: answers from a list of results or errors and records requests."""
 
@@ -125,7 +136,7 @@ def test_builtin_backend_and_rubric_are_the_defaults():
     assert backends.names() == ["openai_responses"]
     assert (settings.llm.backend, settings.llm.options) == ("openai_responses", {})
     assert settings.screening == ScreeningSettings(rubric="ml", profiles=())
-    assert rubrics.names() == ["ml"] and [item.id for item in rubrics.get("ml").profiles] == ["ml"]
+    assert rubrics.names() == ["ml"] and [item.id for item in rubrics.get("ml").profiles] == ["ml", "ai4bio"]
     assert rubrics.added_profiles("ml") == []
 
 
@@ -151,11 +162,12 @@ def test_settings_without_new_blocks_keep_working(tmp_path):
     ("llm:\n  options:\n    openai_responses: {timeout: 3}\n", r"llm\.options\.openai_responses: openai_responses "
                                                                 r"accepts no options"),
     ("screening:\n  rubric: physics\n", r"screening\.rubric must be one of ml \(got 'physics'\)"),
-    ("screening:\n  profiles: [ai4science]\n", r"screening\.profiles: unknown profile 'ai4science' for rubric ml "
+    ("screening:\n  profiles: [statistics]\n", r"screening\.profiles: unknown profile 'statistics' for rubric ml "
                                                r"\(registered: none\)"),
+    ("screening:\n  profiles: [ai4bio]\n", r"profile 'ai4bio' is listed twice or is already part of rubric ml"),
     ("screening:\n  profiles: [ml]\n", r"profile 'ml' is listed twice or is already part of rubric ml"),
-    ("screening:\n  profiles: ai4science\n", r"screening\.profiles must be a list of strings"),
-    ("screening:\n  profile: [ai4science]\n", r"screening contains unknown parameters: profile"),
+    ("screening:\n  profiles: statistics\n", r"screening\.profiles must be a list of strings"),
+    ("screening:\n  profile: [statistics]\n", r"screening contains unknown parameters: profile"),
 ])
 def test_invalid_llm_and_screening_settings_are_rejected(text, message):
     _user_settings(text)
@@ -165,21 +177,21 @@ def test_invalid_llm_and_screening_settings_are_rejected(text, message):
 
 def test_unknown_profile_names_failed_plugins_and_registered_ids():
     venue_registry.load_plugins(_plugin_file("broken", "raise ImportError('no module named sciprofile')\n"))
-    _user_settings("screening:\n  profiles: [ai4science]\n")
+    _user_settings("screening:\n  profiles: [statistics]\n")
     with pytest.raises(ConfigError, match=r"\(registered: none\) \(plugins failed to load: broken\.py: ImportError"):
         load_settings()
 
 
-def test_ai4science_plugin_is_enabled_by_copying_and_selecting_it():
+def test_a_profile_plugin_is_enabled_by_copying_and_selecting_it():
     directory = shared_paths().plugins
     directory.mkdir(parents=True)
-    (directory / "ai4science.py").write_bytes((PLUGINS / "ai4science.py").read_bytes())
+    (directory / "statistics.py").write_text(STATISTICS_PLUGIN)
     assert venue_registry.load_plugins(directory) == []
-    _user_settings("screening:\n  profiles: [ai4science]\n")
+    _user_settings("screening:\n  profiles: [statistics]\n")
     settings = load_settings()
-    assert settings.screening == ScreeningSettings(rubric="ml", profiles=("ai4science",))
+    assert settings.screening == ScreeningSettings(rubric="ml", profiles=("statistics",))
     added = rubrics.added_profiles("ml")
-    assert [item.id for item in added] == ["ai4science"] and added[0].origin.endswith("ai4science.py")
+    assert [item.id for item in added] == ["statistics"] and added[0].origin.endswith("statistics.py")
 
 
 def test_register_rejects_duplicates_and_malformed_entries():
@@ -208,20 +220,20 @@ def test_a_profile_plugin_extends_the_ml_prompt_without_copying_it(monkeypatch):
     active = rubrics.select("ml", ["statistics"])
     text = _instructions(profile, active)
     assert "- `ml`: general method" in text
+    # A profile without card rules of its own writes the card text by the first offered profile's.
+    assert "\n\nCard rules for `statistics`: those for `ml`.\n\n- `gist`: " in text
     assert ("- `statistics`: new statistical methodology or theory is the main contribution.\n\n"
             "**classification:**") in text
     assert "  - (`statistics`) asymptotic claims made from simulations alone.\n  Rate `major_concerns`" in text
     assert text.index("## ml\n") < text.index("## statistics\nCalibrate so score 4 = solid work") < text.index(
-        "# Researcher's quality preferences")
+        "# Researcher's quality preferences") < text.index("## statistics\nPrefer:\n(none)")
     assert "- **Methodology:** estimator, test, or inference procedure.\n  - `significance` high: valid" in text
     schema = active.schema()
-    assert schema["properties"]["profile"]["enum"] == ["ml", "statistics"]
+    assert schema["properties"]["profile"]["enum"] == ["ml", "ai4bio", "statistics"]
     # A type may appear in several profiles; the enum lists it once and validation checks the pairing.
-    assert schema["properties"]["classification"]["enum"] == [
-        "Theory", "Method", "Empirical analysis", "Infrastructure", "Methodology",
-    ]
-    assert active.types == {"ml": ("Theory", "Method", "Empirical analysis", "Infrastructure"),
-                            "statistics": ("Methodology", "Method")}
+    assert schema["properties"]["classification"]["enum"][-1] == "Methodology"
+    assert schema["properties"]["classification"]["enum"].count("Method") == 1
+    assert active.types["statistics"] == ("Methodology", "Method")
 
 
 def test_a_whole_rubric_plugin_must_keep_the_fields_paperglean_reads():
@@ -269,7 +281,10 @@ def test_screening_uses_the_selected_rubric_and_runs_its_checks(monkeypatch, fak
     five = json.loads(json.dumps(output))
     five["quality"]["originality"]["rating"] = 5
     client = fake_backend([five, output])
-    screening = screen_paper(*_inputs(settings), settings)
+    paper, extraction, profile = _inputs(settings)
+    # Preferences are kept per offered profile; this rubric offers only `strict_ml`.
+    profile = replace(profile, quality_preferences={"strict_ml": profile.preferences_for("ml")})
+    screening = screen_paper(paper, extraction, profile, settings)
     assert seen == [1, 1] and screening.calls == 2 and screening.output["profile"] == "strict_ml"
     assert client.requests[0].schema["properties"]["profile"]["enum"] == ["strict_ml"]
 
@@ -434,7 +449,7 @@ def test_llm_error_signature_is_stable():
 
 def test_check_names_backend_rubric_and_their_origins(monkeypatch, capsys):
     venue_registry.load_plugins(PLUGINS)
-    _user_settings("llm:\n  backend: chat_completions\nscreening:\n  profiles: [ai4science]\n")
+    _user_settings("llm:\n  backend: chat_completions\n")
     monkeypatch.setenv("LLM_MODEL", "qwen3")
     monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
     for probe in ("_embedding", "_openreview"):
@@ -451,7 +466,7 @@ def test_check_names_backend_rubric_and_their_origins(monkeypatch, capsys):
     assert "PASS LLM_API_KEY — not set (optional for chat_completions)" in output
     assert ("PASS LLM backend — chat_completions (example_llm_backend.py), model qwen3; plugin backends: "
             "chat_completions (example_llm_backend.py)") in output
-    assert "PASS Rubric — ml (built-in), profiles ml (built-in), ai4science (ai4science.py)" in output
+    assert "PASS Rubric — ml (built-in), profiles ml (built-in), ai4bio (built-in)" in output
     assert "PASS LLM endpoint — Structured reply received through chat_completions" in output
     body = json.loads(route.calls[0].request.content)
     assert body["response_format"]["json_schema"]["name"] == "connectivity_check"
@@ -494,6 +509,8 @@ def test_stored_screenings_of_profiles_no_longer_selected_keep_counting():
                 source="arxiv", source_id=str(index), url=f"https://example.test/{index}",
             ))
             output = _output(name)
+            if name == "suggested":  # screened under a plugin profile that is no longer installed
+                output = {**output, "profile": "statistics", "classification": "Methodology"}
             db.conn.execute(
                 """INSERT INTO screenings (paper_id, run_date, path, queue, llm_model, profile_hash, output_json,
                                            quality, topic_id, passed, card_no)
@@ -504,5 +521,5 @@ def test_stored_screenings_of_profiles_no_longer_selected_keep_counting():
         report = quality_review(db, settings, profile)
     agreement = report["agreement"]
     assert agreement["overall"]["count"] == 2
-    assert set(agreement["by_profile"]) == {"ml", "ai4science"}
-    assert set(agreement["by_classification"]) == {"Method", "Scientific resource"}
+    assert set(agreement["by_profile"]) == {"ml", "statistics"}
+    assert set(agreement["by_classification"]) == {"Method", "Methodology"}

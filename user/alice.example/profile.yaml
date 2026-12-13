@@ -4,12 +4,13 @@ output_language: en              # en or zh
 schedule:
   daily_at: "09:00"
   timezone: America/Los_Angeles
-arxiv_categories: [cs.LG, cs.AI, stat.ML]
+feeds: [arxiv]                   # the daily feeds you receive, exactly these; [] for none (bioRxiv: see docs/plugins.md)
+arxiv_categories: [cs.LG, cs.AI, stat.ML]   # add q-bio.GN, q-bio.QM or q-bio.BM for genomics and biology
 paths:
   interest: true
   explore: true
-quotas:                          # built-in venue IDs: arxiv iclr icml neurips colt jmlr natmi (plus any you add)
-  explore: { iclr: 2, neurips: 2, jmlr: 1 }              # cards a day per venue; arxiv not allowed
+quotas:                          # conference and journal IDs: iclr icml neurips colt jmlr natmi natmeth ... (plus any you add)
+  explore: { iclr: 2, neurips: 2, jmlr+natmi: 1 }        # cards a day per set of venues joined by +; a venue in one set only
 tau_q: 3
 
 topics:
@@ -48,13 +49,18 @@ topics:
 
 negative_constraints: []
 
-quality_preferences:
-  prefer:
-    - "For ML theory or principled methods: a new lens or a substantive learning result."
-    - "For interdisciplinary work: a meaningful scientific target with a principled AI/ML contribution."
-  avoid:
-    - "Minor bound variants or technical extensions of known theory without a new lens or learning insight."
-    - "Routine application of existing models to a new dataset, domain or task."
-    - "Interdisciplinary theory disconnected from a meaningful scientific target."
-    - "Gains from tuning, scaling or engineering that reveal no method or theory principle."
-    - "Benchmarks or comparisons that only rank methods without explaining why they work or fail."
+quality_preferences:            # per contribution profile; a paper is held only to the lists of the profile it is screened under
+  ml:
+    prefer:
+      - "For ML theory or principled methods: a new lens or a substantive learning result."
+    avoid:
+      - "Minor bound variants or technical extensions of known theory without a new lens or learning insight."
+      - "Routine application of existing models to a new dataset, domain or task."
+      - "Gains from tuning, scaling or engineering that reveal no method or theory principle."
+      - "Benchmarks or comparisons that only rank methods without explaining why they work or fail."
+  ai4bio:
+    prefer:
+      - "A meaningful biological question made answerable, with a principled AI/ML contribution."
+    avoid:
+      - "Routine application of existing models to a new dataset, domain or task."
+      - "Gains shown only against models of the same kind, without simple or standard baselines."

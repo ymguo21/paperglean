@@ -7,7 +7,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-12
+
+**This release reads no data or settings from earlier versions.** Move each reader's `user/<user_id>/data/` aside
+and set the reader up again (profile, seeds, ingests, daily runs): PaperGlean refuses to open a database that holds
+Screenings from before 1.6.0, and the profile and settings changes below are refused with a message giving the new
+form. The shared caches in `user/shared/` (embeddings, venue records) and `.env` stay valid.
+
 ### Added
+
+- A built-in `ai4bio` contribution profile beside `ml`: the model picks one per paper. `ai4bio` is for papers whose
+  main conclusion is about biological data or a biological question and has to be judged by evidence from biology
+  (single-cell and genomics above all); it is calibrated against the field's top journals (Nature Methods, Nature
+  Biotechnology, Nature Genetics, Genome Biology), uses the deep read's five contribution types (`Computational
+  method`, `Foundation model`, `Evaluation study`, `Resource`, `Biological discovery`), and adds soundness checks
+  that fire only on what the visible text claims or describes. Its card text is written for an AI researcher moving
+  into biology: the data are described as an ML dataset, field terms are explained by what they mean for the data,
+  and the gist states the paper's move in ML terms with the reason it closes the gap. The `ai4science` plugin
+  example is removed. Papers from chemistry, materials and physics are screened under `ml`.
+- The card text gains a fourth part, **Evidence**, written after Result and before the gist: what the main result
+  rests on, as the visible text states it, without a grade. For `ml`, one or two sentences on a theorem's
+  assumptions or what the experiments cover; for `ai4bio`, what the model was trained and tested on and how the
+  test differs, the evidence level (`benchmark split`, `held-out group`, `independent dataset`, `retrospective
+  assay`, `prospective assay`), what it is compared against and whether laboratory validation checked it. The
+  Cards page shows it after Result, and `paperglean cards`, `deep-read list`, `/api/cards` and the deep-read first
+  message carry it as `evidence`.
+- Each contribution profile may bring its own card rules (`ContributionProfile(card=...)`, rendered at the new
+  `{profile card rules}` placeholder); a profile without them writes its card text by the `ml` profile's.
+- Explore quotas take sets of venues, as in `quotas: {explore: {colt: 3, jmlr+icml: 5}}`: a set's papers are picked
+  from all its venues together, like a topic's published papers, and each pick records its own venue. A venue
+  belongs to one set at most. `paperglean daily --extra --quota explore.jmlr+icml=N` fills one set.
+- The arXiv categories a reader lists may include `q-bio.GN`, `q-bio.QM` and `q-bio.BM` (any arXiv category code
+  was already accepted); the example profile and the playbooks suggest them for genomics and biology topics.
 
 - Six biology journals listed through PubMed: `natmeth` (Nature Methods), `natbiotech` (Nature Biotechnology),
   `natgenet` (Nature Genetics), `genomebiol` (Genome Biology), `cellsyst` (Cell Systems) and `natcomm` (Nature
@@ -17,7 +48,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mention ML or molecular-biology terms. `NCBI_API_KEY` is optional; NCBI is paced at 3 requests a second.
 - A built-in bioRxiv feed, `biorxiv`, collects the first versions of new preprints from bioRxiv's API in the
   categories under `sources.biorxiv.categories` (default: bioinformatics, genomics, genetics, systems biology,
-  biophysics, synthetic biology). It is off until listed in `feeds`. A preprint whose journal version bioRxiv names
+  biophysics, synthetic biology). A reader collects it only by listing it in `feeds` in `profile.yaml`; no default,
+  template or example lists it, because its full text needs the reader's own AWS keys (below) and its bucket layout
+  is not verified yet. A preprint whose journal version bioRxiv names
   is stored with that journal DOI and its bioRxiv DOI as `preprint_doi`.
 - Full text comes through two routes. `ml` (arXiv first, as before) serves arXiv, ICLR, ICML, NeurIPS, COLT and
   JMLR; `ai4bio` (the published version first: the new `pmc` fetcher, then the publisher's PDF, then preprints)
@@ -66,6 +99,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `feeds` moves from `settings.yaml` to `profile.yaml`, and a reader receives exactly the feeds listed
+  there: there is no default, so write `feeds: [arxiv]` to keep arXiv. `arxiv_categories` is required when `feeds`
+  lists `arxiv` and refused otherwise, and a topic whose `interest` counts a feed that `feeds` does not list fails to
+  load. `feeds` left in `settings.yaml` is refused with a message saying where it moved.
+- **Breaking:** `quality_preferences` in `profile.yaml` is grouped by contribution profile:
+  `quality_preferences: {ml: {prefer: [...], avoid: [...]}, ai4bio: {prefer: [...], avoid: [...]}}`. The prompt shows
+  each offered profile's lists and the model applies only those of the profile it chose; a match outside them is
+  dropped. The flat `prefer` and `avoid` lists are refused, and lists for a profile that screening does not offer stop
+  screening (`paperglean check` names them). The `{quality_preferences.prefer, ...}` and
+  `{quality_preferences.avoid, ...}` placeholders give way to `{quality_preferences: prefer and avoid for each
+  offered profile}`.
+- **Breaking:** the Quality calibration is fitted separately for each contribution profile, from the scores of that
+  profile's papers only, since `ml` and `ai4bio` rate on different bars. A profile without scores keeps its composed
+  Quality, and few scores move it little (the same `quality.calibration.prior_weight` shrinkage as before).
+  `paperglean health` and the daily statistics report the fits under `calibration.profiles`.
+- **Breaking:** every rubric's schema must require `summary.evidence`, the 1–5 sub-scores and the other fields
+  PaperGlean reads. Plugin rubrics written for earlier versions (a model's total `quality.score`, or `problem` and
+  `contribution` for the card text) are refused at registration instead of read under the new names.
+- The database moves to schema version 9. A database holding Screenings from before 1.6.0 is refused, unchanged,
+  with a message to set the reader up again; one without Screenings is upgraded and drops its stored calibration,
+  which the next daily run fits again.
+- `ContributionProfile` gains an optional `card` (plugin API version 2, below), and the rubric rules above apply to
+  plugin rubrics.
+- The screening prompt's heading "Evidence & Output Rules" is now "Input & Output Rules", and its 1–5 quality
+  anchors are called ratings, so that "evidence" and "level" each have one meaning in the prompt.
 - The plugin API is version 2. `@journal`, `@conference`, `@feed`, `VenueSpec` and `crossref_journal` need a
   `route` (`"ml"` or `"ai4bio"`): add `route="ml"` to an ML venue plugin, `route="ai4bio"` to a biology one.
   `openreview_venue` and `pmlr_venue` default to `ml` and `pubmed_journal` to `ai4bio`. `SourceRecord` and `Record`
@@ -76,20 +134,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Card's route. paper-server reads `PAPER_FETCH_ORDER_ML` and `PAPER_FETCH_ORDER_AI4BIO` instead of
   `PAPER_FETCH_ORDER`, and its `fetch` tool takes a required `route`.
 
-- A Card's text is a **gist** and three parts, **Background**, **Idea** and **Result**, written for an AI researcher
-  outside the paper's subfield. Background says what the paper works on, how the existing approaches it sets itself
-  against work and where they get stuck; Idea says what the paper does instead and why that removes the sticking
-  point; Result gives the main result with one key number and what it changes. The gist is written last, from the
-  three parts, and shown first: the gap, what the paper does about it and what that makes possible. The Cards page
-  and the deep-read first message show the gist, then Background, Idea and Result. Cards already stored keep their
-  text under the new names, and none is screened again. The database moves to schema version 7, which renames each
-  stored Screening's `summary.problem` to `summary.background` and `summary.contribution` to `summary.result`, with
-  a backup taken first.
-- **Breaking:** a rubric's schema must require `summary.background`, `summary.idea`, `summary.result` and
-  `summary.gist`. A plugin rubric that still requires `summary.problem`, `summary.idea`, `summary.contribution` and
-  `summary.gist` keeps registering and screening, and its `problem` and `contribution` are read as `background` and
-  `result`; see [Screening rubrics](docs/rubrics.md). The card JSON of `paperglean cards`, `deep-read list` and
-  `/api/cards` names the fields `background` and `result` instead of `problem` and `contribution`.
+- A Card's text is a **gist** and four parts, **Background**, **Idea**, **Result** and **Evidence** (above), written
+  for an AI researcher outside the paper's subfield (`ml`) or moving into biology (`ai4bio`). Background says what
+  the paper works on, how the existing approaches it sets itself against work and where they get stuck; Idea says
+  what the paper does instead and why that removes the sticking point; Result gives the main result with one key
+  number and what it changes. The gist is written last, from the four parts, and shown first: the gap, what the
+  paper does about it and what that makes possible. The Cards page and the deep-read first message show the gist,
+  then the four parts. The card JSON of `paperglean cards`, `deep-read list` and `/api/cards` names the fields
+  `background`, `idea`, `result`, `evidence` and `gist` (`problem` and `contribution` before).
 - The deep-read skills follow Paper Reading 8.2.0. The explainer writes the Takeaway last, as four short
   paragraphs: what the paper works on, how the approaches it sets itself against work and where they get stuck;
   what it does instead and why that removes the sticking point; the main result with its key number and what it
@@ -142,6 +194,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   papers. The value is unchanged; the map's API calls it `quality_probability`.
 
 ### Removed
+
+- The `ai4science` plugin example (`paperglean/resources/plugins/ai4science.py`): the built-in `ai4bio` profile
+  covers biology, and papers from other sciences are screened under `ml`. A copy in `user/shared/plugins/` still
+  registers as a plugin profile, but its card text follows the `ml` card rules.
+- The compatibility paths for data and plugin rubrics from earlier versions: the old card text names, the model's
+  total `quality.score`, and the stored calibration's single fit are no longer read.
 
 - The optional plugin `paperglean/resources/plugins/pubmed_search.py`: PubMed search is built in. Delete a copy in
   `user/shared/plugins/`, which would now fail to load because the name `pubmed` is taken.

@@ -19,3 +19,4 @@ Gist: {gist}
 Background: {background}
 Idea: {idea}
 Result: {result}
+Evidence: {evidence}

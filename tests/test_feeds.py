@@ -169,7 +169,7 @@ def test_arxiv_feed_reads_profile_categories_and_asks_for_the_same_window(arxiv,
 @pytest.mark.parametrize("failing", ["arxiv", "preprints"])
 def test_daily_collects_every_feed_and_one_failure_does_not_stop_the_others(arxiv, inputs, tmp_path, failing):
     settings, profile = inputs
-    settings = replace(settings, feeds=("arxiv", "preprints"))
+    profile = replace(profile, feeds=("arxiv", "preprints"))
     log = []
     arxiv.records = [_paper("An arXiv paper", arxiv_id="2611.00001")]
     if failing == "arxiv":
@@ -214,7 +214,7 @@ def test_daily_collects_every_feed_and_one_failure_does_not_stop_the_others(arxi
 
 def test_each_feed_resumes_from_its_own_progress(arxiv, inputs, tmp_path):
     settings, profile = inputs
-    settings = replace(settings, feeds=("arxiv", "preprints"))
+    profile = replace(profile, feeds=("arxiv", "preprints"))
     log = []
     with plugin_scope():
         _register_preprints(log, fail=True)
@@ -228,7 +228,7 @@ def test_each_feed_resumes_from_its_own_progress(arxiv, inputs, tmp_path):
 
 def test_runs_from_before_feeds_still_drive_arxiv_progress_only(arxiv, inputs, tmp_path):
     settings, profile = inputs
-    settings = replace(settings, feeds=("arxiv", "preprints"))
+    profile = replace(profile, feeds=("arxiv", "preprints"))
     log = []
     with plugin_scope():
         _register_preprints(log)
@@ -244,7 +244,7 @@ def test_runs_from_before_feeds_still_drive_arxiv_progress_only(arxiv, inputs, t
 def test_no_feeds_collects_nothing_and_the_run_still_succeeds(arxiv, inputs, tmp_path):
     settings, profile = inputs
     with Database(tmp_path / "db.sqlite") as db:
-        stats = run_daily(db, replace(settings, feeds=()), profile, Embeddings(), DAY, gate_dir=tmp_path / "gate")
+        stats = run_daily(db, settings, replace(profile, feeds=()), Embeddings(), DAY, gate_dir=tmp_path / "gate")
     assert stats["feeds"] == {} and arxiv.requests == []
 
 
@@ -297,31 +297,58 @@ def _user_settings(text: str) -> None:
     user_paths().user_settings.write_text(textwrap.dedent(text))
 
 
-def test_feeds_setting_defaults_to_arxiv_and_accepts_registered_feeds_only():
-    assert load_settings().feeds == ("arxiv",)
-    _user_settings("feeds: []\n")
-    assert load_settings().feeds == ()
-    _user_settings("feeds: [arxiv, preprints]\n")
-    with pytest.raises(ConfigError, match=r"Invalid feed id in feeds: 'preprints' \(registered feeds: arxiv, biorxiv\)"):
-        load_settings()
+def _profile_with(tmp_path, **changes):
+    """profile_with_seeds.yaml with top-level keys replaced (None removes one), loaded."""
+    raw = yaml.safe_load((ROOT / "tests/fixtures/profile_with_seeds.yaml").read_text())
+    for key, value in changes.items():
+        if value is None:
+            raw.pop(key, None)
+        else:
+            raw[key] = value
+    path = tmp_path / "profile.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    return load_profile(path, load_settings(shared_only=True).gate)
+
+
+def test_a_reader_receives_exactly_the_feeds_their_profile_lists(tmp_path):
+    assert _profile_with(tmp_path).feeds == ("arxiv",)
+    journal_only = {"published": {"count": 3, "venues": ["iclr", "neurips", "jmlr"]}}
+    raw = yaml.safe_load((ROOT / "tests/fixtures/profile_with_seeds.yaml").read_text())
+    topics = [{**raw["topics"][0], "interest": journal_only}, *raw["topics"][1:]]
+    none = _profile_with(tmp_path, feeds=[], arxiv_categories=None, topics=topics)
+    assert (none.feeds, none.arxiv_categories) == ((), ())
+    biology = _profile_with(tmp_path, arxiv_categories=["q-bio.GN", "q-bio.QM", "q-bio.BM"])
+    assert biology.arxiv_categories == ("q-bio.GN", "q-bio.QM", "q-bio.BM")
+    for changes, message in (
+        ({"feeds": None}, r"feeds is required"),
+        ({"feeds": "arxiv"}, "must be a list"),
+        ({"feeds": ["jmlr"]}, r"Invalid feed id in feeds: 'jmlr' \(registered feeds: arxiv, biorxiv\)"),
+        ({"feeds": ["arxiv", "preprints"]}, r"Invalid feed id in feeds: 'preprints'"),
+        ({"arxiv_categories": None}, "arxiv_categories is required when feeds lists arxiv"),
+        ({"feeds": [], "topics": topics}, "arxiv_categories is set, but feeds does not list arxiv"),
+        ({"feeds": ["biorxiv"], "arxiv_categories": None}, r"t_icl\.interest counts arxiv, which feeds does not list"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            _profile_with(tmp_path, **changes)
     with plugin_scope():
         _register_preprints([])
-        assert load_settings().feeds == ("arxiv", "preprints")
-        _user_settings("feeds: [preprints, preprints]\n")
+        assert _profile_with(tmp_path, feeds=["arxiv", "preprints"]).feeds == ("arxiv", "preprints")
         with pytest.raises(ConfigError, match="more than once"):
-            load_settings()
-    for text, message in (("feeds: arxiv\n", "must be a list"), ("feeds: [jmlr]\n", "Invalid feed id"),
+            _profile_with(tmp_path, feeds=["preprints", "arxiv", "preprints"])
+
+
+def test_feeds_in_settings_are_refused_with_where_they_moved():
+    for text, message in (("feeds: [arxiv]\n", "moved to profile.yaml"),
                           ("sources:\n  arxiv: {categories: [cs.LG]}\n", "arxiv_categories in profile.yaml")):
         _user_settings(text)
         with pytest.raises(ConfigError, match=message):
             load_settings()
 
 
-def test_feed_errors_mention_plugins_that_failed_to_load(monkeypatch):
+def test_feed_errors_mention_plugins_that_failed_to_load(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "_plugin_errors", ["preprints.py: ImportError"])
-    _user_settings("feeds: [preprints]\n")
     with pytest.raises(ConfigError, match="plugins failed to load"):
-        load_settings()
+        _profile_with(tmp_path, feeds=["arxiv", "preprints"])
 
 
 def test_feed_quotas_work_for_interest_and_never_for_explore(tmp_path):
@@ -331,6 +358,7 @@ def test_feed_quotas_work_for_interest_and_never_for_explore(tmp_path):
     with plugin_scope():
         _register_preprints([])
         raw["quotas"] = {"explore": {"jmlr": 1}}
+        raw["feeds"] = ["arxiv", "preprints"]
         raw["topics"][0]["interest"] = {"arxiv": 1, "preprints": 2}
         path.write_text(yaml.safe_dump(raw))
         profile = load_profile(path, gate)
@@ -350,7 +378,7 @@ def test_feed_quotas_work_for_interest_and_never_for_explore(tmp_path):
                 load_profile(path, gate)
 
 
-def test_check_warns_about_feeds_without_quotas_and_quotas_without_feeds(inputs):
+def test_check_warns_about_listed_feeds_that_no_topic_counts(inputs):
     settings, profile = inputs
     warnings = []
 
@@ -359,16 +387,12 @@ def test_check_warns_about_feeds_without_quotas_and_quotas_without_feeds(inputs)
 
     with plugin_scope():
         _register_preprints([])
-        _report_feeds(settings, profile, report)
-        assert [(name, passed, warning) for name, passed, warning, _ in warnings] == [("Feed preprints", False, True)]
-        assert "does not enable it" in warnings[0][3]
-        warnings.clear()
         journal_only = InterestQuota(counts={"published": 1}, venues=("jmlr",))
         quiet = replace(profile, topics=tuple(replace(topic, interest=journal_only) for topic in profile.topics))
-        _report_feeds(replace(settings, feeds=("arxiv",)), quiet, report)
+        _report_feeds(settings, replace(quiet, feeds=("arxiv",)), report)
         assert [name for name, *_ in warnings] == ["Feed arxiv"] and "never become cards" in warnings[0][3]
         warnings.clear()
-        _report_feeds(replace(settings, feeds=("arxiv", "preprints")), profile, report)
+        _report_feeds(settings, replace(profile, feeds=("arxiv", "preprints")), report)
         assert warnings == []
 
 

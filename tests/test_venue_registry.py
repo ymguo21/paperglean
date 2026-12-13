@@ -287,7 +287,7 @@ def test_decision_overrides_and_quotas_accept_registered_ids_only(tmp_path):
     profile = tmp_path / "profile.yaml"
     profile.write_text(yaml.safe_dump(raw))
     gate = load_settings(shared_only=True).gate
-    with pytest.raises(ConfigError, match="Invalid venue ID in quotas.explore: 'myjournal'"):
+    with pytest.raises(ConfigError, match=r"Invalid venue ID in quotas\.explore\.myjournal: 'myjournal'"):
         load_profile(profile, gate)
 
     registry.register(_spec("myconf", "MyConf", Bucket.CONFERENCE, editions=_no_editions, origin="x.py"))

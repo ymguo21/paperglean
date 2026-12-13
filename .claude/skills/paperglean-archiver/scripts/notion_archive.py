@@ -41,7 +41,7 @@ NOTES_HEADING = "Discussion notes"
 NOTE_LABELS = ("Correction", "Insight", "Score")
 CLASSIFICATIONS = [
     "Theory", "Method", "Empirical analysis", "Infrastructure",
-    "Computational method", "Scientific discovery", "Scientific resource", "Evaluation study",
+    "Computational method", "Foundation model", "Evaluation study", "Resource", "Biological discovery",
 ]
 VERDICTS = [
     "main pursue", "exploratory pursue", "strong backup", "wildcard",
@@ -427,7 +427,7 @@ HEADER = [
     re.compile(r"^\*\*Paper:\*\* (?P<paper>.+)$"),
     re.compile(r"^\*\*Authors:\*\* (?P<authors>.+)$"),
     re.compile(r"^\*\*Version:\*\* (?P<version>.+)$"),
-    re.compile(r"^\*\*Type:\*\* (?P<classification>.+?) \((?P<profile>ml|ai4science)\) · \*\*Topic:\*\* (?P<topic>.+)$"),
+    re.compile(r"^\*\*Type:\*\* (?P<classification>.+?) \((?P<profile>ml|ai4bio)\) · \*\*Topic:\*\* (?P<topic>.+)$"),
 ]
 SCORE_LINE = re.compile(r"^\*\*Score:\*\* ([1-5])/5\b", re.M)
 NOTE_SCORE = re.compile(r"^- \*\*Score:\*\* .*?([1-5])(?:/5)?\s*(?:—|-|$)", re.M)
@@ -483,7 +483,7 @@ def parse_explanation(text: str) -> tuple[dict, str | None, list[str]]:
         if position == 3:
             classification = match.group("classification").strip()
             if classification not in CLASSIFICATIONS:
-                errors.append(f"classification {classification!r} is not one of the eight contribution types")
+                errors.append(f"classification {classification!r} is not one of the nine contribution types")
             properties["Classification"] = classification
             topic = match.group("topic").strip()
             topic = None if topic == "Unknown" else topic

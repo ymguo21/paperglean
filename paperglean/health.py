@@ -83,7 +83,7 @@ def selection_report(db: Database, settings: Settings, rows: list[dict[str, Any]
             picks += 1
             fallbacks += bool(selection.get("fallback"))
             if selection.get("pre_quality") is not None:
-                composed = _composed(json.loads(row["output_json"]), quality, row["quality"])
+                composed = _composed(json.loads(row["output_json"]), quality)
                 agreement[_venue(row)].append((selection["pre_quality"], composed))
         cards = [row["paper_id"] for row in group if row["passed"]]
         distinct = {clusters[paper_id] for paper_id in cards if paper_id in clusters}

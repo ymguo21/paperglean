@@ -41,7 +41,7 @@ When the value is `Unknown`, leave Topic empty and say so in the report.
 
 ## Controlled properties
 
-The destination must already contain the eight contribution types as Classification options, a Topic relation to the topics database, and these Status values: `Read`, `main pursue`, `exploratory pursue`, `strong backup`, `wildcard`, `de-risk first`, `collaboration-dependent`, `watch`, `reject`.
+The destination must already contain the nine contribution types as Classification options, a Topic relation to the topics database, and these Status values: `Read`, `main pursue`, `exploratory pursue`, `strong backup`, `wildcard`, `de-risk first`, `collaboration-dependent`, `watch`, `reject`.
 Setup checks them; a write rejected for a missing option is an actionable failure that names the option.
 
 ## Page body

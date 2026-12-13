@@ -12,6 +12,7 @@ from paperglean.pipeline.coverage import VenueFacts, edition_percentiles
 from paperglean.profile import Profile
 from paperglean.store.db import Database
 from paperglean.sources import registry
+from paperglean.sources.settings import explore_set_venues
 from paperglean.venues import venue_id, venue_id_for
 
 
@@ -23,8 +24,8 @@ def slot_key(queue: str, queue_topic: str | None) -> str:
 class RoundQuota:
     """The one queue an extra round fills instead of the profile's quotas (`daily --extra --quota`).
 
-    `name` is the queue after its path: a daily feed id or `published` for Interest, a conference or journal id for
-    Explore. An Interest quota applies to `topic`, or to each active topic when `topic` is None (for `published`, each
+    `name` is the queue after its path: a daily feed id or `published` for Interest, an Explore set (one or more
+    conference or journal ids joined by `+`) for Explore. An Interest quota applies to `topic`, or to each active topic when `topic` is None (for `published`, each
     one that lists published venues), and `published` picks from each topic's own venues, as in the profile.
     """
 
@@ -44,15 +45,20 @@ def round_quota(value: str, topic: str | None, profile: Profile) -> RoundQuota:
     if match is None or int(match[3]) < 1:
         raise ValueError(
             "--quota must be interest.published=N, interest.<feed id>=N (such as interest.arxiv=N) or "
-            f"explore.<venue>=N with N >= 1, not {value!r}"
+            f"explore.<venue>[+<venue>...]=N with N >= 1, not {value!r}"
         )
     path, name, quota = Path(match[1]), match[2], int(match[3])
     spec = registry.get(name)
     if path == Path.EXPLORE:
-        if spec is None:
-            raise ValueError(f"Unknown venue in --quota: {name!r}{registry.plugin_hint()}")
-        if spec.bucket == Bucket.FEED:
-            raise ValueError(f"--quota explore.{name}: {name!r} is a daily feed, and feeds have no Explore queue")
+        venues = explore_set_venues(name)
+        if len(set(venues)) != len(venues):
+            raise ValueError(f"--quota explore.{name} lists a venue twice")
+        for venue in venues:
+            found = registry.get(venue)
+            if found is None:
+                raise ValueError(f"Unknown venue in --quota: {venue!r}{registry.plugin_hint()}")
+            if found.bucket == Bucket.FEED:
+                raise ValueError(f"--quota explore.{name}: {venue!r} is a daily feed, and feeds have no Explore queue")
         if topic is not None:
             raise ValueError("--topic applies only to an interest quota")
         return RoundQuota(path, name, quota, topic)
@@ -92,7 +98,8 @@ def quota_queues(
     """Each queue's path, name after the path, full name and quota per topic (None for Explore); `only` replaces the
     profile's.
 
-    Interest queues are the daily feeds, in registry order, then `published`; Explore queues are the profile's venues.
+    Interest queues are the daily feeds, in registry order, then `published`; Explore queues are the profile's Explore
+    sets.
     """
     if only is not None:
         if only.path == Path.INTEREST:
@@ -112,9 +119,9 @@ def quota_queues(
 
 
 def profile_venues(profile: Profile) -> set[str]:
-    """The conferences and journals the profile's quotas draw cards from: Explore venues, and the published venues of
-    active topics with a published count when the Interest path is on."""
-    venues = set(explore_venues(profile))
+    """The conferences and journals the profile's quotas draw cards from: Explore sets' venues, and the published
+    venues of active topics with a published count when the Interest path is on."""
+    venues = set(explore_venue_ids(profile))
     if profile.paths["interest"]:
         venues.update(
             venue for topic in profile.active_topics if PUBLISHED in topic.interest.queues()
@@ -124,12 +131,17 @@ def profile_venues(profile: Profile) -> set[str]:
 
 
 def explore_venues(profile: Profile, only: RoundQuota | None = None) -> dict[str, int]:
-    """Explore Slots in the order of the profile's quotas, or the override Slot."""
+    """Explore Slots, one per Explore set, in the order of the profile's quotas, or the override Slot."""
     if only is not None:
         return {only.name: only.quota} if only.path == Path.EXPLORE else {}
     if not profile.paths["explore"]:
         return {}
     return {venue: quota for venue, quota in profile.quotas["explore"].items() if quota > 0}
+
+
+def explore_venue_ids(profile: Profile, only: RoundQuota | None = None) -> list[str]:
+    """The venue ids of the Explore Slots' sets, in order."""
+    return [venue for name in explore_venues(profile, only) for venue in explore_set_venues(name)]
 
 
 def venue_pool(db: Database) -> list[VenueFacts]:

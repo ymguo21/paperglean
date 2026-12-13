@@ -15,6 +15,7 @@ from paperglean.pipeline.coverage import (
     Coverage, Diversity, coverage_tau, diversity_scores, pre_qualities, unit,
 )
 from paperglean.select import venue_pool
+from paperglean.sources.settings import explore_set_venues
 from paperglean.venues import venue_id_for
 
 
@@ -57,14 +58,15 @@ class Universe:
 class SelectionDiversity:
     """Build each universe once, using the same initial S and a common list of Cards added since."""
 
-    def __init__(self, ctx: RunContext, extra_explore_venue: str | None = None):
+    def __init__(self, ctx: RunContext, extra_explore_set: str | None = None):
         self.ctx = ctx
         self.initial = covering_cards(ctx)
         self.added: list[int] = []
         self._universes: dict[str | None, Universe] = {}
-        self._venues = {venue for venue, quota in ctx.profile.quotas["explore"].items() if quota > 0}
-        if extra_explore_venue is not None:
-            self._venues.add(extra_explore_venue)
+        sets = [name for name, quota in ctx.profile.quotas["explore"].items() if quota > 0]
+        if extra_explore_set is not None:
+            sets.append(extra_explore_set)
+        self._venues = {venue for name in sets for venue in explore_set_venues(name)}
 
     @cached_property
     def membership(self) -> dict[int, str]:

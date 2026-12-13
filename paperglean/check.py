@@ -129,17 +129,13 @@ def _registered(entries: list[plugins.Registration]) -> str:
 
 
 def _report_feeds(settings: Settings, profile: Profile, report: Callable[..., None]) -> None:
-    """Warn about Interest counts on feeds the daily run does not collect, and collected feeds no count uses."""
+    """Warn about listed feeds no Interest count uses (a count on an unlisted feed fails the profile itself)."""
     used = {
         name for topic in (profile.active_topics if profile.paths["interest"] else ())
         for name in topic.interest.queues()
     }
     for spec in registry.feeds():
-        if spec.id in used and spec.id not in settings.feeds:
-            report(f"Feed {spec.id}", False, f"Topics' interest counts use {spec.id}, but `feeds` in settings does "
-                                             "not enable it, so the daily run collects none of its papers.",
-                   warning=True)
-        elif spec.id in settings.feeds and spec.id not in used:
+        if spec.id in profile.feeds and spec.id not in used:
             report(f"Feed {spec.id}", False, f"Collected daily, but no active topic gives {spec.id} a positive "
                                              "count in its interest, so its papers never become cards.", warning=True)
 
@@ -258,6 +254,12 @@ def run_check(db: Database, settings: Settings, paths: UserPaths, root: Path) ->
         report("Profile", False, str(exc))
     else:
         report("Profile", True, f"{len(profile.active_topics)} active topics")
+        offered = [item.id for item in active_rubric(settings).profiles]
+        unknown = [key for key in profile.quality_preferences if key not in offered]
+        report("Quality preferences", not unknown,
+               f"for profiles not offered: {', '.join(unknown)} (offered: {', '.join(offered)})" if unknown else
+               ", ".join(f"{key} {len(lists.prefer)} prefer / {len(lists.avoid)} avoid"
+                         for key, lists in profile.quality_preferences.items()) or "none")
         report("Paths", True, ", ".join(
             f"{path} {'on' if enabled else 'off'}" for path, enabled in profile.paths.items()
         ))

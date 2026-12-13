@@ -12,10 +12,10 @@ The server documents its own tools; hosts may prefix their names, so match tools
 
 | Role | What the server provides |
 | --- | --- |
-| Search | Papers by keywords, one source per call: Semantic Scholar, arXiv, OpenReview and OpenAlex by default |
-| Record | One paper from an identifier, URL or exact title, with its OpenReview decision and mean review rating when it is there |
+| Search | Papers by keywords, one source per call: Semantic Scholar, arXiv, OpenReview, OpenAlex and PubMed by default |
+| Record | One paper from an identifier (including a PMID or PMCID), URL or exact title, with its OpenReview decision and mean review rating when it is there |
 | Expansion | Citing papers, references, and papers similar to one to five examples |
-| Full text | A paper's outline, review status and text by section, with a figure index and rendered figure pages |
+| Full text | A paper's outline, review status, version read (published or preprint) and text by section, with a figure index and rendered figure pages, by route (`ml` or `ai4bio`) |
 
 Review text, author responses and meta-reviews are not served; read them on the web when needed.
 Another server, or several that together cover these roles, also works.
@@ -42,4 +42,5 @@ Start a new session after registering or changing an endpoint.
 
 Inspect the registration without printing secrets (`claude mcp get paper-server` or `codex mcp get paper-server --json`) and check the effective URL: a user-level registration of the same name or URL overrides the plugin's.
 Look up a known paper by title, read its outline and the start of its main text, then one of its figure pages.
+Then read a journal article on the `ai4bio` route; a summary without `route` means the deployment predates routes and needs updating.
 Report registration, sign-in, tool discovery and each read separately; a sign-in page or HTTP 401 is a setup gap, not a missing paper.

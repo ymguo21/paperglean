@@ -17,8 +17,8 @@ ratings and notes stay on your machine.
 
 ![How PaperGlean works](docs/how-it-works.png)
 
-1. **Collect.** New arXiv preprints arrive every day in the categories you choose, and new bioRxiv
-   preprints too once you turn that feed on. Accepted papers
+1. **Collect.** New arXiv preprints arrive every day in the categories you choose (q-bio ones
+   included), from the daily feeds your profile lists. Accepted papers
    from conferences (ICLR, NeurIPS, ICML, COLT) and journals (JMLR, Nature Machine Intelligence, and
    through PubMed Nature Methods, Nature Biotechnology, Nature Genetics, Genome Biology, Cell Systems and
    Nature Communications) join the same local pool whenever you ask.
@@ -39,10 +39,13 @@ ratings and notes stay on your machine.
      conference edition. You decide whether diversity or quality comes first, or how to balance
      the two.
 3. **Screen.** PaperGlean fetches the paper and reads its abstract, outline, introduction and
-   conclusion, without seeing its authors, venue or reviews. It writes a short gist of what the
-   paper does and why it matters, a **Background / Idea / Result** account of where earlier work
-   gets stuck, how the paper gets past it and what came of it, and a **Quality** score from 1 to 5
-   with its reasons, judged against your own quality preferences. A paper under your quality bar, or
+   conclusion, without seeing its authors, venue or reviews. It judges a machine-learning paper
+   against the top ML venues and a single-cell, genomics or other biology paper against the field's
+   top journals, explaining the biology for an ML reader. It writes a short gist of what the paper
+   does and why it matters, a **Background / Idea / Result / Evidence** account of where earlier
+   work gets stuck, how the paper gets past it, what came of it and what that rests on, and a
+   **Quality** score from 1 to 5 with its reasons, judged against your own quality preferences for
+   that kind of paper. A paper under your quality bar, or
    one that touches something you never want to see, is never shown. One that passes becomes a card
    at once, so the next pick already takes it into account.
 4. **Read, rate and see where you stand.** Cards appear on a local reading page. Rate interest and
@@ -87,10 +90,10 @@ your approval first. No YAML by hand.
 | Shape | What you can change |
 |---|---|
 | **What you follow** | Topics, each defined by a description and seed papers the agent finds and verifies with you; constraints for work you never want to see; arXiv categories |
-| **How much you see** | For each topic, how many arXiv and published papers a day, and the conferences and journals to pick the published ones from; Explore cards per venue, or Explore off; extra rounds on demand |
-| **What counts as good** | Your quality bar and written preferences, calibrated against your own ratings and deep-read scores; how a journal compares with the top ML conferences; how deep into each conference Explore reaches |
+| **How much you see** | For each topic, how many arXiv and published papers a day, and the conferences and journals to pick the published ones from; Explore cards per venue or per set of venues, or Explore off; extra rounds on demand |
+| **What counts as good** | Your quality bar and written preferences for ML and for biology papers, calibrated against your own ratings and deep-read scores, for each kind separately; how a journal compares with the top ML conferences; how deep into each conference Explore reaches |
 | **How cards are chosen** | Diversity first, quality first or a balance of the two, for both paths at once; how strongly your Interest steers the picks; how long a card counts as recent; how many papers a slot may try |
-| **Your field** | A machine-learning rubric by default, an AI4Science profile as a plugin, or your own rubric |
+| **Your field** | Built-in profiles for machine learning and for AI in biology (single-cell, genomics), another field's profile as a plugin, or your own rubric |
 | **Your sources** | Any conference or journal, other daily feeds, full-text sources and search indexes, each a small plugin |
 | **Your stack** | Your LLM provider, the Gemini embedding model, Markdown notes with or without your Notion workspace, your own deep-read and archive skills, English or Chinese output, and the daily time and timezone |
 
@@ -259,9 +262,9 @@ entry-point group; [docs/plugins.md](docs/plugins.md) is the author's guide.
 | An LLM provider that does not speak the Responses API | An LLM backend | [LLM backends](docs/llm-backends.md) |
 | Scoring guidance for another field | A contribution profile or a whole rubric | [Screening rubrics](docs/rubrics.md) |
 
-Screening scores papers with a machine-learning rubric by default. An AI4Science profile ships as
-[`paperglean/resources/plugins/ai4science.py`](paperglean/resources/plugins/ai4science.py); copy it
-into `user/shared/plugins/` and add it to `screening.profiles` to use it.
+Screening offers two built-in contribution profiles, `ml` and `ai4bio`, and the model picks one for
+each paper. A plugin profile adds another field's contribution types, calibration and card rules;
+add it to `screening.profiles` to use it.
 
 A plugin is ordinary Python that runs with your privileges and can read your credentials. Install
 only plugins whose code you have read or whose authors you trust. `paperglean check` lists every

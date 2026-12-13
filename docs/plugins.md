@@ -47,7 +47,9 @@ Every venue and feed states the full-text route its papers are read through, so 
 
 ## Feeds
 
-A feed is a venue that every daily run collects, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API, and so is `biorxiv` (first versions of new bioRxiv preprints in the categories `sources.biorxiv.categories` names; off until a reader lists it in `feeds`).
+A feed is a venue that every daily run collects for each reader who lists it in `feeds` in their `profile.yaml`, as it collects arXiv; arXiv itself is the built-in feed `arxiv`, registered through the same API, and so is `biorxiv` (first versions of new bioRxiv preprints in the categories `sources.biorxiv.categories` names).
+
+**bioRxiv is not ready for daily use.** No default, template or example lists `biorxiv`. Its listings come from bioRxiv's public API, but full text for its preprints comes only from bioRxiv's requester-pays S3 bucket, which needs the reader's own `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `user/shared/.env` (billed to their AWS account), and that bucket's layout is not verified yet (`MecaIndex` in `paperglean/papers/biorxiv.py`). Without the keys, such a preprint is read only when another source on the `ai4bio` route (PubMed Central for its journal version, the publisher, arXiv, OpenAlex or Semantic Scholar) has a copy; otherwise it is never screened.
 Use one for another preprint server, a stream of new submissions or a curated daily list. For a source you read once in a while, write a journal instead.
 
 ```python
@@ -64,16 +66,19 @@ def fetch(ctx):
 ```
 
 - `fetch(ctx)` yields the papers published from `ctx.since` to `ctx.today`. `ctx.since` is the day after the feed's last completed daily collection, within the recency window, so a feed that failed or missed days catches up; a feed's first run starts yesterday, or on Thursday when yesterday was Friday to Sunday, as arXiv's does. PaperGlean drops records outside that range.
-- The user turns a feed on in settings, and its options go under `sources.<id>` as for any venue:
+- A reader receives exactly the feeds their profile lists; there is no default. A feed's options go under `sources.<id>` in settings, as for any venue:
 
   ```yaml
+  # user/<user_id>/profile.yaml
+  feeds: [arxiv, my_preprints]       # [] collects no feed
+  arxiv_categories: [cs.LG, stat.ML]  # required with arxiv; q-bio.GN, q-bio.QM, q-bio.BM and others too
+
   # user/<user_id>/settings.yaml
-  feeds: [arxiv, my_preprints]       # default [arxiv]; [] collects no feed
   sources:
     my_preprints: {subjects: [genomics]}
   ```
 
-  arXiv's categories stay in `arxiv_categories` in `profile.yaml`; `sources.arxiv` is rejected.
+  arXiv's categories stay in `arxiv_categories` in `profile.yaml`; `sources.arxiv` is rejected, and so is `feeds` in `settings.yaml`. A topic that counts a feed in its `interest` that `feeds` does not list fails to load.
 - Feed papers follow arXiv's rules: they stay eligible for `arxiv_window_days` after publication and then age out, they fill a topic's Interest count of their own (`interest.<id>` in a topic of the profile; never one of its `published.venues`), and a later journal or conference record of the same paper takes it over. Feeds have no Explore queue: Explore orders papers by an editorial signal (journal acceptance or a conference tier) that a feed does not have, so `quotas.explore.<feed id>` is rejected.
 - Papers are matched by normalized title, by an equal DOI, arXiv ID, OpenReview ID or PMID, and by a preprint link (a record's `preprint_doi`, or a bioRxiv record that carries its journal DOI); fill every identifier the source gives. When two feeds yield the same paper, the feed that stored it first keeps it (and its Interest queue); the other only fills identifiers the paper lacks, such as `arxiv_id` or `doi`. When the rules point at two different stored papers, the record joins the one its DOI (else arXiv ID, OpenReview ID, PMID, preprint link, title) names, the other is left alone, and ingest counts `match_conflicts` ([database.md](development/database.md#matching-the-same-paper)).
 - A feed that raises is reported under its id in the run's `feeds` statistics and in `paperglean status`; the other feeds and the run go on, and the next run retries from the same `since`.
@@ -128,7 +133,7 @@ An **LLM backend** makes PaperGlean's structured calls (screening, cluster names
 Start from [`example_llm_backend.py`](../paperglean/resources/plugins/example_llm_backend.py) (OpenAI-compatible Chat Completions) and read [LLM backends](llm-backends.md).
 
 A **contribution profile** adds a field's contribution types and scoring guidance to an existing rubric without copying its prompt: `register_profile(ContributionProfile(id=..., rubric="ml", choice=..., calibration=..., types=(ContributionType(...), ...)))`. A **rubric** (`register_rubric(Rubric(...))`) replaces the whole instruction template and output schema. Users enable them under `screening` (`rubric`, `profiles`).
-[`ai4science.py`](../paperglean/resources/plugins/ai4science.py) is a complete profile; read [Screening rubrics](rubrics.md), including which output fields a rubric's schema must keep.
+A profile may bring its own card rules (`card=`); without them its papers' card text follows the `ml` profile's. The built-in `ai4bio` profile in [`paperglean/screen/ai4bio.py`](../paperglean/screen/ai4bio.py) is a complete example; read [Screening rubrics](rubrics.md), including which output fields a rubric's schema must keep.
 
 Backend names, rubric names and profile ids use lowercase letters, digits and `_`. Profile ids are stored with every screening, so they are permanent.
 
